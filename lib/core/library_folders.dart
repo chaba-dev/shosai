@@ -491,7 +491,8 @@ final class LibraryFolders {
       r'$',
     );
     List<LocationEntry> matches = [];
-    for (var attempt = 0; attempt < 8; attempt++) {
+    LocationException? publicationFailure;
+    for (var attempt = 0; attempt < 8 || publicationFailure != null; attempt++) {
       final entries = await _saveEntries(adapter, directory, cancellation);
       matches = [];
       for (final entry in entries.where(
@@ -541,6 +542,9 @@ final class LibraryFolders {
         }
       }
       if (matches.isNotEmpty) break;
+      // A lost create response can mean the provider committed the file.
+      // Reconcile verified bytes once, but never repeat an uncertain write.
+      if (publicationFailure != null) throw publicationFailure;
       final taken = entries.map((e) => bookNameKey(e.name)).toSet();
       var number = 1;
       while (taken.contains(
@@ -567,6 +571,9 @@ final class LibraryFolders {
         if (error.kind != CoreErrorKind.conflict) rethrow;
         // Re-list and recheck identical bytes: a race must not blindly number
         // a file another device just saved with the same content.
+      } on LocationException catch (error) {
+        if (error.failure != LocationFailure.offline) rethrow;
+        publicationFailure = error;
       }
     }
     if (matches.isEmpty) {
