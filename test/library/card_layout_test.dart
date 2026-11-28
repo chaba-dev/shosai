@@ -1590,6 +1590,88 @@ void main() {
       });
     }
 
+    testWidgets('a wide row fits a scaled status and names its dates', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final books = [
+        for (final book in harnessLibraryBooks())
+          book.bookId == 1
+              ? FlutterLibraryBook(
+                  bookId: book.bookId,
+                  title: book.title,
+                  author: book.author,
+                  format: book.format,
+                  pathKey: book.pathKey,
+                  managed: book.managed,
+                  progress: .6,
+                  dateAdded: book.dateAdded,
+                  lastRead: book.lastRead,
+                  unavailable: true,
+                )
+              : book,
+      ];
+      HarnessBridge bridge() => HarnessBridge(
+        books: books,
+        covers: harnessCovers(),
+        settings: const FlutterReaderSettings(
+          continuous: false,
+          theme: 'light',
+          epubFontSize: 18,
+          epubLineSpacing: 1.6,
+          pdfZoom: 0,
+          libraryLayout: FlutterLibraryLayout.list,
+        ),
+      );
+      // An unavailable book under way: its status takes the Progress cell
+      // above the bar instead of overflowing it.
+      await pumpLibrary(
+        tester,
+        size: const Size(1280, 800),
+        textScale: 2,
+        locale: const Locale('ja'),
+        bridge: bridge(),
+      );
+      expect(find.text('最後に読んだ日'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // The column labels are not announced, so each date names its column,
+      // and a missing date's dash is silent.
+      await pumpLibrary(tester, bridge: bridge());
+      // A row merges its texts into one label, a line each.
+      Finder line(String pattern) =>
+          find.bySemanticsLabel(RegExp('(^|\n)$pattern(\$|\n)'));
+      expect(line('Last read Sep 19(, 2026)?'), findsOneWidget);
+      expect(line('Added Sep 10(, 2026)?'), findsOneWidget);
+      expect(line('—'), findsNothing);
+      expect(find.text('—'), findsWidgets);
+      semantics.dispose();
+    });
+
+    testWidgets('scaled phone controls keep their gap or wrap', (tester) async {
+      // At 200% the sort's labels take their inherited tracking: measured
+      // without it, the controls shared a 422 px line with a 4 px gap.
+      for (final width in [380.0, 400.0, 422.0, 440.0]) {
+        await pumpLibrary(tester, size: Size(width, 844), textScale: 2);
+        final sort = tester.getRect(
+          find.byType(ShellSegmentedControl<FlutterLibrarySort>),
+        );
+        final layout = tester.getRect(
+          find.byType(ShellSegmentedControl<FlutterLibraryLayout>),
+        );
+        if (layout.center.dy == sort.center.dy) {
+          expect(
+            layout.left - sort.right,
+            greaterThanOrEqualTo(8),
+            reason: '$width',
+          );
+        } else {
+          expect(layout.top, greaterThan(sort.bottom), reason: '$width');
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+
     testWidgets('a saved list layout opens as rows', (tester) async {
       await pumpLibrary(
         tester,

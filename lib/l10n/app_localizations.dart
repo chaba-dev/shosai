@@ -1338,6 +1338,18 @@ abstract class AppLocalizations {
   /// **'Added'**
   String get libraryListAdded;
 
+  /// Semantics label for a wide library list row's Last read date, which the column label shows only visually.
+  ///
+  /// In en, this message translates to:
+  /// **'Last read {date}'**
+  String libraryListLastReadSemantics(String date);
+
+  /// Semantics label for a wide library list row's Added date, which the column label shows only visually.
+  ///
+  /// In en, this message translates to:
+  /// **'Added {date}'**
+  String libraryListAddedSemantics(String date);
+
   /// The shelf card's meta line: the book is open (in Reading now).
   ///
   /// In en, this message translates to:

@@ -205,6 +205,8 @@
   "libraryListProgress": "進捗",
   "libraryListLastRead": "最後に読んだ日",
   "libraryListAdded": "追加日",
+  "libraryListLastReadSemantics": "最後に読んだ日 {date}",
+  "libraryListAddedSemantics": "追加日 {date}",
   "cardOpenTag": "開いた本",
   "shellOpenBooks": "読書中の本 {count}冊",
   "shellSwitcherDone": "完了",

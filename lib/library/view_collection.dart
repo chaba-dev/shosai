@@ -789,15 +789,24 @@ class _LibraryGridState extends State<_LibraryGrid> {
             : () => widget.openEdition?.call(item, false),
         action: ShadTooltip(
           builder: (_) => Text(l10n.editionReadAs),
-          child: ShadButton.ghost(
-            key: ValueKey('edition-read-as-${item.id}'),
-            onPressed: model.busy
+          // The tooltip's popup is not the button's accessible name.
+          child: Semantics(
+            button: true,
+            label: l10n.editionReadAs,
+            excludeSemantics: true,
+            onTap: model.busy
                 ? null
                 : () => widget.openEdition?.call(item, true),
-            width: 40,
-            height: 40,
-            padding: EdgeInsets.zero,
-            child: const _CardTriggerSurface(active: false, flat: true),
+            child: ShadButton.ghost(
+              key: ValueKey('edition-read-as-${item.id}'),
+              onPressed: model.busy
+                  ? null
+                  : () => widget.openEdition?.call(item, true),
+              width: 40,
+              height: 40,
+              padding: EdgeInsets.zero,
+              child: const _CardTriggerSurface(active: false, flat: true),
+            ),
           ),
         ),
       );
@@ -1608,14 +1617,16 @@ class _Kicker extends StatelessWidget {
 
   final String label;
 
-  @override
-  Widget build(BuildContext context) {
-    final palette = ShellPalette.of(context);
-    final japanese = Localizations.localeOf(context).languageCode == 'ja';
-    return Text(
-      japanese ? label : label.toUpperCase(),
-      style: shosaiInterfaceStyleForText(
-        japanese
+  /// [label] as a kicker shows it: uppercase Latin, Japanese as written.
+  static String textOf(BuildContext context, String label) =>
+      Localizations.localeOf(context).languageCode == 'ja'
+      ? label
+      : label.toUpperCase();
+
+  /// `ui-label` for Latin, and `ui-caption` untracked for Japanese.
+  static TextStyle styleOf(BuildContext context, String label) =>
+      shosaiInterfaceStyleForText(
+        Localizations.localeOf(context).languageCode == 'ja'
             ? shellInterfaceStyle(12, 16, weight: FontWeight.w600)
             : shellInterfaceStyle(
                 11,
@@ -1623,9 +1634,11 @@ class _Kicker extends StatelessWidget {
                 weight: FontWeight.w600,
               ).copyWith(letterSpacing: .88),
         label,
-      ).copyWith(color: palette.inkMuted),
-    );
-  }
+      ).copyWith(color: ShellPalette.of(context).inkMuted);
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(textOf(context, label), style: styleOf(context, label));
 }
 
 /// An unopened file: its preview cover, title and author once its contents

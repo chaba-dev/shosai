@@ -20,6 +20,9 @@ bool _listIsWide(double available) => available >= _libraryListWideWidth;
 const double _listCoverWidth = 28;
 const double _listFormatWidth = 72;
 const double _listProgressWidth = 168;
+
+/// The bar in the Progress column, the same in every row so the bars align.
+const double _listProgressBarWidth = 72;
 const double _listLastReadWidth = 104;
 const double _listAddedWidth = 88;
 const double _listActionWidth = 40;
@@ -44,17 +47,11 @@ class _LibraryListHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final palette = ShellPalette.of(context);
-    final style = shellInterfaceStyle(
-      11,
-      14,
-    ).copyWith(color: palette.inkMuted, fontWeight: FontWeight.w600);
     Widget label(String text) => Text(
-      Localizations.localeOf(context).languageCode == 'ja'
-          ? text
-          : text.toUpperCase(),
+      _Kicker.textOf(context, text),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: style.copyWith(letterSpacing: 11 * .08),
+      style: _Kicker.styleOf(context, text),
     );
     return ExcludeSemantics(
       child: Container(
@@ -175,15 +172,27 @@ class _LibraryListRow extends StatelessWidget {
     final bar = ShellProgressBar(value: progress, height: _cardProgressHeight);
     final Widget content;
     if (wide) {
-      Widget date(String? iso, double width) => SizedBox(
-        width: width,
-        child: Text(
-          _listDate(context, iso) ?? '—',
+      // The column labels are not announced, so each date names its column;
+      // the dash for no date is not announced at all.
+      Widget date(
+        String? iso,
+        double width,
+        String Function(String date) semantics,
+      ) {
+        final value = _listDate(context, iso);
+        final text = Text(
+          value ?? '—',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          semanticsLabel: value == null ? null : semantics(value),
           style: meta,
-        ),
-      );
+        );
+        return SizedBox(
+          width: width,
+          child: value == null ? ExcludeSemantics(child: text) : text,
+        );
+      }
+
       content = Row(
         spacing: _listGap,
         children: [
@@ -198,16 +207,25 @@ class _LibraryListRow extends StatelessWidget {
           SizedBox(width: _listFormatWidth, child: badges),
           SizedBox(
             width: _listProgressWidth,
-            child: Row(
-              spacing: 10,
-              children: [
-                if (underway) Expanded(child: bar),
-                underway ? status : Flexible(child: status),
-              ],
-            ),
+            // The status follows the bar while both fit; a longer one, such
+            // as a scaled Unavailable, takes the cell's width above the bar.
+            child: underway
+                ? OverflowBar(
+                    spacing: 10,
+                    overflowSpacing: 4,
+                    overflowDirection: VerticalDirection.up,
+                    children: [
+                      SizedBox(width: _listProgressBarWidth, child: bar),
+                      status,
+                    ],
+                  )
+                : Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: status,
+                  ),
           ),
-          date(lastRead, _listLastReadWidth),
-          date(added, _listAddedWidth),
+          date(lastRead, _listLastReadWidth, l10n.libraryListLastReadSemantics),
+          date(added, _listAddedWidth, l10n.libraryListAddedSemantics),
           const SizedBox(width: _listActionWidth),
         ],
       );

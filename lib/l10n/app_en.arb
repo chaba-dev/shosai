@@ -1052,6 +1052,24 @@
   "@libraryListAdded": {
     "description": "The library list's column label over the date each book was added to the library."
   },
+  "libraryListLastReadSemantics": "Last read {date}",
+  "@libraryListLastReadSemantics": {
+    "description": "Semantics label for a wide library list row's Last read date, which the column label shows only visually.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryListAddedSemantics": "Added {date}",
+  "@libraryListAddedSemantics": {
+    "description": "Semantics label for a wide library list row's Added date, which the column label shows only visually.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
   "cardOpenTag": "Open",
   "@cardOpenTag": {
     "description": "The shelf card's meta line: the book is open (in Reading now)."

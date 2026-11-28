@@ -754,6 +754,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get libraryListAdded => 'Added';
 
   @override
+  String libraryListLastReadSemantics(String date) {
+    return 'Last read $date';
+  }
+
+  @override
+  String libraryListAddedSemantics(String date) {
+    return 'Added $date';
+  }
+
+  @override
   String get cardOpenTag => 'Open';
 
   @override

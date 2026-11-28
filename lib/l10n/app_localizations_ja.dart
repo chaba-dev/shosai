@@ -721,6 +721,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get libraryListAdded => '追加日';
 
   @override
+  String libraryListLastReadSemantics(String date) {
+    return '最後に読んだ日 $date';
+  }
+
+  @override
+  String libraryListAddedSemantics(String date) {
+    return '追加日 $date';
+  }
+
+  @override
   String get cardOpenTag => '開いた本';
 
   @override
