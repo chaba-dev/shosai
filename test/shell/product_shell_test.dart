@@ -1796,6 +1796,57 @@ void main() {
     expect(find.textContaining('Reading '), findsNothing);
   });
 
+  for (final savedIds in [
+    [1, 4],
+    [1],
+  ]) {
+    testWidgets('removal wins over a pending saved session $savedIds', (
+      tester,
+    ) async {
+      final bridge = _RemovingBridge();
+      final records = bridge.records as BridgeForwardingRecords;
+      final books = harnessLibraryBooks();
+      records.openBooks = (
+        books: [
+          for (final id in savedIds)
+            (book: books[id - 1], path: books[id - 1].pathKey, bookId: id),
+        ],
+        current: 1,
+        reading: true,
+      );
+      final read = Completer<void>();
+      records.openBooksRead = read.future;
+      await _pump(tester, const Size(1440, 900), bridge: bridge);
+
+      await tester.tap(
+        find.descendant(of: _card(1), matching: find.byTooltip('Book actions')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove and delete copy'));
+      await pumpHarnessFrames(tester, frames: 4);
+      await tester.tap(find.text('Remove and delete'));
+      bridge.removal.complete();
+      await tester.pumpAndSettle();
+      expect(_card(1), findsNothing);
+
+      read.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(ShellSidebar),
+          matching: find.text(_quiet),
+        ),
+        findsNothing,
+      );
+      expect(find.textContaining('Reading '), findsNothing);
+      expect(
+        records.openBooks!.books.map((entry) => entry.book.bookId),
+        savedIds.where((id) => id != 1),
+      );
+      expect(records.openBooks!.reading, isFalse);
+    });
+  }
+
   testWidgets('a book opened before the saved ones are read replaces them', (
     tester,
   ) async {
