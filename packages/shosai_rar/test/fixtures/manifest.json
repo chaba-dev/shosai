@@ -1,0 +1,47 @@
+{
+  "password": "shosai",
+  "entries": [
+    {
+      "name": "hello.txt",
+      "size": 2600,
+      "crc32": "899a03ef",
+      "sha256": "cf2a4d00da962a6d450b0a59ec4cc2d64125d0ed5d7a7487920f04ea76896588"
+    },
+    {
+      "name": "data.bin",
+      "size": 4096,
+      "crc32": "e6f6d8f4",
+      "sha256": "8eeed9dbf73121517bd7923db72275eaef942ea4c1c7b47d94d47daca7d68079"
+    },
+    {
+      "name": "pattern.bin",
+      "size": 8192,
+      "crc32": "6f8ae152",
+      "sha256": "f7d0d9a971f4d6c8771823e043041e3738c735b160934ac54a34b858e8c2a558"
+    },
+    {
+      "name": "empty.bin",
+      "size": 0,
+      "crc32": "00000000",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "空/page.txt",
+      "size": 1550,
+      "crc32": "17b1844f",
+      "sha256": "f30158794c353489bb600eeb340918aa823617c0b4a71a2376281493efbb6085"
+    },
+    {
+      "name": "image.bmp",
+      "size": 12342,
+      "crc32": "9d163118",
+      "sha256": "87d44f853554415ca7b4438a017711155e4ea90259099e8759657e2a46da326e"
+    },
+    {
+      "name": "audio.wav",
+      "size": 17684,
+      "crc32": "9b5f62e7",
+      "sha256": "c12a730a124841214996e219a168872312b331ebfb83cf1a557fd8d5c20e677b"
+    }
+  ]
+}
