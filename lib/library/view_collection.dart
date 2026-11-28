@@ -449,22 +449,16 @@ class _CollectionSectionTitle extends StatelessWidget {
         );
         if (sortBooks == null) return head();
         final layoutBooks = this.layoutBooks;
-        // Where the two controls do not share a phone's line, the layout
-        // control takes the next one, at the end.
-        final sort = Wrap(
-          alignment: WrapAlignment.end,
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ShellSegmentedControl<FlutterLibrarySort>(
-              label: l10n.librarySortLabel,
-              touch: layout.touch,
-              segments: segments,
-              selected: model.sort,
-              onSelected: sortBooks,
-            ),
-            if (layoutBooks != null)
-              ShellSegmentedControl<FlutterLibraryLayout>(
+        final sortControl = ShellSegmentedControl<FlutterLibrarySort>(
+          label: l10n.librarySortLabel,
+          touch: layout.touch,
+          segments: segments,
+          selected: model.sort,
+          onSelected: sortBooks,
+        );
+        final layoutControl = layoutBooks == null
+            ? null
+            : ShellSegmentedControl<FlutterLibraryLayout>(
                 label: l10n.libraryLayout,
                 touch: layout.touch,
                 segments: [
@@ -483,40 +477,68 @@ class _CollectionSectionTitle extends StatelessWidget {
                   FlutterLibraryLayout.grid: LucideIcons.layoutGrid,
                   FlutterLibraryLayout.list: LucideIcons.layoutList,
                 },
-              ),
-          ],
+              );
+        final sortOnlyWidth = ShellSegmentedControl.widthOf(
+          context,
+          segments.map((segment) => segment.label),
         );
         // Two square icon options in the control's 2 px inset and gap.
         final option = layout.touch ? ShosaiTokens.sizeTouchTarget : 28.0;
-        final sortWidth =
-            ShellSegmentedControl.widthOf(
-              context,
-              segments.map((segment) => segment.label),
-            ) +
-            (layoutBooks == null ? 0 : 8 + 2 * option + 6);
+        final layoutWidth = layoutControl == null ? 0.0 : 2 * option + 6;
+        final controlsWidth =
+            sortOnlyWidth + (layoutControl == null ? 0 : 8 + layoutWidth);
         final fits =
             _textWidth(context, label, style) +
                 12 +
                 _minRule +
                 12 +
-                sortWidth <=
+                controlsWidth <=
             constraints.maxWidth;
         if (fits) {
           return Row(
             spacing: 12,
             children: [
-              Expanded(child: head(reserved: sortWidth + 12)),
-              sort,
+              Expanded(child: head(reserved: controlsWidth + 12)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [sortControl, ?layoutControl],
+              ),
+            ],
+          );
+        }
+        // On their own line the sort starts it and the layout control ends
+        // it; where both do not fit, the layout control takes the next line.
+        final Widget controls;
+        if (layoutControl == null) {
+          controls = Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: sortControl,
+          );
+        } else if (controlsWidth <= constraints.maxWidth) {
+          controls = Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [sortControl, layoutControl],
+          );
+        } else {
+          controls = Column(
+            spacing: 8,
+            children: [
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: sortControl,
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: layoutControl,
+              ),
             ],
           );
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
-          children: [
-            head(),
-            Align(alignment: AlignmentDirectional.centerEnd, child: sort),
-          ],
+          children: [head(), controls],
         );
       },
     );

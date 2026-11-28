@@ -1535,6 +1535,28 @@ void main() {
           onOpen: (book) => opened = book,
         );
         expect(find.byType(LibraryBookCard), findsWidgets);
+        if (name == 'phone') {
+          // Under the heading, the sort starts the line and the layout
+          // control ends it.
+          final heading = tester.getRect(
+            find
+                .ancestor(
+                  of: find.text('All books'),
+                  matching: find.byType(Row),
+                )
+                .first,
+          );
+          final sort = tester.getRect(
+            find.byType(ShellSegmentedControl<FlutterLibrarySort>),
+          );
+          final layout = tester.getRect(
+            find.byType(ShellSegmentedControl<FlutterLibraryLayout>),
+          );
+          expect(sort.top, greaterThan(heading.bottom));
+          expect(sort.left, heading.left);
+          expect(layout.right, heading.right);
+          expect(layout.center.dy, sort.center.dy);
+        }
         await tester.tap(find.byTooltip('List'));
         await tester.pumpAndSettle();
         expect(find.byType(LibraryBookCard), findsNothing);
