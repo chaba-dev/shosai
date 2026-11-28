@@ -25,6 +25,7 @@ import 'package:shosai_flutter/reader/pdf/engine.dart';
 import 'package:shosai_flutter/reader/pdf/page_geometry.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/library/controller.dart';
+import 'package:shosai_flutter/shell/controller.dart';
 
 const _epubFixture = 'packages/shosai_core/test/fixtures/sample.epub';
 const _pdfFixture = 'packages/shosai_core/test/fixtures/sample.pdf';
@@ -1802,6 +1803,54 @@ void main() {
       isEmpty,
     );
   });
+
+  test(
+    'an empty startup session clears removed IDs before SQLite reuses them',
+    () async {
+      final book = await import(_epubFixture);
+      final records = recordsOf(bridge);
+      await records.saveOpenBooks((
+        books: [(book: book, path: book.pathKey, bookId: book.bookId)],
+        current: book.bookId,
+        reading: true,
+      ));
+      final preferences = Preferences(core.store);
+      final raw = await preferences.get('shell.openBooks');
+      final read = Completer<FlutterOpenBooks?>();
+      final shell = ShellController(
+        presentReader: () async {},
+        dismissReader: () {},
+        loadOpenBooks: () => read.future,
+        saveOpenBooks: records.saveOpenBooks,
+      );
+      addTearDown(shell.dispose);
+      shell.dispatch(const ShellStarted());
+      await records.removeLibraryBook(bookId: book.bookId);
+      shell.dispatch(ShellBookClosed(book.bookId));
+
+      final loaded = (await records.loadOpenBooks())!;
+      expect(loaded.books, isEmpty);
+      // The core filters missing records but does not rewrite the preference.
+      expect(await preferences.get('shell.openBooks'), raw);
+      read.complete(loaded);
+      await Future<void>.delayed(Duration.zero);
+      await shell.openBooksSaved;
+      final corrected = jsonDecode((await preferences.get('shell.openBooks'))!);
+      expect(corrected['books'], isEmpty);
+      expect(corrected['current'], isNull);
+      expect(corrected['reading'], isFalse);
+
+      final replacement = await import(_pdfFixture);
+      expect(
+        replacement.bookId,
+        book.bookId,
+        reason: 'SQLite reuses the freed ID',
+      );
+      final restored = (await records.loadOpenBooks())!;
+      expect(restored.books, isEmpty);
+      expect(restored.reading, isFalse);
+    },
+  );
 
   test('managed books and their open tabs survive the data directory '
       'moving, as iOS moves it on every install', () async {

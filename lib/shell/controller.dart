@@ -108,14 +108,12 @@ class ShellController extends ChangeNotifier {
     ) when _openBooksRequested && !_openBooksRead) {
       _closedBeforeRead.add(id);
     }
-    var correctedSavedBooks = false;
     if (message case _ShellOpenBooksLoaded(:final saved, :final restoring)) {
       if (saved != null && _closedBeforeRead.isNotEmpty) {
         final books = [
           for (final open in saved.books)
             if (!_closedBeforeRead.contains(open.book.bookId)) open,
         ];
-        correctedSavedBooks = books.length != saved.books.length;
         final currentKept = books.any(
           (open) => open.book.bookId == saved.current,
         );
@@ -132,9 +130,11 @@ class ShellController extends ChangeNotifier {
     if (message is _ShellOpenBooksLoaded) {
       _openBooksRead = true;
       // Books opened before the read finished replace the saved ones.
-      // Persist a corrected read even when every saved book was closed.
+      // A successful empty read may have filtered missing library records;
+      // clear their persisted IDs too, before SQLite can reuse them.
       if (identical(next, previous) &&
-          (previous.openBooks.isNotEmpty || correctedSavedBooks)) {
+          (previous.openBooks.isNotEmpty ||
+              message.saved?.books.isEmpty == true)) {
         _saveOpenBooks();
       }
     }
