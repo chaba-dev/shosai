@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -252,6 +253,49 @@ void main() {
       bridge.dispose();
       await bridge.drain();
     });
+  });
+
+  testWidgets('a list row names its edition action and opens the picker', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    HarnessView(size: const Size(1440, 900)).apply(tester);
+    await tester.runAsync(
+      () => core.LibrarySettingsStore(
+        data.store,
+      ).saveLayout(core.LibraryLayout.list),
+    );
+    final actions = find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key as ValueKey<String>).value.startsWith('edition-read-as-'),
+    );
+    await renderHarnessState(
+      tester,
+      productionApp(bridgeFactory: () => ApplicationBridge(data)),
+      ready: () => actions.evaluate().length == 2,
+    );
+    // The tooltip's popup is not an accessible name: the button carries it.
+    final named = find.bySemanticsLabel('Read as…');
+    expect(named, findsNWidgets(2));
+    expect(
+      tester.getSemantics(named.first),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    final grouped = tester
+        .widget<LibraryCollection>(find.byType(LibraryCollection))
+        .model
+        .editions!
+        .singleWhere((edition) => edition.files.length == 3);
+    // An assistive tap on the named action opens the picker.
+    final node = tester.getSemantics(
+      find.byKey(ValueKey('edition-read-as-${grouped.id}')),
+    );
+    node.owner!.performAction(node.id, ui.SemanticsAction.tap);
+    await pumpHarnessFrames(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(LibraryQuickPicker), findsOneWidget);
+    semantics.dispose();
   });
 
   for (final state in [

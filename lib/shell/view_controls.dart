@@ -154,11 +154,13 @@ class ShellSegmentedControl<T> extends StatelessWidget {
   /// scale, so a parent can tell whether it fits beside something else.
   static double widthOf(BuildContext context, Iterable<String> labels) {
     final scaler = MediaQuery.textScalerOf(context);
+    // A label's Text merges its style over the ambient one, tracking included.
+    final ambient = DefaultTextStyle.of(context).style;
     // The 2 px inset on either side and the 2 px gap between options.
     var width = 4.0 + 2 * (labels.length - 1);
     for (final label in labels) {
       final painter = TextPainter(
-        text: TextSpan(text: label, style: _segmentStyle(label)),
+        text: TextSpan(text: label, style: ambient.merge(_segmentStyle(label))),
         textScaler: scaler,
         textDirection: TextDirection.ltr,
       )..layout();

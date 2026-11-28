@@ -19,14 +19,19 @@ class ShellBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ShellPalette.of(context);
     final l10n = AppLocalizations.of(context);
-    final inset = MediaQuery.paddingOf(context).bottom;
+    // The home indicator's inset replaces the bar's own 10 px bottom padding
+    // rather than adding to it, as a native tab bar does.
+    const padding = 10.0;
+    final bottom = math.max(padding, MediaQuery.paddingOf(context).bottom);
     return Semantics(
       container: true,
       explicitChildNodes: true,
       label: l10n.shellPlacesLabel,
       child: Container(
-        constraints: BoxConstraints(minHeight: shellBottomNavHeight + inset),
-        padding: EdgeInsets.fromLTRB(8, 6, 8, 10 + inset),
+        constraints: BoxConstraints(
+          minHeight: shellBottomNavHeight - padding + bottom,
+        ),
+        padding: EdgeInsets.fromLTRB(8, 6, 8, bottom),
         decoration: BoxDecoration(
           color: palette.chrome,
           border: Border(top: BorderSide(color: palette.line)),

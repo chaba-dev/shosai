@@ -716,6 +716,25 @@ void main() {
     expect(tester.getSize(find.byKey(const Key('content'))).width, 390);
   });
 
+  testWidgets('the home indicator takes the bottom bar’s own padding', (
+    tester,
+  ) async {
+    // A Face ID iPhone: the 34 px inset replaces the bar's 10 px bottom
+    // padding, so the bar is 24 px taller, not 34, and its labels stay clear.
+    tester.view.padding = const FakeViewPadding(bottom: 34);
+    await _pumpFrame(
+      tester,
+      size: const Size(390, 844),
+      model: _model(),
+      recorder: _Recorder(),
+    );
+    expect(tester.getSize(find.byType(ShellBottomNav)).height, 64 + 24);
+    expect(
+      tester.getBottomLeft(find.text('Bookmarks')).dy,
+      lessThanOrEqualTo(844 - 34),
+    );
+  });
+
   testWidgets('the phone tab switcher lists the open books over the reader', (
     tester,
   ) async {

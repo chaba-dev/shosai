@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -1515,6 +1516,185 @@ void main() {
         findsOneWidget,
         reason: 'Space opens the menu from the keyboard',
       );
+    });
+  });
+
+  group('list layout', () {
+    for (final (name, size) in const [
+      ('desktop', Size(1280, 800)),
+      ('tablet', Size(1024, 768)),
+      ('phone', Size(390, 844)),
+    ]) {
+      testWidgets('the $name library switches to rows and saves the choice', (
+        tester,
+      ) async {
+        FlutterLibraryBook? opened;
+        final bridge = await pumpLibrary(
+          tester,
+          size: size,
+          onOpen: (book) => opened = book,
+        );
+        expect(find.byType(LibraryBookCard), findsWidgets);
+        if (name == 'phone') {
+          // Under the heading, the sort starts the line and the layout
+          // control ends it.
+          final heading = tester.getRect(
+            find
+                .ancestor(
+                  of: find.text('All books'),
+                  matching: find.byType(Row),
+                )
+                .first,
+          );
+          final sort = tester.getRect(
+            find.byType(ShellSegmentedControl<FlutterLibrarySort>),
+          );
+          final layout = tester.getRect(
+            find.byType(ShellSegmentedControl<FlutterLibraryLayout>),
+          );
+          expect(sort.top, greaterThan(heading.bottom));
+          expect(sort.left, heading.left);
+          expect(layout.right, heading.right);
+          expect(layout.center.dy, sort.center.dy);
+        }
+        await tester.tap(find.byTooltip('List'));
+        await tester.pumpAndSettle();
+        expect(find.byType(LibraryBookCard), findsNothing);
+        expect(bridge.savedSettings?.libraryLayout, FlutterLibraryLayout.list);
+        // The desktop list labels its columns; tablet and phone rows stack.
+        expect(
+          find.text('LAST READ'),
+          name == 'desktop' ? findsOneWidget : findsNothing,
+        );
+        if (Platform.environment.containsKey(harnessArtifactDirVariable)) {
+          await captureHarnessArtifact(tester, 'library-list-$name');
+        }
+        expect(tester.takeException(), isNull);
+
+        // A row opens its book.
+        final book = harnessLibraryBooks().last;
+        final row = find.text(book.title).last;
+        await tester.scrollUntilVisible(
+          row,
+          120,
+          scrollable: find
+              .descendant(
+                of: find.byType(LibraryCollection),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(opened?.bookId, book.bookId);
+      });
+    }
+
+    testWidgets('a wide row fits a scaled status and names its dates', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final books = [
+        for (final book in harnessLibraryBooks())
+          book.bookId == 1
+              ? FlutterLibraryBook(
+                  bookId: book.bookId,
+                  title: book.title,
+                  author: book.author,
+                  format: book.format,
+                  pathKey: book.pathKey,
+                  managed: book.managed,
+                  progress: .6,
+                  dateAdded: book.dateAdded,
+                  lastRead: book.lastRead,
+                  unavailable: true,
+                )
+              : book,
+      ];
+      HarnessBridge bridge() => HarnessBridge(
+        books: books,
+        covers: harnessCovers(),
+        settings: const FlutterReaderSettings(
+          continuous: false,
+          theme: 'light',
+          epubFontSize: 18,
+          epubLineSpacing: 1.6,
+          pdfZoom: 0,
+          libraryLayout: FlutterLibraryLayout.list,
+        ),
+      );
+      // An unavailable book under way: its status takes the Progress cell
+      // above the bar instead of overflowing it.
+      await pumpLibrary(
+        tester,
+        size: const Size(1280, 800),
+        textScale: 2,
+        locale: const Locale('ja'),
+        bridge: bridge(),
+      );
+      expect(find.text('最後に読んだ日'), findsOneWidget);
+      // Japanese column labels are `ui-caption`, untracked, whatever the
+      // ambient tracking.
+      final label = tester.renderObject<RenderParagraph>(find.text('最後に読んだ日'));
+      expect(label.text.style?.fontSize, 12);
+      expect(label.text.style?.letterSpacing, 0);
+      expect(tester.takeException(), isNull);
+
+      // The column labels are not announced, so each date names its column,
+      // and a missing date's dash is silent.
+      await pumpLibrary(tester, bridge: bridge());
+      // A row merges its texts into one label, a line each.
+      Finder line(String pattern) =>
+          find.bySemanticsLabel(RegExp('(^|\n)$pattern(\$|\n)'));
+      expect(line('Last read Sep 19(, 2026)?'), findsOneWidget);
+      expect(line('Added Sep 10(, 2026)?'), findsOneWidget);
+      expect(line('—'), findsNothing);
+      expect(find.text('—'), findsWidgets);
+      semantics.dispose();
+    });
+
+    testWidgets('scaled phone controls keep their gap or wrap', (tester) async {
+      // At 200% the sort's labels take their inherited tracking: measured
+      // without it, the controls shared a 422 px line with a 4 px gap.
+      for (final width in [380.0, 400.0, 422.0, 440.0]) {
+        await pumpLibrary(tester, size: Size(width, 844), textScale: 2);
+        final sort = tester.getRect(
+          find.byType(ShellSegmentedControl<FlutterLibrarySort>),
+        );
+        final layout = tester.getRect(
+          find.byType(ShellSegmentedControl<FlutterLibraryLayout>),
+        );
+        if (layout.center.dy == sort.center.dy) {
+          expect(
+            layout.left - sort.right,
+            greaterThanOrEqualTo(8),
+            reason: '$width',
+          );
+        } else {
+          expect(layout.top, greaterThan(sort.bottom), reason: '$width');
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('a saved list layout opens as rows', (tester) async {
+      await pumpLibrary(
+        tester,
+        bridge: HarnessBridge(
+          books: harnessLibraryBooks(),
+          covers: harnessCovers(),
+          settings: const FlutterReaderSettings(
+            continuous: false,
+            theme: 'light',
+            epubFontSize: 18,
+            epubLineSpacing: 1.6,
+            pdfZoom: 0,
+            libraryLayout: FlutterLibraryLayout.list,
+          ),
+        ),
+      );
+      expect(find.byType(LibraryBookCard), findsNothing);
+      expect(find.text('LAST READ'), findsOneWidget);
     });
   });
 
