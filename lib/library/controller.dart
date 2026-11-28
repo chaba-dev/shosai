@@ -35,6 +35,7 @@ class LibraryController implements Listenable {
     required LibraryImportPicker pickImport,
     required LibraryBookOpener openBook,
     required LibraryReaderSaveDrainer drainReaderSaves,
+    void Function(int bookId)? onBookRemoved,
     PdfPasswordPrompt? passwordPrompt,
     Future<void> Function()? showLockedBook,
     LibraryEditionPicker? pickEdition,
@@ -56,6 +57,7 @@ class LibraryController implements Listenable {
        _pickImport = pickImport,
        _openBook = openBook,
        _drainReaderSaves = drainReaderSaves,
+       _onBookRemoved = onBookRemoved,
        _passwordPrompt = passwordPrompt,
        _showLockedBook = showLockedBook,
        _pickEdition = pickEdition,
@@ -84,6 +86,7 @@ class LibraryController implements Listenable {
   final LibraryImportPicker _pickImport;
   final LibraryBookOpener _openBook;
   final LibraryReaderSaveDrainer _drainReaderSaves;
+  final void Function(int bookId)? _onBookRemoved;
   final PdfPasswordPrompt? _passwordPrompt;
   final Future<void> Function()? _showLockedBook;
   final LibraryEditionPicker? _pickEdition;
@@ -534,6 +537,7 @@ class LibraryController implements Listenable {
           );
           if (message.refresh) _load();
         } else {
+          if (message.removedBookId case final id?) _onBookRemoved?.call(id);
           _emit(
             _model.copyWith(
               error: null,
@@ -1213,6 +1217,7 @@ class LibraryController implements Listenable {
         dispatch(
           _LibraryMutationCompleted(
             failure: LibraryFailure.removal,
+            removedBookId: book.bookId,
             managedFileDeletionPending: outcome.managedFileDeletionPending,
           ),
         );
