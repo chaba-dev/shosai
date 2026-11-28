@@ -1627,7 +1627,12 @@ class _Kicker extends StatelessWidget {
   static TextStyle styleOf(BuildContext context, String label) =>
       shosaiInterfaceStyleForText(
         Localizations.localeOf(context).languageCode == 'ja'
-            ? shellInterfaceStyle(12, 16, weight: FontWeight.w600)
+            // Untracked, not the ambient text style's tracking.
+            ? shellInterfaceStyle(
+                12,
+                16,
+                weight: FontWeight.w600,
+              ).copyWith(letterSpacing: 0)
             : shellInterfaceStyle(
                 11,
                 14,

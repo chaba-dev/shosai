@@ -1633,6 +1633,11 @@ void main() {
         bridge: bridge(),
       );
       expect(find.text('最後に読んだ日'), findsOneWidget);
+      // Japanese column labels are `ui-caption`, untracked, whatever the
+      // ambient tracking.
+      final label = tester.renderObject<RenderParagraph>(find.text('最後に読んだ日'));
+      expect(label.text.style?.fontSize, 12);
+      expect(label.text.style?.letterSpacing, 0);
       expect(tester.takeException(), isNull);
 
       // The column labels are not announced, so each date names its column,
