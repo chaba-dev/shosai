@@ -140,6 +140,86 @@ void main() {
     },
   );
 
+  testWidgets('Read during a slow close save reopens the edition once', (
+    tester,
+  ) async {
+    final dismissed = Completer<void>();
+    final saved = Completer<void>();
+    final reopened = Completer<void>();
+    final opened = <int>[];
+    var draining = false;
+    final controller = LibraryController(
+      bridge: ApplicationBridge(data),
+      confirmRemoval: (_) async => true,
+      pickImport: () async => null,
+      openBook: (book) {
+        opened.add(book.bookId);
+        return opened.length == 1 ? dismissed.future : reopened.future;
+      },
+      drainReaderSaves: (_) {
+        draining = true;
+        return saved.future;
+      },
+    );
+    addTearDown(
+      () => tester.runAsync(() async {
+        controller.dispose();
+        if (!dismissed.isCompleted) dismissed.complete();
+        if (!saved.isCompleted) saved.complete();
+        if (!reopened.isCompleted) reopened.complete();
+        await Future<void>.delayed(Duration.zero);
+      }),
+    );
+    final widget = productionShell(
+      home: Scaffold(
+        body: ListenableBuilder(
+          listenable: controller,
+          builder: (_, _) => LibraryCollection(
+            model: controller.model,
+            openBook: (book) => controller.dispatch(LibraryBookOpened(book)),
+            openEdition: (edition, choose) => controller.dispatch(
+              LibraryEditionOpened(edition, choose: choose),
+            ),
+            openNotes: () {},
+            removeBook: (_) {},
+            loadMore: () {},
+            retryPaging: () {},
+            loadCover: (_) => false,
+            retry: () {},
+            addFirstBooks: () {},
+            cancelImport: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      controller.dispatch(const LibraryStarted());
+    });
+    await renderHarnessState(
+      tester,
+      widget,
+      ready: () => controller.model.loaded && !controller.model.busy,
+    );
+    final edition = controller.model.editions!.singleWhere(
+      (edition) => edition.files.length == 1,
+    );
+    final card = find.byKey(ValueKey('edition-${edition.id}'));
+    await tester.ensureVisible(card);
+    await tester.runAsync(() => tester.tap(card));
+    await renderHarnessState(tester, widget, ready: () => opened.length == 1);
+    dismissed.complete();
+    await renderHarnessState(tester, widget, ready: () => draining);
+    // Saving only is held: no worker or reader operation is paused.
+    await tester.tap(card);
+    await tester.tap(card);
+    await pumpHarnessFrames(tester, frames: 4);
+    expect(opened, [4], reason: 'writes must finish before another reader');
+    saved.complete();
+    await renderHarnessState(tester, widget, ready: () => opened.length == 2);
+    expect(opened, [4, 4], reason: 'one pending Read survives the close save');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test(
     'cancelled edition opening reloads committed changes without navigation',
     () async {

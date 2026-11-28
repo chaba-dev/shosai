@@ -778,7 +778,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                           ),
                           loadCover: widget.loadCover,
                           loadSourceCover: widget.loadSourceCover,
-                          onOpen: widget.model.busy
+                          onOpen:
+                              widget.model.busy && !widget.model.savingReader
                               ? null
                               : () => widget.openEdition?.call(item, false),
                           onChoose: widget.model.busy
@@ -794,7 +795,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                           demandRevision: widget.model.coverRevision,
                           loadCover: widget.loadSourceCover,
                           shelf: shelf,
-                          onPressed: widget.model.busy
+                          onPressed:
+                              widget.model.busy && !widget.model.savingReader
                               ? null
                               : () => widget.openSourceFile?.call(file),
                         );

@@ -112,6 +112,7 @@ final class LibraryModel {
     this.continueReadingNotes,
     this.settings,
     this.busy = false,
+    this.savingReader = false,
     this.importing = false,
     this.loading = false,
     this.loadingMore = false,
@@ -157,6 +158,10 @@ final class LibraryModel {
 
   final FlutterReaderSettings? settings;
   final bool busy;
+
+  /// The reader has gone, but its writes still own the shelf. Read can be
+  /// queued in this state; mutations must still wait for [busy] to clear.
+  final bool savingReader;
 
   /// True while the add-books import is the foreground operation.
   ///
@@ -252,6 +257,7 @@ final class LibraryModel {
     Object? continueReadingNotes = _same,
     Object? settings = _same,
     bool? busy,
+    bool? savingReader,
     bool? importing,
     bool? loading,
     bool? loadingMore,
@@ -292,6 +298,7 @@ final class LibraryModel {
         ? this.settings
         : settings as FlutterReaderSettings?,
     busy: busy ?? this.busy,
+    savingReader: savingReader ?? this.savingReader,
     importing: importing ?? this.importing,
     loading: loading ?? this.loading,
     loadingMore: loadingMore ?? this.loadingMore,
