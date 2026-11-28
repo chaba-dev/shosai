@@ -87,6 +87,67 @@ void main() {
     );
   });
 
+  test('a comic\'s wide pages stand alone and pairing restarts after', () {
+    // The manga fixture: ten pages, page 5 (unit 4) is two-page art.
+    final fixture = [for (var page = 0; page < 10; page += 1) page == 4];
+    expect(
+      [
+        for (var page = 0; page < 10; page += 1)
+          pdfSpreadStart(page, wide: fixture),
+      ],
+      [0, 1, 1, 3, 4, 5, 5, 7, 7, 9],
+      reason: 'unit 3 has no narrow partner left, so it stands alone',
+    );
+    expect(
+      [
+        for (var start = 0; start < 10; start += 1)
+          pdfSpreadFacing(start, 10, wide: fixture),
+      ],
+      [null, 2, null, null, null, 6, null, 8, null, null],
+    );
+
+    // Wide pages first, together, and an odd tail.
+    final mixed = [false, true, false, false, true, true, false];
+    expect(
+      [
+        for (var page = 0; page < 7; page += 1)
+          pdfSpreadStart(page, wide: mixed),
+      ],
+      [0, 1, 2, 2, 4, 5, 6],
+    );
+    expect(
+      [
+        for (var page = 0; page < 7; page += 1)
+          pdfSpreadStep(page, 1, wide: mixed),
+      ],
+      [1, 2, 4, 4, 5, 6, 7],
+    );
+    expect(
+      [
+        for (var page = 0; page < 7; page += 1)
+          pdfSpreadStep(page, -1, wide: mixed),
+      ],
+      [-1, 0, 1, 1, 2, 4, 5],
+    );
+
+    // Without wide pages a comic pairs exactly like a printed book.
+    final narrow = List.filled(6, false);
+    expect(
+      [
+        for (var page = 0; page < 6; page += 1)
+          pdfSpreadStart(page, wide: narrow),
+      ],
+      [for (var page = 0; page < 6; page += 1) pdfSpreadStart(page)],
+    );
+    expect(
+      [
+        for (var start = 0; start < 6; start += 1)
+          pdfSpreadFacing(start, 6, wide: narrow),
+      ],
+      [for (var start = 0; start < 6; start += 1) pdfSpreadFacing(start, 6)],
+    );
+  });
+
   test('a merged surface puts the second page beside the first', () {
     final merged = mergePdfSpreadSurfaces(
       _page('abc'),

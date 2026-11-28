@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'dart:ui' as ui;
@@ -515,6 +516,149 @@ void main() {
         }
       },
     );
+
+    testWidgets('a comic has no search or notes controls', (tester) async {
+      _setView(tester, const Size(1280, 800));
+      final manga = '${Directory.current.path}/fixtures/cbz/sample-manga.cbz';
+      final bridge = _ChromeBridge(
+        unitCount: 10,
+        books: [
+          FlutterLibraryBook(
+            bookId: 7001,
+            title: 'Sample Manga',
+            format: FlutterBookFormat.cbz,
+            pathKey: manga,
+            managed: false,
+            progress: 0,
+            dateAdded: '2026-11-28T00:00:00Z',
+          ),
+        ],
+      );
+      await _open(
+        tester,
+        _reader(bridge: bridge, initialPath: manga, initialBookId: 7001),
+      );
+      // The archive opens on the real event loop.
+      for (var round = 0; round < 200; round += 1) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+        if (_button(tester, 'reader-header-contents').enabled) break;
+      }
+      await revealReaderChrome(tester);
+
+      expect(_button(tester, 'reader-header-contents').enabled, isTrue);
+      expect(_button(tester, 'reader-header-typography').enabled, isTrue);
+      expect(find.byKey(const ValueKey('reader-header-search')), findsNothing);
+      expect(find.byKey(const ValueKey('reader-header-notes')), findsNothing);
+    });
+
+    testWidgets('a comic in Scroll mode scrolls down its pages on a phone', (
+      tester,
+    ) async {
+      _setView(tester, const Size(390, 844));
+      final comic = '${Directory.current.path}/fixtures/cbz/sample-comic.cbz';
+      final bridge = _ChromeBridge(
+        unitCount: 10,
+        books: [
+          FlutterLibraryBook(
+            bookId: 7002,
+            title: 'Sample Comic',
+            format: FlutterBookFormat.cbz,
+            pathKey: comic,
+            managed: false,
+            progress: 0,
+            dateAdded: '2026-11-28T00:00:00Z',
+          ),
+        ],
+      );
+      Future<void> settle() async {
+        for (var round = 0; round < 40; round += 1) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 32));
+        }
+      }
+
+      await _open(
+        tester,
+        _reader(
+          bridge: bridge,
+          initialPath: comic,
+          initialBookId: 7002,
+          settings: _epub.copyWith(continuous: true),
+        ),
+      );
+      for (var round = 0; round < 300; round += 1) {
+        await settle();
+        if (find.textContaining('of 10').evaluate().isNotEmpty) break;
+      }
+      const stage = Offset(195, 430);
+      expect(find.textContaining('1 of 10'), findsWidgets);
+
+      // Pages run down one strip: dragging up brings later pages in, and
+      // dragging back returns to the first.
+      for (var drag = 0; drag < 3; drag += 1) {
+        await tester.dragFrom(stage, const Offset(0, -500));
+        await settle();
+      }
+      expect(find.textContaining('1 of 10'), findsNothing);
+      for (var drag = 0; drag < 6; drag += 1) {
+        await tester.dragFrom(stage, const Offset(0, 500));
+        await settle();
+      }
+      expect(find.textContaining('1 of 10'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a comic shows spreads on a phone turned sideways', (
+      tester,
+    ) async {
+      // Narrower than spread-min-width, which still keeps PDFs to one page.
+      _setView(tester, const Size(580, 320));
+      final manga = '${Directory.current.path}/fixtures/cbz/sample-manga.cbz';
+      final bridge = _ChromeBridge(
+        unitCount: 10,
+        books: [
+          FlutterLibraryBook(
+            bookId: 7001,
+            title: 'Sample Manga',
+            format: FlutterBookFormat.cbz,
+            pathKey: manga,
+            managed: false,
+            progress: 0,
+            dateAdded: '2026-11-28T00:00:00Z',
+          ),
+        ],
+      );
+      await _open(
+        tester,
+        _reader(
+          bridge: bridge,
+          initialPath: manga,
+          initialBookId: 7001,
+          settings: _epub.copyWith(twoPages: true),
+        ),
+      );
+      for (var round = 0; round < 300; round += 1) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+        if (find.textContaining('of 10').evaluate().isNotEmpty) break;
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      for (var round = 0; round < 60; round += 1) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      expect(find.textContaining('2–3 of 10'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    });
 
     testWidgets('back on a phone leaves the reader through the injected '
         'adapter', (tester) async {
