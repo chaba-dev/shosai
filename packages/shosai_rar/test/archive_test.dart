@@ -1,0 +1,343 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:shosai_rar/shosai_rar.dart';
+import 'package:shosai_rar/src/crc32.dart';
+import 'package:test/test.dart';
+
+class _FixtureEntry {
+  _FixtureEntry(this.name, this.size, this.crc32, this.sha256);
+
+  final String name;
+  final int size;
+  final int crc32;
+  final String sha256;
+}
+
+late final Map<String, _FixtureEntry> _expected;
+late final String _password;
+
+void main() {
+  final fixtures = Directory('test/fixtures');
+  final manifest =
+      jsonDecode(File('${fixtures.path}/manifest.json').readAsStringSync())
+          as Map<String, dynamic>;
+  _password = manifest['password'] as String;
+  _expected = {
+    for (final raw in manifest['entries'] as List<dynamic>)
+      (raw as Map<String, dynamic>)['name'] as String: _FixtureEntry(
+        raw['name'] as String,
+        raw['size'] as int,
+        int.parse(raw['crc32'] as String, radix: 16),
+        raw['sha256'] as String,
+      ),
+  };
+
+  final supported = <String>[
+    'rar5-stored',
+    'rar5-compressed',
+    'rar5-solid',
+    'rar5-multipart',
+  ];
+
+  for (final name in supported) {
+    test('$name lists and decodes every entry', () {
+      final archive = RarArchive.open(_volumes(fixtures, name));
+      final entries = {
+        for (final entry in archive.entries)
+          if (!entry.isDirectory) entry.name: entry,
+      };
+      expect(entries.keys.toSet(), _expected.keys.toSet());
+      for (final expected in _expected.values) {
+        final entry = entries[expected.name]!;
+        expect(entry.size, expected.size, reason: expected.name);
+        final bytes = entry.read();
+        expect(bytes.length, expected.size, reason: expected.name);
+        expect(
+          sha256.convert(bytes).toString(),
+          expected.sha256,
+          reason: expected.name,
+        );
+        expect(entry.crc32, expected.crc32, reason: expected.name);
+      }
+    });
+  }
+
+  final unsupported = <String>[
+    'rar5-encrypted',
+    'rar5-encrypted-headers',
+    'rar4-stored',
+    'rar4-compressed',
+    'rar4-solid',
+    'rar4-encrypted',
+    'rar4-encrypted-headers',
+    'rar4-multipart',
+    'rar4-ppmd',
+  ];
+
+  for (final name in unsupported) {
+    final encrypted = name.contains('encrypted');
+    test('$name is reported as unsupported', () {
+      expect(
+        () {
+          final archive = RarArchive.open(
+            _volumes(fixtures, name),
+            password: encrypted ? _password : null,
+          );
+          for (final entry in archive.entries) {
+            if (!entry.isDirectory) entry.read();
+          }
+        },
+        throwsA(isA<RarUnsupportedException>()),
+        reason: name,
+      );
+    });
+  }
+
+  test('solid entries decode in any order', () {
+    final archive = RarArchive.open(_volumes(fixtures, 'rar5-solid'));
+    final entries = [
+      for (final entry in archive.entries)
+        if (!entry.isDirectory) entry,
+    ].reversed.toList();
+    for (final entry in entries) {
+      final expected = _expected[entry.name]!;
+      expect(
+        sha256.convert(entry.read()).toString(),
+        expected.sha256,
+        reason: entry.name,
+      );
+    }
+  });
+
+  test('entry limits are enforced before decoding', () {
+    expect(
+      () => RarArchive.open(
+        _volumes(fixtures, 'rar5-compressed'),
+        limits: const RarLimits(maxEntryBytes: 100),
+      ),
+      throwsA(isA<RarLimitException>()),
+    );
+  });
+
+  test('packed input is bounded before buffering', () {
+    expect(
+      () => RarArchive.open(
+        _volumes(fixtures, 'rar5-stored'),
+        limits: const RarLimits(maxPackedBytes: 100),
+      ),
+      throwsA(isA<RarLimitException>()),
+    );
+  });
+
+  test('split parts cannot raise the entry limit', () {
+    final files = _volumeFiles(fixtures, 'rar5-multipart');
+    final second = Uint8List.fromList(files[1].readAsBytesSync());
+    final patched = _patchFirstFileSize(second, 4097);
+    final volumes = [
+      RarBytes(files[0].readAsBytesSync()),
+      RarBytes(patched),
+      RarBytes(files[2].readAsBytesSync()),
+    ];
+    expect(
+      () => RarArchive.open(
+        volumes,
+        limits: const RarLimits(maxEntryBytes: 4096),
+      ),
+      throwsA(isA<RarLimitException>()),
+    );
+  });
+
+  test('filter offsets beyond one window stay absolute', () {
+    final bytes = File('test/fixtures/filter-300000.rar').readAsBytesSync();
+    final output = RarArchive.fromBytes(bytes).entries.single.read();
+    expect(output.length, 300016);
+    expect(output[37856], 65);
+    expect(output.sublist(300000), [
+      190,
+      124,
+      58,
+      248,
+      182,
+      116,
+      50,
+      240,
+      174,
+      108,
+      42,
+      232,
+      166,
+      100,
+      34,
+      224,
+    ]);
+  });
+
+  test('a missing final chunk header is corruption', () {
+    final bytes = File('test/fixtures/chunk-no-last.rar').readAsBytesSync();
+    expect(
+      () => RarArchive.fromBytes(bytes).entries.single.read(),
+      throwsA(isA<RarCorruptException>()),
+    );
+  });
+
+  test('chunk payloads cannot exceed their packed data', () {
+    final bytes = File('test/fixtures/chunk-truncated.rar').readAsBytesSync();
+    expect(
+      () => RarArchive.fromBytes(bytes).entries.single.read(),
+      throwsA(isA<RarCorruptException>()),
+    );
+  });
+
+  test('high-resolution time records use the modification-time flag', () {
+    final bytes = File('test/fixtures/timestamp.rar').readAsBytesSync();
+    expect(
+      RarArchive.fromBytes(bytes).entries.single.modified,
+      DateTime.utc(2020, 1, 2),
+    );
+  });
+
+  test('truncated archives fail closed', () {
+    final file = _volumeFiles(fixtures, 'rar5-compressed').first;
+    final bytes = file.readAsBytesSync();
+    final truncated = Uint8List.sublistView(bytes, 0, bytes.length ~/ 2);
+    expect(() {
+      final archive = RarArchive.fromBytes(truncated);
+      for (final entry in archive.entries) {
+        if (!entry.isDirectory) entry.read();
+      }
+    }, throwsA(isA<RarException>()));
+  });
+
+  test('multi-volume order is validated', () {
+    final files = _volumeFiles(fixtures, 'rar5-multipart');
+    final sources = [
+      for (final file in files) RarBytes(file.readAsBytesSync()),
+    ];
+    expect(
+      () => RarArchive.open(sources.reversed.toList()),
+      throwsA(isA<RarException>()),
+      reason: 'reversed',
+    );
+    expect(
+      () {
+        final archive = RarArchive.open([sources.first]);
+        for (final entry in archive.entries) {
+          if (!entry.isDirectory) entry.read();
+        }
+      },
+      throwsA(isA<RarException>()),
+      reason: 'missing later volumes',
+    );
+  });
+
+  test('solid and metadata flags are exposed', () {
+    final archive = RarArchive.open(_volumes(fixtures, 'rar5-solid'));
+    final files = [
+      for (final entry in archive.entries)
+        if (!entry.isDirectory) entry,
+    ];
+    expect(files.first.isSolid, isFalse);
+    expect(files.skip(1).any((entry) => entry.isSolid), isTrue);
+    expect(files.every((entry) => entry.modified != null), isTrue);
+  });
+
+  test('non-RAR input is rejected', () {
+    expect(
+      () => RarArchive.fromBytes(Uint8List.fromList(utf8.encode('not a rar'))),
+      throwsA(isA<RarFormatException>()),
+    );
+  });
+}
+
+List<RarByteSource> _volumes(Directory fixtures, String name) => [
+  for (final file in _volumeFiles(fixtures, name))
+    RarBytes(file.readAsBytesSync()),
+];
+
+/// Rewrites the first file header's unpacked size in a split volume and
+/// repairs the header CRC. Used to exercise admission limits on later parts.
+Uint8List _patchFirstFileSize(Uint8List bytes, int newSize) {
+  var offset = 8;
+  while (offset + 4 <= bytes.length) {
+    final headerSize = _readVint(bytes, offset + 4);
+    final headerStart = headerSize.$2;
+    final headerEnd = headerStart + headerSize.$1;
+    if (headerEnd > bytes.length) break;
+    var position = headerStart;
+    final type = _readVint(bytes, position);
+    position = type.$2;
+    final flags = _readVint(bytes, position);
+    position = flags.$2;
+    var dataSize = 0;
+    if (flags.$1 & 1 != 0) {
+      final extra = _readVint(bytes, position);
+      position = extra.$2;
+    }
+    if (flags.$1 & 2 != 0) {
+      final data = _readVint(bytes, position);
+      dataSize = data.$1;
+      position = data.$2;
+    }
+    if (type.$1 == 2) {
+      final fileFlags = _readVint(bytes, position);
+      position = fileFlags.$2;
+      final size = _readVint(bytes, position);
+      final width = size.$2 - position;
+      bytes.setRange(position, size.$2, _encodeVint(newSize, width));
+      final crc = crc32Of(Uint8List.sublistView(bytes, offset + 4, headerEnd));
+      bytes[offset] = crc & 0xFF;
+      bytes[offset + 1] = (crc >> 8) & 0xFF;
+      bytes[offset + 2] = (crc >> 16) & 0xFF;
+      bytes[offset + 3] = (crc >> 24) & 0xFF;
+      return bytes;
+    }
+    offset = headerEnd + dataSize;
+  }
+  throw StateError('the volume holds no file header');
+}
+
+(int, int) _readVint(Uint8List bytes, int offset) {
+  var value = 0;
+  var shift = 0;
+  while (true) {
+    if (offset >= bytes.length) throw StateError('truncated vint');
+    final byte = bytes[offset++];
+    value |= (byte & 0x7F) << shift;
+    if (byte & 0x80 == 0) return (value, offset);
+    shift += 7;
+    if (shift > 63) throw StateError('vint is too long');
+  }
+}
+
+Uint8List _encodeVint(int value, int width) {
+  final bytes = Uint8List(width);
+  var remaining = value;
+  for (var index = 0; index < width; index++) {
+    bytes[index] = (remaining & 0x7F) | (index == width - 1 ? 0 : 0x80);
+    remaining >>= 7;
+  }
+  if (remaining != 0) throw StateError('value does not fit its vint width');
+  return bytes;
+}
+
+List<File> _volumeFiles(Directory fixtures, String name) {
+  final files = fixtures
+      .listSync()
+      .whereType<File>()
+      .where(
+        (file) => RegExp(
+          '^${RegExp.escape(name)}(?:\\.part\\d+)?\\.rar\$',
+        ).hasMatch(file.uri.pathSegments.last),
+      )
+      .toList();
+  files.sort((a, b) => _volumeNumber(a.path).compareTo(_volumeNumber(b.path)));
+  return files;
+}
+
+int _volumeNumber(String path) {
+  final match = RegExp(r'\.part(\d+)\.rar$').firstMatch(path);
+  return match == null ? 0 : int.parse(match.group(1)!);
+}
