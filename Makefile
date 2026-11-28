@@ -17,20 +17,22 @@
 ## package config to resolve its `package:test` imports on a fresh checkout.
 lint:
 	cd packages/shosai_epub && dart pub get
+	cd packages/shosai_cbz && dart pub get
 	cd packages/shosai_core && dart pub get
 	cd packages/shosai_rar && dart pub get
 	flutter analyze
 	cd packages/shosai_epub && dart analyze
+	cd packages/shosai_cbz && dart analyze
 	cd packages/shosai_core && dart analyze
 	cd packages/shosai_rar && dart analyze
 
 ## Format all Dart source files
 fmt:
-	dart format integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
+	dart format integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_cbz/lib packages/shosai_cbz/test packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
 
 ## Check Dart formatting without changing files
 check-fmt:
-	dart format --output=none --set-exit-if-changed integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
+	dart format --output=none --set-exit-if-changed integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_cbz/lib packages/shosai_cbz/test packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
 
 ## Regenerate the Flutter design-token module from assets/theme/tokens.json
 theme-tokens:
@@ -73,6 +75,7 @@ test:
 test-app:
 	flutter test
 	cd packages/shosai_epub && dart pub get && dart test
+	cd packages/shosai_cbz && dart pub get && dart test
 	cd packages/shosai_core && dart pub get && dart test
 	cd packages/shosai_rar && dart pub get && dart test
 	cd third_party/pdfium_dart && dart pub get && dart test
