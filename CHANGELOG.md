@@ -94,6 +94,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Add draggable selection handles on touch (#373)
 - *(catalog)* Switch free-book results between grid and list (#376)
 - *(library)* Switch the shelf between grid and list (#381)
+- *(rar)* Add pure-Dart RAR 5 reader (#382)
 
 ### 🐛 Bug Fixes
 
