@@ -1,5 +1,5 @@
 .PHONY: lint fmt check-fmt check
-.PHONY: test test-app test-scripts
+.PHONY: test test-app test-scripts test-rar-property
 .PHONY: test-packaged-linux test-packaged-macos test-packaged-android
 .PHONY: theme-tokens check-theme-tokens check-l10n-codegen
 .PHONY: design-system design-system-css check-design-system-css design-system-catalog
@@ -18,17 +18,19 @@
 lint:
 	cd packages/shosai_epub && dart pub get
 	cd packages/shosai_core && dart pub get
+	cd packages/shosai_rar && dart pub get
 	flutter analyze
 	cd packages/shosai_epub && dart analyze
 	cd packages/shosai_core && dart analyze
+	cd packages/shosai_rar && dart analyze
 
 ## Format all Dart source files
 fmt:
-	dart format integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test
+	dart format integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
 
 ## Check Dart formatting without changing files
 check-fmt:
-	dart format --output=none --set-exit-if-changed integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test
+	dart format --output=none --set-exit-if-changed integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
 
 ## Regenerate the Flutter design-token module from assets/theme/tokens.json
 theme-tokens:
@@ -72,7 +74,15 @@ test-app:
 	flutter test
 	cd packages/shosai_epub && dart pub get && dart test
 	cd packages/shosai_core && dart pub get && dart test
+	cd packages/shosai_rar && dart pub get && dart test
 	cd third_party/pdfium_dart && dart pub get && dart test
+
+## Run the differential RAR property suite against the RAR authoring and
+## extraction binaries. Set RAR and EXTRACTOR if they are not on PATH.
+CASES ?= 50
+test-rar-property:
+	cd packages/shosai_rar && dart run tool/property.dart --cases=$(CASES) \
+		--rar="$${RAR:-rar}" --extractor="$${EXTRACTOR:?Set EXTRACTOR to the RAR extractor}"
 
 ## Run tests for repository scripts
 test-scripts:
