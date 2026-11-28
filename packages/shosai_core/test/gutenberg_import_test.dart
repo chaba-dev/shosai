@@ -232,6 +232,120 @@ ${[for (final (i, (_, title)) in titles.indexed) '''<p:ebook rdf:about="ebooks/$
     }
   });
 
+  test('joins records that repeat a work, and only those', () async {
+    final dir = tempDataDirectory();
+    // (ebook, title, language, authors, subjects); the higher number first,
+    // so the CSV order cannot pick the work's name.
+    const records = [
+      (
+        6130,
+        'The Iliad',
+        'en',
+        'Homer, 751? BCE-651? BCE; Butler, Samuel, 1835-1902 [Translator]',
+        'Epic poetry',
+      ),
+      (
+        2199,
+        'Iliad.',
+        'en',
+        'Homer, 751? BCE-651? BCE; Pope, Alexander, 1688-1744 [Translator]',
+        'Trojan War',
+      ),
+      (3059, 'The Iliad', 'de', 'Homer, 751? BCE-651? BCE', ''),
+      (100, 'Poems', 'en', 'Keats, John, 1795-1821', ''),
+      (101, 'Poems', 'en', 'Keats, John, 1795-1821', ''),
+      (200, 'Gleanings, vol. 1', 'en', 'Cooper, James Fenimore', ''),
+      (201, 'Gleanings, vol. 2', 'en', 'Cooper, James Fenimore', ''),
+      (300, 'Punch', 'en', 'Various', ''),
+      (301, 'Punch', 'en', 'Various', ''),
+    ];
+    final csv = File('${dir.path}/works.csv')
+      ..writeAsStringSync(
+        'Text#,Type,Title,Language,Authors,Subjects,Bookshelves\n'
+        '${[for (final (id, title, language, authors, subjects) in records) '$id,Text,"$title",$language,"$authors","$subjects",'].join('\n')}\n',
+      );
+    final rdf = File('${dir.path}/works.rdf')
+      ..writeAsStringSync('''
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:p="http://www.gutenberg.org/2009/pgterms/"
+         xmlns:d="http://purl.org/dc/terms/">
+${[for (final (id, _, _, _, _) in records) '''<p:ebook rdf:about="ebooks/$id">
+  ${id == 6130 ? '<p:marc520>A Bronze Age war.</p:marc520>' : ''}
+  <d:hasFormat><p:file rdf:about="https://www.gutenberg.org/ebooks/$id.epub3.images">
+    <d:format><rdf:Description><rdf:value>application/epub+zip</rdf:value></rdf:Description></d:format>
+  </p:file></d:hasFormat>
+</p:ebook>'''].join('\n')}
+</rdf:RDF>
+''');
+    final output = File('${dir.path}/works.sqlite');
+    expect(await importGutenbergFile(csv, output, rdf: rdf), (
+      works: 8,
+      editions: 9,
+      skipped: 0,
+      merged: 1,
+    ));
+    final db = sqlite3.open(output.path, mode: OpenMode.readOnly);
+    addTearDown(db.close);
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+    // Another language, a volume, a generic title and Various stay apart.
+    expect(
+      db
+          .select('SELECT id FROM books ORDER BY CAST(substr(id, 11) AS INT)')
+          .map((row) => row['id']),
+      [100, 101, 200, 201, 300, 301, 2199, 3059].map((id) => 'gutenberg:$id'),
+    );
+    // Translations join under the lowest number, each named by translator.
+    expect(
+      db
+          .select(
+            'SELECT source_edition_id, variant_label FROM editions '
+            "WHERE book_id = 'gutenberg:2199' ORDER BY display_order",
+          )
+          .map((row) => row.values),
+      [
+        ['2199:images', 'Translated by Alexander Pope · EPUB3 with images'],
+        ['6130:images', 'Translated by Samuel Butler · EPUB3 with images'],
+      ],
+    );
+    expect(
+      db
+          .select("SELECT title FROM books WHERE id = 'gutenberg:2199'")
+          .single['title'],
+      'Iliad.',
+    );
+    // The work had no details of its own, so the later record's describe it;
+    // it gains both records' subjects.
+    expect(
+      db
+          .select(
+            "SELECT summary FROM book_details WHERE book_id = 'gutenberg:2199'",
+          )
+          .single['summary'],
+      'A Bronze Age war.',
+    );
+    expect(
+      db
+          .select(
+            "SELECT subject_id FROM book_subjects WHERE book_id = 'gutenberg:2199' "
+            'ORDER BY subject_id',
+          )
+          .map((row) => row['subject_id']),
+      ['lcsh:Epic poetry', 'lcsh:Trojan War'],
+    );
+    expect(
+      db
+          .select('SELECT name FROM authors ORDER BY name')
+          .map((row) => row['name']),
+      [
+        'Cooper, James Fenimore',
+        'Homer, 751? BCE-651? BCE',
+        'Keats, John, 1795-1821',
+        'Pope, Alexander, 1688-1744 [Translator]',
+        'Various',
+      ],
+    );
+  });
+
   test(
     'imports search metadata and only RDF-listed EPUBs with their sizes and rights',
     () async {
@@ -240,9 +354,10 @@ ${[for (final (i, (_, title)) in titles.indexed) '''<p:ebook rdf:about="ebooks/$
         ..writeAsBytesSync(gzip.encode(_excerpt.readAsBytesSync()));
       final output = File('${dir.path}/catalog.sqlite');
       expect(await importGutenbergFile(input, output, rdf: _rdf), (
-        works: 3,
+        works: 2,
         editions: 5,
         skipped: 1,
+        merged: 1,
       ));
       final db = sqlite3.open(output.path, mode: OpenMode.readOnly);
       addTearDown(db.close);
@@ -259,7 +374,34 @@ ${[for (final (i, (_, title)) in titles.indexed) '''<p:ebook rdf:about="ebooks/$
               "SELECT id FROM books WHERE title = 'Pride and Prejudice' ORDER BY id",
             )
             .map((row) => row['id']),
-        ['gutenberg:1342', 'gutenberg:42671'],
+        ['gutenberg:1342'],
+      );
+      // 42671 repeats 1342's work, with an editor: it joins as a later
+      // edition, labelled by the credit that sets it apart.
+      expect(
+        db
+            .select(
+              'SELECT source_edition_id, variant_label, display_order '
+              "FROM editions WHERE book_id = 'gutenberg:1342' "
+              'ORDER BY display_order',
+            )
+            .map((row) => row.values),
+        [
+          ['1342:images', 'Ebook #1342 · EPUB3 with images', 0],
+          [
+            '42671:noimages',
+            'Edited by R. W. Chapman · EPUB2 without images',
+            1,
+          ],
+        ],
+      );
+      expect(
+        db.select(
+          "SELECT name FROM authors WHERE name LIKE 'Chapman%' "
+          "OR id IN (SELECT author_id FROM book_authors WHERE book_id = 'gutenberg:42671')",
+        ),
+        isEmpty,
+        reason: 'the editor is now an edition credit, not an author',
       );
       expect(
         db
@@ -355,21 +497,17 @@ ${[for (final (i, (_, title)) in titles.indexed) '''<p:ebook rdf:about="ebooks/$
         expect(row['language'], 'de; en');
         expect(row['rights_line'], 'Public domain in the USA.');
       }
-      for (final (id, variant, size) in [
-        ('1342', 'EPUB3 with images', 24836548),
-        ('42671', 'EPUB2 without images', null),
-      ]) {
-        final row = db.select('SELECT * FROM editions WHERE book_id = ?', [
-          'gutenberg:$id',
-        ]).single;
-        expect(row['variant_label'], variant);
+      for (final (id, size) in [('1342', 24836548), ('42671', null)]) {
+        final row = db.select(
+          'SELECT * FROM editions WHERE source_edition_id LIKE ?',
+          ['$id:%'],
+        ).single;
         expect(row['size_bytes'], size);
-        expect(row['display_order'], 0);
       }
       expect(
         db
             .select(
-              "SELECT rights_line FROM editions WHERE book_id = 'gutenberg:42671'",
+              "SELECT rights_line FROM editions WHERE source_edition_id LIKE '42671:%'",
             )
             .single['rights_line'],
         'Rights not listed in the offline catalog. Check Project Gutenberg.',
@@ -484,9 +622,10 @@ Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves
       );
     final output = File('${dir.path}/catalog.sqlite');
     expect(await importGutenbergFile(input, output, rdf: _rdf), (
-      works: 3,
+      works: 2,
       editions: 5,
       skipped: 3,
+      merged: 1,
     ));
     final db = sqlite3.open(output.path, mode: OpenMode.readOnly);
     addTearDown(db.close);
@@ -512,9 +651,10 @@ Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves
         );
       final output = File('${dir.path}/catalog.sqlite');
       expect(await importGutenbergFile(input, output, rdf: _rdf), (
-        works: 5,
+        works: 4,
         editions: 9,
         skipped: 3,
+        merged: 1,
       ));
       final db = sqlite3.open(output.path, mode: OpenMode.readOnly);
       addTearDown(db.close);
@@ -592,9 +732,10 @@ Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves
       extra.deleteSync();
       final output = File('${dir.path}/catalog.sqlite');
       expect(await importGutenbergFile(_excerpt, output, rdf: archive), (
-        works: 3,
+        works: 2,
         editions: 5,
         skipped: 1,
+        merged: 1,
       ));
       expect(rdf.existsSync(), isFalse);
       expect(extra.existsSync(), isFalse);
@@ -647,9 +788,10 @@ Text#,Type,Issued,Title,Language,Authors,Subjects,LoCC,Bookshelves
         ]);
         final output = File('${dir.path}/$name.sqlite');
         expect(await importGutenbergFile(_excerpt, output, rdf: archive), (
-          works: 3,
+          works: 2,
           editions: 5,
           skipped: 1,
+          merged: 1,
         ), reason: name);
       }
     },

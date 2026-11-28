@@ -379,9 +379,9 @@ Future<T> _retry<T>(Future<T> Function() attempt) async {
 
 /// Adds the books to a catalog database that already holds Project
 /// Gutenberg. A book whose OPF names exactly one Gutenberg ebook that the
-/// catalog lists, and that no other book names, joins that work as its first
-/// edition; its title and details replace Gutenberg's. Any other book is its
-/// own work.
+/// catalog lists, and whose work no other book names, joins that work as its
+/// first edition; its title and details replace Gutenberg's. Any other book
+/// is its own work.
 /// [books] with a cover use `thumbnails/<cover>.jpg`, which the export must
 /// supply.
 ({int editions, int joined}) importStandardEbooks(
@@ -391,13 +391,33 @@ Future<T> _retry<T>(Future<T> Function() attempt) async {
   final parsed = [for (final book in books) _parse(book)];
   if (parsed.isEmpty) throw const FormatException('No Standard Ebooks books');
   parsed.sort((a, b) => a.path.compareTo(b.path));
-  // A Gutenberg ebook that several books name is a collection of them, such
+  // The Gutenberg work holding an ebook's editions. The Gutenberg import
+  // joins records that repeat a work, so a cited ebook may be a release of a
+  // work named by a lower ebook number; its editions keep their own number.
+  final works = <int, String?>{};
+  final lookup = db.prepare(
+    "SELECT book_id FROM editions WHERE source_id = 'gutenberg' "
+    'AND source_edition_id >= ? AND source_edition_id < ? LIMIT 1',
+  );
+  try {
+    for (final book in parsed) {
+      for (final id in book.cited) {
+        works[id] ??=
+            lookup.select(['$id:', '$id;']).firstOrNull?['book_id'] as String?;
+      }
+    }
+  } finally {
+    lookup.close();
+  }
+  // A Gutenberg work that several books name is a collection of them, such
   // as a trilogy; each book then stays a work of its own.
-  // Every book citing an ID counts, including books that cite several.
-  final named = <int, int>{};
+  // Every book citing the work counts, including books that cite several.
+  final named = <String, int>{};
   for (final book in parsed) {
-    for (final id in book.cited) {
-      named[id] = (named[id] ?? 0) + 1;
+    for (final work in {
+      ...book.cited.map((id) => works[id] ?? 'gutenberg:$id'),
+    }) {
+      named[work] = (named[work] ?? 0) + 1;
     }
   }
   var joined = 0;
@@ -416,12 +436,9 @@ Future<T> _retry<T>(Future<T> Function() attempt) async {
       ],
     );
     for (final book in parsed) {
-      final gutenberg = book.gutenberg == null || named[book.gutenberg] != 1
-          ? null
-          : db.select('SELECT id FROM books WHERE id = ?', [
-              'gutenberg:${book.gutenberg}',
-            ]).firstOrNull?['id'];
-      final work = gutenberg as String? ?? '$_source:${book.path}';
+      final cited = book.gutenberg == null ? null : works[book.gutenberg];
+      final gutenberg = cited != null && named[cited] == 1 ? cited : null;
+      final work = gutenberg ?? '$_source:${book.path}';
       if (gutenberg != null) {
         joined++;
         // Gutenberg titles often run on into subtitles; the first edition's

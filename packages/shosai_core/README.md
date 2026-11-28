@@ -44,6 +44,21 @@ publication, so the catalog does not record a publication year.
 The source row carries Gutenberg's donation page as `support_url`; a source
 without one leaves it null, and the app then shows no Support action.
 
+Gutenberg often lists one work under several ebook numbers: a new
+transcription, an edited or illustrated release, another translation. Records
+join one work when their titles, main authors and languages match. Titles are
+compared after Unicode compatibility folding, case folding, and dropping
+punctuation and a leading article; subtitles and volume numbers still count.
+Main authors are the credits without a role such as `[Editor]` or
+`[Translator]`. Records by Various, Anonymous or Unknown, and generic titles
+such as “Poems” or “Works of …”, never join. The lowest ebook number names the
+work and keeps its title, authors and details (a later record's details fill
+in only when it has none); the work gains every record's subjects and
+categories. Each record's editions follow in ebook order, and their variant
+label leads with the credits that set that record apart (“Edited by R. W.
+Chapman · EPUB3 with images”), or its number when none do (“Ebook #1342 ·
+EPUB3 with images”). Editions keep their ebook number in `source_edition_id`.
+
 The Nix shell supplies `gzip` and `bzip2`. The importer reads the archive's
 tar stream from `bzip2` without extracting files to disk, parses batches of
 RDF documents on worker isolates and inserts their rows in archive order, so
@@ -59,8 +74,11 @@ reads each book's `src/epub/content.opf` at the listed commit from
 `raw.githubusercontent.com`, and checks every file against its Git blob ID. It
 never requests standardebooks.org pages or their OPDS feeds. Every run reads
 every book; the catalog keeps no state between runs. A book whose OPF names
-exactly one Gutenberg ebook in `dc:source` that the catalog lists, and that no
-other Standard Ebooks book names, joins that work as its first edition, keeping Gutenberg's authors; its title, summary,
+exactly one Gutenberg ebook in `dc:source` that the catalog lists, and whose
+work no other Standard Ebooks book names, joins that work as its first edition,
+keeping Gutenberg's authors. The ebook is found through the Gutenberg editions'
+`source_edition_id`, so a book citing a record that joined another work joins
+that work. Its title, summary,
 reading ease, long description, word count and release date replace
 Gutenberg's. Other books are works of their own, including every book citing a Gutenberg
 ebook that another Standard Ebooks book also cites, even among several

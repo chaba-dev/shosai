@@ -6,7 +6,9 @@ import 'dart:typed_data';
 
 import 'package:async/async.dart';
 import 'package:shosai_core/catalog.dart';
+import 'package:shosai_core/shosai_core.dart' show caseFold;
 import 'package:sqlite3/sqlite3.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 
@@ -41,7 +43,8 @@ Future<void> main(List<String> args) async {
     );
     stdout.writeln(
       'Imported ${result.works} works and ${result.editions} EPUB editions, '
-      'listed in the RDF or inferred for new releases; skipped '
+      'listed in the RDF or inferred for new releases, after joining '
+      '${result.merged} duplicate records to the works they repeat; skipped '
       '${result.skipped} non-text records or records without an EPUB.',
     );
   } on Exception catch (error) {
@@ -54,11 +57,8 @@ Future<void> main(List<String> args) async {
 /// [rdf] is the downloaded bulk tar.bz2 or an XML/RDF file, never a live URL.
 /// Use an output directory owned by the caller, with no concurrent writer at
 /// the same path. Do not publish the snapshot until this function returns.
-Future<({int works, int editions, int skipped})> importGutenbergFile(
-  File input,
-  File output, {
-  required File rdf,
-}) async {
+Future<({int works, int editions, int skipped, int merged})>
+importGutenbergFile(File input, File output, {required File rdf}) async {
   // Exclusive creation also refuses an existing catalog or the input itself.
   await output.create(exclusive: true);
   try {
@@ -685,7 +685,7 @@ Stream<List<String>> _readCsvRows(Stream<String> chunks) async* {
   }
 }
 
-Future<({int works, int editions, int skipped})> _importRows(
+Future<({int works, int editions, int skipped, int merged})> _importRows(
   Database db,
   Stream<List<String>> rows,
 ) async {
@@ -867,8 +867,14 @@ Future<({int works, int editions, int skipped})> _importRows(
     if (works == 0) {
       throw const FormatException('No text records with RDF-listed EPUBs');
     }
+    final merged = _mergeWorks(db);
     db.execute('COMMIT');
-    return (works: works, editions: editions, skipped: skipped);
+    return (
+      works: works - merged,
+      editions: editions,
+      skipped: skipped,
+      merged: merged,
+    );
   } on Object {
     db.execute('ROLLBACK');
     rethrow;
@@ -880,6 +886,201 @@ Future<({int works, int editions, int skipped})> _importRows(
 }
 
 final _number = RegExp(r'^[1-9][0-9]*$');
+
+/// Joins Gutenberg records that repeat one work, and returns how many records
+/// were joined into another.
+///
+/// Records are one work when their normalized titles, main authors (the
+/// credits without a role, such as `[Editor]`) and languages are the same,
+/// so a new transcription, an edited or illustrated release, or another
+/// translation joins the work instead of listing it twice. Records by
+/// Various, Anonymous or Unknown, and generic titles such as "Poems", never
+/// join. The lowest ebook number names the work and keeps its title, authors
+/// and, when it has them, its details; the work gains every record's
+/// editions, subjects and categories. Each joined record's editions follow
+/// the work's own in ebook order, labelled with the credits that set them
+/// apart, or with their ebook number when none do. Their `source_edition_id`
+/// keeps the ebook number, which is how other sources find the work.
+int _mergeWorks(Database db) {
+  final titles = <String, String>{};
+  final languages = <String, String>{};
+  for (final row in db.select('''
+    SELECT b.id, b.title, min(e.language) AS language FROM books b
+    JOIN editions e ON e.book_id = b.id GROUP BY b.id
+  ''')) {
+    titles[row['id'] as String] = row['title'] as String;
+    languages[row['id'] as String] = row['language'] as String;
+  }
+  final mains = <String, List<String>>{};
+  final credits = <String, List<({String role, String name})>>{};
+  for (final row in db.select('''
+    SELECT ba.book_id, a.id, a.name, d.display_name FROM book_authors ba
+    JOIN authors a ON a.id = ba.author_id
+    LEFT JOIN author_details d ON d.author_id = a.id
+    ORDER BY ba.book_id, ba.position
+  ''')) {
+    final book = row['book_id'] as String;
+    final name = row['name'] as String;
+    final role = _role.firstMatch(name);
+    if (role == null) {
+      (mains[book] ??= []).add(row['id'] as String);
+    } else {
+      final bare = name.substring(0, role.start);
+      (credits[book] ??= []).add((
+        role: name.substring(role.start + 2, role.end - 1),
+        name:
+            row['display_name'] as String? ??
+            readingOrder(bare.replaceFirst(_lifeYears, '')),
+      ));
+    }
+  }
+  final groups = <String, List<String>>{};
+  for (final MapEntry(key: book, value: authors) in mains.entries) {
+    final title = _workTitle(titles[book]!);
+    if (title.isEmpty ||
+        _genericTitle.hasMatch(title) ||
+        authors.any(_anonymous.hasMatch)) {
+      continue;
+    }
+    final key = [title, ...authors.toSet().toList()..sort(), languages[book]];
+    (groups[key.join('\u0000')] ??= []).add(book);
+  }
+  int number(String book) => int.parse(book.substring(_source.length + 1));
+  final works = [
+    for (final books in groups.values)
+      if (books.length > 1) books..sort((a, b) => number(a) - number(b)),
+  ]..sort((a, b) => number(a.first) - number(b.first));
+  var merged = 0;
+  for (final books in works) {
+    final work = books.first;
+    // A credit sets a record apart when not every record in the work has it.
+    String credit(({String role, String name}) c) => '${c.role}\u0000${c.name}';
+    final shared = books
+        .map((book) => {...?credits[book]?.map(credit)})
+        .reduce((a, b) => a.intersection(b));
+    final labels = {
+      for (final book in books)
+        book: [
+          for (final c
+              in credits[book] ?? const <({String role, String name})>[])
+            if (!shared.contains(credit(c))) c,
+        ],
+    };
+    String label(String book) {
+      final own = labels[book]!;
+      final byRole = <String, List<String>>{};
+      for (final c in own) {
+        (byRole[c.role] ??= []).add(c.name);
+      }
+      final parts = [
+        for (final MapEntry(key: role, value: names) in byRole.entries)
+          '${_creditPhrases[role] ?? '$role:'} ${_list(names)}',
+      ];
+      final text = parts.join(' · ');
+      final distinct =
+          parts.isNotEmpty &&
+          books.where((other) => other != book).every((other) {
+            final theirs = labels[other]!.map(credit).toSet();
+            final mine = own.map(credit).toSet();
+            return theirs.length != mine.length || !theirs.containsAll(mine);
+          });
+      return distinct ? text : [...parts, 'Ebook #${number(book)}'].join(' · ');
+    }
+
+    for (final book in books) {
+      db.execute(
+        "UPDATE editions SET variant_label = ? || ' · ' || variant_label "
+        'WHERE book_id = ?',
+        [label(book), book],
+      );
+    }
+    for (final book in books.skip(1)) {
+      final next =
+          db.select(
+                'SELECT max(display_order) + 1 AS next FROM editions '
+                'WHERE book_id = ?',
+                [work],
+              ).single['next']
+              as int;
+      db.execute(
+        'UPDATE editions SET book_id = ?, display_order = display_order + ? '
+        'WHERE book_id = ?',
+        [work, next, book],
+      );
+      for (final table in ['book_subjects', 'book_categories']) {
+        final column = table == 'book_subjects' ? 'subject_id' : 'category_id';
+        db.execute(
+          'INSERT INTO $table (book_id, $column) '
+          'SELECT ?, $column FROM $table WHERE book_id = ? '
+          'ON CONFLICT DO NOTHING',
+          [work, book],
+        );
+        db.execute('DELETE FROM $table WHERE book_id = ?', [book]);
+      }
+      // The oldest record's details describe the work; a later record's
+      // fill in only when the work has none.
+      db.execute(
+        'UPDATE book_details SET book_id = ? WHERE book_id = ? '
+        'AND NOT EXISTS (SELECT 1 FROM book_details WHERE book_id = ?)',
+        [work, book, work],
+      );
+      db.execute('DELETE FROM book_details WHERE book_id = ?', [book]);
+      db.execute('DELETE FROM book_authors WHERE book_id = ?', [book]);
+      db.execute('DELETE FROM books WHERE id = ?', [book]);
+      merged++;
+    }
+  }
+  // Credits only joined records named are now edition labels, not authors.
+  db.execute('''
+    DELETE FROM author_details WHERE author_id NOT IN
+      (SELECT author_id FROM book_authors)
+  ''');
+  db.execute('''
+    DELETE FROM authors WHERE id NOT IN (SELECT author_id FROM book_authors)
+  ''');
+  return merged;
+}
+
+/// [title] reduced to what tells works apart: Unicode compatibility forms,
+/// case, punctuation, line breaks and a leading article are ignored, as in
+/// "The Iliad" and "Iliad". Subtitles and volume numbers stay, so the volumes
+/// of one title remain separate works.
+String _workTitle(String title) => caseFold(unorm.nfkc(title))
+    .replaceAll(RegExp(r'[\r\n]'), ' ')
+    .replaceAll(RegExp(r'[-\u2010-\u2015]'), ' ')
+    .replaceAll(RegExp(r'[^\p{L}\p{N}_\s]', unicode: true), '')
+    .replaceFirst(RegExp(r'^\s*(?:the|a|an)\s+'), '')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+final _anonymous = RegExp(r'^gutenberg:(?:Various|Anonymous|Unknown)');
+final _genericTitle = RegExp(
+  r'^(?:poems|poetical works|essays|letters|works|complete works|'
+  r'collected works|short stories|stories|sermons|speeches|plays|tales|'
+  r'selected poems|miscellanies|ballads|lyrics|songs|verses|hymns|addresses)'
+  r'(?: of .*)?$',
+);
+
+/// The life years the CSV appends to an agent name: "Chapman, R. W. (Robert
+/// William), 1881-1960".
+final _lifeYears = RegExp(r', (?:\d|-\d|active|fl\.|ca\.)[^,]*$');
+
+/// "A", "A and B", "A, B and C".
+String _list(List<String> names) => names.length < 3
+    ? names.join(' and ')
+    : '${names.take(names.length - 1).join(', ')} and ${names.last}';
+
+const _creditPhrases = {
+  'Editor': 'Edited by',
+  'Translator': 'Translated by',
+  'Illustrator': 'Illustrated by',
+  'Compiler': 'Compiled by',
+  'Adapter': 'Adapted by',
+  'Annotator': 'Annotated by',
+  'Commentator': 'Commentary by',
+  'Contributor': 'With',
+  'Photographer': 'Photographs by',
+};
 
 /// A MARC subfield code left in an RDF title, with the ISBD punctuation
 /// before it: "Gleanings in Europe : $b England, vol. 1 of 2".
