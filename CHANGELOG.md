@@ -99,6 +99,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Join Gutenberg records that repeat a work (#385)
 - *(cbz)* Read CBZ comics (#389)
 - *(rar)* Support RAR 5 encryption and RAR 4 PPMd (#388)
+- *(rar)* Verify RAR 5 BLAKE2 hashes and bound KDF salts (#390)
 
 ### 🐛 Bug Fixes
 
@@ -178,6 +179,7 @@ All notable changes to this project will be documented in this file.
 - *(shell)* Let the home indicator take the phone bar's bottom padding (#380)
 - *(library)* Recover imports after a lost upload response (#384)
 - *(shell)* Close removed books in Reading now (#383)
+- *(android)* Keep picked document names for the core to clean (#391)
 
 ### 🚜 Refactor
 
