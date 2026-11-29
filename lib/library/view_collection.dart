@@ -677,6 +677,19 @@ class _LibraryGrid extends StatefulWidget {
 
 class _LibraryGridState extends State<_LibraryGrid> {
   final ScrollController _scroll = ScrollController();
+  final Set<int> _shelfPointers = {};
+  List<Object>? _touchedItems;
+
+  void _releaseShelfTouch(PointerEvent event) {
+    _shelfPointers.remove(event.pointer);
+    // Let the tap recognizer dispatch before a reorder can unmount its card.
+    // A cancelled tap/scroll releases the snapshot too; down never opens it.
+    scheduleMicrotask(() {
+      if (mounted && _shelfPointers.isEmpty && _touchedItems != null) {
+        setState(() => _touchedItems = null);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -915,7 +928,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
     final padding = _collectionPadding(layout);
     final spacing = _sectionSpacing(layout);
     final loadingMore = widget.model.loadingMore;
-    final items = <Object>[
+    var items = <Object>[
       ...?widget.model.editions,
       if (widget.model.editions == null) ...[
         ...widget.model.books,
@@ -945,16 +958,10 @@ class _LibraryGridState extends State<_LibraryGrid> {
         return title(a).toLowerCase().compareTo(title(b).toLowerCase());
       });
     }
-    // A close can change Recent order during a touch. Move the existing
-    // edition card or row rather than discarding its gesture.
-    int? findEditionIndex(Key key) {
-      final index = items.indexWhere(
-        (item) => item is BookEdition && key == ValueKey('edition-${item.id}'),
-      );
-      return index < 0 ? null : index;
-    }
-
-    return LayoutBuilder(
+    // Even keyed lazy children are disposed when Recent moves them offscreen.
+    // Hold the visible order until all pointers end, not the controller state.
+    items = _touchedItems ?? items;
+    final content = LayoutBuilder(
       builder: (context, constraints) {
         final available = constraints.maxWidth - padding.horizontal;
         final shelf = LibraryShelf.of(
@@ -1019,7 +1026,6 @@ class _LibraryGridState extends State<_LibraryGrid> {
                       const SliverToBoxAdapter(child: _LibraryListHeader()),
                     SliverList.builder(
                       itemCount: items.length,
-                      findChildIndexCallback: findEditionIndex,
                       itemBuilder: (context, index) => _listRow(
                         context,
                         items[index],
@@ -1030,7 +1036,6 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     SliverGrid.builder(
                       gridDelegate: shelf.gridDelegate(context),
                       itemCount: items.length,
-                      findChildIndexCallback: findEditionIndex,
                       itemBuilder: (context, index) {
                         final item = items[index];
                         if (item is BookEdition) {
@@ -1125,6 +1130,15 @@ class _LibraryGridState extends State<_LibraryGrid> {
           ],
         );
       },
+    );
+    return Listener(
+      onPointerDown: (event) {
+        _shelfPointers.add(event.pointer);
+        _touchedItems ??= items;
+      },
+      onPointerUp: _releaseShelfTouch,
+      onPointerCancel: _releaseShelfTouch,
+      child: content,
     );
   }
 }

@@ -688,6 +688,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Reading $_quiet'), findsOneWidget);
     expect(find.textContaining('At '), findsNothing);
+
+    // A note selected before the previous reader finishes draining keeps
+    // its destination with its queued book, rather than opening at resume.
+    final drain = Completer<void>();
+    (bridge.records as BridgeForwardingRecords).openBooksRead = drain.future;
+    addTearDown(() {
+      if (!drain.isCompleted) drain.complete();
+    });
+    await tester.tap(find.byTooltip('Notes'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('shell-note-atlas-highlight-open')),
+    );
+    await tester.pump();
+    expect(find.textContaining('Reading $_atlas'), findsNothing);
+    drain.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reading $_atlas'), findsOneWidget);
+    expect(find.text('At 4:12'), findsOneWidget);
+    expect(
+      find.text('Resolving atlas-highlight as a highlight'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the Notes place pages through the library’s books', (

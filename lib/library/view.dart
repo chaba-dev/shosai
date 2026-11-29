@@ -465,10 +465,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       _shell.dispatch(ShellBookOpened(book));
       return;
     }
-    _openAt = place == null ? null : (book.bookId, place);
-    controller.dispatch(LibraryBookOpened(book));
-    // A library that is busy refuses the open; the place goes with it.
-    if (!_shell.model.reading) _openAt = null;
+    // Book and destination are one intent, including while close saves defer
+    // it. A later ordinary Read supersedes both, not just the book.
+    controller.dispatch(LibraryBookOpened(book, place: place));
   }
 
   /// [place] in [to], opened from [from], the book being read, with the way
@@ -628,6 +627,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// effect lasts until the reader has gone, so the library refreshes after it
   /// as it did when each book was a route of its own.
   Future<void> _openBook(FlutterLibraryBook book) async {
+    final place = controller.model.readerPlace;
+    _openAt = place == null ? null : (book.bookId, place);
     _shell.dispatch(ShellBookOpened(book));
     await _shell.readerDismissed;
   }

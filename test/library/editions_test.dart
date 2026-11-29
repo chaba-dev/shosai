@@ -258,6 +258,17 @@ void main() {
             ready: () => !controller.model.busy,
           );
           expect(
+            tester.getCenter(card),
+            before,
+            reason: 'refresh must not move a card under an active touch',
+          );
+          await touch.up();
+          await renderHarnessState(
+            tester,
+            widget,
+            ready: () => opened.length == 2,
+          );
+          expect(
             layout == FlutterLibraryLayout.grid
                 ? tester.getCenter(card).dx
                 : tester.getCenter(card).dy,
@@ -268,7 +279,6 @@ void main() {
             tester,
             'edition-${layout.name}-after-refresh',
           );
-          await touch.up();
         } else {
           await tester.tap(card);
           await tester.tap(card);
@@ -291,6 +301,166 @@ void main() {
       },
     );
   }
+
+  for (final layout in FlutterLibraryLayout.values) {
+    for (final scroll in [false, true]) {
+      testWidgets('scrolled close refresh: $layout drag=$scroll', (
+        tester,
+      ) async {
+        const HarnessView(size: Size(390, 844)).apply(tester);
+        final rows = [
+          for (var i = 0; i < 48; i++)
+            core.BookEdition('$i', [
+              core.EditionFile(
+                key: '$i',
+                title: 'Title $i',
+                author: null,
+                format: core.BookFormat.epub,
+                name: '$i.epub',
+                source: 'Shelf',
+                size: 100,
+                hasCover: false,
+                publication: const core.PublicationMetadata(),
+              ),
+            ]),
+        ];
+        final model = ValueNotifier(
+          LibraryModel(
+            loaded: true,
+            layout: layout,
+            editions: rows,
+            busy: true,
+            savingReader: true,
+          ),
+        );
+        addTearDown(model.dispose);
+        final opened = <String>[];
+        await tester.pumpWidget(
+          productionShell(
+            home: Scaffold(
+              body: ValueListenableBuilder(
+                valueListenable: model,
+                builder: (_, model, _) => LibraryCollection(
+                  model: model,
+                  openBook: (_) {},
+                  openEdition: (edition, _) => opened.add(edition.id),
+                  openNotes: () {},
+                  removeBook: (_) {},
+                  loadMore: () {},
+                  retryPaging: () {},
+                  loadCover: (_) => false,
+                  retry: () {},
+                  addFirstBooks: () {},
+                  cancelImport: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final target = find.byKey(const ValueKey('edition-30'));
+        await tester.scrollUntilVisible(
+          target,
+          360,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        final touch = await tester.startGesture(tester.getCenter(target));
+        final refreshed = [...rows]
+          ..removeAt(30)
+          ..insert(0, rows[30]);
+        model.value = model.value.copyWith(loading: true);
+        await tester.pump();
+        model.value = model.value.copyWith(
+          editions: refreshed,
+          busy: false,
+          savingReader: false,
+          loading: false,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          target,
+          findsOneWidget,
+          reason: 'the pressed item must survive a move outside the viewport',
+        );
+        if (scroll) await touch.moveBy(const Offset(0, -120));
+        await touch.up();
+        await tester.pumpAndSettle();
+        expect(opened, scroll ? isEmpty : ['30']);
+        expect(
+          target,
+          findsNothing,
+          reason: 'after touch ends, the deferred move to index 0 applies',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
+  test(
+    'a first source Read queued during close reopens its admitted book',
+    () async {
+      final source = Directory('${directory.path}/source')..createSync();
+      File(
+        'packages/shosai_core/test/fixtures/sample.epub',
+      ).copySync('${source.path}/first.epub');
+      await data.folders.add(
+        LibraryConnection('source', 'Books', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      final dismissed = Completer<void>();
+      final saved = Completer<void>();
+      final reopened = Completer<void>();
+      final opened = <int>[];
+      final controller = LibraryController(
+        bridge: ApplicationBridge(data),
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (book) {
+          opened.add(book.bookId);
+          return opened.length == 1 ? dismissed.future : reopened.future;
+        },
+        drainReaderSaves: (_) => saved.future,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        if (!dismissed.isCompleted) dismissed.complete();
+        if (!saved.isCompleted) saved.complete();
+        reopened.complete();
+        await Future<void>.delayed(Duration.zero);
+      });
+      Future<void> until(bool Function() done) async {
+        for (var i = 0; i < 200 && !done(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(done(), isTrue);
+      }
+
+      controller.dispatch(const LibraryStarted());
+      await until(() => controller.model.loaded && !controller.model.busy);
+      final before = controller.model.editions!.singleWhere(
+        (edition) =>
+            edition.files.length == 1 && edition.files.single.book == null,
+      );
+      controller.dispatch(LibraryEditionOpened(before));
+      await until(() => opened.isNotEmpty);
+      dismissed.complete();
+      await until(() => controller.model.savingReader);
+      controller.dispatch(LibraryEditionOpened(before));
+      saved.complete();
+      await until(() => !controller.model.busy || opened.length == 2);
+      expect(opened, [opened.first, opened.first]);
+      expect(controller.model.error, isNull);
+      final after = controller.model.editions!.singleWhere(
+        (edition) => edition.files.any((file) => file.book?.id == opened.first),
+      );
+      expect(after.id, isNot(before.id));
+      expect(after.files.single.key, isNot(before.files.single.key));
+    },
+  );
 
   test(
     'cancelled edition opening reloads committed changes without navigation',

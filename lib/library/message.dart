@@ -132,8 +132,9 @@ final class LibraryOperationCancelled extends LibraryMessage {
 }
 
 final class LibraryBookOpened extends LibraryMessage {
-  const LibraryBookOpened(this.book);
+  const LibraryBookOpened(this.book, {this.place});
   final FlutterLibraryBook book;
+  final ReaderPlace? place;
 }
 
 final class LibrarySourceFileOpened extends LibraryMessage {
@@ -142,9 +143,10 @@ final class LibrarySourceFileOpened extends LibraryMessage {
 }
 
 final class _LibrarySourceFileAdmitted extends LibraryMessage {
-  const _LibrarySourceFileAdmitted(this.book, this.revision);
+  const _LibrarySourceFileAdmitted(this.book, this.revision, {this.editionId});
   final FlutterLibraryBook book;
   final int revision;
+  final String? editionId;
 }
 
 final class LibraryBookRemovalRequested extends LibraryMessage {

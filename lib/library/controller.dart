@@ -24,6 +24,7 @@ import 'package:shosai_flutter/notices/library_notice_text.dart';
 import 'package:shosai_flutter/notices/notices.dart';
 import 'package:shosai_flutter/opened_documents.dart';
 import 'package:shosai_flutter/core/bridge.dart';
+import 'package:shosai_flutter/reader/controller.dart' show ReaderPlace;
 
 part 'message.dart';
 part 'model.dart';
@@ -124,6 +125,7 @@ class LibraryController implements Listenable {
   /// PDF previews share the reader's PDFium worker and must yield to it.
   bool _readerActive = false;
   LibraryMessage? _pendingRead;
+  (String, FlutterLibraryBook)? _admittedEdition;
   Timer? _searchTimer;
   int _loadRevision = 0;
   int _queryRevision = 0;
@@ -417,7 +419,7 @@ class LibraryController implements Listenable {
         }
         _emit(_model.copyWith(discoveryProgress: null));
       case LibraryBookOpened():
-        _open(message.book);
+        _open(message.book, place: message.place);
       case LibraryEditionOpened():
         _openEdition(message.edition, choose: message.choose);
       case LibrarySourceFileOpened():
@@ -427,6 +429,9 @@ class LibraryController implements Listenable {
           // Transfer to the reader before admission releases its busy effect,
           // so queued platform intake cannot steal the handoff.
           _openReader(message.book);
+          if (message.editionId case final id?) {
+            _admittedEdition = (id, message.book);
+          }
         }
       case LibraryBookRemovalRequested():
         _requestRemoval(message.book);
@@ -1318,16 +1323,25 @@ class LibraryController implements Listenable {
     }());
   }
 
-  void _open(FlutterLibraryBook book) {
+  void _open(FlutterLibraryBook book, {ReaderPlace? place}) {
     // A read is independent of a shelf refresh, but not another reader or
     // mutation. In particular Add's refresh must not swallow explicit Read.
     if (_closing || _activeBusyEffects > _activeLoadEffects) return;
-    _openReader(book);
+    _openReader(book, place: place);
   }
 
   void _openEdition(BookEdition edition, {required bool choose}) {
     final host = _bridge;
     if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    // Admission replaces the provisional edition and file keys. A card still
+    // visible through close refresh must reopen the verified admitted book.
+    if (_admittedEdition case (
+      final id,
+      final book,
+    ) when !choose && id == edition.id) {
+      _open(book);
+      return;
+    }
     final editions = (host as LibraryEditionsHost).editions;
     final revision = ++_adapterRevision;
     final filter = _model.format;
@@ -1383,7 +1397,13 @@ class LibraryController implements Listenable {
             cancellation.throwIfCancelled();
             if (!_ownsAdapter(revision)) return;
             opening = true;
-            dispatch(_LibrarySourceFileAdmitted(book, revision));
+            dispatch(
+              _LibrarySourceFileAdmitted(
+                book,
+                revision,
+                editionId: file.book == null ? edition.id : null,
+              ),
+            );
           case EditionAction.separate:
             if (file != null) await editions.separate(edition.id, file.key);
           case EditionAction.group:
@@ -1440,11 +1460,13 @@ class LibraryController implements Listenable {
     }());
   }
 
-  void _openReader(FlutterLibraryBook book) {
+  void _openReader(FlutterLibraryBook book, {ReaderPlace? place}) {
     final revision = ++_adapterRevision;
+    _admittedEdition = null;
     _readerActive = true;
     _previewSources(const []);
     _beginEffect();
+    _emit(_model.copyWith(readerPlace: place));
     unawaited(() async {
       BigInt? cancellation;
       String? error;

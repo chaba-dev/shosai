@@ -6,6 +6,7 @@ import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/document_access.dart';
 import 'package:shosai_flutter/opened_documents.dart';
+import 'package:shosai_flutter/reader/controller.dart' show ReaderPlace;
 import '../support/bridge_pdf_engine.dart';
 import '../support/bridge_records.dart';
 
@@ -1573,7 +1574,9 @@ void main() {
       dismissed.complete();
       await _settle();
       // Only saving is delayed: no document operation or store worker is paused.
-      controller.dispatch(LibraryBookOpened(book));
+      controller.dispatch(
+        LibraryBookOpened(book, place: const ReaderPlace(3, offset: 42)),
+      );
       controller.dispatch(LibraryBookOpened(nextId == 1 ? book : other));
       await _settle();
       expect(opened, [
@@ -1592,6 +1595,11 @@ void main() {
         opened,
         disposed ? [1] : [1, nextId],
         reason: 'the last Read survives saving, but never controller disposal',
+      );
+      expect(
+        controller.model.readerPlace,
+        isNull,
+        reason: 'the later ordinary Read supersedes the queued passage too',
       );
 
       controller.dispose();
