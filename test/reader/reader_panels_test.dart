@@ -1591,14 +1591,17 @@ void main() {
                   key == 'reader-typography-animations'
                       ? tester.widget<ShadSwitch>(control).onChanged != null
                       : tester
-                            .getSemantics(control)
-                            .hasFlag(ui.SemanticsFlag.isEnabled),
+                                .getSemantics(control)
+                                .flagsCollection
+                                .isEnabled ==
+                            ui.Tristate.isTrue,
                   isTrue,
                   reason: key,
                 );
                 if (!key.startsWith('reader-progress-') &&
-                    key != 'reader-typography-animations')
+                    key != 'reader-typography-animations') {
                   continue;
+                }
                 final before = changes.length;
                 await tester.tap(control);
                 await _settle(tester);
