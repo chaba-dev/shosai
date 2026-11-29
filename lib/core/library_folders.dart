@@ -492,7 +492,11 @@ final class LibraryFolders {
     );
     List<LocationEntry> matches = [];
     LocationException? publicationFailure;
-    for (var attempt = 0; attempt < 8 || publicationFailure != null; attempt++) {
+    for (
+      var attempt = 0;
+      attempt < 8 || publicationFailure != null;
+      attempt++
+    ) {
       final entries = await _saveEntries(adapter, directory, cancellation);
       matches = [];
       for (final entry in entries.where(
