@@ -47,7 +47,8 @@ Future<void> main(List<String> args) async {
   }
 }
 
-/// The bytes of one stored or deflated entry in a ZIP archive.
+/// The bytes of one stored or deflated entry in a ZIP archive, checked
+/// against the entry's CRC-32.
 Uint8List zipEntry(Uint8List zip, String name) {
   final data = ByteData.sublistView(zip);
   int u16(int at) => data.getUint16(at, Endian.little);
@@ -84,11 +85,29 @@ Uint8List zipEntry(Uint8List zip, String name) {
       if (bytes.length != u32(at + 24)) {
         throw const FormatException('Truncated ZIP entry');
       }
+      if (_crc32(bytes) != u32(at + 16)) {
+        throw FormatException('ZIP entry $name fails its CRC check');
+      }
       return bytes;
     }
     at += 46 + length + u16(at + 30) + u16(at + 32);
   }
   throw FormatException('ZIP archive has no $name');
+}
+
+final _crcTable = [
+  for (var n = 0; n < 256; n++)
+    [
+      for (var k = 0; k < 8; k++) k,
+    ].fold(n, (c, _) => c & 1 != 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1),
+];
+
+int _crc32(List<int> bytes) {
+  var crc = 0xffffffff;
+  for (final byte in bytes) {
+    crc = _crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  }
+  return crc ^ 0xffffffff;
 }
 
 typedef _Person = ({
@@ -126,6 +145,7 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
   final records = <String, _Record>{};
   final people = <String, _Person>{};
   final skipped = <String>{};
+  final fields = <String, String>{};
   for (final row in rows.skip(1)) {
     if (row.length != header.length) {
       throw const FormatException('Invalid Aozora row');
@@ -153,6 +173,11 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
       throw FormatException('Invalid Aozora record $id');
     }
     final xhtml = field('XHTML/HTMLファイルURL');
+    // A work has one row per credited person; they repeat its fields.
+    final work = _workFields.map(field).join('\u0000');
+    if ((fields[id] ??= work) != work) {
+      throw FormatException('Inconsistent Aozora record $id');
+    }
     if (field('作品著作権フラグ') != 'なし' || !_xhtml.hasMatch(xhtml)) {
       skipped.add(id);
       continue;
@@ -170,19 +195,17 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
       ],
       credits: [],
     );
-    // A person credited in several roles, such as the author and translator
-    // of an anthology, is credited once, in the first role in byline order.
-    final previous = record.credits.indexWhere((c) => c.endsWith(':$person'));
-    if (previous < 0) {
+    // Every role counts toward joining, such as both roles of an anthology's
+    // author and translator; the byline names each person once.
+    if (!record.credits.contains('$role:$person')) {
       record.credits.add('$role:$person');
-    } else if (_roles.indexOf(role) <
-        _roles.indexOf(record.credits[previous].split(':').first)) {
-      record.credits[previous] = '$role:$person';
     }
     final surname = field('姓');
     final given = field('名');
     if (surname.isEmpty) throw FormatException('Invalid Aozora person $person');
-    // Foreign names are written in katakana and read given name first.
+    // Aozora writes names surname first. Japanese names read the same way
+    // without the space; the order of a foreign name is not known, so it
+    // stays as Aozora gives it (アーヴィング ワシントン).
     final foreign = _katakana.hasMatch(surname);
     final reading = '${field('姓読み')}${field('名読み')}';
     final sort = '${field('姓読みソート用')}${field('名読みソート用')}';
@@ -191,7 +214,7 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
       display: given.isEmpty
           ? surname
           : foreign
-          ? '$given・$surname'
+          ? '$surname $given'
           : '$surname$given',
       reading: reading,
       sort: sort.isEmpty ? reading : sort,
@@ -199,12 +222,15 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
       died: _year(field('没年月日')),
     );
   }
+  // Byline order: by role, then by person ID, so it never depends on the
+  // order of the list's rows.
   for (final record in records.values) {
-    record.credits.sort(
-      (a, b) => _roles
-          .indexOf(a.split(':').first)
-          .compareTo(_roles.indexOf(b.split(':').first)),
-    );
+    record.credits.sort((a, b) {
+      final [roleA, personA] = a.split(':');
+      final [roleB, personB] = b.split(':');
+      final byRole = _roles.indexOf(roleA).compareTo(_roles.indexOf(roleB));
+      return byRole != 0 ? byRole : personA.compareTo(personB);
+    });
   }
   final groups = <String, List<_Record>>{};
   for (final record in records.values) {
@@ -245,7 +271,8 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
         _source,
         '青空文庫',
         'https://www.aozora.gr.jp/',
-        'Catalog data from 青空文庫 (https://www.aozora.gr.jp/), CC BY 4.0.',
+        'Catalog metadata adapted from 青空文庫 (https://www.aozora.gr.jp/), '
+            'CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).',
       ],
     );
     // People credited only on skipped works are left out.
@@ -272,10 +299,13 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
       final first = editions.first;
       joined += editions.length - 1;
       write('INSERT INTO books (id, title) VALUES (?, ?)', [work, first.title]);
-      for (final (position, credit) in first.credits.indexed) {
+      final byline = {
+        for (final credit in first.credits) credit.split(':').last,
+      };
+      for (final (position, person) in byline.indexed) {
         write('INSERT INTO book_authors VALUES (?, ?, ?)', [
           work,
-          '$_source:${credit.split(':').last}',
+          '$_source:$person',
           position,
         ]);
       }
@@ -334,6 +364,19 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
   );
 }
 
+const _workFields = [
+  '作品名',
+  '作品名読み',
+  '副題',
+  '副題読み',
+  '分類番号',
+  '文字遣い種別',
+  '作品著作権フラグ',
+  '公開日',
+  '図書カードURL',
+  'XHTML/HTMLファイルURL',
+];
+
 final _id = RegExp(r'^[0-9]{6}$');
 final _xhtml = RegExp(
   r'^https://www\.aozora\.gr\.jp/cards/[0-9]+/files/[^/]+\.html$',
@@ -360,8 +403,7 @@ String? _category(String ndc) {
     913 => 'Novels',
     914 || 915 => 'Essays, Letters & Speeches',
     289 => 'Biographies',
-    final n? when n >= 100 && n < 160 => 'Philosophy & Ethics',
-    final n? when n >= 160 && n < 200 => 'Religion/Spirituality',
+    final n? when n >= 100 && n < 200 => 'Philosophy & Ethics',
     _ => null,
   };
 }

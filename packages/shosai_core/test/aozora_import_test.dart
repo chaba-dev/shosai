@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:shosai_core/catalog.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -134,13 +136,12 @@ String _row(
     '文字遣い種別': orthography,
     '作品著作権フラグ': copyright,
     '公開日': released,
-    '図書カードURL': 'https://www.aozora.gr.jp/cards/$person/card$number.html',
+    '図書カードURL': 'https://www.aozora.gr.jp/cards/000000/card$number.html',
     '人物ID': person,
     '役割フラグ': role,
     'XHTML/HTMLファイル符号化方式': 'ShiftJIS',
     'XHTML/HTMLファイルURL':
-        xhtml ??
-        'https://www.aozora.gr.jp/cards/$person/files/${number}_1.html',
+        xhtml ?? 'https://www.aozora.gr.jp/cards/000000/files/${number}_1.html',
     ..._people[person]!,
     '姓読みソート用': _people[person]!['姓読み']!,
     '名読みソート用': _people[person]!['名読み']!,
@@ -157,95 +158,89 @@ String _csv(List<String> rows) =>
   return (db: db, path: path);
 }
 
+final _rows = [
+  // トロッコ in its modern and older spelling: one work, modern first.
+  _row(
+    '000169',
+    '000879',
+    title: 'トロツコ',
+    reading: 'とろっこ',
+    orthography: '新字旧仮名',
+    ndc: 'NDC K913',
+  ),
+  _row(
+    '043016',
+    '000879',
+    title: 'トロッコ',
+    reading: 'とろっこ',
+    released: '2004-11-16',
+    ndc: 'NDC K913',
+  ),
+  // 仙人 twice in modern spelling, perhaps different texts, and once in
+  // older spelling: three works, not a modern and an older pair.
+  _row('000143', '000879', title: '仙人'),
+  _row('000144', '000879', title: '仙人'),
+  _row('002325', '000879', title: '仙人', orthography: '新字旧仮名'),
+  // The same title in different translations stays apart.
+  _row('056033', '001257', title: 'クリスマス・イーヴ', ndc: ''),
+  _row('056033', '001256', title: 'クリスマス・イーヴ', role: '翻訳者', ndc: ''),
+  _row('060232', '001257', title: 'クリスマス・イーヴ', orthography: '旧字旧仮名', ndc: ''),
+  _row(
+    '060232',
+    '000235',
+    title: 'クリスマス・イーヴ',
+    role: '翻訳者',
+    orthography: '旧字旧仮名',
+    ndc: '',
+  ),
+  // 上田敏 is both author and translator, credited in either order.
+  _row(
+    '002259',
+    '000235',
+    title: '海潮音',
+    orthography: '新字旧仮名',
+    ndc: 'NDC 911 188',
+  ),
+  _row(
+    '002259',
+    '000235',
+    title: '海潮音',
+    role: '翻訳者',
+    orthography: '新字旧仮名',
+    ndc: 'NDC 911 188',
+  ),
+  _row(
+    '051172',
+    '000235',
+    title: '海潮音',
+    role: '翻訳者',
+    orthography: '旧字旧仮名',
+    ndc: 'NDC 121',
+  ),
+  _row('051172', '000235', title: '海潮音', orthography: '旧字旧仮名', ndc: 'NDC 121'),
+  _row('000500', '001400', title: '詩', subtitle: '断片', ndc: 'NDC 911'),
+  // In copyright, or without XHTML on aozora.gr.jp: left out.
+  _row('000600', '000879', title: '著作権', copyright: 'あり'),
+  _row(
+    '000601',
+    '000879',
+    title: '外部',
+    xhtml: 'https://www.example.com/cards/000879/files/601.html',
+  ),
+  // Only one of these credits 上田敏 as translator too: two works.
+  _row('003000', '000235', title: '牧羊神'),
+  _row('003000', '000235', title: '牧羊神', role: '翻訳者'),
+  _row('003001', '000235', title: '牧羊神', orthography: '旧字旧仮名'),
+  // Co-authors are ordered by person ID, whatever the row order.
+  _row('004000', '001256', title: '合作'),
+  _row('004000', '000879', title: '合作'),
+];
+
 void main() {
   test('joins one work in different orthographies; repeats stay apart', () async {
     final (:db, :path) = _catalog();
-    final result = await importAozora(
-      db,
-      _csv([
-        // トロッコ in its modern and older spelling: one work, modern first.
-        _row(
-          '000169',
-          '000879',
-          title: 'トロツコ',
-          reading: 'とろっこ',
-          orthography: '新字旧仮名',
-          ndc: 'NDC K913',
-        ),
-        _row(
-          '043016',
-          '000879',
-          title: 'トロッコ',
-          reading: 'とろっこ',
-          released: '2004-11-16',
-          ndc: 'NDC K913',
-        ),
-        // 仙人 twice in modern spelling, perhaps different texts, and once in
-        // older spelling: three works, not a modern and an older pair.
-        _row('000143', '000879', title: '仙人'),
-        _row('000144', '000879', title: '仙人'),
-        _row('002325', '000879', title: '仙人', orthography: '新字旧仮名'),
-        // The same title in different translations stays apart.
-        _row('056033', '001257', title: 'クリスマス・イーヴ', ndc: ''),
-        _row('056033', '001256', title: 'クリスマス・イーヴ', role: '翻訳者', ndc: ''),
-        _row(
-          '060232',
-          '001257',
-          title: 'クリスマス・イーヴ',
-          orthography: '旧字旧仮名',
-          ndc: '',
-        ),
-        _row(
-          '060232',
-          '000235',
-          title: 'クリスマス・イーヴ',
-          role: '翻訳者',
-          orthography: '旧字旧仮名',
-          ndc: '',
-        ),
-        // 上田敏 is both author and translator, credited in either order.
-        _row(
-          '002259',
-          '000235',
-          title: '海潮音',
-          orthography: '新字旧仮名',
-          ndc: 'NDC 911 188',
-        ),
-        _row(
-          '002259',
-          '000235',
-          title: '海潮音',
-          role: '翻訳者',
-          orthography: '新字旧仮名',
-          ndc: 'NDC 911 188',
-        ),
-        _row(
-          '051172',
-          '000235',
-          title: '海潮音',
-          role: '翻訳者',
-          orthography: '旧字旧仮名',
-          ndc: 'NDC 121',
-        ),
-        _row(
-          '051172',
-          '000235',
-          title: '海潮音',
-          orthography: '旧字旧仮名',
-          ndc: 'NDC 121',
-        ),
-        _row('000500', '001400', title: '詩', subtitle: '断片', ndc: 'NDC 911'),
-        // In copyright, or without XHTML on aozora.gr.jp: left out.
-        _row('000600', '000879', title: '著作権', copyright: 'あり'),
-        _row(
-          '000601',
-          '000879',
-          title: '外部',
-          xhtml: 'https://www.example.com/cards/000879/files/601.html',
-        ),
-      ]),
-    );
-    expect(result, (works: 8, editions: 10, joined: 2, skipped: 2));
+    final result = await importAozora(db, _csv(_rows));
+    expect(result, (works: 11, editions: 13, joined: 2, skipped: 2));
     expect(db.select('PRAGMA foreign_key_check'), isEmpty);
 
     List<Object?> editions(String book) => [
@@ -301,18 +296,17 @@ void main() {
     for (final id in ['000143', '000144', '002325']) {
       expect(editions('aozora:$id'), hasLength(1));
     }
-    expect(byline('aozora:056033'), ['ワシントン・アーヴィング', '吉田甲子太郎']);
+    expect(byline('aozora:056033'), ['アーヴィング ワシントン', '吉田甲子太郎']);
+    expect(editions('aozora:003000'), hasLength(1));
+    expect(editions('aozora:003001'), hasLength(1));
+    expect(byline('aozora:004000'), ['芥川竜之介', '吉田甲子太郎']);
     expect(editions('aozora:060232'), hasLength(1));
     expect(editions('aozora:002259').map((e) => (e as List).first), [
       '002259',
       '051172',
     ]);
     expect(byline('aozora:002259'), ['上田敏']);
-    expect(categories('aozora:002259'), [
-      'Philosophy & Ethics',
-      'Poetry',
-      'Religion/Spirituality',
-    ]);
+    expect(categories('aozora:002259'), ['Philosophy & Ethics', 'Poetry']);
     expect(
       db
           .select(
@@ -348,7 +342,69 @@ void main() {
       CatalogManifest.parse(
         File('$output/${CatalogManifest.fileName}').readAsStringSync(),
       ).sourceCounts,
-      {'aozora': 10},
+      {'aozora': 13},
+    );
+  });
+
+  test('the catalog does not depend on the order of the list', () async {
+    Future<List<Object?>> rows(List<String> list) async {
+      final (:db, path: _) = _catalog();
+      addTearDown(db.close);
+      await importAozora(db, _csv(list));
+      return [
+        for (final MapEntry(key: table, :value) in {
+          ...catalogTables,
+          ...optionalCatalogTables,
+        }.entries)
+          for (final row in db.select(
+            'SELECT * FROM $table ORDER BY ${value.orderBy}',
+          ))
+            [table, ...row.values],
+      ];
+    }
+
+    expect(await rows(_rows.reversed.toList()), await rows(_rows));
+  });
+
+  test('the list must pass its ZIP CRC check', () {
+    // A stored entry; gzip's trailer carries the same CRC-32 as ZIP.
+    Uint8List zip(List<int> data, List<int> stored) {
+      final crc = GZipCodec().encode(data);
+      final name = utf8.encode('list.csv');
+      final header = BytesBuilder()
+        ..add([0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        ..add(crc.sublist(crc.length - 8, crc.length - 4))
+        ..add(_u32(stored.length))
+        ..add(_u32(data.length))
+        ..add([name.length, 0, 0, 0])
+        ..add(name)
+        ..add(stored);
+      final central = header.length;
+      header
+        ..add([0x50, 0x4b, 0x01, 0x02, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        ..add(crc.sublist(crc.length - 8, crc.length - 4))
+        ..add(_u32(stored.length))
+        ..add(_u32(data.length))
+        // Name, extra and comment lengths, disk, attributes, then the
+        // local header's offset.
+        ..add([name.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        ..add([0, 0, 0, 0])
+        ..add(name);
+      final size = header.length - central;
+      return (header
+            ..add([0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 1, 0, 1, 0])
+            ..add(_u32(size))
+            ..add(_u32(central))
+            ..add([0, 0]))
+          .toBytes();
+    }
+
+    final data = utf8.encode('"作品ID"\r\n"000001"\r\n');
+    expect(zipEntry(zip(data, data), 'list.csv'), data);
+    final changed = [...data]..[data.length - 4] ^= 1;
+    expect(
+      () => zipEntry(zip(data, changed), 'list.csv'),
+      throwsFormatException,
     );
   });
 
@@ -365,6 +421,24 @@ void main() {
       ),
       throwsFormatException,
     );
+    // Rows of one work that disagree on its fields.
+    await expectLater(
+      importAozora(
+        db,
+        _csv([
+          _row('000069', '000879', title: '河童'),
+          _row('000069', '001256', title: '河童', orthography: '新字旧仮名'),
+        ]),
+      ),
+      throwsFormatException,
+    );
     expect(db.select('SELECT 1 FROM sources'), isEmpty);
   });
 }
+
+List<int> _u32(int value) => [
+  value & 0xff,
+  value >> 8 & 0xff,
+  value >> 16 & 0xff,
+  value >> 24 & 0xff,
+];

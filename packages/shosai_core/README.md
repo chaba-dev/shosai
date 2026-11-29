@@ -107,13 +107,18 @@ roles match and each has a different orthography, such as トロッコ and
 トロツコ. Records repeating an orthography may be different texts from one
 全集 and stay apart, as do different translations. Editions list modern
 spelling first; the lowest work number names the work. Every credited role is
-on the byline, authors first, and a person credited twice appears once. NDC
-classes map onto the shared Browse categories (911 Poetry, 912 Plays, 913
-Novels, 914 and 915 Essays, 289 Biographies, 100–159 Philosophy, 160–199
-Religion, and every `K` children's class). Life dates keep their year,
+on the byline, authors first and then by Aozora's person ID, so the output does
+not depend on row order; a person credited in two roles appears once there,
+though both roles count toward joining. Names keep Aozora's surname-first
+order: Japanese names without the space (芥川竜之介), foreign names as given
+(アーヴィング ワシントン). NDC classes map onto the shared Browse categories (911
+Poetry, 912 Plays, 913 Novels, 914 and 915 Essays, 289 Biographies, 100–199
+Philosophy, and every `K` children's class). Life dates keep their year,
 negative before the common era, and the publication date becomes the release
-date. The source carries Aozora's CC BY 4.0 catalog credit. A malformed
-record fails the whole import.
+date. The source credits Aozora's catalog metadata, adapted, under CC BY 4.0
+with the licence link. The list's ZIP entry must pass its CRC check, every row
+of a work must repeat the same work fields, and a malformed record fails the
+whole import.
 
 The app's catalog search also indexes the titles of editions titled apart from
 their work, so the older spelling or a translation's title finds it.
