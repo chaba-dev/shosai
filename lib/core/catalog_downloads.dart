@@ -35,7 +35,11 @@ final class CatalogDownloads {
     final edition = details?.editions
         .where((e) => e.sourceId == sourceId && e.editionId == editionId)
         .firstOrNull;
-    final format = BookFormat.fromExtension(edition?.format ?? '');
+    // Aozora publishes XHTML pages, which are packed here into an EPUB.
+    final aozora = sourceId == 'aozora' && edition?.format == 'xhtml';
+    final format = aozora
+        ? BookFormat.epub
+        : BookFormat.fromExtension(edition?.format ?? '');
     const sources = {
       'gutenberg': 'Project Gutenberg',
       'aozora': '青空文庫',
@@ -62,41 +66,56 @@ final class CatalogDownloads {
     final file = File('${staging.path}/$name');
     try {
       final url = Uri.parse(edition.acquisitionUrl);
-      // Gutenberg's website rewrites these links; its static mirrors do not.
-      // Keep the exact EPUB variant using the source's documented mapping:
-      // https://github.com/gutenbergtools/libgutenberg/blob/master/pg_archive_urls.py
-      final match =
-          sourceId == 'gutenberg' &&
-              url.scheme == 'https' &&
-              url.host == 'www.gutenberg.org' &&
-              url.port == 443 &&
-              url.userInfo.isEmpty &&
-              !url.hasQuery &&
-              !url.hasFragment
-          ? RegExp(
-              r'^/ebooks/([0-9]+)\.(epub\.noimages|epub\.images|epub3\.images)$',
-            ).firstMatch(url.path)
-          : null;
-      final suffix = switch (match?.group(2)) {
-        'epub.noimages' => '',
-        'epub.images' => '-images',
-        'epub3.images' => '-images-3',
-        _ => null,
-      };
-      final mirror = suffix == null
-          ? null
-          : Uri.https(
-              'gutenberg.pglaf.org',
-              '/cache/epub/${match!.group(1)}/pg${match.group(1)}$suffix.epub',
-            );
-      var downloaded = await _download(url, file, cancellation, progress);
-      if (!downloaded && mirror != null) {
-        cancellation.throwIfCancelled();
-        progress?.call(0, null);
-        downloaded = await _download(mirror, file, cancellation, progress);
-      }
-      if (!downloaded) {
-        throw const LocationException(LocationFailure.offline);
+      if (aozora) {
+        await _aozora(
+          url,
+          staging,
+          file,
+          identifier: edition.sourceUrl,
+          title: details.book.title,
+          authors: details.book.authors,
+          cancellation: cancellation,
+          progress: progress,
+        );
+      } else {
+        // Gutenberg's website rewrites these links; its static mirrors do not.
+        // Keep the exact EPUB variant using the source's documented mapping:
+        // https://github.com/gutenbergtools/libgutenberg/blob/master/pg_archive_urls.py
+        final match =
+            sourceId == 'gutenberg' &&
+                url.scheme == 'https' &&
+                url.host == 'www.gutenberg.org' &&
+                url.port == 443 &&
+                url.userInfo.isEmpty &&
+                !url.hasQuery &&
+                !url.hasFragment
+            ? RegExp(
+                r'^/ebooks/([0-9]+)\.(epub\.noimages|epub\.images|epub3\.images)$',
+              ).firstMatch(url.path)
+            : null;
+        final suffix = switch (match?.group(2)) {
+          'epub.noimages' => '',
+          'epub.images' => '-images',
+          'epub3.images' => '-images-3',
+          _ => null,
+        };
+        final mirror = suffix == null
+            ? null
+            : Uri.https(
+                'gutenberg.pglaf.org',
+                '/cache/epub/${match!.group(1)}/pg${match.group(1)}$suffix.epub',
+              );
+        var downloaded =
+            await _download(url, file, cancellation, progress) != null;
+        if (!downloaded && mirror != null) {
+          cancellation.throwIfCancelled();
+          progress?.call(0, null);
+          downloaded =
+              await _download(mirror, file, cancellation, progress) != null;
+        }
+        if (!downloaded) {
+          throw const LocationException(LocationFailure.offline);
+        }
       }
       cancellation.throwIfCancelled();
       return await folders.saveDownloadedBook(
@@ -114,12 +133,83 @@ final class CatalogDownloads {
     }
   }
 
-  Future<bool> _download(
+  /// Downloads an Aozora page and every illustration it shows, then writes
+  /// its EPUB to [file]. Every request stays on Aozora's site, and a missing
+  /// illustration fails the add: the book would read with a gap.
+  Future<void> _aozora(
+    Uri url,
+    Directory staging,
+    File file, {
+    required String identifier,
+    required String title,
+    required List<String> authors,
+    required CancellationToken cancellation,
+    void Function(int received, int? total)? progress,
+  }) async {
+    final origin = Uri.https('www.aozora.gr.jp');
+    final page = File('${staging.path}/page.html');
+    final address = await _download(
+      url,
+      page,
+      cancellation,
+      progress,
+      maxBytes: maxAozoraPageBytes,
+      origin: origin,
+    );
+    if (address == null) throw const LocationException(LocationFailure.offline);
+    final xhtml = await page.readAsBytes();
+    try {
+      final images = <Uri, List<int>>{};
+      var budget = maxAozoraImageBytes;
+      for (final (index, image) in (await aozoraImages(
+        xhtml,
+        address,
+        cancellation: cancellation,
+      )).indexed) {
+        final copy = File('${staging.path}/image-$index');
+        if (await _download(
+              image,
+              copy,
+              cancellation,
+              null,
+              maxBytes: budget,
+              origin: origin,
+            ) ==
+            null) {
+          throw const LocationException(LocationFailure.offline);
+        }
+        images[image] = await copy.readAsBytes();
+        budget -= images[image]!.length;
+      }
+      final epub = await aozoraEpub(
+        xhtml,
+        address,
+        identifier: identifier,
+        title: title,
+        authors: authors,
+        images: images,
+        cancellation: cancellation,
+      );
+      cancellation.throwIfCancelled();
+      await file.writeAsBytes(epub, flush: true);
+    } on FormatException {
+      throw const CoreException.malformed(
+        'This Aozora Bunko page could not be converted.',
+      );
+    }
+  }
+
+  /// Downloads [url] to [destination] and returns the address it was served
+  /// from after redirects, or null when the source is temporarily unavailable.
+  /// With [origin], every request must stay on it.
+  Future<Uri?> _download(
     Uri url,
     File destination,
     CancellationToken cancellation,
-    void Function(int received, int? total)? progress,
-  ) async {
+    void Function(int received, int? total)? progress, {
+    int maxBytes = maxBookInputBytes,
+    Uri? origin,
+  }) async {
     final client = _client()..connectionTimeout = const Duration(seconds: 30);
     var active = true;
     unawaited(
@@ -136,6 +226,9 @@ final class CatalogDownloads {
           throw const CoreException.invalidRequest(
             'Book downloads require HTTPS.',
           );
+        }
+        if (origin != null && url.origin != origin.origin) {
+          throw const CoreException.malformed('The book left its source.');
         }
         final HttpClientRequest request;
         try {
@@ -160,7 +253,7 @@ final class CatalogDownloads {
           continue;
         }
         if (response.statusCode >= 500 && response.statusCode <= 599) {
-          return false;
+          return null;
         }
         if (response.statusCode != 200) {
           throw const LocationException(LocationFailure.offline);
@@ -171,7 +264,7 @@ final class CatalogDownloads {
                 response.contentLength < 0
             ? null
             : response.contentLength;
-        if (total != null && total > maxBookInputBytes) {
+        if (total != null && total > maxBytes) {
           throw const CoreException.limitExceeded(
             'The book exceeds the file limit.',
           );
@@ -184,7 +277,7 @@ final class CatalogDownloads {
           )) {
             cancellation.throwIfCancelled();
             received += bytes.length;
-            if (received > maxBookInputBytes) {
+            if (received > maxBytes) {
               throw const CoreException.limitExceeded(
                 'The book exceeds the file limit.',
               );
@@ -202,7 +295,7 @@ final class CatalogDownloads {
             'The book download was incomplete.',
           );
         }
-        return true;
+        return url;
       }
       throw const CoreException.malformed('Too many book redirects.');
     } on FileSystemException {
@@ -214,10 +307,10 @@ final class CatalogDownloads {
       rethrow;
     } on IOException {
       cancellation.throwIfCancelled();
-      return false;
+      return null;
     } on TimeoutException {
       cancellation.throwIfCancelled();
-      return false;
+      return null;
     } finally {
       active = false;
       client.close(force: true);
