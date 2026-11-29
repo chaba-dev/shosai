@@ -175,6 +175,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Save handed books to the save location under their own names (#378)
 - *(shell)* Let the home indicator take the phone bar's bottom padding (#380)
 - *(library)* Recover imports after a lost upload response (#384)
+- *(shell)* Close removed books in Reading now (#383)
 
 ### 🚜 Refactor
 
