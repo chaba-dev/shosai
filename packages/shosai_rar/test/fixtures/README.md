@@ -19,6 +19,7 @@ in `manifest.json`.
 | `rar5-multipart` | RAR 5 volume chaining, split files |
 | `rar4-*` | The same matrix for RAR 4.x (version 29) |
 | `rar4-encrypted*` | RAR 3 AES-128 data and encrypted headers |
+| `rar4-encrypted-appended` | Two encrypted-header authoring sessions; shared header/file salt budget and an older file salt |
 | `rar4-ppmd` | RAR 4 PPMd variant-H block |
 | `rar4-ppmd-encrypted-headers` | RAR 4 PPMd with encrypted headers |
 | `rar4-mixed-solid` | RAR 4 solid archive mixing LZ and PPMd files |
@@ -35,6 +36,12 @@ authoring binary; the generator below does not create them.
 `rar4-window-filter` is generated separately with a 64 KiB dictionary and
 records its entries in `rar4-window-filter.json`. `rar4-mixed-solid` uses the
 same mixed LZ/PPMd inputs as the `matrix-ppmd-mixed` property case.
+`rar4-encrypted-appended` contains only `hello.txt` and `空/page.txt`, added in
+that order by separate RAR invocations; their contents are in `manifest.json`.
+It was generated with RAR 6.24, whose update session writes an all-zero salt
+for the headers and appended file. That salt is authoring-tool output, not a
+synthetic replacement. Use RAR 6.24 to regenerate RAR 4 fixtures; RAR 7 removed
+RAR 4 creation (`-ma4`).
 
 Regenerate with:
 

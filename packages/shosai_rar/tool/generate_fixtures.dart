@@ -78,6 +78,17 @@ void main(List<String> arguments) {
         ['-ma$version', '-m3', '-md1m', '-v4k'],
       );
     }
+    // Updating an encrypted archive keeps the original file salt while
+    // re-encrypting headers and the appended file with the new session salt.
+    for (final name in ['hello.txt', '空/page.txt']) {
+      _createArchive(
+        rar,
+        source.path,
+        '${generated.path}/rar4-encrypted-appended.rar',
+        ['-ma4', '-m3', '-md1m', '-hp$_password'],
+        names: [name],
+      );
+    }
     _createArchive(
       rar,
       windowSource.path,
@@ -126,7 +137,7 @@ void main(List<String> arguments) {
       file.copySync('${outputDirectory.path}/${file.uri.pathSegments.last}');
     }
     stdout.writeln(
-      'Wrote ${archives.length + 4} archives and manifests to '
+      'Wrote ${archives.length + 5} archives and manifests to '
       '${outputDirectory.path}',
     );
   } finally {

@@ -59,7 +59,10 @@ class RarLimits {
   /// Maximum RAR 5 PBKDF2 iteration exponent (`1 << exponent` rounds).
   final int maxPasswordIterationExponent;
 
-  /// Maximum distinct RAR 4/5 password salt/exponent pairs.
+  /// Maximum distinct RAR 4/5 password salt/exponent pairs per archive.
+  ///
+  /// RAR 4 counts derived keys across both headers and file data, including
+  /// all volumes. Repeated salts reuse a key without consuming another slot.
   final int maxPasswordKdfPairs;
 }
 
