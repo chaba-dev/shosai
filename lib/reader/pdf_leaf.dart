@@ -68,10 +68,12 @@ extension on ReaderController {
   /// either end of the document.
   int? _pdfLeafUnit(ReaderModel model, PdfEngineDocument pdf, int delta) {
     final unit = model.layout.spread
-        ? pdfSpreadStep(model.unit, delta)
+        ? pdfSpreadStep(model.unit, delta, wide: model.widePages)
         : model.unit + delta;
     if (unit < 0 || unit >= pdf.pageCount) return null;
-    return model.layout.spread ? pdfSpreadStart(unit) : unit;
+    return model.layout.spread
+        ? pdfSpreadStart(unit, wide: model.widePages)
+        : unit;
   }
 
   double _pdfLeafScale(
@@ -91,7 +93,7 @@ extension on ReaderController {
     if (!renderPdfAhead ||
         pdf == null ||
         document == null ||
-        document.format != FlutterBookFormat.pdf ||
+        !document.format.fixedPages ||
         _model.contentState != ReaderContentState.ready ||
         _model.continuousPresentation ||
         _model.columnsPresentation ||
