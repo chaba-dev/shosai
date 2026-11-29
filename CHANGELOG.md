@@ -101,6 +101,7 @@ All notable changes to this project will be documented in this file.
 - *(rar)* Support RAR 5 encryption and RAR 4 PPMd (#388)
 - *(rar)* Verify RAR 5 BLAKE2 hashes and bound KDF salts (#390)
 - *(catalog)* Import Aozora Bunko works (#395)
+- *(catalog)* Add Aozora Bunko works as EPUB (#397)
 
 ### 🐛 Bug Fixes
 
