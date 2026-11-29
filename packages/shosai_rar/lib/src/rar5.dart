@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'aes.dart';
 import 'bytes.dart';
 import 'crc32.dart';
 import 'entry_data.dart';
 import 'errors.dart';
+import 'rar5_crypto.dart';
 import 'rar5_unpack.dart';
 import 'types.dart';
 import 'volume.dart';
@@ -59,6 +61,8 @@ class Rar5Reader {
   int _totalBytes = 0;
   bool _encrypted = false;
   bool _splitPending = false;
+  Uint8List? _headerKey;
+  final Map<String, Rar5Keys> _keyCache = {};
 
   /// Parses the container and returns its entries.
   ArchiveContents read() {
@@ -98,7 +102,9 @@ class Rar5Reader {
   bool _readVolume(Volume volume, int index) {
     _checkSignature(volume, index);
 
-    // An archive encryption header precedes the main header when present.
+    // Every encrypted volume repeats the plaintext archive encryption header.
+    // Read that first block without the previous volume's header key.
+    _headerKey = null;
     var header = _readBlock(volume, rar5Signature.length);
     if (header.type == _encryptionBlock) {
       _readEncryptionHeader(header);
@@ -217,6 +223,7 @@ class Rar5Reader {
     final name = _decodeName(fields.readBytes(fields.readVint()));
 
     var encrypted = false;
+    _FileEncryption? encryption;
     DateTime? recordMtime;
     final extra = block.extra;
     while (extra != null && extra.remaining > 0) {
@@ -227,7 +234,7 @@ class Rar5Reader {
       final record = extra.take(recordSize);
       switch (record.readVint()) {
         case _encryptionRecord:
-          _checkEncryptionRecord(record);
+          encryption = _readEncryptionRecord(record);
           encrypted = true;
         case _timeRecord:
           recordMtime = _readTimeRecord(record);
@@ -280,7 +287,12 @@ class Rar5Reader {
         );
       }
       final previousSize = entry.size;
-      entry.addSegment(segment, declaredSize: size, declaredCrc: crc);
+      entry.addSegment(
+        segment,
+        declaredSize: size,
+        declaredCrc: crc,
+        hashKey: encryption?.hashKeyProvider,
+      );
       entry.isEncrypted = entry.isEncrypted || encrypted;
       entry.isSolid = entry.isSolid || compression.solid;
       _totalBytes += entry.size - previousSize;
@@ -345,6 +357,9 @@ class Rar5Reader {
           crc32: crc,
           modified: modified,
           password: _password,
+          decryptsData: encryption != null,
+          packedTransformer: encryption?.transform,
+          hashKey: encryption?.hashKeyProvider,
           segments: [segment],
         ),
       );
@@ -363,21 +378,44 @@ class Rar5Reader {
       );
     }
     final flags = fields.readVint();
-    fields.readByte(); // PBKDF2 iteration exponent
-    fields.readBytes(16); // salt
+    final lg2 = fields.readByte();
+    final salt = Uint8List.fromList(fields.readBytes(16));
+    Uint8List? passwordCheck;
     if (flags & 0x1 != 0) {
-      fields.readBytes(8); // password check
-      fields.readBytes(4); // checksum
+      passwordCheck = Uint8List.fromList(fields.readBytes(8));
+      final checkSum = Uint8List.fromList(fields.readBytes(4));
+      if (!rar5PswCheckValid(passwordCheck, checkSum)) passwordCheck = null;
     }
-    if (_password == null) {
+    _checkPasswordExponent(lg2);
+    final password = _password;
+    if (password == null) {
       throw const RarPasswordException('the archive headers are encrypted');
     }
-    throw const RarUnsupportedException(
-      'encrypted archive headers are not supported yet',
+    final keys = _keys(password, salt, lg2);
+    if (passwordCheck != null && !_sameBytes(keys.pswCheck, passwordCheck)) {
+      throw const RarPasswordException('the archive password is incorrect');
+    }
+    _headerKey = keys.key;
+  }
+
+  void _checkPasswordExponent(int lg2) {
+    if (lg2 > _limits.maxPasswordIterationExponent) {
+      throw RarLimitException(
+        'RAR5 password iteration exponent $lg2 exceeds the '
+        '${_limits.maxPasswordIterationExponent} limit',
+      );
+    }
+  }
+
+  Rar5Keys _keys(String password, Uint8List salt, int lg2) {
+    final cacheKey = '$lg2:${base64Encode(salt)}';
+    return _keyCache.putIfAbsent(
+      cacheKey,
+      () => deriveRar5Keys(password, salt, lg2),
     );
   }
 
-  void _checkEncryptionRecord(ByteCursor record) {
+  _FileEncryption _readEncryptionRecord(ByteCursor record) {
     final version = record.readVint();
     if (version != 0) {
       throw RarUnsupportedException(
@@ -385,13 +423,24 @@ class Rar5Reader {
       );
     }
     final flags = record.readVint();
-    record.readByte(); // PBKDF2 iteration exponent
-    record.readBytes(16); // salt
-    record.readBytes(16); // IV
+    final lg2 = record.readByte();
+    final salt = Uint8List.fromList(record.readBytes(16));
+    final iv = Uint8List.fromList(record.readBytes(16));
+    Uint8List? passwordCheck;
     if (flags & 0x1 != 0) {
-      record.readBytes(8); // password check
-      record.readBytes(4); // checksum
+      passwordCheck = Uint8List.fromList(record.readBytes(8));
+      final checkSum = Uint8List.fromList(record.readBytes(4));
+      if (!rar5PswCheckValid(passwordCheck, checkSum)) passwordCheck = null;
     }
+    _checkPasswordExponent(lg2);
+    final password = _password;
+    return _FileEncryption(
+      password: password,
+      iv: iv,
+      passwordCheck: passwordCheck,
+      useMac: flags & 0x2 != 0,
+      deriveKeys: () => _keys(password!, salt, lg2),
+    );
   }
 
   /// Reads a high-resolution time record and returns its modification time.
@@ -438,6 +487,10 @@ class Rar5Reader {
   }
 
   _Block _readBlock(Volume volume, int offset) {
+    final headerKey = _headerKey;
+    if (headerKey != null) {
+      return _readEncryptedBlock(volume, offset, headerKey);
+    }
     if (offset > volume.length - 4) {
       throw const RarCorruptException('a block header is truncated');
     }
@@ -481,8 +534,69 @@ class Rar5Reader {
         storedCrc) {
       throw const RarCorruptException('a block header checksum does not match');
     }
+    final plain = Uint8List.fromList(volume.slice(offset, headerEnd - offset));
+    return _blockFromPlaintext(
+      plain,
+      4 + sizeBytes,
+      headerSize,
+      headerEnd,
+      volume.length,
+    );
+  }
 
-    final body = ByteCursor(volume.slice(position, headerSize));
+  _Block _readEncryptedBlock(Volume volume, int offset, Uint8List headerKey) {
+    if (offset > volume.length - 32) {
+      throw const RarCorruptException('an encrypted block header is truncated');
+    }
+    final iv = Uint8List.fromList(volume.slice(offset, 16));
+    final first = Uint8List.fromList(volume.slice(offset + 16, 16));
+    AesCbcDecrypter(headerKey, iv).decryptInPlace(first);
+    final (headerSize, sizeBytes) = _readVintAt(first, 4);
+    if (headerSize == 0) {
+      throw const RarCorruptException('an encrypted block header is empty');
+    }
+    if (headerSize > _limits.maxHeaderBytes) {
+      throw RarLimitException(
+        'an encrypted block header of $headerSize bytes exceeds the '
+        '${_limits.maxHeaderBytes}-byte limit',
+      );
+    }
+    final plainLength = 4 + sizeBytes + headerSize;
+    final cipherLength = (plainLength + 15) & ~15;
+    if (cipherLength > volume.length - offset - 16) {
+      throw const RarCorruptException(
+        'an encrypted block header extends past the end of its volume',
+      );
+    }
+    final cipher = Uint8List.fromList(volume.slice(offset + 16, cipherLength));
+    AesCbcDecrypter(headerKey, iv).decryptInPlace(cipher);
+    final plain = Uint8List.sublistView(cipher, 0, plainLength);
+    if (crc32Of(Uint8List.sublistView(plain, 4, plainLength)) !=
+        _uint32At(plain, 0)) {
+      throw const RarCorruptException('a block header checksum does not match');
+    }
+    return _blockFromPlaintext(
+      plain,
+      4 + sizeBytes,
+      headerSize,
+      offset + 16 + cipherLength,
+      volume.length,
+    );
+  }
+
+  _Block _blockFromPlaintext(
+    Uint8List plain,
+    int bodyStart,
+    int headerSize,
+    int dataOffset,
+    int volumeLength,
+  ) {
+    if (bodyStart < 0 || bodyStart + headerSize > plain.length) {
+      throw const RarCorruptException('a block header is truncated');
+    }
+    final body = ByteCursor(
+      Uint8List.sublistView(plain, bodyStart, bodyStart + headerSize),
+    );
     final type = body.readVint();
     final flags = body.readVint();
     final extraSize = flags & _extraAreaFlag != 0 ? body.readVint() : 0;
@@ -492,14 +606,16 @@ class Rar5Reader {
         'a block extra area is larger than its header',
       );
     }
-    final extraStart = headerEnd - extraSize;
-    final fieldsLength = extraStart - (position + body.offset);
+    final extraStart = bodyStart + headerSize - extraSize;
+    final fieldsLength = extraStart - (bodyStart + body.offset);
     if (fieldsLength < 0) {
       throw const RarCorruptException(
         'a block extra area overlaps its header fields',
       );
     }
-    if (dataSize > volume.length || headerEnd + dataSize > volume.length) {
+    if (dataOffset < 0 ||
+        dataOffset > volumeLength ||
+        dataSize > volumeLength - dataOffset) {
       throw const RarCorruptException(
         'a block data area extends past the end of its volume',
       );
@@ -510,11 +626,85 @@ class Rar5Reader {
       fields: body.take(fieldsLength),
       extra: extraSize == 0
           ? null
-          : ByteCursor(volume.slice(extraStart, extraSize)),
-      headerEnd: headerEnd,
+          : ByteCursor(
+              Uint8List.sublistView(plain, extraStart, extraStart + extraSize),
+            ),
+      headerEnd: dataOffset,
       dataSize: dataSize,
-      next: headerEnd + dataSize,
+      next: dataOffset + dataSize,
     );
+  }
+}
+
+(int, int) _readVintAt(Uint8List bytes, int offset) {
+  var value = 0;
+  var shift = 0;
+  for (var count = 0; ; count++) {
+    if (offset + count >= bytes.length) {
+      throw const RarCorruptException('a block header size is truncated');
+    }
+    final byte = bytes[offset + count];
+    value |= (byte & 0x7F) << shift;
+    if (byte & 0x80 == 0) return (value, count + 1);
+    shift += 7;
+    if (count == _maxHeaderSizeBytes - 1) {
+      throw const RarFormatException(
+        'a block header size is longer than three bytes',
+      );
+    }
+  }
+}
+
+bool _sameBytes(List<int> left, List<int> right) {
+  if (left.length != right.length) return false;
+  for (var index = 0; index < left.length; index++) {
+    if (left[index] != right[index]) return false;
+  }
+  return true;
+}
+
+int _uint32At(Uint8List bytes, int offset) =>
+    (bytes[offset] |
+        (bytes[offset + 1] << 8) |
+        (bytes[offset + 2] << 16) |
+        (bytes[offset + 3] << 24)) &
+    0xFFFFFFFF;
+
+class _FileEncryption {
+  _FileEncryption({
+    required this.password,
+    required this.iv,
+    required this.passwordCheck,
+    required this.useMac,
+    required this.deriveKeys,
+  });
+
+  final String? password;
+  final Uint8List iv;
+  final Uint8List? passwordCheck;
+  final bool useMac;
+  final Rar5Keys Function() deriveKeys;
+  Rar5Keys? _keys;
+
+  Rar5Keys get keys {
+    if (password == null) {
+      throw const RarPasswordException('the file is encrypted');
+    }
+    final keys = _keys ??= deriveKeys();
+    final check = passwordCheck;
+    if (check != null && !_sameBytes(keys.pswCheck, check)) {
+      throw const RarPasswordException('the file password is incorrect');
+    }
+    return keys;
+  }
+
+  Uint8List? Function()? get hashKeyProvider =>
+      useMac ? () => keys.hashKey : null;
+
+  Uint8List transform(Uint8List packed) {
+    final output = Uint8List.fromList(packed);
+    AesCbcDecrypter(keys.key, iv).decryptInPlace(output);
+    return output;
   }
 }
 

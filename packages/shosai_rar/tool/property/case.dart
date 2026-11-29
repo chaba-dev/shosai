@@ -137,7 +137,7 @@ class CaseSpec {
       password: password,
       encryptHeaders: encryptHeaders,
       files: files,
-      expectUnsupported: rar5 && password != null,
+      expectUnsupported: false,
     );
   }
 
@@ -174,7 +174,7 @@ class CaseSpec {
                   encryptHeaders: encryption == 'headers',
                   files: files,
                   extraArgs: !rar5 && level == 5 ? const ['-mct-'] : const [],
-                  expectUnsupported: rar5 && encryption != 'plain',
+                  expectUnsupported: false,
                 ),
               );
             }
@@ -206,7 +206,40 @@ class CaseSpec {
         encryptHeaders: false,
         files: [FileSpec('text.txt', ContentKind.text, 22277, 99)],
         extraArgs: const ['-mct+'],
-        expectUnsupported: true,
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-ppmd-solid',
+        rar5: false,
+        level: 5,
+        solid: true,
+        volumeSize: null,
+        password: null,
+        encryptHeaders: false,
+        files: [
+          FileSpec('a.txt', ContentKind.text, 22277, 99),
+          FileSpec('b.txt', ContentKind.text, 10000, 100),
+        ],
+        extraArgs: const ['-mct+'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-ppmd-mixed',
+        rar5: false,
+        level: 5,
+        solid: true,
+        volumeSize: null,
+        password: null,
+        encryptHeaders: false,
+        files: [
+          FileSpec('cover.bmp', ContentKind.bitmap, 300000, 4),
+          FileSpec('info.nfo', ContentKind.text, 22277, 99),
+          FileSpec('page.bmp', ContentKind.bitmap, 300000, 5),
+          FileSpec('more.nfo', ContentKind.text, 40000, 101),
+        ],
+        extraArgs: const ['-mct', '-ds'],
       ),
     );
     cases.add(
@@ -220,7 +253,6 @@ class CaseSpec {
         encryptHeaders: true,
         files: [FileSpec('text.txt', ContentKind.text, 22277, 99)],
         extraArgs: const ['-mct+'],
-        expectUnsupported: true,
       ),
     );
     cases.add(
