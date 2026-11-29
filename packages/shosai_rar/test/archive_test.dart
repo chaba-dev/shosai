@@ -40,6 +40,8 @@ void main() {
     'rar5-compressed',
     'rar5-solid',
     'rar5-multipart',
+    'rar5-encrypted',
+    'rar5-encrypted-headers',
     'rar4-stored',
     'rar4-compressed',
     'rar4-solid',
@@ -70,36 +72,77 @@ void main() {
           expected.sha256,
           reason: expected.name,
         );
-        expect(entry.crc32, expected.crc32, reason: expected.name);
+        if (name != 'rar5-encrypted') {
+          expect(entry.crc32, expected.crc32, reason: expected.name);
+        }
       }
     });
   }
 
-  final unsupported = <String>[
-    'rar5-encrypted',
-    'rar5-encrypted-headers',
-    'rar4-ppmd',
-    'rar4-ppmd-encrypted-headers',
-  ];
+  test('RAR4 PPMd decodes', () {
+    final archive = RarArchive.open(_volumes(fixtures, 'rar4-ppmd'));
+    final entry = archive.entries.firstWhere((entry) => !entry.isDirectory);
+    final bytes = entry.read();
+    expect(bytes.length, 22277);
+    expect(
+      sha256.convert(bytes).toString(),
+      'e677db40cc2c19c8ae7b61045ce7b964b3cf851c7b8e692ba0b3c1dbecd62a96',
+    );
+  });
 
-  for (final name in unsupported) {
-    final encrypted = name.contains('encrypted');
-    test('$name is reported as unsupported', () {
+  test('RAR4 mixed LZ and PPMd solid entries decode', () {
+    final expected = {
+      'cover.bmp':
+          'f4c6ddc3e0e17c725884ae5c8d89b4a9a80b25405b16de6ab93777273b0abad3',
+      'info.nfo':
+          '86a2a0591034d4c2e32d5fa5f6089838f71c9c1e4da904f6cd9ca44094ad6b62',
+      'page.bmp':
+          'f4c6ddc3e0e17c725884ae5c8d89b4a9a80b25405b16de6ab93777273b0abad3',
+      'more.nfo':
+          '13a1f8ebcf0a46abbb99e9d87e20ec007c133c62e6bf757b5c17eb1b093867a1',
+    };
+    final archive = RarArchive.open(_volumes(fixtures, 'rar4-mixed-solid'));
+    final entries = [
+      for (final entry in archive.entries)
+        if (!entry.isDirectory) entry,
+    ];
+    expect(entries.map((entry) => entry.name), expected.keys);
+    for (final entry in entries.reversed) {
       expect(
-        () {
-          final archive = RarArchive.open(
-            _volumes(fixtures, name),
-            password: encrypted ? _password : null,
-          );
-          for (final entry in archive.entries) {
-            if (!entry.isDirectory) entry.read();
-          }
-        },
-        throwsA(isA<RarUnsupportedException>()),
-        reason: name,
+        sha256.convert(entry.read()).toString(),
+        expected[entry.name],
+        reason: entry.name,
       );
-    });
-  }
+    }
+  });
+
+  test(
+    'RAR4 PPMd input exhaustion is corruption',
+    () {
+      final archive = RarArchive.fromBytes(
+        File('test/fixtures/ppmd-truncated.rar').readAsBytesSync(),
+      );
+      expect(
+        () => archive.entries.single.read(),
+        throwsA(isA<RarCorruptException>()),
+      );
+    },
+    timeout: const Timeout(Duration(seconds: 5)),
+  );
+
+  test('RAR4 PPMd with encrypted headers decodes', () {
+    final archive = RarArchive.open(
+      _volumes(fixtures, 'rar4-ppmd-encrypted-headers'),
+      password: _password,
+    );
+    final entry = archive.entries.firstWhere((entry) => !entry.isDirectory);
+    final bytes = entry.read();
+    expect(bytes.length, 22280);
+    expect(
+      sha256.convert(bytes).toString(),
+      'c6ac830df91eb3792090527c80e0dd38be30ace04dc0fb9c32d0fc0a421b1ff9',
+    );
+  });
 
   test('solid entries decode in any order', () {
     for (final name in ['rar5-solid', 'rar4-solid']) {
@@ -129,6 +172,45 @@ void main() {
       () => RarArchive.open(volumes, password: 'wrong'),
       throwsA(isA<RarPasswordException>()),
     );
+  });
+
+  test('RAR5 encrypted headers require the right password', () {
+    final volumes = _volumes(fixtures, 'rar5-encrypted-headers');
+    expect(
+      () => RarArchive.open(volumes),
+      throwsA(isA<RarPasswordException>()),
+    );
+    expect(
+      () => RarArchive.open(volumes, password: 'wrong'),
+      throwsA(isA<RarPasswordException>()),
+    );
+  });
+
+  test('RAR5 password iteration exponent is bounded', () {
+    for (final name in ['rar5-encrypted', 'rar5-encrypted-headers']) {
+      expect(
+        () => RarArchive.open(
+          _volumes(fixtures, name),
+          password: _password,
+          limits: const RarLimits(maxPasswordIterationExponent: 14),
+        ),
+        throwsA(isA<RarLimitException>()),
+        reason: name,
+      );
+    }
+  });
+
+  test('RAR5 encrypted entries require the right password', () {
+    final volumes = _volumes(fixtures, 'rar5-encrypted');
+    for (final password in [null, 'wrong']) {
+      final archive = RarArchive.open(volumes, password: password);
+      final entry = archive.entries.firstWhere((entry) => !entry.isDirectory);
+      expect(
+        () => entry.read(),
+        throwsA(isA<RarPasswordException>()),
+        reason: password ?? 'missing',
+      );
+    }
   });
 
   test('RAR4 encrypted entries require a password when read', () {

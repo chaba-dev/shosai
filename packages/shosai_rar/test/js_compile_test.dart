@@ -36,6 +36,9 @@ void main() {
     final encryptedHeaders = base64Encode(
       File('test/fixtures/rar4-encrypted-headers.rar').readAsBytesSync(),
     );
+    final ppmd = base64Encode(
+      File('test/fixtures/rar4-ppmd.rar').readAsBytesSync(),
+    );
     final password =
         (jsonDecode(File('test/fixtures/manifest.json').readAsStringSync())
                 as Map<String, dynamic>)['password']
@@ -46,6 +49,7 @@ void main() {
         ..writeAsStringSync('''
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:shosai_rar/shosai_rar.dart';
 import 'package:shosai_rar/src/crc32.dart';
 import 'package:shosai_rar/src/rar4/reader.dart';
@@ -62,8 +66,13 @@ void main() {
     final entry = decoded.entries.firstWhere((entry) => entry.name == 'audio.wav');
     final bytes = entry.read();
     print('audio \${bytes.length} \${crc32Of(bytes).toRadixString(16)}');
-  }
-  print('size \${rar4ComposeSize(123, 1)}');
+    }
+    final ppmdArchive = RarArchive.fromBytes(base64Decode('$ppmd'));
+    final ppmdBytes = ppmdArchive.entries
+      .firstWhere((entry) => entry.name == 'work/ppmd.txt')
+      .read();
+    print('ppmd \${sha256.convert(ppmdBytes)}');
+    print('size \${rar4ComposeSize(123, 1)}');
   print('within \${rar4SizeExceeds(123, 1, 4294967419)}');
   print('over \${rar4SizeExceeds(124, 1, 4294967419)}');
 }
@@ -86,6 +95,12 @@ void main() {
       final output = run.stdout as String;
       expect(output, contains('audio 17684 9b5f62e7'));
       expect('audio 17684 9b5f62e7'.allMatches(output), hasLength(2));
+      expect(
+        output,
+        contains(
+          'ppmd e677db40cc2c19c8ae7b61045ce7b964b3cf851c7b8e692ba0b3c1dbecd62a96',
+        ),
+      );
       expect(output, contains('size 4294967419'));
       expect(output, contains('within false'));
       expect(output, contains('over true'));
