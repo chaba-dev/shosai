@@ -57,6 +57,13 @@ void main() {
       expect(cursor.remaining, 0);
     });
 
+    test('reads a 64-bit integer without truncating its high word', () {
+      final cursor = ByteCursor(
+        Uint8List.fromList([0x7B, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]),
+      );
+      expect(cursor.readUint64(), 0x10000007B);
+    });
+
     test('reads zero-padded and multi-byte vints', () {
       expect(
         ByteCursor(Uint8List.fromList([0x80, 0x80, 0x01])).readVint(),

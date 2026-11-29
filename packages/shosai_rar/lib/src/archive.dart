@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'entry.dart';
 import 'errors.dart';
+import 'rar4/reader.dart';
 import 'rar5.dart';
 import 'types.dart';
 
@@ -31,8 +32,12 @@ class RarArchive {
     }
     final format = _detectFormat(volumes.first);
     if (format == RarFormat.rar4) {
-      throw const RarUnsupportedException(
-        'RAR 4 archives are not supported yet',
+      final reader = Rar4Reader(volumes, password: password, limits: limits);
+      return RarArchive._(
+        format: RarFormat.rar4,
+        entries: entriesFor(reader.entries),
+        isEncrypted: reader.isEncrypted,
+        limits: limits,
       );
     }
     final contents = Rar5Reader(volumes, password, limits).read();

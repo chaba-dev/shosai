@@ -36,6 +36,7 @@ class EntryData {
     required this.modified,
     required this.password,
     required List<PackedSegment> segments,
+    this.decryptsData = false,
   }) : _segments = segments {
     for (final segment in segments) {
       _packedSize += segment.length;
@@ -57,8 +58,11 @@ class EntryData {
   /// Compression version: 0 for RAR 5.0, 1 for RAR 7.0.
   final int compressionVersion;
 
-  /// Decodes a compressed entry; installed by the container reader.
+  /// Decodes an entry; installed by the container reader.
   Uint8List Function()? decoder;
+
+  /// Whether [decoder] decrypts encrypted data itself.
+  final bool decryptsData;
 
   /// Stored CRC-32 (or RAR 5 data MAC) of the whole entry, when recorded.
   int? crc32;
@@ -116,7 +120,7 @@ class EntryData {
   /// Decodes the entry into a new buffer.
   Uint8List read() {
     if (isDirectory) return Uint8List(0);
-    if (isEncrypted) {
+    if (isEncrypted && !decryptsData) {
       if (password == null) {
         throw RarPasswordException(
           '"$name" is encrypted and no password was supplied',
@@ -125,7 +129,7 @@ class EntryData {
       throw RarUnsupportedException('encrypted file data is not supported yet');
     }
     final Uint8List bytes;
-    if (method == 0) {
+    if (method == 0 && !decryptsData) {
       bytes = readStored();
     } else {
       final decode = decoder;

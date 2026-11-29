@@ -1,7 +1,8 @@
 name: shosai_rar
 description: >-
-  Pure-Dart RAR 5 reader for stored and LZ/Huffman-compressed entries, solid
-  streams, multi-volume sets, and the standard post-processing filters.
+  Pure-Dart RAR 4 and RAR 5 reader for stored and LZ/Huffman-compressed entries,
+  solid streams, multi-volume sets, RAR 4 AES-128 encryption, and the standard
+  post-processing filters.
 publish_to: none
 version: 0.1.0
 

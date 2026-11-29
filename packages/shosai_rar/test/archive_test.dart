@@ -40,11 +40,21 @@ void main() {
     'rar5-compressed',
     'rar5-solid',
     'rar5-multipart',
+    'rar4-stored',
+    'rar4-compressed',
+    'rar4-solid',
+    'rar4-multipart',
+    'rar4-encrypted',
+    'rar4-encrypted-headers',
   ];
 
   for (final name in supported) {
+    final encrypted = name.contains('encrypted');
     test('$name lists and decodes every entry', () {
-      final archive = RarArchive.open(_volumes(fixtures, name));
+      final archive = RarArchive.open(
+        _volumes(fixtures, name),
+        password: encrypted ? _password : null,
+      );
       final entries = {
         for (final entry in archive.entries)
           if (!entry.isDirectory) entry.name: entry,
@@ -68,13 +78,8 @@ void main() {
   final unsupported = <String>[
     'rar5-encrypted',
     'rar5-encrypted-headers',
-    'rar4-stored',
-    'rar4-compressed',
-    'rar4-solid',
-    'rar4-encrypted',
-    'rar4-encrypted-headers',
-    'rar4-multipart',
     'rar4-ppmd',
+    'rar4-ppmd-encrypted-headers',
   ];
 
   for (final name in unsupported) {
@@ -97,39 +102,66 @@ void main() {
   }
 
   test('solid entries decode in any order', () {
-    final archive = RarArchive.open(_volumes(fixtures, 'rar5-solid'));
-    final entries = [
-      for (final entry in archive.entries)
-        if (!entry.isDirectory) entry,
-    ].reversed.toList();
-    for (final entry in entries) {
-      final expected = _expected[entry.name]!;
+    for (final name in ['rar5-solid', 'rar4-solid']) {
+      final archive = RarArchive.open(_volumes(fixtures, name));
+      final entries = [
+        for (final entry in archive.entries)
+          if (!entry.isDirectory) entry,
+      ].reversed.toList();
+      for (final entry in entries) {
+        final expected = _expected[entry.name]!;
+        expect(
+          sha256.convert(entry.read()).toString(),
+          expected.sha256,
+          reason: '$name/${entry.name}',
+        );
+      }
+    }
+  });
+
+  test('RAR4 encrypted headers require the right password', () {
+    final volumes = _volumes(fixtures, 'rar4-encrypted-headers');
+    expect(
+      () => RarArchive.open(volumes),
+      throwsA(isA<RarPasswordException>()),
+    );
+    expect(
+      () => RarArchive.open(volumes, password: 'wrong'),
+      throwsA(isA<RarPasswordException>()),
+    );
+  });
+
+  test('RAR4 encrypted entries require a password when read', () {
+    final archive = RarArchive.open(_volumes(fixtures, 'rar4-encrypted'));
+    final entry = archive.entries.firstWhere((entry) => !entry.isDirectory);
+    expect(entry.isEncrypted, isTrue);
+    expect(() => entry.read(), throwsA(isA<RarPasswordException>()));
+  });
+
+  test('entry limits are enforced before decoding', () {
+    for (final name in ['rar5-compressed', 'rar4-compressed']) {
       expect(
-        sha256.convert(entry.read()).toString(),
-        expected.sha256,
-        reason: entry.name,
+        () => RarArchive.open(
+          _volumes(fixtures, name),
+          limits: const RarLimits(maxEntryBytes: 100),
+        ),
+        throwsA(isA<RarLimitException>()),
+        reason: name,
       );
     }
   });
 
-  test('entry limits are enforced before decoding', () {
-    expect(
-      () => RarArchive.open(
-        _volumes(fixtures, 'rar5-compressed'),
-        limits: const RarLimits(maxEntryBytes: 100),
-      ),
-      throwsA(isA<RarLimitException>()),
-    );
-  });
-
   test('packed input is bounded before buffering', () {
-    expect(
-      () => RarArchive.open(
-        _volumes(fixtures, 'rar5-stored'),
-        limits: const RarLimits(maxPackedBytes: 100),
-      ),
-      throwsA(isA<RarLimitException>()),
-    );
+    for (final name in ['rar5-stored', 'rar4-stored']) {
+      expect(
+        () => RarArchive.open(
+          _volumes(fixtures, name),
+          limits: const RarLimits(maxPackedBytes: 100),
+        ),
+        throwsA(isA<RarLimitException>()),
+        reason: name,
+      );
+    }
   });
 
   test('split parts cannot raise the entry limit', () {
@@ -212,36 +244,44 @@ void main() {
   });
 
   test('multi-volume order is validated', () {
-    final files = _volumeFiles(fixtures, 'rar5-multipart');
-    final sources = [
-      for (final file in files) RarBytes(file.readAsBytesSync()),
-    ];
-    expect(
-      () => RarArchive.open(sources.reversed.toList()),
-      throwsA(isA<RarException>()),
-      reason: 'reversed',
-    );
-    expect(
-      () {
-        final archive = RarArchive.open([sources.first]);
-        for (final entry in archive.entries) {
-          if (!entry.isDirectory) entry.read();
-        }
-      },
-      throwsA(isA<RarException>()),
-      reason: 'missing later volumes',
-    );
+    for (final name in ['rar5-multipart', 'rar4-multipart']) {
+      final files = _volumeFiles(fixtures, name);
+      final sources = [
+        for (final file in files) RarBytes(file.readAsBytesSync()),
+      ];
+      expect(
+        () => RarArchive.open(sources.reversed.toList()),
+        throwsA(isA<RarException>()),
+        reason: '$name reversed',
+      );
+      expect(
+        () {
+          final archive = RarArchive.open([sources.first]);
+          for (final entry in archive.entries) {
+            if (!entry.isDirectory) entry.read();
+          }
+        },
+        throwsA(isA<RarException>()),
+        reason: '$name missing later volumes',
+      );
+    }
   });
 
   test('solid and metadata flags are exposed', () {
-    final archive = RarArchive.open(_volumes(fixtures, 'rar5-solid'));
-    final files = [
-      for (final entry in archive.entries)
-        if (!entry.isDirectory) entry,
-    ];
-    expect(files.first.isSolid, isFalse);
-    expect(files.skip(1).any((entry) => entry.isSolid), isTrue);
-    expect(files.every((entry) => entry.modified != null), isTrue);
+    for (final name in ['rar5-solid', 'rar4-solid']) {
+      final archive = RarArchive.open(_volumes(fixtures, name));
+      final files = [
+        for (final entry in archive.entries)
+          if (!entry.isDirectory) entry,
+      ];
+      expect(files.first.isSolid, isFalse, reason: name);
+      expect(files.skip(1).any((entry) => entry.isSolid), isTrue, reason: name);
+      expect(
+        files.every((entry) => entry.modified != null),
+        isTrue,
+        reason: name,
+      );
+    }
   });
 
   test('non-RAR input is rejected', () {
