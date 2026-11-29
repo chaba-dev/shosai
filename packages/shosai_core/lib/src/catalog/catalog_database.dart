@@ -224,7 +224,12 @@ void importCatalog(String stage, String manifestText, Uri root) {
       }
     }
     try {
+      // Editions titled apart from their work, such as an older spelling
+      // (トロツコ for トロッコ) or a translation, find it too.
       for (final row in db.select('''SELECT b.rowid, b.id, b.title,
+        (SELECT group_concat(title, char(10)) FROM
+          (SELECT DISTINCT e.title FROM editions e
+           WHERE e.book_id=b.id AND e.title<>b.title)) AS editions,
         (SELECT group_concat(name, char(10)) FROM
           (SELECT a.name FROM book_authors ba JOIN authors a ON a.id=ba.author_id
            WHERE ba.book_id=b.id
@@ -234,7 +239,9 @@ void importCatalog(String stage, String manifestText, Uri root) {
            WHERE ba.book_id=b.id)) AS authors FROM books b''')) {
         insert.execute([
           row['rowid'],
-          caseFold(row['title'] as String),
+          caseFold(
+            [row['title'] as String, ?row['editions'] as String?].join('\n'),
+          ),
           caseFold(
             [?row['authors'] as String?, ...?credited[row['id']]].join('\n'),
           ),
@@ -280,10 +287,11 @@ T _read<T>(String path, T Function(Database) body) {
     switch (db.userVersion) {
       case catalogDatabaseVersion:
         break;
-      case 2:
-        // Version 2 has every table; only its search index lacks the
-        // contributors credited in edition labels. It stays readable until a
-        // refresh rebuilds it.
+      case 2 || 3:
+        // These have every table; only their search index lacks the
+        // contributors credited in edition labels (2) or the titles of
+        // editions titled apart from their work (2 and 3). They stay readable
+        // until a refresh rebuilds them.
         break;
       case 1:
         // A catalog installed before the details tables stays searchable until
