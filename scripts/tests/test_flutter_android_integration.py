@@ -22,7 +22,12 @@ class FlutterAndroidIntegrationTest(unittest.TestCase):
             self.assertEqual(
                 {data.get(android + "mimeType") for data in item.findall("data")}
                 - {None},
-                {"application/epub+zip", "application/pdf"},
+                {
+                    "application/epub+zip",
+                    "application/pdf",
+                    "application/vnd.comicbook+zip",
+                    "application/x-cbz",
+                },
             )
             self.assertEqual(
                 {category.get(android + "name") for category in item.findall("category")},
