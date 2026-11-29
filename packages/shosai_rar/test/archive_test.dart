@@ -238,6 +238,107 @@ void main() {
     expect(() => entry.read(), throwsA(isA<RarLimitException>()));
   });
 
+  test('RAR4 header salts obey the password derivation budget', () {
+    final volumes = _volumes(fixtures, 'rar4-encrypted-headers');
+    expect(
+      () => RarArchive.open(
+        volumes,
+        password: _password,
+        limits: const RarLimits(maxPasswordKdfPairs: 0),
+      ),
+      throwsA(isA<RarLimitException>()),
+    );
+
+    // Every header and file in this archive shares one salt. Repeated
+    // headers and file reads must not consume additional budget.
+    final archive = RarArchive.open(
+      volumes,
+      password: _password,
+      limits: const RarLimits(maxPasswordKdfPairs: 1),
+    );
+    for (final entry in archive.entries.reversed) {
+      if (entry.isDirectory) continue;
+      expect(
+        sha256.convert(entry.read()).toString(),
+        _expected[entry.name]!.sha256,
+      );
+      expect(
+        sha256.convert(entry.read()).toString(),
+        _expected[entry.name]!.sha256,
+      );
+    }
+  });
+
+  test('RAR4 header and file salts share one budget', () {
+    final volumes = _volumes(fixtures, 'rar4-encrypted-appended');
+    final archive = RarArchive.open(
+      volumes,
+      password: _password,
+      limits: const RarLimits(maxPasswordKdfPairs: 1),
+    );
+    // The appended file reuses the current header salt, but the original
+    // file keeps its earlier salt. Reading it needs one more derivation.
+    final original = archive.entries.singleWhere(
+      (entry) => entry.name == 'hello.txt',
+    );
+    expect(() => original.read(), throwsA(isA<RarLimitException>()));
+    final appended = archive.entries.singleWhere(
+      (entry) => entry.name == '空/page.txt',
+    );
+    expect(
+      sha256.convert(appended.read()).toString(),
+      _expected[appended.name]!.sha256,
+    );
+    expect(() => original.read(), throwsA(isA<RarLimitException>()));
+
+    final admitted = RarArchive.open(
+      volumes,
+      password: _password,
+      limits: const RarLimits(maxPasswordKdfPairs: 2),
+    );
+    expect(admitted.entries.length, 2);
+    for (final entry in admitted.entries) {
+      expect(
+        sha256.convert(entry.read()).toString(),
+        _expected[entry.name]!.sha256,
+      );
+    }
+  });
+
+  test('RAR4 distinct encrypted header salts share one budget', () {
+    final appended = File(
+      '${fixtures.path}/rar4-encrypted-appended.rar',
+    ).readAsBytesSync();
+    final standard = File(
+      '${fixtures.path}/rar4-encrypted-headers.rar',
+    ).readAsBytesSync();
+    // Splice in a valid end block encrypted with another salt. Each end
+    // block is an eight-byte salt followed by one padded AES block.
+    final bytes = Uint8List.fromList([
+      ...appended.sublist(0, appended.length - 24),
+      ...standard.sublist(standard.length - 24),
+    ]);
+    expect(
+      () => RarArchive.fromBytes(
+        bytes,
+        password: _password,
+        limits: const RarLimits(maxPasswordKdfPairs: 1),
+      ),
+      throwsA(isA<RarLimitException>()),
+    );
+    final archive = RarArchive.fromBytes(
+      bytes,
+      password: _password,
+      limits: const RarLimits(maxPasswordKdfPairs: 3),
+    );
+    for (final entry in archive.entries) {
+      expect(
+        sha256.convert(entry.read()).toString(),
+        _expected[entry.name]!.sha256,
+      );
+    }
+  });
+
   test('RAR4 encrypted entries require a password when read', () {
     final archive = RarArchive.open(_volumes(fixtures, 'rar4-encrypted'));
     final entry = archive.entries.firstWhere((entry) => !entry.isDirectory);

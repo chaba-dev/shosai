@@ -268,13 +268,7 @@ class Rar4Reader {
     if (encryptedHeaders) {
       if (position + 24 > volume.length) return null;
       final salt = Uint8List.fromList(volume.slice(position, 8));
-      final password = _password;
-      if (password == null) {
-        throw const RarPasswordException(
-          'RAR4 archive headers are encrypted and no password was supplied',
-        );
-      }
-      keys = deriveRar3Keys(password, salt);
+      keys = _keysFor(salt, 'archive');
       final first = Uint8List.fromList(volume.slice(position + 8, 16));
       decryptRar3(first, keys);
       final encryptedSize = _uint16(first, 5);
@@ -594,7 +588,10 @@ class Rar4Reader {
       // RAR 3 encrypts file data but stores no password verifier. The key
       // derivation must still be performed for empty entries so a missing
       // password is reported consistently.
-      decryptRar3(packed, _keysFor(file));
+      decryptRar3(
+        packed,
+        _keysFor(file.salt ?? Uint8List(8), 'entry "${file.name}"'),
+      );
     }
     if (file.size == 0 && packed.isEmpty) return Uint8List(0);
     Uint8List output;
@@ -646,15 +643,14 @@ class Rar4Reader {
         'incorrect or the data is corrupt',
       );
 
-  Rar3Keys _keysFor(_FileRecord file) {
-    final salt = file.salt ?? Uint8List(8);
+  Rar3Keys _keysFor(Uint8List salt, String target) {
     final cacheKey = base64Encode(salt);
     final cached = _keyCache[cacheKey];
     if (cached != null) return cached;
     final password = _password;
     if (password == null) {
       throw RarPasswordException(
-        'RAR4 entry "${file.name}" is encrypted and no password was supplied',
+        'RAR4 $target is encrypted and no password was supplied',
       );
     }
     if (_keyCache.length >= _limits.maxPasswordKdfPairs) {
