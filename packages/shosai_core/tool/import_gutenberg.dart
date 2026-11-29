@@ -80,7 +80,7 @@ importGutenbergFile(File input, File output, {required File rdf}) async {
       final bytes = input.path.endsWith('.gz')
           ? _readGzip(input)
           : input.openRead();
-      return await _importRows(db, _readCsvRows(bytes.transform(utf8.decoder)));
+      return await _importRows(db, readCsvRows(bytes.transform(utf8.decoder)));
     } finally {
       db.close();
     }
@@ -624,7 +624,7 @@ enum _CsvField { start, unquoted, quoted, afterQuote }
 
 /// Parse comma-delimited records without treating a read boundary as EOF.
 /// Keep the field and row state so quote pairs and CRLF can span chunks.
-Stream<List<String>> _readCsvRows(Stream<String> chunks) async* {
+Stream<List<String>> readCsvRows(Stream<String> chunks) async* {
   final value = StringBuffer();
   var row = <String>[];
   var field = _CsvField.start;

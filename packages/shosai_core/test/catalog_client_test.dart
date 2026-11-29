@@ -92,6 +92,10 @@ void main() {
       for (final query in ['Edited', 'With', 'images']) {
         expect(await client.search(query: query), isEmpty);
       }
+      // An edition titled apart from its work, here a translation, finds it.
+      for (final query in ['高慢と偏見', '偏見']) {
+        expect((await client.search(query: query)).map((b) => b.id), ['pride']);
+      }
       expect((await client.search(query: 'STRASSE')).map((b) => b.id), [
         'symbols',
       ]);
@@ -423,7 +427,11 @@ void main() {
       );
       now = now.add(const Duration(days: 1));
       expect(await client.refresh(), CatalogRefresh.installed);
-      expect(await client.search(query: 'Pride'), isEmpty);
+      // The editions keep their own title, which still finds the work.
+      expect(
+        (await client.search(query: 'Pride')).single.title,
+        'A changed title',
+      );
       expect((await client.search(query: 'changed')).single.id, 'pride');
       expect(
         Directory(client.directory).listSync().whereType<Directory>(),
@@ -473,26 +481,26 @@ void main() {
       final file = File('${client.directory}/catalog.sqlite3');
       final db = sqlite3.open(file.path);
       try {
-        // Version 2 indexed only a work's authors, not the contributors its
-        // edition labels credit.
-        db.execute('PRAGMA user_version = 2');
-        db.execute('''UPDATE catalog_search SET authors = 'austen, jane'
+        // Version 3 indexed only a work's own title, not those of editions
+        // titled apart from it.
+        db.execute('PRAGMA user_version = 3');
+        db.execute('''UPDATE catalog_search SET title = 'pride and prejudice'
           WHERE rowid = (SELECT rowid FROM books WHERE id = 'pride')''');
       } finally {
         db.close();
       }
       // It stays readable until the refresh replaces it.
       expect((await client.search(query: 'Austen')).single.id, 'pride');
-      expect(await client.search(query: 'Chapman'), isEmpty);
+      expect(await client.search(query: '高慢と偏見'), isEmpty);
       // The previous version recorded its attempt under its own name.
       File(
         '${client.directory}/checked-at-v$catalogDatabaseVersion',
-      ).renameSync('${client.directory}/checked-at-v2');
+      ).renameSync('${client.directory}/checked-at-v3');
       now = now.add(const Duration(hours: 1));
       // The snapshot is unchanged, but the installed index is rebuilt.
       expect(await client.refresh(), CatalogRefresh.installed);
       expect((await client.book('pride'))!.readingEase, 69);
-      expect((await client.search(query: 'Chapman')).single.id, 'pride');
+      expect((await client.search(query: '高慢と偏見')).single.id, 'pride');
       expect(await client.refresh(), CatalogRefresh.notDue);
     },
   );
@@ -690,7 +698,7 @@ Of manners.', 121533, '2022-01-01', 'aozora'),
         ('gutenberg', '1342', 'pride', 'Pride and Prejudice', 'Edited by R. W. Chapman · With images', 0, 'en',
          'https://www.gutenberg.org/ebooks/1342', 'Public domain in the USA',
          'https://www.gutenberg.org/ebooks/1342.epub3.images', 'epub', 12345, NULL),
-        ('aozora', 'translation', 'pride', 'Pride and Prejudice', 'Japanese translation', 1, 'ja',
+        ('aozora', 'translation', 'pride', '高慢と偏見', 'Japanese translation', 1, 'ja',
          'https://www.aozora.gr.jp/translation', 'Public domain in Japan',
          'https://www.aozora.gr.jp/translation.html', 'xhtml', NULL, NULL),
         ('aozora', 'cat', 'cat', '吾輩は猫である', '新字新仮名', 0, 'ja',
