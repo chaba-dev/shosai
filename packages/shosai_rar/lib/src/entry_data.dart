@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'crc32.dart';
 import 'errors.dart';
+import 'rar5_crypto.dart';
 import 'types.dart';
 import 'volume.dart';
 
@@ -37,6 +38,8 @@ class EntryData {
     required this.password,
     required List<PackedSegment> segments,
     this.decryptsData = false,
+    this.packedTransformer,
+    this.hashKey,
   }) : _segments = segments {
     for (final segment in segments) {
       _packedSize += segment.length;
@@ -64,6 +67,14 @@ class EntryData {
   /// Whether [decoder] decrypts encrypted data itself.
   final bool decryptsData;
 
+  /// Decrypts the concatenated packed bytes before decoding.
+  final Uint8List Function(Uint8List packed)? packedTransformer;
+
+  bool get _hasPackedTransformer => packedTransformer != null;
+
+  /// Returns the RAR 5 hash key used when [crc32] is a data MAC.
+  Uint8List? Function()? hashKey;
+
   /// Stored CRC-32 (or RAR 5 data MAC) of the whole entry, when recorded.
   int? crc32;
 
@@ -88,18 +99,27 @@ class EntryData {
       );
       position += segment.length;
     }
-    return bytes;
+    final transform = packedTransformer;
+    return transform == null ? bytes : transform(bytes);
   }
 
   /// Returns the raw bytes of a stored entry.
   Uint8List readStored() {
-    final packed = packedSize;
-    if (packed != size) {
+    final packed = packedBytes();
+    if (_hasPackedTransformer) {
+      if (packed.length < size) {
+        throw RarCorruptException(
+          '"$name" holds ${packed.length} packed bytes but declares $size',
+        );
+      }
+      return Uint8List.sublistView(packed, 0, size);
+    }
+    if (packedSize != size) {
       throw RarCorruptException(
-        '"$name" holds $packed packed bytes but declares $size',
+        '"$name" holds $packedSize packed bytes but declares $size',
       );
     }
-    return packedBytes();
+    return packed;
   }
 
   /// Appends the next part of a split entry.
@@ -110,11 +130,13 @@ class EntryData {
     PackedSegment segment, {
     required int declaredSize,
     required int? declaredCrc,
+    Uint8List? Function()? hashKey,
   }) {
     _segments.add(segment);
     _packedSize += segment.length;
     if (declaredSize > size) size = declaredSize;
     crc32 = declaredCrc;
+    if (hashKey != null) this.hashKey = hashKey;
   }
 
   /// Decodes the entry into a new buffer.
@@ -126,10 +148,12 @@ class EntryData {
           '"$name" is encrypted and no password was supplied',
         );
       }
-      throw RarUnsupportedException('encrypted file data is not supported yet');
+      throw const RarUnsupportedException(
+        'encrypted file data has no decryptor',
+      );
     }
     final Uint8List bytes;
-    if (method == 0 && !decryptsData) {
+    if (method == 0 && (!decryptsData || _hasPackedTransformer)) {
       bytes = readStored();
     } else {
       final decode = decoder;
@@ -146,8 +170,14 @@ class EntryData {
       );
     }
     final expected = crc32;
-    if (expected != null && crc32Of(bytes) != expected) {
-      throw RarCorruptException('the checksum of "$name" does not match');
+    if (expected != null) {
+      final key = hashKey?.call();
+      final actual = key == null
+          ? crc32Of(bytes)
+          : rar5Mac(crc32Of(bytes), key);
+      if (actual != expected) {
+        throw RarCorruptException('the checksum of "$name" does not match');
+      }
     }
     return bytes;
   }

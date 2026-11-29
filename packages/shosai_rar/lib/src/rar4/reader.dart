@@ -611,10 +611,10 @@ class Rar4Reader {
           windowSize: file.windowSize,
           solid: solid,
         );
-      } on RarLimitException {
-        // A configured dictionary/entry cap is not a credential failure.
-        rethrow;
       } on RarException {
+        // For data-only encryption a wrong password can look like an
+        // impossible PPMd model size. Without a header verifier, keep the
+        // established password-error contract.
         if (file.encrypted && !_headerPasswordVerified) {
           throw _passwordFailure(file);
         }

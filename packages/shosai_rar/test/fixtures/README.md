@@ -17,19 +17,22 @@ in `manifest.json`.
 | `rar5-multipart` | RAR 5 volume chaining, split files |
 | `rar4-*` | The same matrix for RAR 4.x (version 29) |
 | `rar4-encrypted*` | RAR 3 AES-128 data and encrypted headers |
-| `rar4-ppmd` | RAR 4 PPMd block; the reader rejects it explicitly |
-| `rar4-ppmd-encrypted-headers` | RAR 4 PPMd with verified encrypted headers; still unsupported |
+| `rar4-ppmd` | RAR 4 PPMd variant-H block |
+| `rar4-ppmd-encrypted-headers` | RAR 4 PPMd with encrypted headers |
+| `rar4-mixed-solid` | RAR 4 solid archive mixing LZ and PPMd files |
 | `rar4-window-filter` | RAR 4 64 KiB dictionary history wrap and a filter beyond one window |
 
 The password is `shosai` (also in `manifest.json`). Directory entries are not
 listed in the manifest; tests compare only regular files.
 
 The regression archives `filter-300000.rar`, `chunk-truncated.rar`,
-`chunk-no-last.rar`, and `timestamp.rar` are small synthetic cases for
-filter-offset, chunk-length, final-chunk, and time-record behavior. They are
-committed so `dart test` runs without the RAR authoring binary; the generator
-below does not create them. `rar4-window-filter` is generated separately with a
-64 KiB dictionary and records its entries in `rar4-window-filter.json`.
+`chunk-no-last.rar`, `timestamp.rar`, and `ppmd-truncated.rar` are small
+synthetic cases for filter-offset, chunk-length, final-chunk, time-record, and
+truncated-PPMd behavior. They are committed so `dart test` runs without the RAR
+authoring binary; the generator below does not create them.
+`rar4-window-filter` is generated separately with a 64 KiB dictionary and
+records its entries in `rar4-window-filter.json`. `rar4-mixed-solid` uses the
+same mixed LZ/PPMd inputs as the `matrix-ppmd-mixed` property case.
 
 Regenerate with:
 
