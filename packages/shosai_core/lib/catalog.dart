@@ -4,6 +4,13 @@ library;
 
 import 'dart:convert';
 
+export 'src/catalog/aozora_epub.dart'
+    show
+        aozoraEpub,
+        aozoraImages,
+        maxAozoraImageBytes,
+        maxAozoraImages,
+        maxAozoraPageBytes;
 export 'src/catalog/catalog_client.dart';
 
 const catalogDatabaseVersion = 4;
