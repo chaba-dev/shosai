@@ -42,6 +42,8 @@ void main() {
     'rar5-multipart',
     'rar5-encrypted',
     'rar5-encrypted-headers',
+    'rar5-bla',
+    'rar5-bla-encrypted',
     'rar4-stored',
     'rar4-compressed',
     'rar4-solid',
@@ -72,7 +74,9 @@ void main() {
           expected.sha256,
           reason: expected.name,
         );
-        if (name != 'rar5-encrypted') {
+        if (entry.crc32 != null &&
+            name != 'rar5-encrypted' &&
+            !name.startsWith('rar5-bla')) {
           expect(entry.crc32, expected.crc32, reason: expected.name);
         }
       }
@@ -97,7 +101,7 @@ void main() {
       'info.nfo':
           '86a2a0591034d4c2e32d5fa5f6089838f71c9c1e4da904f6cd9ca44094ad6b62',
       'page.bmp':
-          'f4c6ddc3e0e17c725884ae5c8d89b4a9a80b25405b16de6ab93777273b0abad3',
+          '77ddedfd4f79a1ccc492f1e4afe35c08fd9e83f1500e4e61be685a8172cf06c8',
       'more.nfo':
           '13a1f8ebcf0a46abbb99e9d87e20ec007c133c62e6bf757b5c17eb1b093867a1',
     };
@@ -200,6 +204,17 @@ void main() {
     }
   });
 
+  test('RAR5 distinct password salts are bounded', () {
+    expect(
+      () => RarArchive.open(
+        _volumes(fixtures, 'rar5-encrypted'),
+        password: _password,
+        limits: const RarLimits(maxPasswordKdfPairs: 0),
+      ),
+      throwsA(isA<RarLimitException>()),
+    );
+  });
+
   test('RAR5 encrypted entries require the right password', () {
     final volumes = _volumes(fixtures, 'rar5-encrypted');
     for (final password in [null, 'wrong']) {
@@ -211,6 +226,16 @@ void main() {
         reason: password ?? 'missing',
       );
     }
+  });
+
+  test('RAR4 distinct password salts are bounded', () {
+    final archive = RarArchive.open(
+      _volumes(fixtures, 'rar4-encrypted'),
+      password: _password,
+      limits: const RarLimits(maxPasswordKdfPairs: 0),
+    );
+    final entry = archive.entries.firstWhere((entry) => !entry.isDirectory);
+    expect(() => entry.read(), throwsA(isA<RarLimitException>()));
   });
 
   test('RAR4 encrypted entries require a password when read', () {

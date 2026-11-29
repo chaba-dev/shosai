@@ -63,6 +63,7 @@ final class LibraryImportSelection {
     required this.managed,
     this.directory = false,
     this.handed = false,
+    this.names,
     this.runner,
     this.cleanup,
     this.openSingleBook = false,
@@ -75,6 +76,7 @@ final class LibraryImportSelection {
       managed = false,
       directory = false,
       handed = false,
+      names = null,
       runner = null,
       cleanup = null,
       openSingleBook = false;
@@ -87,6 +89,10 @@ final class LibraryImportSelection {
   /// another app: saved to the _Save new books to_ location under their own
   /// names (RFD 12 outcome 6), not into private storage.
   final bool handed;
+
+  /// For [handed] paths that do not carry the book's name, its name, one per
+  /// path.
+  final List<String>? names;
   final LibraryImportRunner? runner;
   final Future<void> Function()? cleanup;
   final LibraryConnectionKind? connect;

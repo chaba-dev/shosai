@@ -35,6 +35,7 @@ class RarLimits {
     this.maxHeaderBytes = 2 * 1024 * 1024,
     this.maxDictionaryBytes = 64 * 1024 * 1024,
     this.maxPasswordIterationExponent = 20,
+    this.maxPasswordKdfPairs = 16,
   });
 
   /// Maximum number of entries, directory entries included.
@@ -57,6 +58,9 @@ class RarLimits {
 
   /// Maximum RAR 5 PBKDF2 iteration exponent (`1 << exponent` rounds).
   final int maxPasswordIterationExponent;
+
+  /// Maximum distinct RAR 4/5 password salt/exponent pairs.
+  final int maxPasswordKdfPairs;
 }
 
 /// Container generation of an archive.

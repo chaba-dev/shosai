@@ -1001,6 +1001,26 @@ void main() {
       expect(target.listSync(), isEmpty);
     });
 
+    test(
+      'a dotted handed name keeps its inner dots and its content decides the format',
+      () async {
+        final target = await connect();
+        final pdf = File(
+          'packages/shosai_core/test/fixtures/sample.pdf',
+        ).readAsBytesSync();
+        final report = await folders.saveHandedBooks(
+          [hand('document', pdf), hand('document-2')],
+          names: ['Paper.epub.pdf', 'Report.v2.epub'],
+        );
+        expect(report.failed, 0);
+        expect(target.listSync().map((e) => e.uri.pathSegments.last).toSet(), {
+          'Paper.epub.pdf',
+          'Report.v2.epub',
+        });
+        expect(File('${target.path}/Paper.epub.pdf').readAsBytesSync(), pdf);
+      },
+    );
+
     test('a failed file is reported and the rest are still saved', () async {
       final target = await connect();
       final report = await folders.saveHandedBooks([
