@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "name": "head.txt",
+      "size": 180000,
+      "crc32": "695e52fb",
+      "sha256": "489601889ad0202b1b89d2cd755e82dee28053b8bbaffe8c68eeb23703955bc0"
+    },
+    {
+      "name": "tail.txt",
+      "size": 50000,
+      "crc32": "01628cda",
+      "sha256": "fc142921000affad5e9b1d8e6356dc14f5dc4c744acdeabc3d23f89e4ed9b807"
+    }
+  ]
+}

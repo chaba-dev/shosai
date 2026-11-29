@@ -43,6 +43,36 @@ void main() {
     }
   });
 
+  for (final fixture in ['rar4-ppmd-allocator-solid', 'rar4-ppmd-rescale']) {
+    test('$fixture preserves bytes across repeated out-of-order reads', () {
+      final spec =
+          jsonDecode(File('${fixtures.path}/$fixture.json').readAsStringSync())
+              as Map<String, dynamic>;
+      final expected = {
+        for (final entry in spec['entries'] as List<dynamic>)
+          entry['name'] as String: entry as Map<String, dynamic>,
+      };
+      final archive = RarArchive.fromBytes(
+        File('${fixtures.path}/$fixture.rar').readAsBytesSync(),
+      );
+      expect(archive.entries.map((entry) => entry.name), expected.keys);
+      if (fixture.endsWith('-solid')) {
+        expect(archive.entries.last.isSolid, isTrue);
+      }
+      // Tail first must replay the head; head next resets the solid model;
+      // tail again must continue it without retaining stale allocator state.
+      for (final entry in [...archive.entries.reversed, archive.entries.last]) {
+        final bytes = entry.read();
+        expect(bytes.length, expected[entry.name]!['size'], reason: entry.name);
+        expect(
+          sha256.convert(bytes).toString(),
+          expected[entry.name]!['sha256'],
+          reason: entry.name,
+        );
+      }
+    });
+  }
+
   test('RAR4 wrong data passwords fail on every entry', () {
     final archive = RarArchive.open(
       _volumes(fixtures, 'rar4-encrypted'),
