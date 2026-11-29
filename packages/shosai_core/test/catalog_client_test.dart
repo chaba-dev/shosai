@@ -78,6 +78,15 @@ void main() {
           'Austen, Jane',
         ]);
       }
+      // A contributor credited only in an edition's label finds the work,
+      // but is not one of its authors; the label's other words find nothing.
+      for (final query in ['Chapman', 'R. W. Chapman']) {
+        expect((await client.search(query: query)).map((b) => b.id), ['pride']);
+        expect(await client.authors(query: query), isEmpty);
+      }
+      for (final query in ['Edited', 'With images']) {
+        expect(await client.search(query: query), isEmpty);
+      }
       expect((await client.search(query: 'STRASSE')).map((b) => b.id), [
         'symbols',
       ]);
@@ -183,7 +192,7 @@ void main() {
           (
             'gutenberg',
             'Project Gutenberg',
-            'With images',
+            'Edited by R. W. Chapman · With images',
             'Public domain in the USA',
             12345,
           ),
@@ -259,7 +268,10 @@ void main() {
       final pride = (await client.book('pride'))!;
       expect(pride.editions.map((e) => e.sizeBytes), [null, null]);
       expect((pride.released, pride.releasedBy), ('2022-01-01', null));
-      expect(pride.editions.first.variant, 'With images');
+      expect(
+        pride.editions.first.variant,
+        'Edited by R. W. Chapman · With images',
+      );
 
       final books = File('${snapshot.path}/books/0.json');
       final original = books.readAsBytesSync();
@@ -661,7 +673,7 @@ Of manners.', 121533, '2022-01-01', 'aozora'),
       INSERT INTO categories VALUES ('fiction', 'Fiction');
       INSERT INTO book_categories VALUES ('pride', 'fiction'), ('cat', 'fiction');
       INSERT INTO editions VALUES
-        ('gutenberg', '1342', 'pride', 'Pride and Prejudice', 'With images', 0, 'en',
+        ('gutenberg', '1342', 'pride', 'Pride and Prejudice', 'Edited by R. W. Chapman · With images', 0, 'en',
          'https://www.gutenberg.org/ebooks/1342', 'Public domain in the USA',
          'https://www.gutenberg.org/ebooks/1342.epub3.images', 'epub', 12345, NULL),
         ('aozora', 'translation', 'pride', 'Pride and Prejudice', 'Japanese translation', 1, 'ja',

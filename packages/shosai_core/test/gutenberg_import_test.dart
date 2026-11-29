@@ -258,6 +258,9 @@ ${[for (final (i, (_, title)) in titles.indexed) '''<p:ebook rdf:about="ebooks/$
       (201, 'Gleanings, vol. 2', 'en', 'Cooper, James Fenimore', ''),
       (300, 'Punch', 'en', 'Various', ''),
       (301, 'Punch', 'en', 'Various', ''),
+      // A NEXT LINE separates words, as a line break does.
+      (400, 'Part\u0085Two', 'en', 'Wells, H. G.', ''),
+      (401, 'Parttwo', 'en', 'Wells, H. G.', ''),
     ];
     final csv = File('${dir.path}/works.csv')
       ..writeAsStringSync(
@@ -279,20 +282,32 @@ ${[for (final (id, _, _, _, _) in records) '''<p:ebook rdf:about="ebooks/$id">
 ''');
     final output = File('${dir.path}/works.sqlite');
     expect(await importGutenbergFile(csv, output, rdf: rdf), (
-      works: 8,
-      editions: 9,
+      works: 10,
+      editions: 11,
       skipped: 0,
       merged: 1,
     ));
     final db = sqlite3.open(output.path, mode: OpenMode.readOnly);
     addTearDown(db.close);
     expect(db.select('PRAGMA foreign_key_check'), isEmpty);
-    // Another language, a volume, a generic title and Various stay apart.
+    // Another language, a volume, a generic title, Various and words a NEXT
+    // LINE separates stay apart.
     expect(
       db
           .select('SELECT id FROM books ORDER BY CAST(substr(id, 11) AS INT)')
           .map((row) => row['id']),
-      [100, 101, 200, 201, 300, 301, 2199, 3059].map((id) => 'gutenberg:$id'),
+      [
+        100,
+        101,
+        200,
+        201,
+        300,
+        301,
+        400,
+        401,
+        2199,
+        3059,
+      ].map((id) => 'gutenberg:$id'),
     );
     // Translations join under the lowest number, each named by translator.
     expect(
@@ -342,6 +357,7 @@ ${[for (final (id, _, _, _, _) in records) '''<p:ebook rdf:about="ebooks/$id">
         'Keats, John, 1795-1821',
         'Pope, Alexander, 1688-1744 [Translator]',
         'Various',
+        'Wells, H. G.',
       ],
     );
   });

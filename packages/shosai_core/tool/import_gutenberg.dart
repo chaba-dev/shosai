@@ -974,7 +974,7 @@ int _mergeWorks(Database db) {
       }
       final parts = [
         for (final MapEntry(key: role, value: names) in byRole.entries)
-          '${_creditPhrases[role] ?? '$role:'} ${_list(names)}',
+          '${catalogCreditPhrases[role] ?? '$role:'} ${_list(names)}',
       ];
       final text = parts.join(' · ');
       final distinct =
@@ -1046,7 +1046,8 @@ int _mergeWorks(Database db) {
 /// "The Iliad" and "Iliad". Subtitles and volume numbers stay, so the volumes
 /// of one title remain separate works.
 String _workTitle(String title) => caseFold(unorm.nfkc(title))
-    .replaceAll(RegExp(r'[\r\n]'), ' ')
+    // Every line or record separator, as Python's `\s` counts them.
+    .replaceAll(RegExp(r'[\r\n\u0085\u001c-\u001f]'), ' ')
     .replaceAll(RegExp(r'[-\u2010-\u2015]'), ' ')
     .replaceAll(RegExp(r'[^\p{L}\p{N}_\s]', unicode: true), '')
     .replaceFirst(RegExp(r'^\s*(?:the|a|an)\s+'), '')
@@ -1069,18 +1070,6 @@ final _lifeYears = RegExp(r', (?:\d|-\d|active|fl\.|ca\.)[^,]*$');
 String _list(List<String> names) => names.length < 3
     ? names.join(' and ')
     : '${names.take(names.length - 1).join(', ')} and ${names.last}';
-
-const _creditPhrases = {
-  'Editor': 'Edited by',
-  'Translator': 'Translated by',
-  'Illustrator': 'Illustrated by',
-  'Compiler': 'Compiled by',
-  'Adapter': 'Adapted by',
-  'Annotator': 'Annotated by',
-  'Commentator': 'Commentary by',
-  'Contributor': 'With',
-  'Photographer': 'Photographs by',
-};
 
 /// A MARC subfield code left in an RDF title, with the ISBD punctuation
 /// before it: "Gleanings in Europe : $b England, vol. 1 of 2".

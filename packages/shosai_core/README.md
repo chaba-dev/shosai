@@ -55,9 +55,16 @@ such as “Poems” or “Works of …”, never join. The lowest ebook number n
 work and keeps its title, authors and details (a later record's details fill
 in only when it has none); the work gains every record's subjects and
 categories. Each record's editions follow in ebook order, and their variant
-label leads with the credits that set that record apart (“Edited by R. W.
-Chapman · EPUB3 with images”), or its number when none do (“Ebook #1342 ·
-EPUB3 with images”). Editions keep their ebook number in `source_edition_id`.
+label leads with the credits that the work's other records lack (“Edited by
+R. W. Chapman · EPUB3 with images”). When those credits do not tell the record
+apart, because it has none or another record repeats them, its ebook number
+follows them (“Ebook #1342 · EPUB3 with images”, or “Illustrated by Arthur
+Rackham · Ebook #26998 · …” for one of two Rackham releases). Editions keep
+their ebook number in `source_edition_id`. A joined record's credits leave the
+catalog's authors: they no longer appear on the work's byline or under
+Authors, but the app's catalog search indexes the names in edition-label
+credits ([catalogCreditPhrases]), so a search for a translator or illustrator
+still finds the work.
 
 The Nix shell supplies `gzip` and `bzip2`. The importer reads the archive's
 tar stream from `bzip2` without extracting files to disk, parses batches of
