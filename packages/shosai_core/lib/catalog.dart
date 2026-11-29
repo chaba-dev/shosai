@@ -6,7 +6,7 @@ import 'dart:convert';
 
 export 'src/catalog/catalog_client.dart';
 
-const catalogDatabaseVersion = 3;
+const catalogDatabaseVersion = 4;
 const catalogFormatVersion = 2;
 
 /// Published tables in foreign-key insertion order. Each `<table>/<part>.json`
