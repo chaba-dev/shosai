@@ -657,6 +657,12 @@ class Rar4Reader {
         'RAR4 entry "${file.name}" is encrypted and no password was supplied',
       );
     }
+    if (_keyCache.length >= _limits.maxPasswordKdfPairs) {
+      throw RarLimitException(
+        'RAR4 archive uses more than ${_limits.maxPasswordKdfPairs} '
+        'distinct password salts',
+      );
+    }
     final keys = deriveRar3Keys(password, salt);
     _keyCache[cacheKey] = keys;
     return keys;

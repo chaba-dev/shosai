@@ -51,6 +51,8 @@ void main(List<String> arguments) {
       'rar5-solid': ['-ma5', '-m3', '-md1m', '-s'],
       'rar5-encrypted': ['-ma5', '-m3', '-md1m', '-p$_password'],
       'rar5-encrypted-headers': ['-ma5', '-m3', '-md1m', '-hp$_password'],
+      'rar5-bla': ['-ma5', '-m3', '-md1m', '-htb'],
+      'rar5-bla-encrypted': ['-ma5', '-m3', '-md1m', '-htb', '-p$_password'],
       'rar4-stored': ['-ma4', '-m0'],
       'rar4-compressed': ['-ma4', '-m3', '-md1m'],
       'rar4-solid': ['-ma4', '-m3', '-md1m', '-s'],
@@ -63,6 +65,9 @@ void main(List<String> arguments) {
         source.path,
         '${generated.path}/${entry.key}.rar',
         entry.value,
+        names: entry.key.startsWith('rar5-bla')
+            ? [for (final file in files) file.name]
+            : null,
       );
     }
     for (final version in [5, 4]) {
@@ -154,7 +159,7 @@ List<_SourceFile> _writeMixedSources(String root) {
   final files = <_SourceFile>[
     _SourceFile('cover.bmp', generateContent(ContentKind.bitmap, 300000, 4)),
     _SourceFile('info.nfo', generateContent(ContentKind.text, 22277, 99)),
-    _SourceFile('page.bmp', generateContent(ContentKind.bitmap, 300000, 5)),
+    _SourceFile('page.bmp', generateContent(ContentKind.executable, 200000, 5)),
     _SourceFile('more.nfo', generateContent(ContentKind.text, 40000, 101)),
   ];
   for (final file in files) {

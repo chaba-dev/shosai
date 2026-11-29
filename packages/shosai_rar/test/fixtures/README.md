@@ -14,6 +14,8 @@ in `manifest.json`.
 | `rar5-solid` | RAR 5 solid stream and random-order reads |
 | `rar5-encrypted` | RAR 5 AES-256 file data |
 | `rar5-encrypted-headers` | RAR 5 encrypted headers |
+| `rar5-bla` | RAR 5 BLAKE2 file hashes |
+| `rar5-bla-encrypted` | RAR 5 keyed BLAKE2 MACs |
 | `rar5-multipart` | RAR 5 volume chaining, split files |
 | `rar4-*` | The same matrix for RAR 4.x (version 29) |
 | `rar4-encrypted*` | RAR 3 AES-128 data and encrypted headers |

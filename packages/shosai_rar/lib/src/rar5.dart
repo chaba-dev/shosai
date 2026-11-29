@@ -40,6 +40,7 @@ const _unknownSizeFlag = 0x0008;
 
 /// File extra area record types.
 const _encryptionRecord = 1;
+const _hashRecord = 2;
 const _timeRecord = 3;
 
 /// A header size is a vint of at most three bytes, so at most 2 MiB.
@@ -63,6 +64,7 @@ class Rar5Reader {
   bool _splitPending = false;
   Uint8List? _headerKey;
   final Map<String, Rar5Keys> _keyCache = {};
+  final Set<String> _kdfPairs = {};
 
   /// Parses the container and returns its entries.
   ArchiveContents read() {
@@ -225,6 +227,7 @@ class Rar5Reader {
     var encrypted = false;
     _FileEncryption? encryption;
     DateTime? recordMtime;
+    Uint8List? hash;
     final extra = block.extra;
     while (extra != null && extra.remaining > 0) {
       final recordSize = extra.readVint();
@@ -236,6 +239,11 @@ class Rar5Reader {
         case _encryptionRecord:
           encryption = _readEncryptionRecord(record);
           encrypted = true;
+        case _hashRecord:
+          final hashType = record.readVint();
+          if (hashType == 0) {
+            hash = Uint8List.fromList(record.readBytes(32));
+          }
         case _timeRecord:
           recordMtime = _readTimeRecord(record);
         default:
@@ -292,6 +300,7 @@ class Rar5Reader {
         declaredSize: size,
         declaredCrc: crc,
         hashKey: encryption?.hashKeyProvider,
+        hash: hash,
       );
       entry.isEncrypted = entry.isEncrypted || encrypted;
       entry.isSolid = entry.isSolid || compression.solid;
@@ -360,6 +369,7 @@ class Rar5Reader {
           decryptsData: encryption != null,
           packedTransformer: encryption?.transform,
           hashKey: encryption?.hashKeyProvider,
+          hash: hash,
           segments: [segment],
         ),
       );
@@ -386,7 +396,7 @@ class Rar5Reader {
       final checkSum = Uint8List.fromList(fields.readBytes(4));
       if (!rar5PswCheckValid(passwordCheck, checkSum)) passwordCheck = null;
     }
-    _checkPasswordExponent(lg2);
+    _checkPasswordPair(lg2, salt);
     final password = _password;
     if (password == null) {
       throw const RarPasswordException('the archive headers are encrypted');
@@ -398,11 +408,18 @@ class Rar5Reader {
     _headerKey = keys.key;
   }
 
-  void _checkPasswordExponent(int lg2) {
+  void _checkPasswordPair(int lg2, Uint8List salt) {
     if (lg2 > _limits.maxPasswordIterationExponent) {
       throw RarLimitException(
         'RAR5 password iteration exponent $lg2 exceeds the '
         '${_limits.maxPasswordIterationExponent} limit',
+      );
+    }
+    final key = '$lg2:${base64Encode(salt)}';
+    if (_kdfPairs.add(key) && _kdfPairs.length > _limits.maxPasswordKdfPairs) {
+      throw RarLimitException(
+        'RAR5 archive uses more than ${_limits.maxPasswordKdfPairs} '
+        'distinct password salts',
       );
     }
   }
@@ -432,7 +449,7 @@ class Rar5Reader {
       final checkSum = Uint8List.fromList(record.readBytes(4));
       if (!rar5PswCheckValid(passwordCheck, checkSum)) passwordCheck = null;
     }
-    _checkPasswordExponent(lg2);
+    _checkPasswordPair(lg2, salt);
     final password = _password;
     return _FileEncryption(
       password: password,
