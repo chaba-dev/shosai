@@ -24,6 +24,10 @@ in `manifest.json`.
 | `rar4-ppmd-encrypted-headers` | RAR 4 PPMd with encrypted headers |
 | `rar4-ppmd-allocator-solid` | 1 MiB PPMd arena: coalescing, splitting, text-region allocation, allocation failure and model restart across solid reads |
 | `rar4-ppmd-rescale` | PPMd shrink-copy and split-size regressions; reaches relocation and in-place splitting, but does not enforce that choice |
+| `rar4-ppmd-shrink-policy` | Relocation rather than in-place splitting, and release of the old statistics block |
+| `rar4-ppmd-glue-frontier` | Exact-class retry after coalescing and the low-unit frontier stamp |
+| `rar4-ppmd-text-boundary` | Strict text/units gap comparison at equality |
+| `rar4-ppmd-glue-cap` | Coalescing stops before the 16-bit unit count overflows |
 | `rar4-mixed-solid` | RAR 4 solid archive mixing LZ and PPMd files |
 | `rar4-window-filter` | RAR 4 64 KiB dictionary history wrap and a filter beyond one window |
 
@@ -39,18 +43,43 @@ authoring binary; the generator below does not create them.
 records its entries in `rar4-window-filter.json`. `rar4-mixed-solid` uses the
 same mixed LZ/PPMd inputs as the `matrix-ppmd-mixed` property case.
 
-The two allocator archives use the shared recipes in
-`CaseSpec.ppmdAllocatorCases()` and have separate source-derived JSON manifests.
-The solid recipe uses 180,000 and 50,000 bytes from a 16-symbol alphabet (seeds
-19 and 20), with order 6 and a 1 MiB model (`-mc6:1t+`). The rescaling recipe
-uses 24,000 skewed-alphabet bytes (seed 19), order 2 and a 1 MiB model
-(`-mc2:1t+`). The `-mc` memory setting, not the `-md` dictionary setting, bounds
-the PPMd arena. These sources use a fixed modification time of
-2020-01-02 03:04:06. The retained tests check extracted bytes through the public
-API, including tail → head → tail reads on Dart and JavaScript.
+`rar4-encrypted-appended` contains only `hello.txt` and `空/page.txt`, added in
+that order by separate RAR invocations; their contents are in `manifest.json`.
+It was generated with RAR 6.24, whose update session writes an all-zero salt
+for the headers and appended file. That salt is authoring-tool output, not a
+synthetic replacement.
 
-Temporary instrumentation of RAR 6.24 output measured these paths once; these
-counts are not test assertions:
+## Allocator fixtures enforce byte-level behavior
+
+The six allocator archives use the shared recipes in
+`CaseSpec.ppmdAllocatorCases()` and have separate source-derived JSON manifests.
+The retained tests compare extracted sizes and SHA-256 hashes through the public
+API on Dart and compiled JavaScript, including repeated reads and solid
+tail → head → tail replay. No test asserts allocator counters or private state.
+
+| Recipe (`rar4-ppmd-` prefix omitted) | Source bytes | Alphabet and seed | Order | Model |
+| --- | ---: | --- | ---: | ---: |
+| `allocator-solid` | 180,000 + 50,000 | 16 symbols; 19, 20 | 6 | 1 MiB |
+| `rescale` | 24,000 | Skewed; 19 | 2 | 1 MiB |
+| `shrink-policy` | 350,000 | Skewed; 19 | 4 | 1 MiB |
+| `glue-frontier` | 300,000 | 64 symbols; 19 | 2 | 1 MiB |
+| `text-boundary` | 700,000 | 32 symbols; 20 | 4 | 1 MiB |
+| `glue-cap` | 1,250,000 | 128 symbols; 19 | 2 | 16 MiB |
+
+The `-mc` memory setting, not the `-md` dictionary setting, bounds the PPMd
+arena. The coalescing cap binds when a prospective contiguous free run reaches
+65,536 units (768 KiB at 12 bytes per unit). The `glue-cap` recipe uses a
+16 MiB model (`-mc2:16t+`) to expose this boundary; the 1 MiB recipes did not.
+The decoder allocates this arena below the default 64 MiB
+`maxDictionaryBytes` limit.
+
+Sources use a fixed modification time of 2020-01-02 03:04:06. New alphabet kinds
+are used only by named recipes; recorded random seeds still select the original
+seven content kinds in their original order.
+
+Temporary instrumentation of RAR 6.24 output measured these paths in the two
+older fixtures; these counts are not test assertions. The four new fixtures'
+coverage is established by the mutation table below, not by these counts:
 
 | Fixture/file | Observed allocator counts |
 | --- | --- |
@@ -58,15 +87,29 @@ counts are not test assertions:
 | `rescale/skewed.txt` | 219 shrink relocations and 24 in-place shrink splits |
 
 The rescale fixture protects shrink copy and split sizes, but never exhausts
-its arena. It does not protect the relocate-versus-split choice or release of
-the old block after relocation; those policies remain untested.
+its arena. The four additional fixtures discriminate the remaining policies:
 
-`rar4-encrypted-appended` contains only `hello.txt` and `空/page.txt`, added in
-that order by separate RAR invocations; their contents are in `manifest.json`.
-It was generated with RAR 6.24, whose update session writes an all-zero salt
-for the headers and appended file. That salt is authoring-tool output, not a
-synthetic replacement. Use RAR 6.24 to regenerate RAR 4 fixtures; RAR 7 removed
-RAR 4 creation (`-ma4`).
+| One-at-a-time mutation | Discriminating fixture | Observed result |
+| --- | --- | --- |
+| Do not free the old block after shrink relocation | `shrink-policy` | Extraction fails |
+| Always split instead of relocating to an exact-class free block | `shrink-policy` | Extraction fails |
+| Skip the exact-class free-list retry after glue | `glue-frontier` | Extraction fails |
+| Omit the low-unit frontier stamp before glue | `glue-frontier` | Extraction times out |
+| Allow allocation when the text/units gap equals the request | `text-boundary` | Extraction fails |
+| Remove the 65,536-unit coalescing cap | `glue-cap` | Extraction fails |
+
+These outcomes establish only the listed one-at-a-time mutations; untried
+allocator mutations and combinations remain unproven. VM extraction runs in a
+killable isolate with a 20-second deadline; the JavaScript subprocess has a
+60-second deadline for the combined corpus. Both workers are terminated on
+timeout, so a broken free-list traversal cannot hang the tests indefinitely.
+
+## Regeneration
+
+Use RAR 6.24 to regenerate RAR 4 fixtures; RAR 7 removed RAR 4 creation
+(`-ma4`). The exact allocator recipe switches are in
+`CaseSpec.ppmdAllocatorCases()` in `tool/property/case.dart`; the fixture
+generator adds `-ma4 -m5` and uses those same recipes.
 
 Regenerate with:
 
