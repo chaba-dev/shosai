@@ -408,6 +408,9 @@ String? _checkLimits(List<File> volumes, CaseSpec spec) {
   }
   checks['maxHeaderBytes'] = const RarLimits(maxHeaderBytes: 8);
   checks['maxDictionaryBytes'] = const RarLimits(maxDictionaryBytes: 1);
+  if (spec.password != null) {
+    checks['maxPasswordKdfPairs'] = const RarLimits(maxPasswordKdfPairs: 0);
+  }
 
   for (final entry in checks.entries) {
     Object? result;
@@ -426,6 +429,19 @@ String? _checkLimits(List<File> volumes, CaseSpec spec) {
     if (result is! RarLimitException) {
       return '${entry.key} limit: expected a limit error, '
           'got ${result ?? 'success'}';
+    }
+  }
+  if (!spec.rar5 && spec.encryptHeaders) {
+    // A single RAR 4 authoring session shares one salt across headers,
+    // files and volumes. Repeated uses must fit a one-derivation budget.
+    final archive = RarArchive.open(
+      sources,
+      password: spec.password,
+      limits: const RarLimits(maxPasswordKdfPairs: 1),
+    );
+    final result = _tryReadAll(archive);
+    if (result != null) {
+      return 'repeated RAR4 salt: expected successful decoding, got $result';
     }
   }
   return null;

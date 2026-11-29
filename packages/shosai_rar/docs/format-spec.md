@@ -625,6 +625,8 @@ class RarLimits {
     int maxPackedBytes = 512 * 1024 * 1024,
     int maxHeaderBytes = 2 * 1024 * 1024,
     int maxDictionaryBytes = 64 * 1024 * 1024,
+    int maxPasswordIterationExponent = 20,
+    int maxPasswordKdfPairs = 16,
   });
 }
 
@@ -699,6 +701,12 @@ password salts before allocation or key derivation. Default limits: 4096
 entries, 64 MiB unpacked per entry, 512 MiB unpacked total, 512 MiB packed per
 entry, 2 MiB header, 64 MiB dictionary, KDF exponent 20, and 16 distinct
 salt/exponent pairs. A read that would exceed a limit throws a limit error.
+
+RAR 4 encrypted headers and file data share one salt-key cache and one
+`maxPasswordKdfPairs` budget across all volumes. Check the budget before deriving
+a new key, at open for headers and at read for file data. Reusing a salt does
+not consume another slot. Updating an encrypted archive can leave file salts
+from an earlier authoring session, so do not assume every salt is the same.
 
 ### 4.5 Errors
 
