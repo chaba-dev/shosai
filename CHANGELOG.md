@@ -219,6 +219,7 @@ All notable changes to this project will be documented in this file.
 - *(editions)* Select the intended fixture by identity (#317)
 - *(build)* Normalize inherited cancellation signals (#323)
 - *(catalog)* Render a real book page on request (#358)
+- *(rar)* Cover PPMd allocator pressure (#396)
 
 ### ⚙️ Miscellaneous Tasks
 
