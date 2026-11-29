@@ -64,6 +64,7 @@ class ShellController extends ChangeNotifier {
   final ShellReadingResumer? _resumeReading;
   bool _openBooksRequested = false;
   bool _openBooksRead = false;
+  final Set<int> _closedBeforeRead = {};
   Object? _savedKey;
   FlutterOpenBooks? _queuedSave;
   Completer<void>? _saving;
@@ -102,12 +103,38 @@ class ShellController extends ChangeNotifier {
       _readOpenBooks(restoring);
       return;
     }
+    if (message case ShellBookClosed(
+      :final id,
+    ) when _openBooksRequested && !_openBooksRead) {
+      _closedBeforeRead.add(id);
+    }
+    if (message case _ShellOpenBooksLoaded(:final saved, :final restoring)) {
+      if (saved != null && _closedBeforeRead.isNotEmpty) {
+        final books = [
+          for (final open in saved.books)
+            if (!_closedBeforeRead.contains(open.book.bookId)) open,
+        ];
+        final currentKept = books.any(
+          (open) => open.book.bookId == saved.current,
+        );
+        message = _ShellOpenBooksLoaded((
+          books: books,
+          current: currentKept ? saved.current : null,
+          reading: currentKept && saved.reading,
+        ), restoring: restoring);
+      }
+      _closedBeforeRead.clear();
+    }
     final previous = _model;
     final next = update(previous, message);
     if (message is _ShellOpenBooksLoaded) {
       _openBooksRead = true;
       // Books opened before the read finished replace the saved ones.
-      if (identical(next, previous) && previous.openBooks.isNotEmpty) {
+      // A successful empty read may have filtered missing library records;
+      // clear their persisted IDs too, before SQLite can reuse them.
+      if (identical(next, previous) &&
+          (previous.openBooks.isNotEmpty ||
+              message.saved?.books.isEmpty == true)) {
         _saveOpenBooks();
       }
     }
