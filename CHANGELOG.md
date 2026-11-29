@@ -100,6 +100,7 @@ All notable changes to this project will be documented in this file.
 - *(cbz)* Read CBZ comics (#389)
 - *(rar)* Support RAR 5 encryption and RAR 4 PPMd (#388)
 - *(rar)* Verify RAR 5 BLAKE2 hashes and bound KDF salts (#390)
+- *(catalog)* Import Aozora Bunko works (#395)
 
 ### 🐛 Bug Fixes
 
@@ -181,6 +182,7 @@ All notable changes to this project will be documented in this file.
 - *(shell)* Close removed books in Reading now (#383)
 - *(android)* Keep picked document names for the core to clean (#391)
 - *(rar)* Bound encrypted header key derivation (#392)
+- *(reader)* Keep phone Aa controls above the toolbar (#394)
 
 ### 🚜 Refactor
 
