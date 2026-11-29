@@ -39,6 +39,14 @@ void main() {
     final ppmd = base64Encode(
       File('test/fixtures/rar4-ppmd.rar').readAsBytesSync(),
     );
+    final allocatorFixtures = [
+      'rar4-ppmd-allocator-solid',
+      'rar4-ppmd-rescale',
+    ];
+    final allocatorBytes = [
+      for (final name in allocatorFixtures)
+        base64Encode(File('test/fixtures/$name.rar').readAsBytesSync()),
+    ];
     final password =
         (jsonDecode(File('test/fixtures/manifest.json').readAsStringSync())
                 as Map<String, dynamic>)['password']
@@ -72,6 +80,13 @@ void main() {
       .firstWhere((entry) => entry.name == 'work/ppmd.txt')
       .read();
     print('ppmd \${sha256.convert(ppmdBytes)}');
+    for (final encoded in ${jsonEncode(allocatorBytes)}) {
+      final archive = RarArchive.fromBytes(base64Decode(encoded));
+      for (final entry in [...archive.entries.reversed, archive.entries.last]) {
+        final bytes = entry.read();
+        print('allocator \${entry.name} \${bytes.length} \${sha256.convert(bytes)}');
+      }
+    }
     print('size \${rar4ComposeSize(123, 1)}');
   print('within \${rar4SizeExceeds(123, 1, 4294967419)}');
   print('over \${rar4SizeExceeds(124, 1, 4294967419)}');
@@ -101,6 +116,21 @@ void main() {
           'ppmd e677db40cc2c19c8ae7b61045ce7b964b3cf851c7b8e692ba0b3c1dbecd62a96',
         ),
       );
+      for (final name in allocatorFixtures) {
+        final spec =
+            jsonDecode(File('test/fixtures/$name.json').readAsStringSync())
+                as Map<String, dynamic>;
+        final entries = spec['entries'] as List<dynamic>;
+        expect(
+          output,
+          contains(
+            [
+              for (final entry in [...entries.reversed, entries.last])
+                'allocator ${entry['name']} ${entry['size']} ${entry['sha256']}',
+            ].join('\n'),
+          ),
+        );
+      }
       expect(output, contains('size 4294967419'));
       expect(output, contains('within false'));
       expect(output, contains('over true'));

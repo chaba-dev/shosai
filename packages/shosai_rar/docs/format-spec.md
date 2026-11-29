@@ -739,11 +739,12 @@ A conforming implementation must pass:
 
 1. The committed fixture matrix: RAR 4/5, stored/compressed/solid/multipart,
    encrypted data, encrypted headers, UTF-8 names, empty files, filters, and
-   PPMd.
-2. The differential property matrix: 81 fixed cases (format × level × solid ×
+   PPMd, including allocator exhaustion/restart and byte preservation during
+   statistics shrinking (not the relocate-versus-split or block-release policy).
+2. The differential property matrix: 83 fixed cases (format × level × solid ×
    multipart × encryption, plain and encrypted BLAKE2 hashes including split
-   volumes, PPMd
-   plain/solid/mixed/encrypted-header cases, and a RAR 4 64 KiB
+   volumes, PPMd plain/solid/mixed/encrypted-header cases, 1 MiB PPMd allocator
+   pressure and rescaling cases, and a RAR 4 64 KiB
    dictionary/window case), plus seeded random cases.
    Every case compares entry bytes, names, sizes, CRC, timestamps,
    solid/encryption flags, and archive format against the source files and the

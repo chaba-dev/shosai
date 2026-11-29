@@ -22,6 +22,8 @@ in `manifest.json`.
 | `rar4-encrypted-appended` | Two encrypted-header authoring sessions; shared header/file salt budget and an older file salt |
 | `rar4-ppmd` | RAR 4 PPMd variant-H block |
 | `rar4-ppmd-encrypted-headers` | RAR 4 PPMd with encrypted headers |
+| `rar4-ppmd-allocator-solid` | 1 MiB PPMd arena: coalescing, splitting, text-region allocation, allocation failure and model restart across solid reads |
+| `rar4-ppmd-rescale` | PPMd shrink-copy and split-size regressions; reaches relocation and in-place splitting, but does not enforce that choice |
 | `rar4-mixed-solid` | RAR 4 solid archive mixing LZ and PPMd files |
 | `rar4-window-filter` | RAR 4 64 KiB dictionary history wrap and a filter beyond one window |
 
@@ -36,6 +38,29 @@ authoring binary; the generator below does not create them.
 `rar4-window-filter` is generated separately with a 64 KiB dictionary and
 records its entries in `rar4-window-filter.json`. `rar4-mixed-solid` uses the
 same mixed LZ/PPMd inputs as the `matrix-ppmd-mixed` property case.
+
+The two allocator archives use the shared recipes in
+`CaseSpec.ppmdAllocatorCases()` and have separate source-derived JSON manifests.
+The solid recipe uses 180,000 and 50,000 bytes from a 16-symbol alphabet (seeds
+19 and 20), with order 6 and a 1 MiB model (`-mc6:1t+`). The rescaling recipe
+uses 24,000 skewed-alphabet bytes (seed 19), order 2 and a 1 MiB model
+(`-mc2:1t+`). The `-mc` memory setting, not the `-md` dictionary setting, bounds
+the PPMd arena. These sources use a fixed modification time of
+2020-01-02 03:04:06. The retained tests check extracted bytes through the public
+API, including tail → head → tail reads on Dart and JavaScript.
+
+Temporary instrumentation of RAR 6.24 output measured these paths once; these
+counts are not test assertions:
+
+| Fixture/file | Observed allocator counts |
+| --- | --- |
+| `allocator-solid/head.txt` | 13,208 rare allocations, 20 glue passes, 8,393 splits, 2 allocation failures, 3 restarts including initialization; one restart had non-empty free lists |
+| `rescale/skewed.txt` | 219 shrink relocations and 24 in-place shrink splits |
+
+The rescale fixture protects shrink copy and split sizes, but never exhausts
+its arena. It does not protect the relocate-versus-split choice or release of
+the old block after relocation; those policies remain untested.
+
 `rar4-encrypted-appended` contains only `hello.txt` and `空/page.txt`, added in
 that order by separate RAR invocations; their contents are in `manifest.json`.
 It was generated with RAR 6.24, whose update session writes an all-zero salt
