@@ -79,12 +79,17 @@ void main() {
         ]);
       }
       // A contributor credited only in an edition's label finds the work,
-      // but is not one of its authors; the label's other words find nothing.
-      for (final query in ['Chapman', 'R. W. Chapman']) {
-        expect((await client.search(query: query)).map((b) => b.id), ['pride']);
+      // but is not one of its authors; the label's other words, including its
+      // closing format (“With images”), find nothing.
+      for (final (query, id) in [
+        ('Chapman', 'pride'),
+        ('R. W. Chapman', 'pride'),
+        ('Weyl', 'symbols'),
+      ]) {
+        expect((await client.search(query: query)).map((b) => b.id), [id]);
         expect(await client.authors(query: query), isEmpty);
       }
-      for (final query in ['Edited', 'With images']) {
+      for (final query in ['Edited', 'With', 'images']) {
         expect(await client.search(query: query), isEmpty);
       }
       expect((await client.search(query: 'STRASSE')).map((b) => b.id), [
@@ -468,17 +473,26 @@ void main() {
       final file = File('${client.directory}/catalog.sqlite3');
       final db = sqlite3.open(file.path);
       try {
-        db.execute('PRAGMA user_version = ${catalogDatabaseVersion - 1}');
+        // Version 2 indexed only a work's authors, not the contributors its
+        // edition labels credit.
+        db.execute('PRAGMA user_version = 2');
+        db.execute('''UPDATE catalog_search SET authors = 'austen, jane'
+          WHERE rowid = (SELECT rowid FROM books WHERE id = 'pride')''');
       } finally {
         db.close();
       }
+      // It stays readable until the refresh replaces it.
+      expect((await client.search(query: 'Austen')).single.id, 'pride');
+      expect(await client.search(query: 'Chapman'), isEmpty);
       // The previous version recorded its attempt under its own name.
       File(
         '${client.directory}/checked-at-v$catalogDatabaseVersion',
-      ).renameSync('${client.directory}/checked-at');
+      ).renameSync('${client.directory}/checked-at-v2');
       now = now.add(const Duration(hours: 1));
+      // The snapshot is unchanged, but the installed index is rebuilt.
       expect(await client.refresh(), CatalogRefresh.installed);
       expect((await client.book('pride'))!.readingEase, 69);
+      expect((await client.search(query: 'Chapman')).single.id, 'pride');
       expect(await client.refresh(), CatalogRefresh.notDue);
     },
   );
@@ -682,7 +696,7 @@ Of manners.', 121533, '2022-01-01', 'aozora'),
         ('aozora', 'cat', 'cat', '吾輩は猫である', '新字新仮名', 0, 'ja',
          'https://www.aozora.gr.jp/cat', 'Public domain in Japan',
          'https://www.aozora.gr.jp/cat.html', 'xhtml', NULL, '$_cover'),
-        ('gutenberg', 'symbols', 'symbols', 'Symbols', 'With images', 0, 'de',
+        ('gutenberg', 'symbols', 'symbols', 'Symbols', 'With Hermann Weyl · With images', 0, 'de',
          'https://www.gutenberg.org/ebooks/1', 'Public domain in the USA',
          'https://www.gutenberg.org/ebooks/1.epub3.images', 'epub', NULL, NULL);''',
     );
