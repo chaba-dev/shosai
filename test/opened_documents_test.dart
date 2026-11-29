@@ -158,6 +158,34 @@ void main() {
     },
   );
 
+  test(
+    'an Android copy delivered with its name keeps it until discarded',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      var pending = <Object>[
+        {'path': '/cache/provider-1/document', 'name': 'Report.v2.pdf'},
+      ];
+      messenger.setMockMethodCallHandler(_channel, (call) async {
+        if (call.method == 'discard') return null;
+        final items = pending;
+        pending = [];
+        return items;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
+      final documents = OpenedDocuments();
+      addTearDown(documents.cancel);
+      final batches = <List<String>>[];
+      await documents.listen(batches.add);
+      expect(batches, [
+        ['/cache/provider-1/document'],
+      ]);
+      expect(documents.nameOf('/cache/provider-1/document'), 'Report.v2.pdf');
+      await documents.discard(['/cache/provider-1/document']);
+      expect(documents.nameOf('/cache/provider-1/document'), isNull);
+    },
+  );
+
   for (final platform in [TargetPlatform.android, TargetPlatform.macOS]) {
     test('$platform idle cleanup needs no native host', () async {
       debugDefaultTargetPlatformOverride = platform;

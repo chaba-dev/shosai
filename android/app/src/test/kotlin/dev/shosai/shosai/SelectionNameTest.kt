@@ -51,8 +51,14 @@ class SelectionNameTest {
             selectionName(resolver, Uri.parse("content://names/document/msf%3A1042?name=Deep%20Work.pdf"), 0),
         )
         assertEquals(
-            "notes_v2.epub",
+            "notes/v2.epub",
             selectionName(resolver, Uri.parse("content://names/document/msf%3A7?name=notes%2Fv2.epub"), 0),
+        )
+        // The core cleans names it writes; the host keeps punctuation and length as given.
+        val long = "Notes: Draft? " + "x".repeat(70)
+        assertEquals(
+            "$long.PDF",
+            selectionName(resolver, Uri.parse("content://names/document/msf%3A9?name=${Uri.encode("$long.PDF")}"), 0),
         )
         assertEquals(
             "Agent workflows (1).pdf",
@@ -70,6 +76,16 @@ class SelectionNameTest {
             "Document 3",
             selectionName(resolver, Uri.parse("content://names/document/msf%3A9?name=shelf"), 2),
         )
+    }
+
+    @Test
+    fun `an oversized provider label falls back instead of being kept`() {
+        val huge = "x".repeat(2000) + ".pdf"
+        assertEquals(
+            "shelf.pdf",
+            selectionName(resolver, Uri.parse("content://names/document/primary%3Ashelf.pdf?name=${Uri.encode(huge)}"), 0),
+        )
+        assertEquals("Document 1", selectionName(resolver, Uri.parse("content://names/document/msf%3A5?name=${Uri.encode(huge)}"), 0))
     }
 
     @Test

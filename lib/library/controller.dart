@@ -717,6 +717,10 @@ class LibraryController implements Listenable {
         paths: paths,
         managed: true,
         handed: true,
+        names: [
+          for (final path in paths)
+            _openedDocuments!.nameOf(path) ?? path.split('/').last,
+        ],
         cleanup: () => _openedDocuments!.discard(paths),
         openSingleBook: true,
       ),
@@ -1131,6 +1135,7 @@ class LibraryController implements Listenable {
           final report = selection.handed
               ? await _records.saveHandedBooks(
                   pathKeys: selection.paths,
+                  names: selection.names,
                   cancellationId: cancellation,
                 )
               : await _records.importPaths(

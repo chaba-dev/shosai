@@ -37,6 +37,10 @@ private const val MAX_BYTES = 512L * 1024L * 1024L
 private const val MAX_ACQUISITIONS = 2
 private const val MAX_SELECTIONS = 256
 private const val SESSION_PREFIX = "provider-"
+/** Each staging session holds one file, so its fixed name never carries a provider's dots. */
+private const val STAGED_FILE_NAME = "document"
+/** No file system keeps a longer name; a longer provider label is not a file name. */
+private const val MAX_NAME_BYTES = 1024
 
 private data class Owner(
     val id: String = UUID.randomUUID().toString(),
@@ -205,10 +209,9 @@ private object DocumentImportManager {
             ownership.register(releaseToken, session, acquisition.owner.id)
             if (!session.mkdir()) throw IOException()
             // Provider names are display hints, not format authority. The Dart core performs
-            // bounded content detection on this deliberately extensionless staging path.
-            val stagedName = selection.displayName.substringBeforeLast('.', selection.displayName)
-                .ifBlank { "Document" }
-            val stagedFile = File(session, stagedName)
+            // bounded content detection on this deliberately extensionless staging path, and
+            // gets the display name beside it; the session directory makes the path unique.
+            val stagedFile = File(session, STAGED_FILE_NAME)
             resolver.openAssetFileDescriptor(selection.uri, "r", acquisition.signal).use { descriptor ->
                 if (descriptor == null) throw IOException()
                 descriptor.createInputStream().use { input ->
@@ -466,7 +469,8 @@ private object DocumentImportChannel {
 /** The same disposable-path intake as iOS, backed by the provider copier above. */
 private object OpenedDocumentsChannel {
     private var channel: MethodChannel? = null
-    private val pending = mutableListOf<String>()
+    private val pending = mutableListOf<Map<String, String>>()
+    private val names = mutableMapOf<String, String>()
     private val owned = mutableMapOf<String, String>()
     private val waiting = ArrayDeque<String>()
     private var copying = false
@@ -514,8 +518,10 @@ private object OpenedDocumentsChannel {
     fun receive(intent: Intent?) {
         val uri = openedDocumentUri(intent) ?: return
         if (waiting.size + owned.size >= MAX_SELECTIONS) return
-        val selection = DocumentImportManager.addSelections(DocumentImportManager.owner, listOf(uri))
-        waiting.addLast(selection.single().getValue("token"))
+        val selection = DocumentImportManager.addSelections(DocumentImportManager.owner, listOf(uri)).single()
+        val token = selection.getValue("token")
+        names[token] = selection.getValue("name")
+        waiting.addLast(token)
         copyNext()
     }
 
@@ -532,7 +538,8 @@ private object OpenedDocumentsChannel {
                     val release = copy["releaseToken"] as String
                     if (DocumentImportManager.beginUse(owner, release)) {
                         owned[path] = release
-                        pending.add(path)
+                        // The staged path has no name of its own; Dart saves under this one.
+                        pending.add(mapOf("path" to path, "name" to names.getValue(token)))
                         channel?.invokeMethod("opened", null)
                     } else DocumentImportManager.releaseAsync(release) {}
                     finish()
@@ -545,6 +552,7 @@ private object OpenedDocumentsChannel {
                 }
                 override fun notImplemented() = finish()
                 private fun finish() {
+                    names.remove(token)
                     DocumentImportManager.discardSelection(token)
                     waiting.removeFirst()
                     copying = false
@@ -586,17 +594,20 @@ private fun displayName(resolver: ContentResolver?, uri: Uri): String? {
     }
 }
 
+/**
+ * A candidate names a document when it has a supported extension and something before it. The
+ * name is otherwise kept as the provider gave it: the Dart core cleans every name it writes
+ * (RFD 12 naming rules), so `Notes: Draft?.pdf` is saved as `Notes Draft.pdf`, not rewritten here.
+ */
 private fun documentFileName(candidate: String): String? {
+    // Up to 256 names are kept and sent to Dart together: an oversized provider label falls back
+    // to the next candidate rather than being held, and an accepted one is never rewritten.
+    if (candidate.length > MAX_NAME_BYTES ||
+        candidate.toByteArray(Charsets.UTF_8).size > MAX_NAME_BYTES
+    ) return null
     val extension = candidate.substringAfterLast('.', "").lowercase()
     if (extension !in setOf("pdf", "epub")) return null
-    val stem = candidate.dropLast(extension.length + 1)
-        .take(60)
-        .map { character ->
-            if (character.isLetterOrDigit() || character in " _-()") character else '_'
-        }
-        .joinToString("")
-        .trim(' ', '_')
-    return if (stem.isEmpty()) null else "$stem.$extension"
+    return if (candidate.dropLast(extension.length + 1).isBlank()) null else candidate
 }
 
 /** Explicit intents must meet the same contract as the advertised filters. */
