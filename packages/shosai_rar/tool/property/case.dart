@@ -109,9 +109,18 @@ class CaseSpec {
     ]..shuffle(random);
     final count = 1 + random.nextInt(5);
     final files = <FileSpec>[];
+    // Keep recorded seeds reproducible when named recipes add content kinds.
+    const kinds = [
+      ContentKind.random,
+      ContentKind.text,
+      ContentKind.pattern,
+      ContentKind.bitmap,
+      ContentKind.audio,
+      ContentKind.executable,
+      ContentKind.empty,
+    ];
     for (var i = 0; i < count; i++) {
-      final kind =
-          ContentKind.values[random.nextInt(ContentKind.values.length)];
+      final kind = kinds[random.nextInt(kinds.length)];
       var size = switch (kind) {
         ContentKind.empty => 0,
         ContentKind.text => 200 + random.nextInt(80 * 1024),
@@ -294,6 +303,7 @@ class CaseSpec {
         extraArgs: const ['-mct+'],
       ),
     );
+    cases.addAll(ppmdAllocatorCases());
     cases.add(
       CaseSpec(
         id: 'matrix-r4-window64k',
@@ -312,4 +322,33 @@ class CaseSpec {
     );
     return cases;
   }
+
+  /// Also used to generate the committed allocator regression archives.
+  static List<CaseSpec> ppmdAllocatorCases() => [
+    CaseSpec(
+      id: 'matrix-ppmd-allocator-solid',
+      rar5: false,
+      level: 5,
+      solid: true,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [
+        FileSpec('head.txt', ContentKind.smallAlphabet, 180000, 19),
+        FileSpec('tail.txt', ContentKind.smallAlphabet, 50000, 20),
+      ],
+      extraArgs: const ['-mc6:1t+', '-md1m', '-ds'],
+    ),
+    CaseSpec(
+      id: 'matrix-ppmd-rescale',
+      rar5: false,
+      level: 5,
+      solid: false,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [FileSpec('skewed.txt', ContentKind.skewed, 24000, 19)],
+      extraArgs: const ['-mc2:1t+', '-md1m'],
+    ),
+  ];
 }

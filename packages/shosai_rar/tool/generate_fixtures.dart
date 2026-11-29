@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'property/case.dart';
 import 'property/content.dart';
 
 const _password = 'shosai';
@@ -104,6 +105,35 @@ void main(List<String> arguments) {
       names: [for (final file in mixedFiles) file.name],
     );
 
+    final allocatorCases = CaseSpec.ppmdAllocatorCases();
+    for (final spec in allocatorCases) {
+      final name = spec.id.replaceFirst('matrix-', 'rar4-');
+      final directory = Directory('${source.path}/$name')..createSync();
+      final entries = <Map<String, Object>>[];
+      for (final file in spec.files) {
+        final bytes = file.bytes();
+        File('${directory.path}/${file.path}')
+          ..writeAsBytesSync(bytes)
+          ..setLastModifiedSync(DateTime(2020, 1, 2, 3, 4, 6));
+        entries.add({
+          'name': file.path,
+          'size': bytes.length,
+          'crc32': _crc32(bytes),
+          'sha256': sha256.convert(bytes).toString(),
+        });
+      }
+      _createArchive(
+        rar,
+        directory.path,
+        '${generated.path}/$name.rar',
+        ['-ma4', '-m${spec.level}', if (spec.solid) '-s', ...spec.extraArgs],
+        names: [for (final file in spec.files) file.path],
+      );
+      File('${generated.path}/$name.json').writeAsStringSync(
+        '${const JsonEncoder.withIndent('  ').convert({'entries': entries})}\n',
+      );
+    }
+
     final manifest = {
       'password': _password,
       'entries': [
@@ -137,7 +167,7 @@ void main(List<String> arguments) {
       file.copySync('${outputDirectory.path}/${file.uri.pathSegments.last}');
     }
     stdout.writeln(
-      'Wrote ${archives.length + 5} archives and manifests to '
+      'Wrote ${archives.length + 5 + allocatorCases.length} archives and manifests to '
       '${outputDirectory.path}',
     );
   } finally {
