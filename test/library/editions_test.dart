@@ -20,6 +20,13 @@ final class _UnusedPdf implements PdfEngine {
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
 
+Future<void> _until(bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(done(), isTrue);
+}
+
 void main() {
   late Directory directory;
   late ShosaiCore data;
@@ -432,26 +439,19 @@ void main() {
         reopened.complete();
         await Future<void>.delayed(Duration.zero);
       });
-      Future<void> until(bool Function() done) async {
-        for (var i = 0; i < 200 && !done(); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-        expect(done(), isTrue);
-      }
-
       controller.dispatch(const LibraryStarted());
-      await until(() => controller.model.loaded && !controller.model.busy);
+      await _until(() => controller.model.loaded && !controller.model.busy);
       final before = controller.model.editions!.singleWhere(
         (edition) =>
             edition.files.length == 1 && edition.files.single.book == null,
       );
       controller.dispatch(LibraryEditionOpened(before));
-      await until(() => opened.isNotEmpty);
+      await _until(() => opened.isNotEmpty);
       dismissed.complete();
-      await until(() => controller.model.savingReader);
+      await _until(() => controller.model.savingReader);
       controller.dispatch(LibraryEditionOpened(before));
       saved.complete();
-      await until(() => !controller.model.busy || opened.length == 2);
+      await _until(() => !controller.model.busy || opened.length == 2);
       expect(opened, [opened.first, opened.first]);
       expect(controller.model.error, isNull);
       final after = controller.model.editions!.singleWhere(
@@ -461,6 +461,104 @@ void main() {
       expect(after.files.single.key, isNot(before.files.single.key));
     },
   );
+
+  for (final firstSource in [false, true]) {
+    test(
+      'grouped Read respects refreshed selection: source=$firstSource',
+      () async {
+        if (firstSource) {
+          final source = Directory('${directory.path}/source')..createSync();
+          File(
+            'packages/shosai_core/test/fixtures/sample.epub',
+          ).copySync('${source.path}/first.epub');
+          await data.folders.add(
+            LibraryConnection('source', 'Books', 'folder', {
+              'kind': 'path',
+              'grant': source.path,
+            }),
+          );
+        }
+        final sources = [
+          for (final file in await data.folders.discover()) file.locator,
+        ];
+        final editions = await shelf.all(sources: sources);
+        final pdf = editions.singleWhere(
+          (edition) => edition.files.any((file) => file.book?.id == 2),
+        );
+        final pdfFile = pdf.files.singleWhere((file) => file.book?.id == 2);
+        if (firstSource) {
+          final source = editions.singleWhere(
+            (edition) => edition.files.any((file) => file.book == null),
+          );
+          await shelf.group(source.id, pdf.id, sources: sources);
+        }
+        await shelf.prefer(pdf.id, pdfFile.key);
+        final dismissed = Completer<void>();
+        final saved = Completer<void>();
+        final reopened = Completer<void>();
+        final opened = <FlutterBookFormat>[];
+        final controller = LibraryController(
+          bridge: ApplicationBridge(data),
+          confirmRemoval: (_) async => false,
+          pickImport: () async => null,
+          pickEdition: (edition, filter) async => EditionChoice(
+            EditionAction.read,
+            edition.files
+                .firstWhere(
+                  (file) => filter == FlutterBookFormat.pdf
+                      ? file.book?.id == 2
+                      : firstSource
+                      ? file.book == null
+                      : file.format == core.BookFormat.epub,
+                )
+                .key,
+          ),
+          openBook: (book) {
+            opened.add(book.format);
+            return opened.length == 1 ? dismissed.future : reopened.future;
+          },
+          drainReaderSaves: (_) => saved.future,
+        );
+        addTearDown(() async {
+          controller.dispose();
+          if (!dismissed.isCompleted) dismissed.complete();
+          if (!saved.isCompleted) saved.complete();
+          reopened.complete();
+          await Future<void>.delayed(Duration.zero);
+        });
+        controller.dispatch(const LibraryStarted());
+        await _until(() => controller.model.loaded && !controller.model.busy);
+        final before = controller.model.editions!.singleWhere(
+          (edition) => edition.id == pdf.id,
+        );
+        expect(before.preferred?.format, core.BookFormat.pdf);
+        controller.dispatch(LibraryEditionOpened(before, choose: true));
+        await _until(() => opened.isNotEmpty);
+        expect(opened, [FlutterBookFormat.epub]);
+        dismissed.complete();
+        await _until(() => controller.model.savingReader);
+        if (!firstSource) controller.dispatch(LibraryEditionOpened(before));
+        saved.complete();
+        if (firstSource) {
+          await _until(() => !controller.model.busy);
+          controller.dispatch(
+            const LibraryFormatChanged(FlutterBookFormat.pdf),
+          );
+          await _until(() => !controller.model.busy);
+          final refreshed = controller.model.editions!.singleWhere(
+            (edition) => edition.id == pdf.id,
+          );
+          controller.dispatch(LibraryEditionOpened(refreshed));
+        }
+        await _until(() => opened.length == 2);
+        expect(opened, [
+          FlutterBookFormat.epub,
+          firstSource ? FlutterBookFormat.pdf : FlutterBookFormat.epub,
+        ]);
+        expect(controller.model.error, isNull);
+      },
+    );
+  }
 
   test(
     'cancelled edition opening reloads committed changes without navigation',

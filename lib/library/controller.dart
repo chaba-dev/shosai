@@ -1330,18 +1330,26 @@ class LibraryController implements Listenable {
     _openReader(book, place: place);
   }
 
-  void _openEdition(BookEdition edition, {required bool choose}) {
+  void _openEdition(BookEdition requested, {required bool choose}) {
     final host = _bridge;
     if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    // A queued card predates close refresh and may still prefer the file
+    // that Read as just replaced. Selection belongs to the refreshed edition.
+    final current = _model.editions
+        ?.where((edition) => edition.id == requested.id)
+        .firstOrNull;
     // Admission replaces the provisional edition and file keys. A card still
-    // visible through close refresh must reopen the verified admitted book.
-    if (_admittedEdition case (
-      final id,
-      final book,
-    ) when !choose && id == edition.id) {
+    // naming that vanished provisional edition reopens its admitted book,
+    // never a fresh grouped card or a file excluded by the current filter.
+    if (_admittedEdition case (final id, final book)
+        when !choose &&
+            current == null &&
+            id == requested.id &&
+            (_model.format == null || _model.format == book.format)) {
       _open(book);
       return;
     }
+    final edition = current ?? requested;
     final editions = (host as LibraryEditionsHost).editions;
     final revision = ++_adapterRevision;
     final filter = _model.format;
