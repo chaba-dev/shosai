@@ -324,8 +324,75 @@ class _PersistingSettingsBridge extends HarnessBridge {
   }) async => savedSettings ?? settings;
 }
 
+class _RemovingBridge extends HarnessBridge {
+  _RemovingBridge()
+    : super(books: [...harnessLibraryBooks()], covers: harnessCovers());
+
+  final removal = Completer<void>();
+
+  @override
+  Future<FlutterLibraryRemoveOutcome> removeLibraryBook({
+    required int bookId,
+  }) async {
+    await removal.future;
+    books.removeWhere((book) => book.bookId == bookId);
+    return const FlutterLibraryRemoveOutcome(
+      removed: true,
+      managedFileDeletionPending: true,
+    );
+  }
+}
+
 void main() {
   setUpAll(loadHarnessFonts);
+
+  for (final width in [390.0, 1440.0]) {
+    testWidgets(
+      'removing an open book closes only its session at width $width',
+      (tester) async {
+        final bridge = _RemovingBridge();
+        final records = bridge.records as BridgeForwardingRecords;
+        await _pump(tester, Size(width, 900), bridge: bridge);
+        for (final id in [4, 1]) {
+          await _open(tester, id);
+          await tester.tap(find.text('Back'));
+          await tester.pumpAndSettle();
+        }
+        final session = records.openBooks!;
+        expect(session.books.map((entry) => entry.book.bookId), [1, 4]);
+
+        await tester.tap(
+          find.descendant(
+            of: _card(1),
+            matching: find.byTooltip('Book actions'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Remove and delete copy'));
+        await pumpHarnessFrames(tester, frames: 4);
+        await tester.tap(find.text('Remove and delete'));
+        await pumpHarnessFrames(tester, frames: 4);
+        expect(records.openBooks!.books.length, 2);
+
+        bridge.removal.complete();
+        await tester.pumpAndSettle();
+        expect(_card(1), findsNothing);
+        final readingNow = width < 600
+            ? find.byType(ShellReadingNowCards)
+            : find.byType(ShellSidebar);
+        expect(
+          find.descendant(of: readingNow, matching: find.text(_quiet)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: readingNow, matching: find.text(_atlas)),
+          findsOneWidget,
+        );
+        expect(records.openBooks!.books.map((entry) => entry.book.bookId), [4]);
+        expect(records.openBooks!.reading, isFalse);
+      },
+    );
+  }
 
   testWidgets('a book opens beside the rail and stays in Reading now', (
     tester,
@@ -1728,6 +1795,57 @@ void main() {
     expect(_openTag(1), findsOneWidget);
     expect(find.textContaining('Reading '), findsNothing);
   });
+
+  for (final savedIds in [
+    [1, 4],
+    [1],
+  ]) {
+    testWidgets('removal wins over a pending saved session $savedIds', (
+      tester,
+    ) async {
+      final bridge = _RemovingBridge();
+      final records = bridge.records as BridgeForwardingRecords;
+      final books = harnessLibraryBooks();
+      records.openBooks = (
+        books: [
+          for (final id in savedIds)
+            (book: books[id - 1], path: books[id - 1].pathKey, bookId: id),
+        ],
+        current: 1,
+        reading: true,
+      );
+      final read = Completer<void>();
+      records.openBooksRead = read.future;
+      await _pump(tester, const Size(1440, 900), bridge: bridge);
+
+      await tester.tap(
+        find.descendant(of: _card(1), matching: find.byTooltip('Book actions')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove and delete copy'));
+      await pumpHarnessFrames(tester, frames: 4);
+      await tester.tap(find.text('Remove and delete'));
+      bridge.removal.complete();
+      await tester.pumpAndSettle();
+      expect(_card(1), findsNothing);
+
+      read.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(ShellSidebar),
+          matching: find.text(_quiet),
+        ),
+        findsNothing,
+      );
+      expect(find.textContaining('Reading '), findsNothing);
+      expect(
+        records.openBooks!.books.map((entry) => entry.book.bookId),
+        savedIds.where((id) => id != 1),
+      );
+      expect(records.openBooks!.reading, isFalse);
+    });
+  }
 
   testWidgets('a book opened before the saved ones are read replaces them', (
     tester,
