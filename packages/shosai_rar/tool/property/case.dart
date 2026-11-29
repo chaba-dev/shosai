@@ -197,6 +197,45 @@ class CaseSpec {
     );
     cases.add(
       CaseSpec(
+        id: 'matrix-r5-bla-encrypted',
+        rar5: true,
+        level: 3,
+        solid: false,
+        volumeSize: null,
+        password: propertyPassword,
+        encryptHeaders: false,
+        files: files,
+        extraArgs: const ['-htb'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-r5-bla-split',
+        rar5: true,
+        level: 3,
+        solid: false,
+        volumeSize: 8192,
+        password: null,
+        encryptHeaders: false,
+        files: files,
+        extraArgs: const ['-htb'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-r5-bla-encrypted-split',
+        rar5: true,
+        level: 3,
+        solid: false,
+        volumeSize: 8192,
+        password: propertyPassword,
+        encryptHeaders: false,
+        files: files,
+        extraArgs: const ['-htb'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
         id: 'matrix-ppmd',
         rar5: false,
         level: 5,
@@ -236,7 +275,7 @@ class CaseSpec {
         files: [
           FileSpec('cover.bmp', ContentKind.bitmap, 300000, 4),
           FileSpec('info.nfo', ContentKind.text, 22277, 99),
-          FileSpec('page.bmp', ContentKind.bitmap, 300000, 5),
+          FileSpec('page.bmp', ContentKind.executable, 200000, 5),
           FileSpec('more.nfo', ContentKind.text, 40000, 101),
         ],
         extraArgs: const ['-mct', '-ds'],

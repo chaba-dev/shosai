@@ -137,7 +137,7 @@ Extra records:
 | Type | Meaning | Data |
 | --- | --- | --- |
 | `1` | file encryption | `version: vint` (0), `flags: vint`, `lg2: u8`, salt 16, IV 16, [pswcheck 8, checksum 4] |
-| `2` | file hash | `hash type: vint`; type 0 is BLAKE2, 32 bytes. A reader may ignore this and rely on the CRC/MAC. |
+| `2` | file hash | `hash type: vint`; type 0 is BLAKE2sp, 32 bytes. Verify it when present. |
 | `3` | high-resolution time | flags (`0x01` Unix time, `0x02` mtime, `0x04` ctime, `0x08` atime, `0x10` Unix nanoseconds); present times in mtime/ctime/atime order as 4-byte Unix seconds or 8-byte Windows FILETIMEs, then a 4-byte nanosecond fraction for each present time when `0x10` is set |
 | `4` | version | flags, version |
 | `5` | filesystem redirection | link target |
@@ -694,10 +694,11 @@ when the format records them.
 ### 4.4 Admission limits
 
 Check declared sizes, header sizes, entry counts, total bytes, packed bytes,
-dictionary size, and the RAR 5 password KDF exponent before allocation or key
-derivation. Default limits: 4096 entries, 64 MiB unpacked per entry, 512 MiB
-unpacked total, 512 MiB packed per entry, 2 MiB header, 64 MiB dictionary, and
-KDF exponent 20. A read that would exceed a limit throws a limit error.
+dictionary size, the RAR 5 password KDF exponent, and distinct RAR 4/5
+password salts before allocation or key derivation. Default limits: 4096
+entries, 64 MiB unpacked per entry, 512 MiB unpacked total, 512 MiB packed per
+entry, 2 MiB header, 64 MiB dictionary, KDF exponent 20, and 16 distinct
+salt/exponent pairs. A read that would exceed a limit throws a limit error.
 
 ### 4.5 Errors
 
@@ -731,9 +732,11 @@ A conforming implementation must pass:
 1. The committed fixture matrix: RAR 4/5, stored/compressed/solid/multipart,
    encrypted data, encrypted headers, UTF-8 names, empty files, filters, and
    PPMd.
-2. The differential property matrix: 78 fixed cases (format × level × solid ×
-   multipart × encryption, a BLAKE2 hash, PPMd plain/solid/mixed/encrypted-header
-   cases, and a RAR 4 64 KiB dictionary/window case), plus seeded random cases.
+2. The differential property matrix: 81 fixed cases (format × level × solid ×
+   multipart × encryption, plain and encrypted BLAKE2 hashes including split
+   volumes, PPMd
+   plain/solid/mixed/encrypted-header cases, and a RAR 4 64 KiB
+   dictionary/window case), plus seeded random cases.
    Every case compares entry bytes, names, sizes, CRC, timestamps,
    solid/encryption flags, and archive format against the source files and the
    reference extractor.
