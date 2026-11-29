@@ -811,6 +811,71 @@ void main() {
       expect(File('${target.path}/Notes (3).epub').readAsBytesSync(), bytes);
     });
 
+    for (final published in [false, true]) {
+      for (final failure in [
+        LocationFailure.offline,
+        LocationFailure.revoked,
+      ]) {
+        test(
+          'lost upload response ($failure, published: $published)',
+          () async {
+            final target = await connect();
+            final original = File('${target.path}/Notes.epub')
+              ..writeAsBytesSync([1, 2, 3]);
+            await folders.close();
+            folders = LibraryFolders(
+              Preferences(store),
+              library,
+              LibraryLocations(store),
+              () async => '${root.path}/recovery-stage',
+              BookFileCache(store, '${root.path}/recovery-cache'),
+              providers: [
+                _SaveProvider(
+                  _InterceptSave(
+                    await FolderLocation.open('folder', target.path),
+                    false,
+                    failure: failure,
+                    failBeforePublication: !published,
+                  ),
+                ),
+              ],
+            );
+            final report = await folders.saveHandedBooks([hand('Notes.epub')]);
+            final recovered = published && failure == LocationFailure.offline;
+            expect(report.imported, recovered ? 1 : 0);
+            expect(report.failed, recovered ? 0 : 1);
+            expect((await library.page()).books, hasLength(recovered ? 1 : 0));
+            expect(original.readAsBytesSync(), [1, 2, 3]);
+            expect(target.listSync(), hasLength(published ? 2 : 1));
+            if (published) {
+              expect(
+                File('${target.path}/Notes (2).epub').readAsBytesSync(),
+                bytes,
+              );
+            }
+            expect(Directory('${root.path}/books').existsSync(), false);
+            if (recovered) {
+              final book = report.items.single.book!;
+              expect(book.located, true);
+              expect(await LibraryLocations(store).copies(book.contentHash), [
+                (
+                  locator: (locationId: 'folder', key: 'Notes (2).epub'),
+                  failure: null,
+                ),
+              ]);
+              expect(
+                await folders.withBookFile(
+                  book,
+                  (path) => File(path).readAsBytes(),
+                ),
+                bytes,
+              );
+            }
+          },
+        );
+      }
+    }
+
     test(
       'the same bytes under the plain name are adopted, not written again',
       () async {
@@ -987,10 +1052,18 @@ class _SaveProvider implements ConnectionProvider {
 }
 
 class _InterceptSave implements LibrarySaveLocation, LibrarySaveInventory {
-  _InterceptSave(this.location, this.lateCancel, {this.occupied = const []});
+  _InterceptSave(
+    this.location,
+    this.lateCancel, {
+    this.occupied = const [],
+    this.failure,
+    this.failBeforePublication = false,
+  });
   final LibrarySaveLocation location;
   final bool lateCancel;
   final List<LocationEntry> occupied;
+  final LocationFailure? failure;
+  final bool failBeforePublication;
   var first = true;
   @override
   String get id => location.id;
@@ -1052,12 +1125,14 @@ class _InterceptSave implements LibrarySaveLocation, LibrarySaveInventory {
     String? directory,
     CancellationToken? cancellation,
   }) async {
+    if (failBeforePublication) throw LocationException(failure!);
     final result = await location.createFile(
       name,
       bytes,
       directory: directory,
       cancellation: cancellation,
     );
+    if (failure != null) throw LocationException(failure!);
     if (lateCancel) cancellation?.cancel();
     if (first && !lateCancel) {
       first = false;

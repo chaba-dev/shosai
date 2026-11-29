@@ -444,7 +444,14 @@ word 4 as the next IV byte. The final digest words, low byte first, form the
 Encrypted headers: after the unencrypted main header, each header is preceded
 by an 8-byte salt and its `header size` bytes are encrypted and padded to a
 16-byte boundary. A wrong password usually shows up as an implausible header
-size or a header CRC mismatch; report it as a password error.
+size or a header CRC mismatch; report it as a password error. A valid header
+that exceeds the configured header budget is a limit error, not a credential
+error.
+
+RAR 3 file data has no password verifier. A missing password is rejected before
+reading. For encrypted file data, a decode, size, or CRC failure is reported as
+a password error; without a verifier, the same error can also mean corrupt data.
+The encrypted header CRC still proves the password when headers are encrypted.
 
 ### 3.6 Compressed stream
 
@@ -689,7 +696,13 @@ error.
 | admission limit exceeded | limit |
 
 Encrypted headers are checked at open; encrypted file data at read. A wrong
-password must never be reported as successful decoding.
+password must never be reported as successful decoding. Because RAR 3 file data
+has no password verifier, a non-empty data-only encrypted entry that fails
+decoding or checksum validation is reported as a password error even though
+corruption is also possible. When encrypted headers have verified the password,
+file-data failures keep their real category (unsupported or corrupt) instead of
+being rewritten as password errors. An encrypted empty entry with no packed
+payload still requires a password but cannot be verified.
 
 ### 4.6 Checksums
 
@@ -704,11 +717,12 @@ A conforming implementation must pass:
 1. The committed fixture matrix: RAR 4/5, stored/compressed/solid/multipart,
    encrypted data, encrypted headers, UTF-8 names, empty files, filters, and
    PPMd rejection.
-2. The differential property matrix: 72 fixed cases (format × level × solid ×
-   multipart × encryption), a BLAKE2-hash case, and a PPMd rejection case,
-   plus seeded random cases. Every case compares entry bytes, names, sizes,
-   CRC, timestamps, solid/encryption flags, and archive format against the
-   source files and the reference extractor.
+2. The differential property matrix: 76 fixed cases (format × level × solid ×
+   multipart × encryption, a BLAKE2 hash, PPMd rejection with and without
+   encrypted headers, and a RAR 4 64 KiB dictionary/window case), plus seeded
+   random cases. Every case compares entry bytes, names, sizes, CRC,
+   timestamps, solid/encryption flags, and archive format against the source
+   files and the reference extractor.
 3. Negative cases: missing/wrong password, truncated at several points,
    corrupted payload, missing/reordered volumes, admission limits, non-RAR
    input, and PPMd.

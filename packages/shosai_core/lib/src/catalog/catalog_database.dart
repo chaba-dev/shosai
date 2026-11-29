@@ -206,8 +206,25 @@ void importCatalog(String stage, String manifestText, Uri root) {
     final insert = db.prepare(
       'INSERT INTO catalog_search(rowid, title, authors) VALUES (?, ?, ?)',
     );
+    // Contributors credited only in an edition's label, such as the
+    // translator of one of several translations, are searchable with the
+    // work; they stay off its byline and its Authors.
+    final credited = <String, Set<String>>{};
+    for (final row in db.select(
+      "SELECT book_id, variant_label FROM editions "
+      "WHERE instr(variant_label, ' · ') > 0",
+    )) {
+      final parts = (row['variant_label'] as String).split(' · ');
+      // The last part names the format, such as “EPUB3 with images”.
+      for (final part in parts.take(parts.length - 1)) {
+        final names = _credit.firstMatch(part)?.namedGroup('names');
+        if (names != null) {
+          (credited[row['book_id'] as String] ??= {}).add(names);
+        }
+      }
+    }
     try {
-      for (final row in db.select('''SELECT b.rowid, b.title,
+      for (final row in db.select('''SELECT b.rowid, b.id, b.title,
         (SELECT group_concat(name, char(10)) FROM
           (SELECT a.name FROM book_authors ba JOIN authors a ON a.id=ba.author_id
            WHERE ba.book_id=b.id
@@ -218,7 +235,9 @@ void importCatalog(String stage, String manifestText, Uri root) {
         insert.execute([
           row['rowid'],
           caseFold(row['title'] as String),
-          caseFold(row['authors'] as String? ?? ''),
+          caseFold(
+            [?row['authors'] as String?, ...?credited[row['id']]].join('\n'),
+          ),
         ]);
       }
     } finally {
@@ -260,6 +279,11 @@ T _read<T>(String path, T Function(Database) body) {
   try {
     switch (db.userVersion) {
       case catalogDatabaseVersion:
+        break;
+      case 2:
+        // Version 2 has every table; only its search index lacks the
+        // contributors credited in edition labels. It stays readable until a
+        // refresh rebuilds it.
         break;
       case 1:
         // A catalog installed before the details tables stays searchable until
@@ -306,6 +330,13 @@ CatalogBook _book(Database db, Row row) => (
         )
         .map((row) => row['name'] as String),
   ),
+);
+
+/// A credit part of an edition label: one of [catalogCreditPhrases], or a
+/// role and a colon, then the names.
+final _credit = RegExp(
+  '^(?:(?:${catalogCreditPhrases.values.map(RegExp.escape).join('|')}) '
+  r'|[^:]+: )(?<names>.+)$',
 );
 
 List<CatalogBook> searchCatalog(

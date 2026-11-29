@@ -38,7 +38,13 @@ class ByteCursor {
     return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
   }
 
-  int readUint64() => readUint32() | (readUint32() << 32);
+  int readUint64() {
+    final low = readUint32();
+    final high = readUint32();
+    // Arithmetic rather than a shift: Dart bitwise operations are 32-bit on
+    // the JavaScript target and would discard the high word there.
+    return low + high * 0x100000000;
+  }
 
   /// Reads a variable-length unsigned integer: seven data bits per byte, bit 7
   /// is the continuation flag, least-significant group first.

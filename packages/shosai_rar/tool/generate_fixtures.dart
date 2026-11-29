@@ -13,6 +13,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'property/content.dart';
+
 const _password = 'shosai';
 
 void main(List<String> arguments) {
@@ -39,6 +41,8 @@ void main(List<String> arguments) {
   final source = Directory.systemTemp.createTempSync('shosai-rar-fixtures-');
   try {
     final files = _writeSources(source.path);
+    final windowSource = Directory('${source.path}/window')..createSync();
+    final windowFiles = _writeWindowSources(windowSource.path);
     final archives = <String, List<String>>{
       'rar5-stored': ['-ma5', '-m0'],
       'rar5-compressed': ['-ma5', '-m3', '-md1m'],
@@ -67,6 +71,13 @@ void main(List<String> arguments) {
         ['-ma$version', '-m3', '-md1m', '-v4k'],
       );
     }
+    _createArchive(
+      rar,
+      windowSource.path,
+      '${generated.path}/rar4-window-filter.rar',
+      ['-ma4', '-m3', '-md64k'],
+      names: [for (final file in windowFiles) file.name],
+    );
 
     final manifest = {
       'password': _password,
@@ -83,11 +94,25 @@ void main(List<String> arguments) {
     File('${generated.path}/manifest.json').writeAsStringSync(
       '${const JsonEncoder.withIndent('  ').convert(manifest)}\n',
     );
+    final windowManifest = {
+      'entries': [
+        for (final file in windowFiles)
+          {
+            'name': file.name,
+            'size': file.bytes.length,
+            'crc32': _crc32(file.bytes),
+            'sha256': sha256.convert(file.bytes).toString(),
+          },
+      ],
+    };
+    File('${generated.path}/rar4-window-filter.json').writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert(windowManifest)}\n',
+    );
     for (final file in generated.listSync().whereType<File>()) {
       file.copySync('${outputDirectory.path}/${file.uri.pathSegments.last}');
     }
     stdout.writeln(
-      'Wrote ${archives.length + 2} archives and manifest to '
+      'Wrote ${archives.length + 3} archives and manifests to '
       '${outputDirectory.path}',
     );
   } finally {
@@ -101,6 +126,19 @@ class _SourceFile {
 
   final String name;
   final Uint8List bytes;
+}
+
+List<_SourceFile> _writeWindowSources(String root) {
+  final files = <_SourceFile>[
+    _SourceFile('window.txt', generateContent(ContentKind.text, 602100, 123)),
+    _SourceFile('large.bmp', generateContent(ContentKind.bitmap, 300000, 4)),
+  ];
+  for (final file in files) {
+    final path = '$root/${file.name}';
+    File(path).parent.createSync(recursive: true);
+    File(path).writeAsBytesSync(file.bytes);
+  }
+  return files;
 }
 
 List<_SourceFile> _writeSources(String root) {
@@ -128,20 +166,22 @@ void _createArchive(
   String rar,
   String workingDirectory,
   String archive,
-  List<String> options,
-) {
-  final names =
-      Directory(workingDirectory)
+  List<String> options, {
+  List<String>? names,
+}) {
+  final archiveNames =
+      names ??
+      (Directory(workingDirectory)
           .listSync()
           .map(
             (entity) =>
                 entity.uri.pathSegments.lastWhere((part) => part.isNotEmpty),
           )
           .toList()
-        ..sort();
+        ..sort());
   final result = Process.runSync(
     rar,
-    ['a', ...options, archive, ...names],
+    ['a', ...options, archive, ...archiveNames],
     workingDirectory: workingDirectory,
     stdoutEncoding: null,
     stderrEncoding: null,

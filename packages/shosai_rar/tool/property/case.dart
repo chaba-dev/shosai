@@ -137,7 +137,7 @@ class CaseSpec {
       password: password,
       encryptHeaders: encryptHeaders,
       files: files,
-      expectUnsupported: !rar5 || password != null,
+      expectUnsupported: rar5 && password != null,
     );
   }
 
@@ -174,7 +174,7 @@ class CaseSpec {
                   encryptHeaders: encryption == 'headers',
                   files: files,
                   extraArgs: !rar5 && level == 5 ? const ['-mct-'] : const [],
-                  expectUnsupported: !rar5 || encryption != 'plain',
+                  expectUnsupported: rar5 && encryption != 'plain',
                 ),
               );
             }
@@ -207,6 +207,36 @@ class CaseSpec {
         files: [FileSpec('text.txt', ContentKind.text, 22277, 99)],
         extraArgs: const ['-mct+'],
         expectUnsupported: true,
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-ppmd-headers',
+        rar5: false,
+        level: 5,
+        solid: false,
+        volumeSize: null,
+        password: propertyPassword,
+        encryptHeaders: true,
+        files: [FileSpec('text.txt', ContentKind.text, 22277, 99)],
+        extraArgs: const ['-mct+'],
+        expectUnsupported: true,
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-r4-window64k',
+        rar5: false,
+        level: 3,
+        solid: false,
+        volumeSize: null,
+        password: null,
+        encryptHeaders: false,
+        files: [
+          FileSpec('window.txt', ContentKind.text, 602100, 123),
+          FileSpec('large.bmp', ContentKind.bitmap, 300000, 4),
+        ],
+        extraArgs: const ['-md64k'],
       ),
     );
     return cases;
