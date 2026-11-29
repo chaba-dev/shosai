@@ -1116,18 +1116,6 @@ class _ReaderScreenState extends State<ReaderScreen>
                 _ReaderPanelPresentation.docked;
     final stage = LayoutBuilder(
       builder: (context, constraints) {
-        final bottomInset =
-            math.min(
-              constraints.maxHeight * _readerStatusBoundShare,
-              layout == ShellLayout.phone
-                  ? math.max(
-                          ShosaiTokens.sizeTouchTarget,
-                          MediaQuery.textScalerOf(context).scale(16) * 2,
-                        ) +
-                        20
-                  : ShosaiTokens.sizeStatusbarHeight,
-            ) +
-            MediaQuery.paddingOf(context).bottom;
         return Stack(
           children: [
             Positioned.fill(
@@ -1220,15 +1208,31 @@ class _ReaderScreenState extends State<ReaderScreen>
                 ),
               ),
             ),
-            ..._readerPanelOverlay(
-              model: model,
-              layout: layout,
-              stage: constraints,
-              topInset: MediaQuery.paddingOf(context).top,
-              bottomInset: bottomInset,
-              dispatch: _controller.dispatch,
-              focusNode: _panelFocus,
-              hostKeys: _panelKeys,
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: _chromeGeometry,
+                builder: (context, _) {
+                  // Reserve the laid-out chrome, including its progress track,
+                  // scaled controls and safe area, rather than estimating it.
+                  final footer = _footerBoundsKey.currentContext
+                      ?.findRenderObject();
+                  final bottomInset = footer is RenderBox && footer.hasSize
+                      ? footer.size.height
+                      : MediaQuery.paddingOf(context).bottom;
+                  return Stack(
+                    children: _readerPanelOverlay(
+                      model: model,
+                      layout: layout,
+                      stage: constraints,
+                      topInset: MediaQuery.paddingOf(context).top,
+                      bottomInset: bottomInset,
+                      dispatch: _controller.dispatch,
+                      focusNode: _panelFocus,
+                      hostKeys: _panelKeys,
+                    ),
+                  );
+                },
+              ),
             ),
             if (model.referencePeek case final peek?)
               Positioned.fill(
