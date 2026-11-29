@@ -406,6 +406,64 @@ void main() {
     expect(db.select('SELECT * FROM book_details'), isEmpty);
   });
 
+  test('a book citing a joined Gutenberg record joins its work', () {
+    // The Gutenberg import joined 42671 into 1342; its edition keeps its
+    // number, and there is no gutenberg:42671 work.
+    Database open() {
+      final db = sqlite3.openInMemory();
+      db.execute(catalogSchema);
+      db.execute(
+        File('test/fixtures/gutenberg_catalog.sql').readAsStringSync(),
+      );
+      db.execute('''
+        INSERT INTO editions (
+          source_id, source_edition_id, book_id, title, variant_label,
+          display_order, language, source_url, rights_line, acquisition_url,
+          acquisition_format
+        ) VALUES ('gutenberg', '42671:images', 'gutenberg:1342',
+          'Pride and Prejudice', 'Edited by R. W. Chapman · With images', 2,
+          'en', 'https://www.gutenberg.org/ebooks/42671',
+          'Public domain in the USA', 'https://example.invalid/42671.epub',
+          'epub')
+      ''');
+      return db;
+    }
+
+    StandardEbook book(String name, int gutenberg) => (
+      repository: name,
+      opf: _opf(
+        identifier: 'jane-austen/$name',
+        title: name,
+        sources: ['https://www.gutenberg.org/ebooks/$gutenberg'],
+        extra: '<dc:creator>Jane Austen</dc:creator>',
+      ),
+      cover: null,
+    );
+
+    final db = open();
+    addTearDown(db.close);
+    expect(importStandardEbooks(db, [book('a', 42671)]), (
+      editions: 1,
+      joined: 1,
+    ));
+    expect(
+      db
+          .select('SELECT id, title FROM books ORDER BY id')
+          .map((row) => row.values.toList()),
+      [
+        ['gutenberg:1342', 'a'],
+      ],
+    );
+
+    // Two books citing records of one work name a collection: neither joins.
+    final both = open();
+    addTearDown(both.close);
+    expect(importStandardEbooks(both, [book('a', 1342), book('b', 42671)]), (
+      editions: 2,
+      joined: 0,
+    ));
+  });
+
   test('a malformed record fails the whole import', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.close);

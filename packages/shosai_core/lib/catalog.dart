@@ -6,7 +6,7 @@ import 'dart:convert';
 
 export 'src/catalog/catalog_client.dart';
 
-const catalogDatabaseVersion = 2;
+const catalogDatabaseVersion = 3;
 const catalogFormatVersion = 2;
 
 /// Published tables in foreign-key insertion order. Each `<table>/<part>.json`
@@ -35,11 +35,29 @@ const optionalCatalogTables = {
   'book_series': (orderBy: 'book_id, series', parts: '0'),
 };
 
+/// The phrases that open a contributor credit in an edition's
+/// `variant_label`, by the contributor's role: “Edited by R. W. Chapman ·
+/// EPUB3 with images”. A role without a phrase is written as “Role: Name”.
+/// The credits name contributors who appear on no byline, such as a
+/// translator of one of several translations, and are searchable with it.
+const catalogCreditPhrases = {
+  'Editor': 'Edited by',
+  'Translator': 'Translated by',
+  'Illustrator': 'Illustrated by',
+  'Compiler': 'Compiled by',
+  'Adapter': 'Adapted by',
+  'Annotator': 'Annotated by',
+  'Commentator': 'Commentary by',
+  'Contributor': 'With',
+  'Photographer': 'Photographs by',
+};
+
 /// Apply to a fresh catalog database with no user data. The publisher supplies
 /// work IDs and explicit edition groupings. Edition IDs are scoped to their
 /// source and include the upstream format/variant where needed.
 /// Within a work, display editions in ascending `display_order`; the first is
-/// the default. Show `variant_label` rather than deriving it from the ID.
+/// the default. Show `variant_label` rather than deriving it from the ID; its
+/// `·`-separated parts may open with a credit ([catalogCreditPhrases]).
 /// A source's optional `support_url` enables its donation action; null omits it.
 /// `author_details` gives a reading-order name and life years when known;
 /// years before the common era are negative. `book_details` holds the source's
