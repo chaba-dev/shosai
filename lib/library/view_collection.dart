@@ -784,7 +784,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
           (file) =>
               !file.unavailable && widget.openBookIds.contains(file.book?.id),
         ),
-        onPressed: model.busy
+        onPressed: model.busy && !model.savingReader
             ? null
             : () => widget.openEdition?.call(item, false),
         action: ShadTooltip(
@@ -838,7 +838,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     : l10n.libraryBookUnavailable,
               ),
         progress: 0,
-        onPressed: model.busy ? null : () => widget.openSourceFile?.call(item),
+        onPressed: model.busy && !model.savingReader
+            ? null
+            : () => widget.openSourceFile?.call(item),
       );
     }
     final book = item as FlutterLibraryBook;
@@ -943,6 +945,15 @@ class _LibraryGridState extends State<_LibraryGrid> {
         return title(a).toLowerCase().compareTo(title(b).toLowerCase());
       });
     }
+    // A close can change Recent order during a touch. Move the existing
+    // edition card or row rather than discarding its gesture.
+    int? findEditionIndex(Key key) {
+      final index = items.indexWhere(
+        (item) => item is BookEdition && key == ValueKey('edition-${item.id}'),
+      );
+      return index < 0 ? null : index;
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final available = constraints.maxWidth - padding.horizontal;
@@ -1008,6 +1019,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                       const SliverToBoxAdapter(child: _LibraryListHeader()),
                     SliverList.builder(
                       itemCount: items.length,
+                      findChildIndexCallback: findEditionIndex,
                       itemBuilder: (context, index) => _listRow(
                         context,
                         items[index],
@@ -1018,6 +1030,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     SliverGrid.builder(
                       gridDelegate: shelf.gridDelegate(context),
                       itemCount: items.length,
+                      findChildIndexCallback: findEditionIndex,
                       itemBuilder: (context, index) {
                         final item = items[index];
                         if (item is BookEdition) {
@@ -1033,7 +1046,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             ),
                             loadCover: widget.loadCover,
                             loadSourceCover: widget.loadSourceCover,
-                            onOpen: widget.model.busy
+                            onOpen:
+                                widget.model.busy && !widget.model.savingReader
                                 ? null
                                 : () => widget.openEdition?.call(item, false),
                             onChoose: widget.model.busy
@@ -1049,7 +1063,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             demandRevision: widget.model.coverRevision,
                             loadCover: widget.loadSourceCover,
                             shelf: shelf,
-                            onPressed: widget.model.busy
+                            onPressed:
+                                widget.model.busy && !widget.model.savingReader
                                 ? null
                                 : () => widget.openSourceFile?.call(file),
                           );

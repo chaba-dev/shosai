@@ -1542,6 +1542,69 @@ void main() {
     await _settle();
   });
 
+  for (final (nextId, disposed) in [(1, false), (2, false), (2, true)]) {
+    test('Read during close saves: next=$nextId, disposed=$disposed', () async {
+      final bridge = _StubLibraryBridge();
+      final dismissed = Completer<void>();
+      final saved = Completer<void>();
+      final reopened = Completer<void>();
+      final opened = <int>[];
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => true,
+        pickImport: () async => null,
+        openBook: (book) {
+          opened.add(book.bookId);
+          return opened.length == 1 ? dismissed.future : reopened.future;
+        },
+        drainReaderSaves: (_) => saved.future,
+      );
+      controller.dispatch(const LibraryStarted());
+      await _settle();
+      final book = _book(1, 'Slow save');
+      final other = _book(2, 'Another book');
+      bridge.pages.single.complete(
+        FlutterLibraryPage(books: [book, other], hasMore: false),
+      );
+      await _settle();
+      controller.dispatch(LibraryBookOpened(book));
+      expect(opened, [1]);
+
+      dismissed.complete();
+      await _settle();
+      // Only saving is delayed: no document operation or store worker is paused.
+      controller.dispatch(LibraryBookOpened(book));
+      controller.dispatch(LibraryBookOpened(nextId == 1 ? book : other));
+      await _settle();
+      expect(opened, [
+        1,
+      ], reason: 'the old writes must finish before reopening');
+      if (disposed) controller.dispose();
+      saved.complete();
+      await _settle();
+      if (!bridge.pages.last.isCompleted) {
+        bridge.pages.last.complete(
+          FlutterLibraryPage(books: [book, other], hasMore: false),
+        );
+      }
+      await _settle();
+      expect(
+        opened,
+        disposed ? [1] : [1, nextId],
+        reason: 'the last Read survives saving, but never controller disposal',
+      );
+
+      controller.dispose();
+      reopened.complete();
+      for (final page in bridge.pages) {
+        if (!page.isCompleted) {
+          page.complete(const FlutterLibraryPage(books: [], hasMore: false));
+        }
+      }
+      await _settle();
+    });
+  }
+
   test('an open effect keeps the book it was dispatched with', () async {
     final bridge = _StubLibraryBridge();
     final opened = <FlutterLibraryBook>[];

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/shosai_core.dart' as core;
+import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/core_records.dart';
 import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
@@ -140,6 +141,156 @@ void main() {
       );
     },
   );
+
+  for (final (layout, spanningRefresh) in [
+    for (final layout in FlutterLibraryLayout.values)
+      for (final spanningRefresh in [false, true]) (layout, spanningRefresh),
+  ]) {
+    testWidgets(
+      'Read during close save: $layout spans refresh=$spanningRefresh',
+      (tester) async {
+        final dismissed = Completer<void>();
+        final saved = Completer<void>();
+        final reopened = Completer<void>();
+        final opened = <int>[];
+        var draining = false;
+        final controller = LibraryController(
+          bridge: ApplicationBridge(data),
+          confirmRemoval: (_) async => true,
+          pickImport: () async => null,
+          openBook: (book) {
+            opened.add(book.bookId);
+            return opened.length == 1 ? dismissed.future : reopened.future;
+          },
+          drainReaderSaves: (_) {
+            draining = true;
+            return saved.future;
+          },
+        );
+        addTearDown(
+          () => tester.runAsync(() async {
+            controller.dispose();
+            if (!dismissed.isCompleted) dismissed.complete();
+            if (!saved.isCompleted) saved.complete();
+            if (!reopened.isCompleted) reopened.complete();
+            await Future<void>.delayed(Duration.zero);
+          }),
+        );
+        final widget = productionShell(
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => LibraryCollection(
+                model: controller.model,
+                openBook: (book) =>
+                    controller.dispatch(LibraryBookOpened(book)),
+                openEdition: (edition, choose) => controller.dispatch(
+                  LibraryEditionOpened(edition, choose: choose),
+                ),
+                openNotes: () {},
+                removeBook: (_) {},
+                loadMore: () {},
+                retryPaging: () {},
+                loadCover: (_) => false,
+                retry: () {},
+                addFirstBooks: () {},
+                cancelImport: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(() async {
+          await data.store.transaction((db) {
+            db.execute("UPDATE books SET last_read = '2026-11-09T11:00:00Z'");
+            db.execute(
+              "UPDATE books SET last_read = '2026-11-08T11:00:00Z' WHERE id = 4",
+            );
+          });
+          controller.dispatch(const LibraryStarted());
+          controller.dispatch(const LibraryQueryChanged('AI Agents'));
+          // Complete the real query debounce before exercising close/reopen.
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        });
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => controller.model.loaded && !controller.model.busy,
+        );
+        controller.dispatch(LibraryLayoutChanged(layout));
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => !controller.model.busy,
+        );
+        expect(controller.model.layout, layout);
+        final edition = controller.model.editions!.singleWhere(
+          (edition) => edition.files.length == 1,
+        );
+        final card = find.byKey(ValueKey('edition-${edition.id}'));
+        await tester.ensureVisible(card);
+        await tester.runAsync(() => tester.tap(card));
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => opened.length == 1,
+        );
+        await tester.runAsync(
+          () => data.store.transaction((db) {
+            db.execute(
+              "UPDATE books SET last_read = '2026-11-10T11:00:00Z' WHERE id = 4",
+            );
+          }),
+        );
+        dismissed.complete();
+        await renderHarnessState(tester, widget, ready: () => draining);
+        // Saving only is held: no worker or reader operation is paused.
+        if (spanningRefresh) {
+          await captureHarnessArtifact(
+            tester,
+            'edition-${layout.name}-before-refresh',
+          );
+          final before = tester.getCenter(card);
+          final touch = await tester.startGesture(before);
+          saved.complete();
+          await renderHarnessState(
+            tester,
+            widget,
+            ready: () => !controller.model.busy,
+          );
+          expect(
+            layout == FlutterLibraryLayout.grid
+                ? tester.getCenter(card).dx
+                : tester.getCenter(card).dy,
+            isNot(layout == FlutterLibraryLayout.grid ? before.dx : before.dy),
+            reason: 'Recent order must actually move the touched card or row',
+          );
+          await captureHarnessArtifact(
+            tester,
+            'edition-${layout.name}-after-refresh',
+          );
+          await touch.up();
+        } else {
+          await tester.tap(card);
+          await tester.tap(card);
+          await pumpHarnessFrames(tester, frames: 4);
+          expect(opened, [
+            4,
+          ], reason: 'writes must finish before another reader');
+          saved.complete();
+        }
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => opened.length == 2,
+        );
+        expect(opened, [
+          4,
+          4,
+        ], reason: 'one pending Read survives the close save');
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   test(
     'cancelled edition opening reloads committed changes without navigation',

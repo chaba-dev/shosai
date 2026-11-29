@@ -301,6 +301,11 @@ final class _LibraryBookUnlocked extends LibraryMessage {
   final int revision;
 }
 
+final class _LibraryReaderDismissed extends LibraryMessage {
+  const _LibraryReaderDismissed(this.revision);
+  final int revision;
+}
+
 final class _LibraryReaderClosed extends LibraryMessage {
   const _LibraryReaderClosed(
     this.error, {

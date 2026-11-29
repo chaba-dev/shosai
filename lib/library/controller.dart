@@ -123,6 +123,7 @@ class LibraryController implements Listenable {
   /// Includes source admission and save draining, not just the reader route.
   /// PDF previews share the reader's PDFium worker and must yield to it.
   bool _readerActive = false;
+  LibraryMessage? _pendingRead;
   Timer? _searchTimer;
   int _loadRevision = 0;
   int _queryRevision = 0;
@@ -196,6 +197,13 @@ class LibraryController implements Listenable {
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
         message is! _LibraryCleanupStatusChanged) {
+      return;
+    }
+    if (_model.savingReader &&
+        (message is LibraryBookOpened ||
+            message is LibraryEditionOpened && !message.choose ||
+            message is LibrarySourceFileOpened)) {
+      _pendingRead = message;
       return;
     }
     switch (message) {
@@ -603,6 +611,10 @@ class LibraryController implements Listenable {
         _publishCovers();
         _emit(_model.copyWith(coverRevision: _model.coverRevision + 1));
         _load();
+      case _LibraryReaderDismissed():
+        if (_ownsAdapter(message.revision)) {
+          _emit(_model.copyWith(savingReader: true));
+        }
       case _LibraryReaderClosed():
         _readerActive = false;
         if (message.finishAdmission) {
@@ -625,7 +637,12 @@ class LibraryController implements Listenable {
         _activeBusyEffects -= 1;
         if (message.loading) _activeLoadEffects -= 1;
         if (!_closing) {
-          _emit(_model.copyWith(busy: _activeBusyEffects > 0));
+          _emit(
+            _model.copyWith(
+              busy: _activeBusyEffects > 0,
+              savingReader: _model.savingReader && _activeBusyEffects > 0,
+            ),
+          );
         }
         _disposeBridgeIfIdle();
       case _LibraryCoverLoaded():
@@ -694,6 +711,14 @@ class LibraryController implements Listenable {
         if (message.revision == _cleanupRevision) {
           _emit(_model.copyWith(providerCleanupPending: message.pending));
         }
+    }
+    // A visible shelf can receive Read while the dismissed reader still owns
+    // its saves. Keep the last explicit choice, but never overlap readers or
+    // let it bypass a mutation's busy effect.
+    if (_pendingRead case final read?
+        when !_closing && !_readerActive && !_model.busy) {
+      _pendingRead = null;
+      dispatch(read);
     }
     _importOpenedDocuments();
   }
@@ -1462,6 +1487,7 @@ class LibraryController implements Listenable {
         }
         if (!_ownsAdapter(revision)) return;
         await _openBook(book);
+        dispatch(_LibraryReaderDismissed(revision));
         await _drainReaderSaves(book.bookId);
       } catch (failure) {
         if (_ownsAdapter(revision)) {
