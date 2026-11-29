@@ -763,6 +763,16 @@ class _LibraryGridState extends State<_LibraryGrid> {
                   SliverGrid.builder(
                     gridDelegate: shelf.gridDelegate(context),
                     itemCount: items.length,
+                    // A close can change Recent order during a touch. Move
+                    // the existing card rather than discarding its gesture.
+                    findChildIndexCallback: (key) {
+                      final index = items.indexWhere(
+                        (item) =>
+                            item is BookEdition &&
+                            key == ValueKey('edition-${item.id}'),
+                      );
+                      return index < 0 ? null : index;
+                    },
                     itemBuilder: (context, index) {
                       final item = items[index];
                       if (item is BookEdition) {

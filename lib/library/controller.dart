@@ -590,7 +590,6 @@ class LibraryController implements Listenable {
         }
       case _LibraryReaderClosed():
         _readerActive = false;
-        if (!_closing) _emit(_model.copyWith(savingReader: false));
         if (message.finishAdmission) {
           _activeEffects -= 1;
           _activeBusyEffects -= 1;
@@ -611,7 +610,12 @@ class LibraryController implements Listenable {
         _activeBusyEffects -= 1;
         if (message.loading) _activeLoadEffects -= 1;
         if (!_closing) {
-          _emit(_model.copyWith(busy: _activeBusyEffects > 0));
+          _emit(
+            _model.copyWith(
+              busy: _activeBusyEffects > 0,
+              savingReader: _model.savingReader && _activeBusyEffects > 0,
+            ),
+          );
         }
         _disposeBridgeIfIdle();
       case _LibraryCoverLoaded():
