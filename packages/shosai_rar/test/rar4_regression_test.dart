@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -43,34 +44,52 @@ void main() {
     }
   });
 
-  for (final fixture in ['rar4-ppmd-allocator-solid', 'rar4-ppmd-rescale']) {
-    test('$fixture preserves bytes across repeated out-of-order reads', () {
-      final spec =
-          jsonDecode(File('${fixtures.path}/$fixture.json').readAsStringSync())
-              as Map<String, dynamic>;
-      final expected = {
-        for (final entry in spec['entries'] as List<dynamic>)
-          entry['name'] as String: entry as Map<String, dynamic>,
-      };
-      final archive = RarArchive.fromBytes(
-        File('${fixtures.path}/$fixture.rar').readAsBytesSync(),
-      );
-      expect(archive.entries.map((entry) => entry.name), expected.keys);
-      if (fixture.endsWith('-solid')) {
-        expect(archive.entries.last.isSolid, isTrue);
-      }
-      // Tail first must replay the head; head next resets the solid model;
-      // tail again must continue it without retaining stale allocator state.
-      for (final entry in [...archive.entries.reversed, archive.entries.last]) {
-        final bytes = entry.read();
-        expect(bytes.length, expected[entry.name]!['size'], reason: entry.name);
-        expect(
-          sha256.convert(bytes).toString(),
-          expected[entry.name]!['sha256'],
-          reason: entry.name,
-        );
-      }
-    });
+  for (final fixture in [
+    'rar4-ppmd-allocator-solid',
+    'rar4-ppmd-rescale',
+    'rar4-ppmd-shrink-policy',
+    'rar4-ppmd-glue-frontier',
+    'rar4-ppmd-text-boundary',
+    'rar4-ppmd-glue-cap',
+  ]) {
+    test(
+      '$fixture preserves bytes across repeated out-of-order reads',
+      () async {
+        final spec =
+            jsonDecode(
+                  File('${fixtures.path}/$fixture.json').readAsStringSync(),
+                )
+                as Map<String, dynamic>;
+        final expected = {
+          for (final entry in spec['entries'] as List<dynamic>)
+            entry['name'] as String: entry as Map<String, dynamic>,
+        };
+        final replies = ReceivePort();
+        final worker = await Isolate.spawn(_readAllocatorFixture, (
+          '${fixtures.path}/$fixture.rar',
+          replies.sendPort,
+        ));
+        try {
+          final result = await replies.first.timeout(
+            const Duration(seconds: 20),
+          );
+          if (result is RemoteError) throw result;
+          final (names, solid, reads) =
+              result as (List<String>, bool, List<(String, int, String)>);
+          expect(names, expected.keys);
+          if (fixture.endsWith('-solid')) expect(solid, isTrue);
+          expect(reads.map((read) => read.$1), [...names.reversed, names.last]);
+          for (final (name, size, hash) in reads) {
+            expect(size, expected[name]!['size'], reason: name);
+            expect(hash, expected[name]!['sha256'], reason: name);
+          }
+        } finally {
+          // The test isolate must stay responsive if glue loops indefinitely.
+          worker.kill(priority: Isolate.immediate);
+          replies.close();
+        }
+      },
+    );
   }
 
   test('RAR4 wrong data passwords fail on every entry', () {
@@ -187,6 +206,27 @@ void main() {
       throwsA(isA<RarCorruptException>()),
     );
   });
+}
+
+void _readAllocatorFixture((String, SendPort) request) {
+  final (path, reply) = request;
+  try {
+    final archive = RarArchive.fromBytes(File(path).readAsBytesSync());
+    final reads = <(String, int, String)>[];
+    // Tail first replays the head; head next resets the solid model; tail
+    // again must continue without retaining stale allocator state.
+    for (final entry in [...archive.entries.reversed, archive.entries.last]) {
+      final bytes = entry.read();
+      reads.add((entry.name, bytes.length, sha256.convert(bytes).toString()));
+    }
+    reply.send((
+      archive.entries.map((entry) => entry.name).toList(),
+      archive.entries.last.isSolid,
+      reads,
+    ));
+  } catch (error, stack) {
+    reply.send(RemoteError(error.toString(), stack.toString()));
+  }
 }
 
 List<RarByteSource> _volumes(Directory fixtures, String name) => [
