@@ -12,6 +12,7 @@ import 'bit_input.dart';
 import '../crc32.dart';
 import '../errors.dart';
 import 'huffman.dart';
+import 'ppmd.dart';
 
 const int _literalAlphabet = 299;
 const int _distanceAlphabet = 60;
@@ -25,6 +26,10 @@ const int _tableSize =
     _repeatAlphabet;
 const int _maxTransforms = 8192;
 const int _maxTransformChannels = 1024;
+
+/// A PPMd stream may finish with a match that runs past the declared file
+/// size, but an exhausted input must not keep producing output indefinitely.
+const int _maxPpmdOverrun = 0x1000;
 
 const List<int> _lengthBase = [
   0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, //
@@ -121,6 +126,11 @@ class Rar4Decoder {
   final List<int> _recentDistances = [-1, -1, -1, -1];
   int _previousLowDistance = 0;
   int _lowDistanceRepeats = 0;
+  Ppmd7Model? _ppmdModel;
+  PpmdRarRangeDecoder? _ppmdRange;
+  bool _ppmdActive = false;
+  int _ppmdEscape = 2;
+  int _ppmdMemSize = 0;
 
   final List<int> _filterKinds = [];
   final List<int> _filterLengths = [];
@@ -151,6 +161,11 @@ class Rar4Decoder {
       _previousTable.fillRange(0, _previousTable.length, 0);
       _previousLowDistance = 0;
       _lowDistanceRepeats = 0;
+      _ppmdModel = null;
+      _ppmdRange = null;
+      _ppmdActive = false;
+      _ppmdEscape = 2;
+      _ppmdMemSize = 0;
       _filterKinds.clear();
       _filterLengths.clear();
       _lastFilter = 0;
@@ -205,14 +220,67 @@ class Rar4Decoder {
       decodedBytes += length;
     }
 
+    int readPpmdByte() {
+      if (input.bytePos >= input.byteLength) return 0;
+      final value = input.getBits() >> 8;
+      input.addBits(8);
+      return value;
+    }
+
+    bool readPpmdHeader() {
+      final flags = (input.getBits() >> 9) & 0x7F;
+      input.addBits(7);
+      if (flags & 0x20 != 0) {
+        _ppmdMemSize = (readPpmdByte() + 1) << 20;
+      }
+      if (flags & 0x40 != 0) _ppmdEscape = readPpmdByte();
+
+      final range = PpmdRarRangeDecoder(readPpmdByte);
+      if (flags & 0x20 != 0) {
+        var maxOrder = (flags & 0x1F) + 1;
+        if (maxOrder > 16) maxOrder = 16 + (maxOrder - 16) * 3;
+        if (maxOrder <= 1) return false;
+        if (_ppmdMemSize <= 0 || _ppmdMemSize > maxHistoryBytes) {
+          throw RarLimitException(
+            'RAR4 PPMd model of $_ppmdMemSize bytes exceeds the '
+            '$maxHistoryBytes-byte limit',
+          );
+        }
+        final model = Ppmd7Model();
+        if (!model.alloc(_ppmdMemSize) || !range.init()) return false;
+        model.init(maxOrder);
+        if (flags & 0x40 != 0) model.initEsc = _ppmdEscape;
+        _ppmdModel = model;
+      } else {
+        if (_ppmdModel == null || !range.init()) return false;
+      }
+      _ppmdRange = range;
+      _ppmdActive = true;
+      // The next solid file reads its own PPMd block header. LZ table state
+      // is tracked separately by the reference decoder; this decoder uses
+      // one flag for both and must force the block header to be read.
+      _tablesReady = false;
+      return true;
+    }
+
+    int readPpmdSymbol() {
+      try {
+        return _ppmdModel!.decodeSymbol(_ppmdRange!);
+      } on PpmdError catch (error) {
+        throw RarCorruptException('RAR4 PPMd: ${error.message}');
+      } on RangeError {
+        throw const RarCorruptException('RAR4 PPMd: corrupt model state');
+      }
+    }
+
     bool readAlphabets() {
       input.alignToByte();
       final header = input.getBits();
       if ((header & 0x8000) != 0) {
-        throw const RarUnsupportedException(
-          'RAR 3 PPMd-compressed block is not supported yet',
-        );
+        input.addBits(1);
+        return readPpmdHeader();
       }
+      _ppmdActive = false;
       if ((header & 0x4000) == 0) {
         _previousTable.fillRange(0, _previousTable.length, 0);
       }
@@ -299,6 +367,43 @@ class Rar4Decoder {
       _previousTable.setAll(0, table);
       _tablesReady = true;
       return true;
+    }
+
+    int decodePpmdStep() {
+      final symbol = readPpmdSymbol();
+      if (symbol != _ppmdEscape) {
+        emitByte(symbol);
+        return 0;
+      }
+      switch (readPpmdSymbol()) {
+        case 0:
+          if (!readAlphabets()) {
+            throw const RarCorruptException('RAR4 PPMd block is invalid');
+          }
+          return 0;
+        case 1:
+          emitByte(_ppmdEscape);
+          return 0;
+        case 2:
+          return 2;
+        case 3:
+          throw const RarUnsupportedException(
+            'RAR4 PPMd embedded filters are not supported',
+          );
+        case 4:
+          var offset = 0;
+          for (var index = 2; index >= 0; index--) {
+            offset |= readPpmdSymbol() << (index * 8);
+          }
+          copyMatch(readPpmdSymbol() + 32, offset + 2);
+          return 0;
+        case 5:
+          copyMatch(readPpmdSymbol() + 4, 1);
+          return 0;
+        default:
+          emitByte(_ppmdEscape);
+          return 0;
+      }
     }
 
     int readLength(int symbol) {
@@ -466,6 +571,25 @@ class Rar4Decoder {
     var finished = false;
     var sawEnd = false;
     while (!finished) {
+      if (_ppmdActive) {
+        final before = decodedBytes;
+        if (decodePpmdStep() == 2) {
+          finished = true;
+          sawEnd = true;
+          break;
+        }
+        if (decodedBytes > output.length + _maxPpmdOverrun) {
+          throw const RarCorruptException(
+            'RAR4 PPMd output exceeds its declared size',
+          );
+        }
+        if (decodedBytes == before && input.atEnd) {
+          throw const RarCorruptException(
+            'RAR4 PPMd stream ended before its end-of-file symbol',
+          );
+        }
+        continue;
+      }
       if (input.overrun) {
         throw const RarCorruptException('RAR4 stream consumed past its input');
       }

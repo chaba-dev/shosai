@@ -43,6 +43,8 @@ void main(List<String> arguments) {
     final files = _writeSources(source.path);
     final windowSource = Directory('${source.path}/window')..createSync();
     final windowFiles = _writeWindowSources(windowSource.path);
+    final mixedSource = Directory('${source.path}/mixed')..createSync();
+    final mixedFiles = _writeMixedSources(mixedSource.path);
     final archives = <String, List<String>>{
       'rar5-stored': ['-ma5', '-m0'],
       'rar5-compressed': ['-ma5', '-m3', '-md1m'],
@@ -78,6 +80,13 @@ void main(List<String> arguments) {
       ['-ma4', '-m3', '-md64k'],
       names: [for (final file in windowFiles) file.name],
     );
+    _createArchive(
+      rar,
+      mixedSource.path,
+      '${generated.path}/rar4-mixed-solid.rar',
+      ['-ma4', '-m5', '-s', '-ds', '-mct'],
+      names: [for (final file in mixedFiles) file.name],
+    );
 
     final manifest = {
       'password': _password,
@@ -112,7 +121,7 @@ void main(List<String> arguments) {
       file.copySync('${outputDirectory.path}/${file.uri.pathSegments.last}');
     }
     stdout.writeln(
-      'Wrote ${archives.length + 3} archives and manifests to '
+      'Wrote ${archives.length + 4} archives and manifests to '
       '${outputDirectory.path}',
     );
   } finally {
@@ -137,6 +146,19 @@ List<_SourceFile> _writeWindowSources(String root) {
     final path = '$root/${file.name}';
     File(path).parent.createSync(recursive: true);
     File(path).writeAsBytesSync(file.bytes);
+  }
+  return files;
+}
+
+List<_SourceFile> _writeMixedSources(String root) {
+  final files = <_SourceFile>[
+    _SourceFile('cover.bmp', generateContent(ContentKind.bitmap, 300000, 4)),
+    _SourceFile('info.nfo', generateContent(ContentKind.text, 22277, 99)),
+    _SourceFile('page.bmp', generateContent(ContentKind.bitmap, 300000, 5)),
+    _SourceFile('more.nfo', generateContent(ContentKind.text, 40000, 101)),
+  ];
+  for (final file in files) {
+    File('$root/${file.name}').writeAsBytesSync(file.bytes);
   }
   return files;
 }

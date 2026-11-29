@@ -7,9 +7,9 @@ descriptions, and black-box observation of archives produced by the RAR
 authoring tool. It is not a description of any particular implementation.
 
 Scope: reading RAR 5.0 and RAR 4.x archives (compression version 29), including
-stored and LZ-compressed entries, solid streams, multi-volume sets, encrypted
-file data, encrypted headers, and the standard post-processing transforms.
-Out of scope: archive writing, repair, RAR 1.5/2.0 compression, RAR 4 PPMd,
+stored, LZ/Huffman, and PPMd entries, solid streams, multi-volume sets,
+encrypted file data, encrypted headers, and the standard post-processing
+transforms. Out of scope: archive writing, repair, RAR 1.5/2.0 compression,
 self-extracting stubs, and password recovery.
 
 How to use this document: give it, the committed fixtures, and the property
@@ -187,7 +187,13 @@ Password bytes are UTF-8. PBKDF2-HMAC-SHA256 with the 16-byte salt and
 `1 << lg2` iterations produces a 32-byte AES key. Continue the same PBKDF2
 block for 16 more iterations to obtain a 32-byte hash key, and 16 more for a
 32-byte password-check value. The stored 8-byte check is the XOR of the 32
-check bytes, byte `i` XORed into position `i mod 8`.
+check bytes, byte `i` XORed into position `i mod 8`. The accompanying 4-byte
+checksum is the first four bytes of SHA-256 of the stored 8-byte check; if it
+does not match, ignore the check and let data or header validation decide.
+
+Archive-header keys are derived while opening the archive. File keys are
+derived only when the entry is read, so opening a large encrypted archive does
+not run one KDF per entry.
 
 Encrypted file data uses AES-256-CBC with the file's IV; the packed data is
 padded to a 16-byte boundary. Only complete 16-byte blocks are decrypted; the
@@ -457,7 +463,15 @@ The encrypted header CRC still proves the password when headers are encrypted.
 
 The packed data starts with a table header. Align to a byte; read 16 bits:
 
-- bit `0x8000`: PPMd block. Out of scope; reject explicitly.
+- bit `0x8000`: PPMd variant H block. Consume the bit, then read seven flags.
+  If flag `0x20` is set, read the model memory byte and order from the low five
+  flag bits; if flag `0x40` is set, read a new escape byte. The range decoder
+  starts at the next byte. Escape `0` ends the PPMd block and a new table
+  header follows; `1` emits the escape byte; `2` ends the file; `3` carries an
+  embedded filter program, which this reader rejects as unsupported; `4`
+  carries a 24-bit distance plus 2 and a length plus 32; `5` carries a
+  distance-1 RLE length plus 4. A model created by one block persists across
+  solid files and blocks until a block requests a new model.
 - bit `0x4000`: if clear, zero the old code-length table.
 - skip two bits.
 
@@ -680,17 +694,17 @@ when the format records them.
 ### 4.4 Admission limits
 
 Check declared sizes, header sizes, entry counts, total bytes, packed bytes,
-and dictionary size before allocation. Default limits: 4096 entries, 64 MiB
-unpacked per entry, 512 MiB unpacked total, 512 MiB packed per entry, 2 MiB
-header, 64 MiB dictionary. A read that would exceed a limit throws a limit
-error.
+dictionary size, and the RAR 5 password KDF exponent before allocation or key
+derivation. Default limits: 4096 entries, 64 MiB unpacked per entry, 512 MiB
+unpacked total, 512 MiB packed per entry, 2 MiB header, 64 MiB dictionary, and
+KDF exponent 20. A read that would exceed a limit throws a limit error.
 
 ### 4.5 Errors
 
 | Condition | Error |
 | --- | --- |
 | bad signature, impossible structure | format |
-| valid structure, unsupported feature (PPMd, old algorithms, SFX) | unsupported |
+| valid structure, unsupported feature (old algorithms, SFX, PPMd embedded filters, Itanium filter) | unsupported |
 | CRC/header/truncation mismatch | corrupt |
 | missing or wrong password | password |
 | admission limit exceeded | limit |
@@ -716,16 +730,16 @@ A conforming implementation must pass:
 
 1. The committed fixture matrix: RAR 4/5, stored/compressed/solid/multipart,
    encrypted data, encrypted headers, UTF-8 names, empty files, filters, and
-   PPMd rejection.
-2. The differential property matrix: 76 fixed cases (format × level × solid ×
-   multipart × encryption, a BLAKE2 hash, PPMd rejection with and without
-   encrypted headers, and a RAR 4 64 KiB dictionary/window case), plus seeded
-   random cases. Every case compares entry bytes, names, sizes, CRC,
-   timestamps, solid/encryption flags, and archive format against the source
-   files and the reference extractor.
+   PPMd.
+2. The differential property matrix: 78 fixed cases (format × level × solid ×
+   multipart × encryption, a BLAKE2 hash, PPMd plain/solid/mixed/encrypted-header
+   cases, and a RAR 4 64 KiB dictionary/window case), plus seeded random cases.
+   Every case compares entry bytes, names, sizes, CRC, timestamps,
+   solid/encryption flags, and archive format against the source files and the
+   reference extractor.
 3. Negative cases: missing/wrong password, truncated at several points,
-   corrupted payload, missing/reordered volumes, admission limits, non-RAR
-   input, and PPMd.
+   corrupted payload, missing/reordered volumes, admission limits, and non-RAR
+   input.
 4. `dart test` on the committed fixtures and `dart analyze` with no issues.
 
 ## 6. References
