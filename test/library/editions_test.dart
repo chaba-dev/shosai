@@ -27,6 +27,24 @@ Future<void> _until(bool Function() done) async {
   expect(done(), isTrue);
 }
 
+// Keep the worker callback separate from the controller test's async context.
+Future<void> _addPrecedingEditions(core.Store store, int count) =>
+    store.transaction((db) {
+      for (var i = 0; i < count; i++) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind,
+          original_path, content_hash, file_size, protection_checked)
+          VALUES (?, 'pdf', ?, 'referenced', ?, ?, 20, 1)''',
+          [
+            'A $i',
+            '/books/preceding-$i.pdf',
+            '/books/preceding-$i.pdf',
+            (100 + i).toRadixString(16).padLeft(64, '0'),
+          ],
+        );
+      }
+    });
+
 void main() {
   late Directory directory;
   late ShosaiCore data;
@@ -462,10 +480,16 @@ void main() {
     },
   );
 
-  for (final firstSource in [false, true]) {
+  for (final (firstSource, preceding) in [
+    (false, 0),
+    (false, 49),
+    (false, 50),
+    (true, 0),
+  ]) {
     test(
-      'grouped Read respects refreshed selection: source=$firstSource',
+      'grouped Read respects refreshed selection: source=$firstSource before=$preceding',
       () async {
+        await _addPrecedingEditions(data.store, preceding);
         if (firstSource) {
           final source = Directory('${directory.path}/source')..createSync();
           File(
@@ -528,6 +552,12 @@ void main() {
         });
         controller.dispatch(const LibraryStarted());
         await _until(() => controller.model.loaded && !controller.model.busy);
+        controller.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+        await _until(() => !controller.model.busy);
+        if (controller.model.hasMore) {
+          controller.dispatch(const LibraryMoreRequested());
+          await _until(() => !controller.model.busy);
+        }
         final before = controller.model.editions!.singleWhere(
           (edition) => edition.id == pdf.id,
         );
@@ -555,6 +585,13 @@ void main() {
           FlutterBookFormat.epub,
           firstSource ? FlutterBookFormat.pdf : FlutterBookFormat.epub,
         ]);
+        final stored = (await shelf.all(
+          sources: sources,
+        )).singleWhere((edition) => edition.id == pdf.id);
+        expect(
+          stored.preferred?.format,
+          firstSource ? core.BookFormat.pdf : core.BookFormat.epub,
+        );
         expect(controller.model.error, isNull);
       },
     );

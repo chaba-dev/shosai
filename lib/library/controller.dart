@@ -1333,40 +1333,13 @@ class LibraryController implements Listenable {
   void _openEdition(BookEdition requested, {required bool choose}) {
     final host = _bridge;
     if (_closing || _model.busy || host is! LibraryEditionsHost) return;
-    // A queued card predates close refresh and may still prefer the file
-    // that Read as just replaced. Selection belongs to the refreshed edition.
-    final current = _model.editions
+    final visible = _model.editions
         ?.where((edition) => edition.id == requested.id)
         .firstOrNull;
-    // Admission replaces the provisional edition and file keys. A card still
-    // naming that vanished provisional edition reopens its admitted book,
-    // never a fresh grouped card or a file excluded by the current filter.
-    if (_admittedEdition case (final id, final book)
-        when !choose &&
-            current == null &&
-            id == requested.id &&
-            (_model.format == null || _model.format == book.format)) {
-      _open(book);
-      return;
-    }
-    final edition = current ?? requested;
     final editions = (host as LibraryEditionsHost).editions;
     final revision = ++_adapterRevision;
     final filter = _model.format;
-    final candidates = edition.files
-        .where((f) => filter == null || f.format.name == filter.name)
-        .toList();
-    final selected = edition.preferred;
-    final resume =
-        selected != null &&
-            !selected.unavailable &&
-            candidates.any((f) => f.key == selected.key)
-        ? selected
-        : candidates.length == 1 &&
-              !candidates.single.unavailable &&
-              edition.possibleMatches.isEmpty
-        ? candidates.single
-        : null;
+    final sources = [for (final source in _model.sourceFiles) source.locator];
     final cancellation = _sourceCancellation = CancellationToken();
     _readerActive = true;
     _previewSources(const []);
@@ -1376,6 +1349,54 @@ class LibraryController implements Listenable {
       String? error;
       LibraryMessage? next;
       try {
+        // Close refresh resets paging. A queued card can be outside that first
+        // page and carry a preference that Read as has since replaced.
+        final catalog = visible == null
+            ? await editions.all(sources: sources)
+            : const <BookEdition>[];
+        cancellation.throwIfCancelled();
+        if (!_ownsAdapter(revision)) return;
+        final edition =
+            visible ??
+            catalog.where((edition) => edition.id == requested.id).firstOrNull;
+        if (edition == null) {
+          // Only a vanished provisional edition can use the admission mapping.
+          // Resolve its admitted file again rather than reopening stale state.
+          if (_admittedEdition case (
+            final id,
+            final book,
+          ) when !choose && id == requested.id) {
+            final admitted = catalog
+                .expand((edition) => edition.files)
+                .where((file) => file.book?.id == book.bookId)
+                .firstOrNull;
+            if (admitted?.book case final current?
+                when filter == null || admitted!.format.name == filter.name) {
+              opening = true;
+              dispatch(
+                _LibrarySourceFileAdmitted(
+                  (host as LibraryEditionsHost).editionBook(current),
+                  revision,
+                ),
+              );
+            }
+          }
+          return;
+        }
+        final candidates = edition.files
+            .where((f) => filter == null || f.format.name == filter.name)
+            .toList();
+        final selected = edition.preferred;
+        final resume =
+            selected != null &&
+                !selected.unavailable &&
+                candidates.any((f) => f.key == selected.key)
+            ? selected
+            : candidates.length == 1 &&
+                  !candidates.single.unavailable &&
+                  edition.possibleMatches.isEmpty
+            ? candidates.single
+            : null;
         final choice = !choose && resume != null
             ? EditionChoice(EditionAction.read, resume.key)
             : await _pickEdition?.call(edition, filter);
