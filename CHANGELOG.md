@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-11-28
+## [0.1.0] - 2026-11-29
 
 ### 🚀 Features
 
@@ -95,6 +95,8 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Switch free-book results between grid and list (#376)
 - *(library)* Switch the shelf between grid and list (#381)
 - *(rar)* Add pure-Dart RAR 5 reader (#382)
+- *(rar)* Add RAR 4 support (#387)
+- *(catalog)* Join Gutenberg records that repeat a work (#385)
 
 ### 🐛 Bug Fixes
 
@@ -172,6 +174,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Show a book's first page before its highlights load (#379)
 - *(library)* Save handed books to the save location under their own names (#378)
 - *(shell)* Let the home indicator take the phone bar's bottom padding (#380)
+- *(library)* Recover imports after a lost upload response (#384)
 
 ### 🚜 Refactor
 
