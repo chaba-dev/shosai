@@ -97,6 +97,7 @@ All notable changes to this project will be documented in this file.
 - *(rar)* Add pure-Dart RAR 5 reader (#382)
 - *(rar)* Add RAR 4 support (#387)
 - *(catalog)* Join Gutenberg records that repeat a work (#385)
+- *(cbz)* Read CBZ comics (#389)
 
 ### 🐛 Bug Fixes
 
