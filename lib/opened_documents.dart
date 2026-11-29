@@ -18,6 +18,7 @@ import 'core/documents.dart' show DocumentSnapshots;
 class OpenedDocuments {
   int _revision = 0;
   final Set<String> _owned = {};
+  final _names = <String, String>{};
   final _staged = <String, DocumentSnapshots>{};
   final _staging = <CancellationToken>{};
 
@@ -79,14 +80,28 @@ class OpenedDocuments {
     int revision,
     void Function(List<String>) onOpened,
   ) async {
-    final List<String>? pending;
+    final List<Object?>? delivered;
     try {
-      pending = await _channel.invokeListMethod<String>('takePending');
+      delivered = await _channel.invokeListMethod<Object?>('takePending');
     } on MissingPluginException {
       // A host without the channel, such as a widget test, opens no books.
       return;
     }
-    if (pending == null || pending.isEmpty) return;
+    // Android stages under a fixed name and sends the provider's name with
+    // each path; iOS and macOS copies keep their own names.
+    final pending = <String>[];
+    for (final item in delivered ?? const <Object?>[]) {
+      if (item is String) {
+        pending.add(item);
+      } else if (item case {
+        'path': final String path,
+        'name': final String name,
+      }) {
+        _names[path] = name;
+        pending.add(path);
+      }
+    }
+    if (pending.isEmpty) return;
     // A duplicate delivery must not delete a copy an active import owns.
     final paths = pending
         .where((path) => !_owned.contains(path))
@@ -115,6 +130,9 @@ class OpenedDocuments {
     }
   }
 
+  /// The name the host received [path] under, when the path does not carry it.
+  String? nameOf(String path) => _names[path];
+
   /// Releases only platform-owned temporary copies, after importing or cancelling.
   Future<void> discard(Iterable<String> paths) async {
     if (paths.isEmpty) return;
@@ -125,6 +143,7 @@ class OpenedDocuments {
       final copies = paths.toList();
       await _channel.invokeMethod<void>('discard', copies);
       _owned.removeAll(copies);
+      copies.forEach(_names.remove);
       return;
     }
     final released = <DocumentSnapshots>{};
