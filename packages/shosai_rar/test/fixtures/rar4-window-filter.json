@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "name": "window.txt",
+      "size": 602100,
+      "crc32": "102351c4",
+      "sha256": "214a6286ab34f3d934a5df40c0bfbf1be58c7770cbcd0bb8db96a7722d542e47"
+    },
+    {
+      "name": "large.bmp",
+      "size": 299574,
+      "crc32": "826631a6",
+      "sha256": "f4c6ddc3e0e17c725884ae5c8d89b4a9a80b25405b16de6ab93777273b0abad3"
+    }
+  ]
+}

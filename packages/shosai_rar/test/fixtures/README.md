@@ -18,14 +18,18 @@ in `manifest.json`.
 | `rar4-*` | The same matrix for RAR 4.x (version 29) |
 | `rar4-encrypted*` | RAR 3 AES-128 data and encrypted headers |
 | `rar4-ppmd` | RAR 4 PPMd block; the reader rejects it explicitly |
+| `rar4-ppmd-encrypted-headers` | RAR 4 PPMd with verified encrypted headers; still unsupported |
+| `rar4-window-filter` | RAR 4 64 KiB dictionary history wrap and a filter beyond one window |
 
 The password is `shosai` (also in `manifest.json`). Directory entries are not
 listed in the manifest; tests compare only regular files.
 
 The regression archives `filter-300000.rar`, `chunk-truncated.rar`,
 `chunk-no-last.rar`, and `timestamp.rar` are small synthetic cases for
-filter-offset, chunk-length, final-chunk, and time-record behavior. They are committed so `dart test` runs without the RAR
-authoring binary; the generator below does not create them.
+filter-offset, chunk-length, final-chunk, and time-record behavior. They are
+committed so `dart test` runs without the RAR authoring binary; the generator
+below does not create them. `rar4-window-filter` is generated separately with a
+64 KiB dictionary and records its entries in `rar4-window-filter.json`.
 
 Regenerate with:
 
