@@ -78,6 +78,8 @@ class _Blake2s {
   final Uint32List _h = Uint32List(8);
   final Uint32List _t = Uint32List(2);
   final Uint32List _f = Uint32List(2);
+  final Uint32List _message = Uint32List(16);
+  final Uint32List _working = Uint32List(16);
   final Uint8List _buffer = Uint8List(_blockBytes);
   int _bufferLength = 0;
 
@@ -95,7 +97,7 @@ class _Blake2s {
       offset += fill;
       while (offset + _blockBytes < limit) {
         _increment(_blockBytes);
-        _compressBlock(input, offset);
+        _compress(input, offset);
         offset += _blockBytes;
       }
       left = 0;
@@ -124,18 +126,12 @@ class _Blake2s {
     _t[0] = low;
   }
 
-  void _compressBlock(Uint8List input, int offset) {
-    final block = Uint8List(_blockBytes);
-    block.setRange(0, _blockBytes, input, offset);
-    _compress(block);
-  }
-
-  void _compress(Uint8List block) {
-    final message = Uint32List(16);
+  void _compress(Uint8List block, [int offset = 0]) {
+    final message = _message;
     for (var index = 0; index < 16; index++) {
-      message[index] = _read32(block, index * 4);
+      message[index] = _read32(block, offset + index * 4);
     }
-    final v = Uint32List(16);
+    final v = _working;
     for (var index = 0; index < 8; index++) {
       v[index] = _h[index];
       v[index + 8] = _iv[index];
