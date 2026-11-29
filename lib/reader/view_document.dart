@@ -521,7 +521,7 @@ class _DocumentViewState extends State<_DocumentView> {
     ReaderModel model,
     Size viewport,
   ) {
-    final fit = _readerFit(model.typography);
+    final fit = _readerFit(model);
     final selection = _selectionRangeRect(surface, model);
     if (selection == null) return Offset.zero & Size.zero;
     final surfaceSize = Size(surface.width, surface.height);
@@ -627,9 +627,12 @@ bool _canStepPage(ReaderModel model, int delta, int total) {
   return delta < 0 ? model.unit > 0 : last + 1 < total;
 }
 
-BoxFit _readerFit(ReaderTypographyPresentation typography) {
+/// The fit the page on screen is painted and mapped with: the one its layout
+/// was made for, which a requested fit replaces only once its layout lands.
+BoxFit _readerFit(ReaderModel model) {
+  final typography = model.typography;
   if (typography.format == FlutterBookFormat.epub) return BoxFit.contain;
-  return switch (typography.rasterFit) {
+  return switch (model.installedRasterFit ?? typography.rasterFit) {
     ReaderRasterFit.columns => BoxFit.contain,
     ReaderRasterFit.fitPage => BoxFit.contain,
     ReaderRasterFit.fitWidth => BoxFit.fitWidth,

@@ -2358,6 +2358,7 @@ final class ReaderController implements Listenable {
         pdfX: message.pdfX,
         bookmarks: message.bookmarks,
         layout: message.layout,
+        installedRasterFit: _rasterFit,
         relayoutPending: requestedLayout != message.layout,
         anchor: message.offset,
         focus: message.offset,
@@ -2844,6 +2845,7 @@ final class ReaderController implements Listenable {
       length: length,
       replaceReadingOffset: replaceReadingOffset,
       epubEdge: epubEdge,
+      rasterFit: _rasterFit,
     );
     for (final active in _relayoutCancellations) {
       _bridge.cancel(id: active);
@@ -3955,6 +3957,13 @@ final class ReaderController implements Listenable {
         document != null &&
         document.format == FlutterBookFormat.epub &&
         before.theme != after.theme;
+    // A zoom asked again after its layout failed is laid out again: the page
+    // shown is still the one before it.
+    final retry =
+        message.zoom != null &&
+        !_model.relayoutBusy &&
+        (_model.layout.scale != after.rasterZoom ||
+            _model.installedRasterFit != after.rasterFit);
     if (document == null ||
         _model.busy ||
         _model.contentState != ReaderContentState.ready ||
@@ -3964,7 +3973,8 @@ final class ReaderController implements Listenable {
             before.rasterFit == after.rasterFit &&
             before.continuous == after.continuous &&
             !themeChanged &&
-            !directionChanged)) {
+            !directionChanged &&
+            !retry)) {
       return;
     }
     final relayout = ReaderLayout(
@@ -5613,6 +5623,7 @@ final class ReaderController implements Listenable {
     }
     final oldImage = _model.pageImage;
     _renderedRasterScale = message.rasterScale;
+    final installedFit = _activeRelayoutIntent?.rasterFit ?? _rasterFit;
     _activeRelayoutIntent = null;
     final explicitLocation =
         message.offset != null || message.replaceReadingOffset;
@@ -5696,6 +5707,7 @@ final class ReaderController implements Listenable {
             message.annotationError ??
             (_model.annotationsReady ? _model.annotationError : null),
         layout: message.layout,
+        installedRasterFit: installedFit,
         relayoutBusy: false,
         relayoutPending: false,
         contentState: ReaderContentState.ready,

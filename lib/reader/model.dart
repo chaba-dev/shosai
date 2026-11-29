@@ -466,6 +466,7 @@ final class ReaderModel {
     this.pdfColumns,
     this.pdfColumnSelection,
     this.pdfY,
+    this.installedRasterFit,
     this.pdfX,
     this.pdfRightToLeft = false,
     this.widePages,
@@ -570,6 +571,11 @@ final class ReaderModel {
 
   /// Saved height in the original PDF page, independent of the current fit.
   final double? pdfY;
+
+  /// The fit the page on screen was laid out for, which trails a requested
+  /// fit ([ReaderTypographyPresentation.rasterFit]) until its layout lands.
+  /// The view paints and maps the page with it.
+  final ReaderRasterFit? installedRasterFit;
 
   /// Horizontal anchor in page points, disambiguating textless columns.
   final double? pdfX;
@@ -805,6 +811,7 @@ final class ReaderModel {
     Object? pdfColumns = _unchanged,
     Object? pdfColumnSelection = _unchanged,
     Object? pdfY = _unchanged,
+    Object? installedRasterFit = _unchanged,
     Object? pdfX = _unchanged,
     bool? pdfRightToLeft,
     Object? widePages = _unchanged,
@@ -895,6 +902,9 @@ final class ReaderModel {
           ? this.pdfColumnSelection
           : pdfColumnSelection as PdfStripSelection?,
       pdfY: identical(pdfY, _unchanged) ? this.pdfY : pdfY as double?,
+      installedRasterFit: identical(installedRasterFit, _unchanged)
+          ? this.installedRasterFit
+          : installedRasterFit as ReaderRasterFit?,
       pdfX: identical(pdfX, _unchanged) ? this.pdfX : pdfX as double?,
       pdfRightToLeft: pdfRightToLeft ?? this.pdfRightToLeft,
       widePages: identical(widePages, _unchanged)
