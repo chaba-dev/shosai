@@ -221,6 +221,7 @@ All notable changes to this project will be documented in this file.
 - *(build)* Normalize inherited cancellation signals (#323)
 - *(catalog)* Render a real book page on request (#358)
 - *(rar)* Cover PPMd allocator pressure (#396)
+- *(rar)* Cover PPMd allocator policies and boundaries (#398)
 
 ### ⚙️ Miscellaneous Tasks
 
