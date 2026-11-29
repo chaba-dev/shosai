@@ -180,6 +180,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Recover imports after a lost upload response (#384)
 - *(shell)* Close removed books in Reading now (#383)
 - *(android)* Keep picked document names for the core to clean (#391)
+- *(rar)* Bound encrypted header key derivation (#392)
 
 ### 🚜 Refactor
 
@@ -199,6 +200,7 @@ All notable changes to this project will be documented in this file.
 
 - *(epub)* Resolve named entities in linear time (#190)
 - *(dropbox)* Discover recursively with source progress (#249)
+- *(rar)* Reuse BLAKE2 compression buffers (#393)
 
 ### 🎨 Styling
 
