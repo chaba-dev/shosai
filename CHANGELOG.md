@@ -98,6 +98,7 @@ All notable changes to this project will be documented in this file.
 - *(rar)* Add RAR 4 support (#387)
 - *(catalog)* Join Gutenberg records that repeat a work (#385)
 - *(cbz)* Read CBZ comics (#389)
+- *(rar)* Support RAR 5 encryption and RAR 4 PPMd (#388)
 
 ### 🐛 Bug Fixes
 
