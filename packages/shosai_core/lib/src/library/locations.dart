@@ -90,6 +90,31 @@ final class LibraryLocations {
     ],
   );
 
+  /// Worker-local visibility for edition paging. Uses the same removed-content
+  /// rule as [catalog], without sending the entire listing to the caller.
+  static Iterable<BookLocator> catalogKeysInTransaction(
+    Database db,
+    List<String> locationIds, {
+    BookLocator? locator,
+  }) => db
+      .select(
+        '''SELECT f.location_id, f.locator_key FROM library_source_files f
+       JOIN library_locations l ON l.id = f.location_id AND l.removed = 0
+       WHERE f.location_id IN (SELECT value FROM json_each(?))
+         AND NOT ($_unreadRemovedSuspect)
+         ${locator == null ? '' : 'AND f.location_id = ? AND f.locator_key = ?'}''',
+        [
+          jsonEncode(locationIds),
+          if (locator != null) ...[locator.locationId, locator.key],
+        ],
+      )
+      .map(
+        (row) => (
+          locationId: row.columnAt(0) as String,
+          key: row.columnAt(1) as String,
+        ),
+      );
+
   /// The stored previews of unopened source files, without their covers.
   /// A preview is kept only while its file is listed unchanged, so each
   /// belongs to the file now in the catalog.
