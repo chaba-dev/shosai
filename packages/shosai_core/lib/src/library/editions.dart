@@ -11,7 +11,10 @@ import '../search/case_fold.dart';
 import '../store/store.dart';
 import 'book.dart';
 import 'location.dart';
+import 'locations.dart';
 import 'records.dart' show bookColumns, bookFromRow;
+
+part 'edition_paging.dart';
 
 /// Publication facts, never inferred from a folder or an arbitrary UUID.
 final class PublicationMetadata {
@@ -199,76 +202,75 @@ final class EditionPage {
   final int bookCount;
 }
 
-/// Queries all candidates before filtering/paging. Decisions and the selected
-/// file live in normalized tables, not a bounded preferences blob. Originals,
-/// content hashes, positions and annotation documents are never merged.
+/// Builds membership from all candidates, then serves indexed pages. Decisions
+/// and the selected file live in normalized tables, not a bounded preferences
+/// blob. Originals, content hashes, positions and annotation documents are
+/// never merged.
 final class LibraryEditions {
   const LibraryEditions(this._store);
   final Store _store;
 
   /// The local catalog for the searchable, explicit Group with… chooser.
-  Future<List<BookEdition>> all({required List<BookLocator> sources}) {
+  Future<List<BookEdition>> all({
+    List<BookLocator>? sources,
+    List<String>? sourceLocations,
+  }) {
+    if ((sources == null) == (sourceLocations == null)) {
+      throw const CoreException.invalidRequest('Invalid edition scope.');
+    }
     final allowed = sources
-        .map((s) => jsonEncode([s.locationId, s.key]))
+        ?.map((s) => jsonEncode([s.locationId, s.key]))
         .toSet();
     return _store.transaction(
-      (db) => List.unmodifiable(_snapshot(db, allowed)),
+      (db) => List.unmodifiable(
+        _snapshot(
+          db,
+          allowed ??
+              {
+                for (final source in LibraryLocations.catalogKeysInTransaction(
+                  db,
+                  sourceLocations!,
+                ))
+                  jsonEncode([source.locationId, source.key]),
+              },
+        ),
+      ),
     );
   }
 
+  /// Supply either an explicit file scope or connection IDs. Connection scopes
+  /// resolve persisted visibility on the worker, without transferring all files.
   Future<EditionPage> page({
-    required List<BookLocator> sources,
+    List<BookLocator>? sources,
+    List<String>? sourceLocations,
     String query = '',
     BookFormat? format,
     LibrarySort sort = LibrarySort.recent,
     int limit = 50,
     int offset = 0,
   }) {
-    if (limit < 1 || limit > 500 || offset < 0) {
+    if (limit < 1 ||
+        limit > 500 ||
+        offset < 0 ||
+        (sources == null) == (sourceLocations == null)) {
       throw const CoreException.invalidRequest('Invalid edition page.');
     }
     final allowed = sources
-        .map((s) => jsonEncode([s.locationId, s.key]))
+        ?.map((s) => jsonEncode([s.locationId, s.key]))
         .toSet();
-    return _store.transaction((db) {
-      final all = _snapshot(db, allowed);
-      final needle = _normalized(query);
-      final found = all
-          .where(
-            (edition) =>
-                (format == null || edition.formats.contains(format)) &&
-                (needle.isEmpty ||
-                    edition.files.any(
-                      (file) => _normalized(
-                        '${file.title}\n${file.author ?? ''}\n${file.name}',
-                      ).contains(needle),
-                    )),
-          )
-          .map(_EditionSortKeys.new)
-          .toList();
-      found.sort((a, b) {
-        final left = a.displayFile;
-        final right = b.displayFile;
-        if (sort == LibrarySort.recent) {
-          final order = b.recent.compareTo(a.recent);
-          if (order != 0) return order;
-        }
-        if (sort == LibrarySort.author) {
-          final leftMissing = (left.author ?? '').isEmpty;
-          final rightMissing = (right.author ?? '').isEmpty;
-          if (leftMissing != rightMissing) return leftMissing ? 1 : -1;
-          final order = a.author.compareTo(b.author);
-          if (order != 0) return order;
-        }
-        final order = a.title.compareTo(b.title);
-        return order == 0 ? a.edition.id.compareTo(b.edition.id) : order;
-      });
-      return EditionPage(
-        List.unmodifiable(found.skip(offset).take(limit).map((e) => e.edition)),
-        hasMore: found.length > offset + limit,
-        bookCount: all.length,
-      );
-    });
+    final locations = sourceLocations?.toSet().toList()?..sort();
+    return _store.transaction(
+      (db) => _indexedPage(
+        db,
+        allowed,
+        locations,
+        query,
+        format,
+        sort,
+        limit,
+        offset,
+      ),
+    );
   }
 
   Future<void> prefer(String editionId, String fileKey) =>
@@ -369,8 +371,7 @@ final class LibraryEditions {
   });
 }
 
-// Each key lives for one page calculation. Keep them lazy so a sort never
-// normalizes a field that its comparisons do not use.
+// Normalize sort fields once while materializing an edition's read-model row.
 final class _EditionSortKeys {
   _EditionSortKeys(this.edition);
   final BookEdition edition;
@@ -429,42 +430,7 @@ List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
       ),
     );
   }
-  for (final row in db.select(
-    '''SELECT f.location_id, f.locator_key, f.name, f.size, f.revision,
-      p.title, p.author, p.cover IS NOT NULL, p.publication_metadata, l.label, f.folder_name, p.protection
-    FROM library_source_files f JOIN library_locations l ON l.id = f.location_id
-    LEFT JOIN library_source_previews p ON p.location_id = f.location_id AND p.locator_key = f.locator_key
-    WHERE l.removed = 0''',
-  )) {
-    final locator = (
-      locationId: row.columnAt(0) as String,
-      key: row.columnAt(1) as String,
-    );
-    final name = row.columnAt(2) as String;
-    final format = BookFormat.fromExtension(name.split('.').last);
-    if (format == null) continue;
-    final size = row.columnAt(3) as int?;
-    files.add(
-      EditionFile(
-        key: sourceEditionKey(locator, size, row.columnAt(4) as String?),
-        locator: locator,
-        title:
-            row.columnAt(5) as String? ??
-            name.replaceFirst(RegExp(r'\.[^.]+$'), '').replaceAll('_', ' '),
-        author: row.columnAt(6) as String?,
-        format: format,
-        name: name,
-        source: row.columnAt(9) as String,
-        size: size,
-        hasCover: row.columnAt(7) == 1,
-        publication: PublicationMetadata.decode(row.columnAt(8) as String?),
-        folderName: row.columnAt(10) as String?,
-        protection: BookProtection.values.byName(
-          row.columnAt(11) as String? ?? 'none',
-        ),
-      ),
-    );
-  }
+  files.addAll(_sourceFiles(db));
   files.sort((a, b) => a.key.compareTo(b.key));
   final existing = {
     for (final row in db.select(

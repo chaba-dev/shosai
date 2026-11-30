@@ -492,7 +492,11 @@ class LibraryController implements Listenable {
                       ]
                     : message.page.books.map(_withoutCover).toList(),
               ),
-              sourceFiles: message.sourceFiles,
+              sourceFiles: List.unmodifiable(
+                message.append && message.editions != null
+                    ? [..._model.sourceFiles, ...message.sourceFiles]
+                    : message.sourceFiles,
+              ),
               editions: message.editions == null
                   ? null
                   : List<BookEdition>.unmodifiable(
@@ -968,38 +972,46 @@ class LibraryController implements Listenable {
             : sort;
         final host = _bridge;
         var sourceFiles = <LibrarySourceFile>[];
+        var sourceLocations = <String>[];
         String? discoveryError;
         String? sourceWarning;
         var sourcesRequireReconnect = false;
         try {
-          sourceFiles = host is LibraryFoldersHost
-              ? (await (host as LibraryFoldersHost).folders.discover(
-                      refresh: refreshSources,
-                      cancellation: discovery,
-                      onProgress: (progress) => dispatch(
-                        _LibraryDiscoveryProgressed(revision, progress),
-                      ),
-                    ))
-                    .where(
-                      (file) =>
-                          host is LibraryEditionsHost ||
-                          (format == null ||
-                                  file.entry.name.toLowerCase().endsWith(
-                                    '.${format.name}',
-                                  )) &&
-                              (query.isEmpty ||
-                                  file.title.toLowerCase().contains(
-                                    query.toLowerCase(),
-                                  ) ||
-                                  (file.author?.toLowerCase().contains(
-                                        query.toLowerCase(),
-                                      ) ??
-                                      false)),
-                    )
-                    .toList()
-              : <LibrarySourceFile>[];
           if (host is LibraryFoldersHost) {
-            final warnings = (host as LibraryFoldersHost).folders.scanWarnings;
+            final folders = (host as LibraryFoldersHost).folders;
+            void progress(LibraryDiscoveryProgress value) =>
+                dispatch(_LibraryDiscoveryProgressed(revision, value));
+            if (host is LibraryEditionsHost) {
+              sourceLocations = await folders.discoverLocations(
+                refresh: refreshSources,
+                cancellation: discovery,
+                onProgress: progress,
+              );
+            } else {
+              sourceFiles =
+                  (await folders.discover(
+                        refresh: refreshSources,
+                        cancellation: discovery,
+                        onProgress: progress,
+                      ))
+                      .where(
+                        (file) =>
+                            (format == null ||
+                                file.entry.name.toLowerCase().endsWith(
+                                  '.${format.name}',
+                                )) &&
+                            (query.isEmpty ||
+                                file.title.toLowerCase().contains(
+                                  query.toLowerCase(),
+                                ) ||
+                                (file.author?.toLowerCase().contains(
+                                      query.toLowerCase(),
+                                    ) ??
+                                    false)),
+                      )
+                      .toList();
+            }
+            final warnings = folders.scanWarnings;
             if (warnings.isNotEmpty) {
               sourcesRequireReconnect = warnings.any(
                 (warning) => warning.failure == LocationFailure.revoked,
@@ -1034,7 +1046,7 @@ class LibraryController implements Listenable {
         if (host is LibraryEditionsHost) {
           discovery.throwIfCancelled();
           final grouped = await (host as LibraryEditionsHost).editionPage(
-            sources: [for (final file in sourceFiles) file.locator],
+            sourceLocations: sourceLocations,
             query: query,
             format: format == null
                 ? null
@@ -1046,6 +1058,15 @@ class LibraryController implements Listenable {
           );
           discovery.throwIfCancelled();
           editions = grouped.editions;
+          if (host is LibraryFoldersHost) {
+            sourceFiles = await (host as LibraryFoldersHost).folders
+                .sourceFiles([
+                  for (final edition in editions)
+                    for (final file in edition.files)
+                      if (file.locator case final locator?) locator,
+                ]);
+            discovery.throwIfCancelled();
+          }
           page = FlutterLibraryPage(
             books: [
               for (final e in editions)
@@ -1376,10 +1397,12 @@ class LibraryController implements Listenable {
           case EditionAction.separate:
             if (file != null) await editions.separate(edition.id, file.key);
           case EditionAction.group:
-            final sources = [
-              for (final source in _model.sourceFiles) source.locator,
-            ];
-            final choices = await editions.all(sources: sources);
+            final locations = host is LibraryFoldersHost
+                ? await (host as LibraryFoldersHost).folders.discoverLocations(
+                    cancellation: cancellation,
+                  )
+                : <String>[];
+            final choices = await editions.all(sourceLocations: locations);
             if (!_ownsAdapter(revision)) return;
             final target = await _groupEdition?.call(
               edition,
@@ -1387,7 +1410,7 @@ class LibraryController implements Listenable {
             );
             if (!_ownsAdapter(revision) || target == null) return;
             cancellation.throwIfCancelled();
-            await editions.group(edition.id, target, sources: sources);
+            await editions.group(edition.id, target, sources: const []);
           case EditionAction.remove:
             if (file?.book case final admitted?) {
               next = LibraryBookRemovalRequested(
