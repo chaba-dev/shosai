@@ -7,6 +7,49 @@ import 'dart:isolate';
 import 'cancellation.dart';
 import 'errors.dart';
 
+/// Run bounded, yielding work off-isolate, forwarding cancellation rather
+/// than killing it. Unlike [runCancellable], this lets native resources and
+/// file handles be released in finally blocks before the future settles.
+/// [work] must yield to the event loop and check its token between chunks.
+Future<R> runCooperatively<R>(
+  Future<R> Function(CancellationToken) work, {
+  CancellationToken? cancellation,
+}) async {
+  cancellation.throwIfCancelled();
+  final ready = RawReceivePort();
+  ready.handler = (SendPort worker) {
+    if (cancellation != null) {
+      unawaited(cancellation.whenCancelled.then((_) => worker.send(null)));
+    }
+  };
+  final request = (work, ready.sendPort);
+  try {
+    final result = await _runCooperatively(request);
+    // A synchronous tail (such as flush) cannot receive the worker's cancel
+    // message. Honor the caller's token after all worker cleanup completes.
+    cancellation.throwIfCancelled();
+    return result;
+  } finally {
+    ready.close();
+  }
+}
+
+// Create the isolate closure outside the caller's context: otherwise it can
+// capture the caller's unsendable cancellation completer along with request.
+Future<R> _runCooperatively<R>(
+  (Future<R> Function(CancellationToken), SendPort) request,
+) => Isolate.run(() async {
+  final (work, ready) = request;
+  final cancellation = CancellationToken();
+  final port = RawReceivePort((_) => cancellation.cancel());
+  ready.send(port.sendPort);
+  try {
+    return await work(cancellation);
+  } finally {
+    port.close();
+  }
+});
+
 /// Run [work] on a new isolate, as [Isolate.run] does, and kill that isolate
 /// if [cancellation] is cancelled first; the returned future then fails with
 /// [CoreErrorKind.cancelled]. It settles only once the worker has exited, so

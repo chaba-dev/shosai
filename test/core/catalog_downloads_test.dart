@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_core/shosai_core.dart';
+import 'package:shosai_epub/shosai_epub.dart';
 import 'package:shosai_flutter/core/catalog.dart';
 import 'package:shosai_flutter/core/catalog_downloads.dart';
 import 'package:shosai_flutter/core/library_connection.dart';
@@ -62,6 +64,10 @@ void main() {
   Completer<void>? wait;
   Completer<void>? partialRead;
   late Completer<void> arrived;
+  // When set, the only paths the server has, by `/host/path`, and the
+  // paths it redirects, to their `Location`.
+  final bodies = <String, List<int>>{};
+  final redirects = <String, String>{};
 
   setUp(() async {
     root = Directory.systemTemp.createTempSync('catalog-add-');
@@ -79,6 +85,8 @@ void main() {
       'packages/shosai_core/test/fixtures/sample.epub',
     ).readAsBytesSync();
     requests.clear();
+    bodies.clear();
+    redirects.clear();
     responseCode = 200;
     primaryCode = null;
     primaryFailure = null;
@@ -109,8 +117,17 @@ void main() {
         }
         return;
       }
-      request.response.statusCode =
-          request.uri.path.startsWith('/www.gutenberg.org/')
+      if (redirects[request.uri.path] case final location?) {
+        request.response.statusCode = 302;
+        request.response.headers.set(HttpHeaders.locationHeader, location);
+        await request.response.close();
+        return;
+      }
+      request.response.statusCode = bodies.isNotEmpty
+          ? bodies.containsKey(request.uri.path)
+                ? 200
+                : 404
+          : request.uri.path.startsWith('/www.gutenberg.org/')
           ? primaryCode ?? responseCode
           : mirrorPath != null &&
                 request.uri.path != '/gutenberg.pglaf.org$mirrorPath'
@@ -122,7 +139,8 @@ void main() {
           'http://insecure.example/book.epub',
         );
       } else {
-        final body = compressed ? gzip.encode(bytes) : bytes;
+        final content = bodies[request.uri.path] ?? bytes;
+        final body = compressed ? gzip.encode(content) : content;
         if (compressed) {
           request.response.headers.set('Content-Encoding', 'gzip');
         }
@@ -155,6 +173,8 @@ void main() {
   });
 
   Future<({Book book, bool existing})> add({
+    String sourceId = 'gutenberg',
+    String editionId = '0:0',
     String? location,
     CancellationToken? token,
     void Function(int received, int? total)? progress,
@@ -164,8 +184,8 @@ void main() {
         .firstOrNull;
     return downloads.add(
       bookId: '0',
-      sourceId: 'gutenberg',
-      editionId: '0:0',
+      sourceId: sourceId,
+      editionId: editionId,
       locationId: location,
       destination: option == null
           ? null
@@ -200,6 +220,145 @@ void main() {
       db.close();
     }
   }
+
+  group('Aozora Bunko', () {
+    const page = '/www.aozora.gr.jp/cards/000879/files/43016_16836.html';
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+    // Work 43016, トロッコ: a Shift_JIS page whose one gaiji reads as text.
+    final torokko = File(
+      'packages/shosai_core/test/fixtures/aozora_43016.html',
+    ).readAsBytesSync();
+    // An ASCII page, which Shift_JIS shares, showing one illustration.
+    final illustrated =
+        '<?xml version="1.0" encoding="Shift_JIS"?>'
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                '<div class="main_text">Torokko<br />'
+                '<img src="fig1.png" alt="A trolley" class="illustration" />'
+                '</div></body></html>'
+            .codeUnits;
+    final rejected = throwsA(
+      isA<LocationException>().having(
+        (e) => e.failure,
+        'failure',
+        LocationFailure.offline,
+      ),
+    );
+    Future<({Book book, bool existing})> addAozora() =>
+        add(sourceId: 'aozora', editionId: '043016');
+    List<String> paths() => [for (final url in requests) url.path];
+    Map<String, List<int>> files(Book book) => {
+      for (final file in ZipDecoder().decodeBytes(
+        File(book.path).readAsBytesSync(),
+      ))
+        file.name: file.content,
+    };
+    setUp(() {
+      final db = sqlite3.open('${root.path}/catalog/catalog.sqlite3');
+      try {
+        db.execute(
+          "INSERT INTO sources VALUES ('aozora', '青空文庫', "
+          "'https://www.aozora.gr.jp', NULL, NULL)",
+        );
+        db.execute(
+          "INSERT INTO editions VALUES ('aozora', '043016', '0', 'トロッコ', "
+          "'新字新仮名', 9, 'ja', "
+          "'https://www.aozora.gr.jp/cards/000879/card43016.html', "
+          "'Public domain in Japan.', 'https:/$page', "
+          "'xhtml', NULL, NULL)",
+        );
+      } finally {
+        db.close();
+      }
+    });
+    Future<void> nothingPublished() async {
+      expect((await library.page()).books, isEmpty);
+      expect(
+        root.listSync().where((f) => f.path.contains('/download-')),
+        isEmpty,
+      );
+    }
+
+    test('a page is added as one vertical EPUB', () async {
+      bodies[page] = torokko;
+      final saved = await addAozora();
+      expect(saved.book.format, BookFormat.epub);
+      expect(saved.book.path, endsWith('.epub'));
+      // Its gaiji needs no image.
+      expect(paths(), ['/cards/000879/files/43016_16836.html']);
+      final chapter = openEpubBytes(
+        File(saved.book.path).readAsBytesSync(),
+      ).chapters.single;
+      expect(chapter.writingMode, EpubWritingMode.verticalRl);
+      expect(chapter.canonicalText, contains('石油の匀がしみついていた。'));
+      // The same page adds the same bytes, so a second add finds the book.
+      expect((await addAozora()).existing, true);
+    });
+
+    test('illustrations come from where the page was served', () async {
+      const moved = '/www.aozora.gr.jp/cards/000879/files/moved/43016.html';
+      redirects[page] = 'moved/43016.html';
+      bodies[moved] = illustrated;
+      bodies['/www.aozora.gr.jp/cards/000879/files/moved/fig1.png'] = png;
+      final saved = await addAozora();
+      expect(paths(), [
+        '/cards/000879/files/43016_16836.html',
+        '/cards/000879/files/moved/43016.html',
+        '/cards/000879/files/moved/fig1.png',
+      ]);
+      expect(files(saved.book)['OEBPS/images/0.png'], png);
+      final blocks = openEpubBytes(
+        File(saved.book.path).readAsBytesSync(),
+      ).chapters.single.blocks;
+      expect(blocks.whereType<EpubImage>().single.alt, 'A trolley');
+    });
+
+    test('a missing illustration fails the add without publishing', () async {
+      bodies[page] = illustrated;
+      await expectLater(addAozora(), rejected);
+      expect(paths(), [
+        '/cards/000879/files/43016_16836.html',
+        '/cards/000879/files/fig1.png',
+      ]);
+      await nothingPublished();
+    });
+
+    test('a redirect away from Aozora is refused', () async {
+      bodies[page] = illustrated;
+      redirects['/www.aozora.gr.jp/cards/000879/files/fig1.png'] =
+          'https://images.example/fig1.png';
+      await expectLater(
+        addAozora(),
+        throwsA(
+          isA<CoreException>().having(
+            (e) => e.kind,
+            'kind',
+            CoreErrorKind.malformed,
+          ),
+        ),
+      );
+      expect(requests.map((url) => url.host), everyElement('www.aozora.gr.jp'));
+      await nothingPublished();
+    });
+
+    test('illustrations share one size budget', () async {
+      bodies[page] = illustrated;
+      bodies['/www.aozora.gr.jp/cards/000879/files/fig1.png'] = List.filled(
+        maxAozoraImageBytes + 1,
+        0,
+      );
+      await expectLater(
+        addAozora(),
+        throwsA(
+          isA<CoreException>().having(
+            (e) => e.kind,
+            'kind',
+            CoreErrorKind.limitExceeded,
+          ),
+        ),
+      );
+      await nothingPublished();
+    });
+  });
 
   for (final (variant, filename) in [
     ('epub.noimages', 'pg1342.epub'),
@@ -811,6 +970,71 @@ void main() {
       expect(File('${target.path}/Notes (3).epub').readAsBytesSync(), bytes);
     });
 
+    for (final published in [false, true]) {
+      for (final failure in [
+        LocationFailure.offline,
+        LocationFailure.revoked,
+      ]) {
+        test(
+          'lost upload response ($failure, published: $published)',
+          () async {
+            final target = await connect();
+            final original = File('${target.path}/Notes.epub')
+              ..writeAsBytesSync([1, 2, 3]);
+            await folders.close();
+            folders = LibraryFolders(
+              Preferences(store),
+              library,
+              LibraryLocations(store),
+              () async => '${root.path}/recovery-stage',
+              BookFileCache(store, '${root.path}/recovery-cache'),
+              providers: [
+                _SaveProvider(
+                  _InterceptSave(
+                    await FolderLocation.open('folder', target.path),
+                    false,
+                    failure: failure,
+                    failBeforePublication: !published,
+                  ),
+                ),
+              ],
+            );
+            final report = await folders.saveHandedBooks([hand('Notes.epub')]);
+            final recovered = published && failure == LocationFailure.offline;
+            expect(report.imported, recovered ? 1 : 0);
+            expect(report.failed, recovered ? 0 : 1);
+            expect((await library.page()).books, hasLength(recovered ? 1 : 0));
+            expect(original.readAsBytesSync(), [1, 2, 3]);
+            expect(target.listSync(), hasLength(published ? 2 : 1));
+            if (published) {
+              expect(
+                File('${target.path}/Notes (2).epub').readAsBytesSync(),
+                bytes,
+              );
+            }
+            expect(Directory('${root.path}/books').existsSync(), false);
+            if (recovered) {
+              final book = report.items.single.book!;
+              expect(book.located, true);
+              expect(await LibraryLocations(store).copies(book.contentHash), [
+                (
+                  locator: (locationId: 'folder', key: 'Notes (2).epub'),
+                  failure: null,
+                ),
+              ]);
+              expect(
+                await folders.withBookFile(
+                  book,
+                  (path) => File(path).readAsBytes(),
+                ),
+                bytes,
+              );
+            }
+          },
+        );
+      }
+    }
+
     test(
       'the same bytes under the plain name are adopted, not written again',
       () async {
@@ -936,6 +1160,26 @@ void main() {
       expect(target.listSync(), isEmpty);
     });
 
+    test(
+      'a dotted handed name keeps its inner dots and its content decides the format',
+      () async {
+        final target = await connect();
+        final pdf = File(
+          'packages/shosai_core/test/fixtures/sample.pdf',
+        ).readAsBytesSync();
+        final report = await folders.saveHandedBooks(
+          [hand('document', pdf), hand('document-2')],
+          names: ['Paper.epub.pdf', 'Report.v2.epub'],
+        );
+        expect(report.failed, 0);
+        expect(target.listSync().map((e) => e.uri.pathSegments.last).toSet(), {
+          'Paper.epub.pdf',
+          'Report.v2.epub',
+        });
+        expect(File('${target.path}/Paper.epub.pdf').readAsBytesSync(), pdf);
+      },
+    );
+
     test('a failed file is reported and the rest are still saved', () async {
       final target = await connect();
       final report = await folders.saveHandedBooks([
@@ -987,10 +1231,18 @@ class _SaveProvider implements ConnectionProvider {
 }
 
 class _InterceptSave implements LibrarySaveLocation, LibrarySaveInventory {
-  _InterceptSave(this.location, this.lateCancel, {this.occupied = const []});
+  _InterceptSave(
+    this.location,
+    this.lateCancel, {
+    this.occupied = const [],
+    this.failure,
+    this.failBeforePublication = false,
+  });
   final LibrarySaveLocation location;
   final bool lateCancel;
   final List<LocationEntry> occupied;
+  final LocationFailure? failure;
+  final bool failBeforePublication;
   var first = true;
   @override
   String get id => location.id;
@@ -1052,12 +1304,14 @@ class _InterceptSave implements LibrarySaveLocation, LibrarySaveInventory {
     String? directory,
     CancellationToken? cancellation,
   }) async {
+    if (failBeforePublication) throw LocationException(failure!);
     final result = await location.createFile(
       name,
       bytes,
       directory: directory,
       cancellation: cancellation,
     );
+    if (failure != null) throw LocationException(failure!);
     if (lateCancel) cancellation?.cancel();
     if (first && !lateCancel) {
       first = false;

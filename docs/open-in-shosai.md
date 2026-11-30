@@ -1,12 +1,12 @@
 # Open in Shōsai
 
-EPUB and PDF arrivals enter the same controller-owned, managed import as iOS.
+EPUB, PDF, CBZ and CBR arrivals enter the same controller-owned, managed import as iOS.
 The controller queues arrivals while loading or reading and releases temporary
 copies after import or disposal. It does not open an untracked external path in
 the reader or retain a provider grant as the library's source of truth.
 
 - **Android:** `VIEW` (`content:`/`file:`) and `SEND` (`EXTRA_STREAM`, or one
-  `ClipData` URI) for `application/epub+zip` and `application/pdf`. Cold launches
+  `ClipData` URI) for EPUB, PDF and comic ZIP/RAR MIME types. Cold launches
   and `singleTask` deliveries use the process-owned provider copier. The copier
   bounds each file to 512 MiB, reads off the UI thread, and keeps native cleanup
   ownership until the controller releases the copy. Activity recreation does
@@ -14,11 +14,18 @@ the reader or retain a provider grant as the library's source of truth.
   staging sessions after a process dies.
 - **macOS:** Finder **Open With** and dropping books onto the Dock icon deliver
   open-file events, including at startup. Document types advertise Viewer /
-  Alternate for EPUB and PDF; EPUB's imported UTI declares its extension and
-  MIME type. A serial worker makes coordinated, security-scoped, bounded copies
+  Alternate for all four formats; imported UTIs declare EPUB, CBZ and CBR
+  extensions and MIME types. A serial worker makes coordinated, security-scoped, bounded copies
   in the temporary directory before handing paths to Dart. Releasing a copy
   removes only its recorded staging directory, never the original.
 - **iOS:** existing copy-to-Inbox delivery is unchanged.
+
+CBR uses the in-tree Dart RAR4/5 decoder in a worker isolate, with the same
+natural page order, ComicInfo metadata, manga direction and reading controls
+as CBZ. Only single-file archives are admitted; encrypted comics remain locked,
+without password entry. Local files are read in parts. Remote RAR cover previews
+buffer the archive only within the existing preview budget; larger archives
+can still be imported but have no pre-import cover preview.
 
 ## Why iOS Files sharing stays off
 

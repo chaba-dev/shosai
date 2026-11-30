@@ -19,21 +19,54 @@ import 'engine.dart';
 
 /// The first page of the spread [page] belongs to: the cover is a spread of
 /// its own, and every later spread starts on an odd unit.
-int pdfSpreadStart(int page) => page <= 0 ? 0 : page - (page - 1) % 2;
+///
+/// With [wide], one flag per page as a comic has, a wide page is a spread of
+/// its own too, and pairing starts again after it, so the page before it can
+/// also stand alone.
+int pdfSpreadStart(int page, {List<bool>? wide}) {
+  if (wide == null) return page <= 0 ? 0 : page - (page - 1) % 2;
+  return _wideSpread(page, wide).start;
+}
 
 /// The page shown beside the spread starting at [start] in a document of
 /// [pageCount] pages, or null when [start] is shown alone.
-int? pdfSpreadFacing(int start, int pageCount) =>
-    start > 0 && start == pdfSpreadStart(start) && start + 1 < pageCount
-    ? start + 1
-    : null;
+int? pdfSpreadFacing(int start, int pageCount, {List<bool>? wide}) {
+  if (wide == null) {
+    return start > 0 && start == pdfSpreadStart(start) && start + 1 < pageCount
+        ? start + 1
+        : null;
+  }
+  if (start < 0 || start >= wide.length) return null;
+  final spread = _wideSpread(start, wide);
+  return spread.start == start ? spread.facing : null;
+}
 
 /// The first page of the spread [delta] (±1) spreads away from the one
 /// holding [page]; past either end of the document when there is none.
-int pdfSpreadStep(int page, int delta) {
-  final start = pdfSpreadStart(page);
-  if (delta > 0) return start == 0 ? 1 : start + 2;
-  return start <= 1 ? start - 1 : start - 2;
+int pdfSpreadStep(int page, int delta, {List<bool>? wide}) {
+  if (wide == null) {
+    final start = pdfSpreadStart(page);
+    if (delta > 0) return start == 0 ? 1 : start + 2;
+    return start <= 1 ? start - 1 : start - 2;
+  }
+  final spread = _wideSpread(page, wide);
+  if (delta > 0) return (spread.facing ?? spread.start) + 1;
+  return spread.start <= 0 ? -1 : _wideSpread(spread.start - 1, wide).start;
+}
+
+/// The spread holding [page] when pages flagged in [wide] stand alone: the
+/// cover alone, then pairs of narrow pages, each wide page alone, and a
+/// narrow page alone where the next page is wide or missing.
+({int start, int? facing}) _wideSpread(int page, List<bool> wide) {
+  if (page <= 0 || wide.isEmpty) return (start: 0, facing: null);
+  final target = math.min(page, wide.length - 1);
+  var start = 1;
+  while (true) {
+    final paired = !wide[start] && start + 1 < wide.length && !wide[start + 1];
+    final end = paired ? start + 1 : start;
+    if (target <= end) return (start: start, facing: paired ? end : null);
+    start = end + 1;
+  }
 }
 
 /// Where the second page of a spread lives in the spread's surface.

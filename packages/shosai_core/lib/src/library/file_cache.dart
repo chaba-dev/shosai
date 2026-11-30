@@ -272,7 +272,7 @@ final class BookFileCache {
       final name = entry.path.split(Platform.pathSeparator).last;
       if (entry is File &&
           !names.contains(name) &&
-          (RegExp(r'^[0-9a-f]{64}\.(epub|pdf)$').hasMatch(name) ||
+          (privateCopyName.hasMatch(name) ||
               name.startsWith('.shosai-incoming-'))) {
         await _validateRoot(_root!);
         await entry.delete();

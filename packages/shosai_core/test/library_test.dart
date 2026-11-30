@@ -37,6 +37,69 @@ void main() {
     });
 
     test(
+      'reads a comic\'s ComicInfo and first page, else its file name',
+      () async {
+        final t = await TempLibrary.create(
+          inspectors: const {BookFormat.cbz: CbzInspector()},
+        );
+        String comic(String fixture, String name) {
+          final target = File(t.path(name));
+          File(
+            p.join('..', '..', 'fixtures', 'cbz', fixture),
+          ).copySync(target.path);
+          return canonicalBookPath(target.path);
+        }
+
+        final manga = await t.importBook(comic('sample-manga.cbz', 'm.cbz'));
+        expect(manga.format, BookFormat.cbz);
+        expect(manga.title, 'Sample Manga');
+        expect(manga.author, 'Test Author, Second Author');
+        expect(manga.hasCover, isTrue);
+        final cover = (await t.library.cover(manga.id))!;
+        expect(cover.sublist(0, 4), [0x89, 0x50, 0x4e, 0x47]);
+
+        final plain = await t.importBook(
+          comic('sample-comic.cbz', 'Night Shift 03.CBZ'),
+        );
+        expect(plain.format, BookFormat.cbz);
+        expect(plain.title, 'Night Shift 03');
+        expect(plain.author, isNull);
+        expect(plain.hasCover, isTrue);
+
+        final broken = File(t.path('broken.cbz'))
+          ..writeAsBytesSync([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
+        final item = await t.library.importFile(broken.path, managed: false);
+        expect(item.book, isNull);
+        expect(item.error, contains("cannot be read"));
+      },
+    );
+
+    test(
+      'RAR comics are detected without an extension and copied as CBR',
+      () async {
+        final t = await TempLibrary.create(
+          inspectors: const {BookFormat.cbr: CbzInspector()},
+        );
+        for (final version in [4, 5]) {
+          final path = File(
+            '../../fixtures/cbr/sample-rar$version.cbr',
+          ).copySync(t.path('download-$version')).path;
+          expect(await detectBookFormat(path), BookFormat.cbr);
+          expect(BookFormat.fromExtension('CBR'), BookFormat.cbr);
+          final book = await t.importBook(path, managed: true);
+          expect(book.format, BookFormat.cbr);
+          expect(book.path, endsWith('.cbr'));
+          expect(book.title, 'Sample Manga');
+          expect(book.hasCover, isTrue);
+          expect(
+            await File(book.path).readAsBytes(),
+            await File(path).readAsBytes(),
+          );
+        }
+      },
+    );
+
+    test(
       'takes PDF metadata from the host inspector, else the file name',
       () async {
         final withInspector = await TempLibrary.create();
@@ -65,6 +128,57 @@ void main() {
 
         expect(pdf.format, BookFormat.pdf);
         expect(epub.format, BookFormat.epub);
+        final comic = File(t.path('Document 3'));
+        File(
+          p.join('..', '..', 'fixtures', 'cbz', 'sample-comic.cbz'),
+        ).copySync(comic.path);
+        expect(await detectBookFormat(comic.path), BookFormat.cbz);
+        // A ZIP of anything but images is still no book.
+        final notes = File(t.path('Document 4'))
+          ..writeAsBytesSync(
+            File(fixturePath('sample.epub')).readAsBytesSync().sublist(0, 4) +
+                List.filled(64, 0),
+          );
+        expect(await detectBookFormat(notes.path), isNull);
+
+        // Encryption marks a comic protected only when it lists pages.
+        Uint8List encryptedZip(String name) {
+          final data = [1, 2, 3];
+          final local = ByteData(30)
+            ..setUint32(0, 0x04034b50, Endian.little)
+            ..setUint16(6, 1, Endian.little)
+            ..setUint32(18, data.length, Endian.little)
+            ..setUint32(22, data.length, Endian.little)
+            ..setUint16(26, name.length, Endian.little);
+          final central = ByteData(46)
+            ..setUint32(0, 0x02014b50, Endian.little)
+            ..setUint16(8, 1, Endian.little)
+            ..setUint32(20, data.length, Endian.little)
+            ..setUint32(24, data.length, Endian.little)
+            ..setUint16(28, name.length, Endian.little);
+          final directoryOffset = 30 + name.length + data.length;
+          final end = ByteData(22)
+            ..setUint32(0, 0x06054b50, Endian.little)
+            ..setUint16(8, 1, Endian.little)
+            ..setUint16(10, 1, Endian.little)
+            ..setUint32(12, 46 + name.length, Endian.little)
+            ..setUint32(16, directoryOffset, Endian.little);
+          return Uint8List.fromList([
+            ...local.buffer.asUint8List(),
+            ...name.codeUnits,
+            ...data,
+            ...central.buffer.asUint8List(),
+            ...name.codeUnits,
+            ...end.buffer.asUint8List(),
+          ]);
+        }
+
+        final lockedNotes = File(t.path('Document 5'))
+          ..writeAsBytesSync(encryptedZip('notes.txt'));
+        expect(await detectBookFormat(lockedNotes.path), isNull);
+        final lockedComic = File(t.path('Document 6'))
+          ..writeAsBytesSync(encryptedZip('page.jpg'));
+        expect(await detectBookFormat(lockedComic.path), BookFormat.cbz);
       },
     );
 
@@ -1143,14 +1257,19 @@ void main() {
       expect(orphan.existsSync(), isFalse);
     });
 
-    test(
-      'migrated deletion debts keep content owned at another path',
-      () async {
+    test('migrated deletion debts keep content owned at another path', () async {
+      for (final (fixture, format) in [
+        ('sample.pdf', 'pdf'),
+        (
+          p.join('..', '..', '..', '..', 'fixtures', 'cbz', 'sample-comic.cbz'),
+          'cbz',
+        ),
+      ]) {
         for (final managed in [true, false]) {
           for (final damaged in [false, true]) {
             final t = await TempLibrary.create();
             await t.library.retryManagedFileDeletions();
-            final source = t.copyFixture('sample.pdf', 'source.pdf');
+            final source = t.copyFixture(fixture, 'source.$format');
             final bytes = File(source).readAsBytesSync();
             final elsewhere = Library(
               t.store,
@@ -1161,7 +1280,7 @@ void main() {
               managed: managed,
             )).book!;
             final copy = File(
-              p.join(t.managedDirectory, '${book.contentHash}.pdf'),
+              p.join(t.managedDirectory, '${book.contentHash}.$format'),
             );
             File(book.path).copySync(copy.path);
             if (damaged) File(book.path).writeAsStringSync('damaged');
@@ -1177,7 +1296,9 @@ void main() {
               expect(
                 copy.readAsBytesSync(),
                 bytes,
-                reason: 'managed=$managed, damaged=$damaged, retry=$retry',
+                reason:
+                    '$format, managed=$managed, damaged=$damaged, '
+                    'retry=$retry',
               );
               expect((await t.library.get(book.id))!.path, book.path);
               expect(await t.count('managed_file_deletion_debt'), 1);
@@ -1191,8 +1312,8 @@ void main() {
             expect(await t.count('managed_file_deletion_debt'), 0);
           }
         }
-      },
-    );
+      }
+    });
 
     test(
       'migration rejects a root redirected after candidate inspection',
@@ -1400,6 +1521,80 @@ void main() {
   });
 
   group('file admission', () {
+    test(
+      'fingerprints preserve SHA-256 across hash and I/O boundaries',
+      () async {
+        final t = await TempLibrary.create();
+        for (final length in [
+          0,
+          1,
+          55,
+          56,
+          63,
+          64,
+          65,
+          65535,
+          65536,
+          65537,
+          131101,
+          262143,
+          262144,
+          262145,
+        ]) {
+          final bytes = Uint8List.fromList([
+            for (var i = 0; i < length; i++) (i * 19 + i ~/ 257) & 255,
+          ]);
+          // An independent implementation, not either file-hashing path.
+          final expected = sha256.convert(bytes).toString();
+          final source = File(t.path('source-$length'))
+            ..writeAsBytesSync(bytes);
+          final destination = t.path('copy-$length');
+          final copied = await copyAndFingerprint(
+            source.path,
+            destination,
+            maxBytes: length,
+          );
+          final original = await fingerprintFile(source.path, maxBytes: length);
+
+          expect(copied.hash, expected, reason: 'copy of $length bytes');
+          expect(
+            original.hash,
+            expected,
+            reason: 'fingerprint of $length bytes',
+          );
+          expect((copied.size, original.size), (length, length));
+          expect(copied.modified, source.statSync().modified);
+          expect(File(destination).readAsBytesSync(), bytes);
+          expect(await fileHasFingerprint(destination, original), isTrue);
+          if (length > 0) {
+            bytes[length - 1] ^= 1;
+            File(destination).writeAsBytesSync(bytes);
+            expect(await fileHasFingerprint(destination, original), isFalse);
+          }
+        }
+      },
+    );
+
+    test('oversized and missing sources leave no partial snapshot', () async {
+      final t = await TempLibrary.create();
+      final source = File(t.path('source'))..writeAsBytesSync([1, 2, 3]);
+      for (final path in [source.path, t.path('missing')]) {
+        final kind = path == source.path
+            ? CoreErrorKind.limitExceeded
+            : CoreErrorKind.notFound;
+        await expectLater(
+          fingerprintFile(path, maxBytes: 2),
+          throwsCoreError(kind),
+        );
+        await expectLater(
+          copyAndFingerprint(path, t.path('snapshot'), maxBytes: 2),
+          throwsCoreError(kind),
+        );
+        expect(File(t.path('snapshot')).existsSync(), isFalse);
+      }
+      expect(source.readAsBytesSync(), [1, 2, 3]);
+    });
+
     test('a failed copy never deletes an existing destination', () async {
       final t = await TempLibrary.create();
       final source = t.copyFixture('sample.epub', 'source.epub');
@@ -1507,7 +1702,7 @@ void main() {
 
       for (final malformed in <Map<String, Object?>>[
         {'title': ''},
-        {'format': 'cbz'},
+        {'format': 'cba'},
         {'storage_kind': 'cloud'},
         {'content_hash': 'A' * 64},
         {'content_hash': 'a' * 63},

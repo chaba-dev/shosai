@@ -78,6 +78,24 @@ void main() {
           'Austen, Jane',
         ]);
       }
+      // A contributor credited only in an edition's label finds the work,
+      // but is not one of its authors; the label's other words, including its
+      // closing format (“With images”), find nothing.
+      for (final (query, id) in [
+        ('Chapman', 'pride'),
+        ('R. W. Chapman', 'pride'),
+        ('Weyl', 'symbols'),
+      ]) {
+        expect((await client.search(query: query)).map((b) => b.id), [id]);
+        expect(await client.authors(query: query), isEmpty);
+      }
+      for (final query in ['Edited', 'With', 'images']) {
+        expect(await client.search(query: query), isEmpty);
+      }
+      // An edition titled apart from its work, here a translation, finds it.
+      for (final query in ['高慢と偏見', '偏見']) {
+        expect((await client.search(query: query)).map((b) => b.id), ['pride']);
+      }
       expect((await client.search(query: 'STRASSE')).map((b) => b.id), [
         'symbols',
       ]);
@@ -183,7 +201,7 @@ void main() {
           (
             'gutenberg',
             'Project Gutenberg',
-            'With images',
+            'Edited by R. W. Chapman · With images',
             'Public domain in the USA',
             12345,
           ),
@@ -259,7 +277,10 @@ void main() {
       final pride = (await client.book('pride'))!;
       expect(pride.editions.map((e) => e.sizeBytes), [null, null]);
       expect((pride.released, pride.releasedBy), ('2022-01-01', null));
-      expect(pride.editions.first.variant, 'With images');
+      expect(
+        pride.editions.first.variant,
+        'Edited by R. W. Chapman · With images',
+      );
 
       final books = File('${snapshot.path}/books/0.json');
       final original = books.readAsBytesSync();
@@ -406,7 +427,11 @@ void main() {
       );
       now = now.add(const Duration(days: 1));
       expect(await client.refresh(), CatalogRefresh.installed);
-      expect(await client.search(query: 'Pride'), isEmpty);
+      // The editions keep their own title, which still finds the work.
+      expect(
+        (await client.search(query: 'Pride')).single.title,
+        'A changed title',
+      );
       expect((await client.search(query: 'changed')).single.id, 'pride');
       expect(
         Directory(client.directory).listSync().whereType<Directory>(),
@@ -456,17 +481,26 @@ void main() {
       final file = File('${client.directory}/catalog.sqlite3');
       final db = sqlite3.open(file.path);
       try {
-        db.execute('PRAGMA user_version = ${catalogDatabaseVersion - 1}');
+        // Version 3 indexed only a work's own title, not those of editions
+        // titled apart from it.
+        db.execute('PRAGMA user_version = 3');
+        db.execute('''UPDATE catalog_search SET title = 'pride and prejudice'
+          WHERE rowid = (SELECT rowid FROM books WHERE id = 'pride')''');
       } finally {
         db.close();
       }
+      // It stays readable until the refresh replaces it.
+      expect((await client.search(query: 'Austen')).single.id, 'pride');
+      expect(await client.search(query: '高慢と偏見'), isEmpty);
       // The previous version recorded its attempt under its own name.
       File(
         '${client.directory}/checked-at-v$catalogDatabaseVersion',
-      ).renameSync('${client.directory}/checked-at');
+      ).renameSync('${client.directory}/checked-at-v3');
       now = now.add(const Duration(hours: 1));
+      // The snapshot is unchanged, but the installed index is rebuilt.
       expect(await client.refresh(), CatalogRefresh.installed);
       expect((await client.book('pride'))!.readingEase, 69);
+      expect((await client.search(query: '高慢と偏見')).single.id, 'pride');
       expect(await client.refresh(), CatalogRefresh.notDue);
     },
   );
@@ -661,16 +695,16 @@ Of manners.', 121533, '2022-01-01', 'aozora'),
       INSERT INTO categories VALUES ('fiction', 'Fiction');
       INSERT INTO book_categories VALUES ('pride', 'fiction'), ('cat', 'fiction');
       INSERT INTO editions VALUES
-        ('gutenberg', '1342', 'pride', 'Pride and Prejudice', 'With images', 0, 'en',
+        ('gutenberg', '1342', 'pride', 'Pride and Prejudice', 'Edited by R. W. Chapman · With images', 0, 'en',
          'https://www.gutenberg.org/ebooks/1342', 'Public domain in the USA',
          'https://www.gutenberg.org/ebooks/1342.epub3.images', 'epub', 12345, NULL),
-        ('aozora', 'translation', 'pride', 'Pride and Prejudice', 'Japanese translation', 1, 'ja',
+        ('aozora', 'translation', 'pride', '高慢と偏見', 'Japanese translation', 1, 'ja',
          'https://www.aozora.gr.jp/translation', 'Public domain in Japan',
          'https://www.aozora.gr.jp/translation.html', 'xhtml', NULL, NULL),
         ('aozora', 'cat', 'cat', '吾輩は猫である', '新字新仮名', 0, 'ja',
          'https://www.aozora.gr.jp/cat', 'Public domain in Japan',
          'https://www.aozora.gr.jp/cat.html', 'xhtml', NULL, '$_cover'),
-        ('gutenberg', 'symbols', 'symbols', 'Symbols', 'With images', 0, 'de',
+        ('gutenberg', 'symbols', 'symbols', 'Symbols', 'With Hermann Weyl · With images', 0, 'de',
          'https://www.gutenberg.org/ebooks/1', 'Public domain in the USA',
          'https://www.gutenberg.org/ebooks/1.epub3.images', 'epub', NULL, NULL);''',
     );

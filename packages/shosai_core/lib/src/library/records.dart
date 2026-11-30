@@ -345,7 +345,9 @@ const _managedDirectoryKey = 'library.managed_directory';
 
 /// The name of a published private copy: `<sha256>.<format>`, named by its
 /// content.
-final privateCopyName = RegExp(r'^([0-9a-f]{64})\.(epub|pdf)$');
+final privateCopyName = RegExp(
+  '^([0-9a-f]{64})\\.(${BookFormat.values.map((f) => f.name).join('|')})\$',
+);
 
 /// The content hash in the name of the private copy at [path], or null when
 /// the name is not a private copy's.

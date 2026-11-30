@@ -522,7 +522,9 @@ void main() {
   test('build app key configures PKCE or explicitly disables setup', () async {
     final expected = const bool.hasEnvironment('SHOSAI_DROPBOX_APP_KEY')
         ? const String.fromEnvironment('SHOSAI_DROPBOX_APP_KEY')
-        : '3yy8xd4pncextkh';
+        : const bool.fromEnvironment('SHOSAI_PRODUCTION')
+        ? ''
+        : '4xwy0ftga3bcmrb';
     Uri? authorization;
     final provider = DropboxConnectionProvider(
       credentials: fixture.credentials,

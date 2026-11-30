@@ -25,6 +25,7 @@ import 'package:shosai_flutter/reader/pdf/engine.dart';
 import 'package:shosai_flutter/reader/pdf/page_geometry.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/library/controller.dart';
+import 'package:shosai_flutter/shell/controller.dart';
 
 const _epubFixture = 'packages/shosai_core/test/fixtures/sample.epub';
 const _pdfFixture = 'packages/shosai_core/test/fixtures/sample.pdf';
@@ -190,6 +191,92 @@ void main() {
     expect(report.items.single.error, isNull);
     return report.items.single.book!;
   }
+
+  test(
+    'CBR imports, filters, snapshots and reading state survive reopening',
+    () async {
+      final books = [
+        for (final version in [4, 5])
+          await import('fixtures/cbr/sample-rar$version.cbr'),
+      ];
+      for (final book in books) {
+        expect(book.format, FlutterBookFormat.cbr);
+        expect(book.title, 'Sample Manga');
+        expect(book.author, 'Test Author, Second Author');
+        expect(
+          await bridge.libraryCover(
+            bookId: book.bookId,
+            cancellationId: bridge.createCancellation(),
+          ),
+          isNotEmpty,
+        );
+        final document = await bridge.openLibraryBook(
+          bookId: book.bookId,
+          cancellationId: bridge.createCancellation(),
+        );
+        expect(document.format, FlutterBookFormat.cbr);
+        expect(document.logicalUnitCount, BigInt.from(10));
+        expect(document.contentPath, isNot(book.pathKey));
+        expect(
+          await File(document.contentPath!).readAsBytes(),
+          await File(book.pathKey).readAsBytes(),
+        );
+        await bridge.saveReadingState(
+          bookId: book.bookId,
+          value: FlutterReadingState(
+            unit: BigInt.from(4),
+            zoom: 1.5,
+            rightToLeft: true,
+            twoPages: true,
+            continuous: false,
+          ),
+          unitCount: BigInt.from(10),
+        );
+        bridge.releaseDocument(handle: document.handle);
+      }
+      expect(
+        (await bridge.libraryPage(
+          format: FlutterBookFormat.cbr,
+          limit: 100,
+          offset: 0,
+          cancellationId: bridge.createCancellation(),
+        )).books.length,
+        2,
+      );
+      bridge.dispose();
+      await bridge.drain();
+      await core.close();
+      core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
+      bridge = ApplicationBridge(core);
+      for (final book in books) {
+        final state = await bridge.loadReadingState(
+          bookId: book.bookId,
+          cancellationId: bridge.createCancellation(),
+        );
+        expect(state?.unit, BigInt.from(4));
+        expect(state?.rightToLeft, isTrue);
+        expect(state?.twoPages, isTrue);
+        expect(state?.continuous, isFalse);
+      }
+      final locked = await import('fixtures/cbr/locked.cbr');
+      expect(locked.protection, FlutterBookProtection.drm);
+      await expectLater(
+        bridge.openLibraryBook(
+          bookId: locked.bookId,
+          cancellationId: bridge.createCancellation(),
+        ),
+        throwsA(
+          isA<FlutterBridgeError>().having(
+            (error) => error.kind,
+            'kind',
+            FlutterBridgeErrorKind.protected,
+          ),
+        ),
+      );
+      bridge.dispose();
+      await bridge.drain();
+    },
+  );
 
   test(
     'bridges share one lazy catalog separate from the personal store',
@@ -1803,6 +1890,54 @@ void main() {
       isEmpty,
     );
   });
+
+  test(
+    'an empty startup session clears removed IDs before SQLite reuses them',
+    () async {
+      final book = await import(_epubFixture);
+      final records = recordsOf(bridge);
+      await records.saveOpenBooks((
+        books: [(book: book, path: book.pathKey, bookId: book.bookId)],
+        current: book.bookId,
+        reading: true,
+      ));
+      final preferences = Preferences(core.store);
+      final raw = await preferences.get('shell.openBooks');
+      final read = Completer<FlutterOpenBooks?>();
+      final shell = ShellController(
+        presentReader: () async {},
+        dismissReader: () {},
+        loadOpenBooks: () => read.future,
+        saveOpenBooks: records.saveOpenBooks,
+      );
+      addTearDown(shell.dispose);
+      shell.dispatch(const ShellStarted());
+      await records.removeLibraryBook(bookId: book.bookId);
+      shell.dispatch(ShellBookClosed(book.bookId));
+
+      final loaded = (await records.loadOpenBooks())!;
+      expect(loaded.books, isEmpty);
+      // The core filters missing records but does not rewrite the preference.
+      expect(await preferences.get('shell.openBooks'), raw);
+      read.complete(loaded);
+      await Future<void>.delayed(Duration.zero);
+      await shell.openBooksSaved;
+      final corrected = jsonDecode((await preferences.get('shell.openBooks'))!);
+      expect(corrected['books'], isEmpty);
+      expect(corrected['current'], isNull);
+      expect(corrected['reading'], isFalse);
+
+      final replacement = await import(_pdfFixture);
+      expect(
+        replacement.bookId,
+        book.bookId,
+        reason: 'SQLite reuses the freed ID',
+      );
+      final restored = (await records.loadOpenBooks())!;
+      expect(restored.books, isEmpty);
+      expect(restored.reading, isFalse);
+    },
+  );
 
   test('managed books and their open tabs survive the data directory '
       'moving, as iOS moves it on every install', () async {

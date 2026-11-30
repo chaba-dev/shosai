@@ -296,11 +296,11 @@ String? _checkPasswords(List<File> volumes, CaseSpec spec) {
       return 'data-only encryption should open without a password, '
           'got ${missing ?? 'success'}';
     }
-    final read = _tryReadAll(missing);
-    if (read is! RarPasswordException) {
-      return 'encrypted data without a password: expected password error, '
-          'got ${read ?? 'success'}';
-    }
+    final read = _checkEntriesReject(
+      missing,
+      'encrypted data without a password',
+    );
+    if (read != null) return read;
   }
 
   final wrong = _tryOpen(sources, 'definitely-wrong-password');
@@ -314,10 +314,53 @@ String? _checkPasswords(List<File> volumes, CaseSpec spec) {
       return 'data-only encryption should open with a wrong password, '
           'got ${wrong ?? 'success'}';
     }
-    final read = _tryReadAll(wrong);
-    if (read is! RarException) {
-      return 'wrong data password: expected a RAR error, '
-          'got ${read ?? 'success'}';
+    final read = _checkEntriesReject(
+      wrong,
+      'wrong data password',
+      allowUnverifiableEmpty: true,
+    );
+    if (read != null) return read;
+  }
+  return null;
+}
+
+String? _checkEntriesReject(
+  RarArchive archive,
+  String label, {
+  bool allowUnverifiableEmpty = false,
+}) {
+  for (final entry in archive.entries) {
+    if (entry.isDirectory) continue;
+    // RAR 3 file data has no password verifier. An empty encrypted payload
+    // with no packed bytes can only require a password, not check it. This
+    // exception applies only when a password was supplied.
+    if (entry.size == 0 && entry.packedSize == 0) {
+      try {
+        final bytes = entry.read();
+        if (bytes.isNotEmpty) {
+          return '$label: "${entry.name}" returned data for an empty entry';
+        }
+        if (!allowUnverifiableEmpty) {
+          return '$label: "${entry.name}" decoded without a password';
+        }
+      } on RarPasswordException {
+        // A missing password is still rejected before the empty payload.
+      } on RarException catch (error) {
+        return '$label: "${entry.name}" failed with ${error.runtimeType}, '
+            'expected a password error or an empty result';
+      }
+      continue;
+    }
+    try {
+      entry.read();
+      return '$label: "${entry.name}" decoded successfully';
+    } on RarPasswordException {
+      continue;
+    } on RarException catch (error) {
+      return '$label: "${entry.name}" failed with ${error.runtimeType}, '
+          'expected a password error';
+    } catch (error) {
+      return '$label: "${entry.name}" failed with a non-RAR error: $error';
     }
   }
   return null;
@@ -365,6 +408,9 @@ String? _checkLimits(List<File> volumes, CaseSpec spec) {
   }
   checks['maxHeaderBytes'] = const RarLimits(maxHeaderBytes: 8);
   checks['maxDictionaryBytes'] = const RarLimits(maxDictionaryBytes: 1);
+  if (spec.password != null) {
+    checks['maxPasswordKdfPairs'] = const RarLimits(maxPasswordKdfPairs: 0);
+  }
 
   for (final entry in checks.entries) {
     Object? result;
@@ -383,6 +429,19 @@ String? _checkLimits(List<File> volumes, CaseSpec spec) {
     if (result is! RarLimitException) {
       return '${entry.key} limit: expected a limit error, '
           'got ${result ?? 'success'}';
+    }
+  }
+  if (!spec.rar5 && spec.encryptHeaders) {
+    // A single RAR 4 authoring session shares one salt across headers,
+    // files and volumes. Repeated uses must fit a one-derivation budget.
+    final archive = RarArchive.open(
+      sources,
+      password: spec.password,
+      limits: const RarLimits(maxPasswordKdfPairs: 1),
+    );
+    final result = _tryReadAll(archive);
+    if (result != null) {
+      return 'repeated RAR4 salt: expected successful decoding, got $result';
     }
   }
   return null;

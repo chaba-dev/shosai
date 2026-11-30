@@ -3,7 +3,7 @@
 .PHONY: test-packaged-linux test-packaged-macos test-packaged-android
 .PHONY: theme-tokens check-theme-tokens check-l10n-codegen
 .PHONY: design-system design-system-css check-design-system-css design-system-catalog
-.PHONY: epub-layout-fixtures check-epub-layout-fixtures
+.PHONY: epub-layout-fixtures check-epub-layout-fixtures cbz-fixtures check-cbz-fixtures
 .PHONY: dev linux-debug linux-release check-linux-bundle
 .PHONY: android-profile android-release check-android-apk
 .PHONY: android-production ios-device-production macos-production linux-production
@@ -17,20 +17,22 @@
 ## package config to resolve its `package:test` imports on a fresh checkout.
 lint:
 	cd packages/shosai_epub && dart pub get
+	cd packages/shosai_cbz && dart pub get
 	cd packages/shosai_core && dart pub get
 	cd packages/shosai_rar && dart pub get
 	flutter analyze
 	cd packages/shosai_epub && dart analyze
+	cd packages/shosai_cbz && dart analyze
 	cd packages/shosai_core && dart analyze
 	cd packages/shosai_rar && dart analyze
 
 ## Format all Dart source files
 fmt:
-	dart format integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
+	dart format integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_cbz/lib packages/shosai_cbz/test packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
 
 ## Check Dart formatting without changing files
 check-fmt:
-	dart format --output=none --set-exit-if-changed integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
+	dart format --output=none --set-exit-if-changed integration_test lib test packages/shosai_epub/lib packages/shosai_epub/test packages/shosai_epub/tool packages/shosai_cbz/lib packages/shosai_cbz/test packages/shosai_core/lib packages/shosai_core/test packages/shosai_rar/lib packages/shosai_rar/test packages/shosai_rar/tool
 
 ## Regenerate the Flutter design-token module from assets/theme/tokens.json
 theme-tokens:
@@ -73,6 +75,7 @@ test:
 test-app:
 	flutter test
 	cd packages/shosai_epub && dart pub get && dart test
+	cd packages/shosai_cbz && dart pub get && dart test
 	cd packages/shosai_core && dart pub get && dart test
 	cd packages/shosai_rar && dart pub get && dart test
 	cd third_party/pdfium_dart && dart pub get && dart test
@@ -89,6 +92,7 @@ test-scripts:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
 		-s scripts/tests
 	$(MAKE) check-epub-layout-fixtures
+	$(MAKE) check-cbz-fixtures
 
 ## Regenerate the reader layout fixtures and their SHA256SUMS
 epub-layout-fixtures:
@@ -97,6 +101,14 @@ epub-layout-fixtures:
 ## Verify the reader layout fixtures remain reproducible
 check-epub-layout-fixtures:
 	python3 fixtures/epub-layout/generate.py --check
+
+## Regenerate the comic fixtures and their SHA256SUMS
+cbz-fixtures:
+	python3 fixtures/cbz/generate.py
+
+## Verify the comic fixtures remain reproducible
+check-cbz-fixtures:
+	python3 fixtures/cbz/generate.py --check
 
 ## Verify generated Flutter localizations match the ARB catalogs
 check-l10n-codegen:

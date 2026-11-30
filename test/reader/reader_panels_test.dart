@@ -1486,6 +1486,152 @@ void main() {
   });
 
   group('typography panel', () {
+    for (final format in FlutterBookFormat.values) {
+      for (final compact in [false, true]) {
+        testWidgets(
+          'phone Aa controls stay above toolbar: ${format.name}, compact $compact',
+          (tester) async {
+            final semantics = tester.ensureSemantics();
+            _setView(
+              tester,
+              compact ? const Size(320, 568) : const Size(390, 844),
+            );
+            tester.view.padding = FakeViewPadding(bottom: compact ? 24 : 34);
+            tester.platformDispatcher.textScaleFactorTestValue = compact
+                ? 1.5
+                : 1;
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+            final changes = <ReaderDisplayChange>[];
+            final path = format.isComic
+                ? format == FlutterBookFormat.cbr
+                      ? 'fixtures/cbr/sample-rar5.cbr'
+                      : 'fixtures/cbz/sample-comic.cbz'
+                : '/books/slow-rivers.${format.name}';
+            final bridge = _PanelBridge(
+              unitCount: 3,
+              books: [
+                FlutterLibraryBook(
+                  bookId: 1,
+                  title: 'Slow Rivers',
+                  format: format,
+                  pathKey: path,
+                  managed: false,
+                  progress: 0,
+                  dateAdded: '2026-10-01',
+                ),
+              ],
+            );
+            await renderHarnessState(
+              tester,
+              _reader(
+                bridge: bridge,
+                initialPath: path,
+                initialBookId: 1,
+                onDisplayChanged: changes.add,
+              ),
+              ready: () => _chromeEnabled(tester),
+            );
+            await _openTypography(tester);
+            await _settle(tester, frames: 8);
+            final host = find.byKey(const ValueKey('reader-panel-typography'));
+            final bar = find.byKey(const ValueKey('reader-phone-bar'));
+            for (final expanded in [false, true]) {
+              if (expanded) {
+                await tester.timedDrag(
+                  find.byKey(const ValueKey('reader-panel-drag-handle')),
+                  const Offset(0, -500),
+                  const Duration(seconds: 1),
+                );
+                await _settle(tester, frames: 8);
+              }
+              expect(
+                tester.getBottomLeft(host).dy,
+                lessThanOrEqualTo(tester.getTopLeft(bar).dy + .5),
+              );
+              for (final key in [
+                for (final theme in ['light', 'sepia', 'dark'])
+                  'reader-typography-theme-$theme',
+                if (format == FlutterBookFormat.epub) ...[
+                  'reader-typography-font-increase',
+                  'reader-typography-font-decrease',
+                  'reader-typography-line-spacing-increase',
+                  'reader-typography-line-spacing-decrease',
+                ] else ...[
+                  if (format == FlutterBookFormat.pdf)
+                    'reader-typography-columns',
+                  'reader-typography-fit-page',
+                  'reader-typography-fit-width',
+                  'reader-typography-zoom-in',
+                  'reader-typography-zoom-out',
+                ],
+                for (final progress in ['percent', 'off', 'page'])
+                  'reader-progress-$progress',
+                'reader-typography-animations',
+                if (format.isComic) ...[
+                  'reader-comic-left-to-right',
+                  'reader-comic-right-to-left',
+                  'reader-comic-scroll',
+                  'reader-comic-turn-pages',
+                ],
+              ]) {
+                final control = find.byKey(ValueKey(key));
+                await tester.ensureVisible(control);
+                await _settle(tester, frames: 8);
+                final rect = tester.getRect(control);
+                expect(
+                  rect.top,
+                  greaterThanOrEqualTo(tester.getTopLeft(host).dy),
+                );
+                expect(
+                  rect.bottom,
+                  lessThanOrEqualTo(tester.getTopLeft(bar).dy),
+                );
+                expect(control.hitTestable(), findsOneWidget);
+                expect(
+                  key == 'reader-typography-animations'
+                      ? tester.widget<ShadSwitch>(control).onChanged != null
+                      : tester
+                                .getSemantics(control)
+                                .flagsCollection
+                                .isEnabled ==
+                            ui.Tristate.isTrue,
+                  isTrue,
+                  reason: key,
+                );
+                if (!key.startsWith('reader-progress-') &&
+                    key != 'reader-typography-animations') {
+                  continue;
+                }
+                final before = changes.length;
+                await tester.tap(control);
+                await _settle(tester);
+                if (key.startsWith('reader-progress-')) {
+                  expect(changes.length, greaterThan(before), reason: key);
+                  expect(
+                    changes.last.progress,
+                    FlutterReaderProgress.values.byName(key.split('-').last),
+                  );
+                } else if (key == 'reader-typography-animations') {
+                  expect(changes.length, greaterThan(before), reason: key);
+                  expect(changes.last.animations, expanded);
+                }
+              }
+              await captureHarnessArtifact(
+                tester,
+                'phone-aa-${format.name}-${compact ? 'compact' : 'regular'}-${expanded ? 'full' : 'half'}',
+              );
+            }
+            // RAR disposal joins a real decoder isolate, not fake test time.
+            await tester.runAsync(() => tester.pumpWidget(const SizedBox()));
+            semantics.dispose();
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
     for (final locale in [const Locale('en'), const Locale('ja')]) {
       testWidgets(
         'page animations is available on phones in ${locale.languageCode}',

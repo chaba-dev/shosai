@@ -1,10 +1,12 @@
 /// Book metadata and cover extraction for import.
 library;
 
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as image;
+import 'package:shosai_cbz/shosai_cbz.dart';
 import 'package:shosai_epub/shosai_epub.dart';
 
 import '../cancellation.dart';
@@ -333,6 +335,142 @@ PublicationMetadata _publication(EpubInspection inspection) =>
       volume: inspection.volume,
     );
 
+/// A comic's ComicInfo.xml title, writers and language, and its first page
+/// as the cover. File-backed ZIP and RAR archives are indexed in parts;
+/// solid RAR extraction may decode entries preceding the cover or metadata.
+final class CbzInspector implements BookInspector {
+  const CbzInspector({this.limits = const CbzLimits()});
+
+  final CbzLimits limits;
+
+  @override
+  Future<BookMetadata> inspect(
+    String path, {
+    CancellationToken? cancellation,
+  }) async {
+    final RandomAccessFile file;
+    try {
+      file = await File(path).open();
+    } on FileSystemException catch (error) {
+      throw CoreException(
+        CoreErrorKind.inaccessible,
+        'The comic cannot be read: ${error.osError?.message ?? error.message}',
+      );
+    }
+    try {
+      final size = await file.length();
+      return await _inspectComic(
+        CbzFileSource(file, size),
+        limits,
+        cancellation,
+      );
+    } on FileSystemException catch (error) {
+      throw CoreException(
+        CoreErrorKind.inaccessible,
+        'The comic cannot be read: ${error.osError?.message ?? error.message}',
+      );
+    } finally {
+      await file.close();
+    }
+  }
+}
+
+/// An unopened comic's metadata and cover, read through [location]'s byte
+/// ranges, at most [maxPreviewReadBytes] in all. ZIP reads the directory,
+/// metadata and cover; RAR buffers the source and has no preview if the
+/// archive exceeds that budget.
+final class CbzPreviewer implements BookPreviewer {
+  const CbzPreviewer();
+
+  @override
+  Future<BookMetadata> preview(
+    LibraryLocation location,
+    LocationEntry entry, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final size =
+        entry.size ??
+        (await location.stat(entry.key, cancellation: cancellation)).size;
+    if (size == null) {
+      throw const CoreException(
+        CoreErrorKind.unsupported,
+        'The file has no known size.',
+      );
+    }
+    final ranges = PreviewRanges(
+      location,
+      entry.key,
+      size,
+      budget: maxPreviewReadBytes,
+      cancellation: cancellation,
+    );
+    try {
+      return await _inspectComic(
+        _RangedComic(ranges),
+        const CbzLimits(),
+        cancellation,
+      );
+    } on CoreException {
+      if (ranges.failure case final failure?) throw failure;
+      rethrow;
+    }
+  }
+}
+
+final class _RangedComic implements CbzSource {
+  _RangedComic(this._ranges);
+
+  final PreviewRanges _ranges;
+
+  @override
+  int get size => _ranges.size;
+
+  @override
+  Future<int> read(Uint8List buffer, int position, int length) =>
+      _ranges.read(buffer, position, length);
+}
+
+Future<BookMetadata> _inspectComic(
+  CbzSource source,
+  CbzLimits limits,
+  CancellationToken? cancellation,
+) async {
+  CbzArchive? archive;
+  try {
+    archive = await CbzArchive.open(source, limits: limits);
+    cancellation.throwIfCancelled();
+    final info = await archive.comicInfo();
+    cancellation.throwIfCancelled();
+    Uint8List? cover;
+    try {
+      cover = await _thumbnailOffIsolate(await archive.pageBytes(0));
+    } on CbzFormatError {
+      cover = null; // A damaged first page leaves the comic without a cover.
+    }
+    cancellation.throwIfCancelled();
+    return BookMetadata(
+      title: info.displayTitle,
+      author: info.writers.isEmpty ? null : info.writers.join(', '),
+      publication: PublicationMetadata(
+        title: info.displayTitle,
+        contributors: info.writers,
+        language: info.language,
+        volume: info.volume,
+      ),
+      cover: cover,
+    );
+  } on CbzProtectedError {
+    return const BookMetadata(protection: BookProtection.drm);
+  } on CbzLimitError catch (error) {
+    throw CoreException.limitExceeded(error.message);
+  } on CbzFormatError catch (error) {
+    throw CoreException.malformed('The comic cannot be read: ${error.message}');
+  } finally {
+    await archive?.close();
+  }
+}
+
 /// [coverThumbnail] on another isolate. A closure sends its whole context,
 /// so this one is made where nothing else is in scope.
 Future<Uint8List?> _thumbnailOffIsolate(Uint8List cover) =>
@@ -376,7 +514,8 @@ Uint8List? coverThumbnail(Uint8List encoded) {
         info.width * info.height > maxCoverSourcePixels) {
       return null;
     }
-    decoded = decoder.decode(encoded);
+    // Only the first frame of an animation is checked and shown.
+    decoded = decoder.decode(encoded, frame: 0);
   } on image.ImageException {
     return null;
   } on RangeError {

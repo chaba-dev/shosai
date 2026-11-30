@@ -92,14 +92,16 @@ extension on ReaderController {
       final document = origin.document;
       if (document == null) return;
       ReaderEpubPage? previewPage;
-      if (document.format == FlutterBookFormat.pdf) {
+      if (document.format.fixedPages) {
         final pdf = _pdfDocument;
         if (pdf == null) return;
         final unit = origin.layout.spread
-            ? pdfSpreadStep(origin.unit, delta)
+            ? pdfSpreadStep(origin.unit, delta, wide: origin.widePages)
             : origin.unit + delta;
         if (unit < 0 || unit >= pdf.pageCount) return;
-        final start = origin.layout.spread ? pdfSpreadStart(unit) : unit;
+        final start = origin.layout.spread
+            ? pdfSpreadStart(unit, wide: origin.widePages)
+            : unit;
         final facing = _pdfFacingUnit(pdf, start, origin.layout);
         // The leaf rendered ahead for a turn shows at once; the turn that
         // follows still adopts its own copy.

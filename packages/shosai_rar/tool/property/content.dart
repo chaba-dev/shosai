@@ -3,7 +3,20 @@ import 'dart:math';
 import 'dart:typed_data';
 
 /// Kinds of deterministic content the property generator can produce.
-enum ContentKind { random, text, pattern, bitmap, audio, executable, empty }
+enum ContentKind {
+  random,
+  smallAlphabet,
+  alphabet32,
+  alphabet64,
+  alphabet128,
+  skewed,
+  text,
+  pattern,
+  bitmap,
+  audio,
+  executable,
+  empty,
+}
 
 Uint8List generateContent(ContentKind kind, int size, int seed) {
   if (kind == ContentKind.empty || size <= 0) return Uint8List(0);
@@ -12,6 +25,31 @@ Uint8List generateContent(ContentKind kind, int size, int seed) {
     case ContentKind.random:
       return Uint8List.fromList(
         List.generate(size, (_) => random.nextInt(256)),
+      );
+    case ContentKind.smallAlphabet:
+      return Uint8List.fromList(
+        List.generate(size, (_) => 65 + random.nextInt(16)),
+      );
+    case ContentKind.alphabet32:
+      return Uint8List.fromList(
+        List.generate(size, (_) => 32 + random.nextInt(32)),
+      );
+    case ContentKind.alphabet64:
+      return Uint8List.fromList(
+        List.generate(size, (_) => 32 + random.nextInt(64)),
+      );
+    case ContentKind.alphabet128:
+      return Uint8List.fromList(
+        List.generate(size, (_) => random.nextInt(128)),
+      );
+    case ContentKind.skewed:
+      return Uint8List.fromList(
+        List.generate(
+          size,
+          (_) =>
+              32 +
+              (random.nextInt(8) == 0 ? random.nextInt(64) : random.nextInt(4)),
+        ),
       );
     case ContentKind.text:
       const words = [

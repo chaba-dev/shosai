@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'dart:ui' as ui;
@@ -22,7 +23,7 @@ import 'package:shosai_flutter/reader/controller.dart'
 import 'package:shosai_flutter/reader/epub/content.dart' show ReaderEpubPage;
 import 'package:shosai_flutter/reader/epub/pages.dart' show TextPageSlice;
 import 'package:shosai_flutter/reader/view.dart'
-    show PagePainter, ReaderEpubPageContentPainter;
+    show PagePainter, ReaderEpubPageContentPainter, SurfaceTransform;
 import 'package:shosai_flutter/theme_tokens.dart';
 
 import '../support/bridge_pdf_engine.dart';
@@ -185,6 +186,45 @@ class _ChromeBridge extends HarnessBridge {
       page: page,
       scale: scale,
       cancellationId: cancellationId,
+    );
+  }
+}
+
+/// A PDF whose page bitmap is drawn at the requested scale, as the Dart
+/// engine's is, so a zoom changes the painted page's size.
+class _ScalingPdfBridge extends _ChromeBridge {
+  /// While set, a page layout waits for it; an error fails the layout.
+  Completer<void>? gate;
+
+  @override
+  Future<FlutterSelectionSurface> selectionSurface({
+    required FlutterDocumentHandle document,
+    required BigInt unit,
+    required double scale,
+    required double width,
+    required double fontSize,
+    required double lineSpacing,
+    required BigInt cancellationId,
+  }) async {
+    if (gate case final gate?) await gate.future;
+    final surface = await super.selectionSurface(
+      document: document,
+      unit: unit,
+      scale: scale,
+      width: width,
+      fontSize: fontSize,
+      lineSpacing: lineSpacing,
+      cancellationId: cancellationId,
+    );
+    return FlutterSelectionSurface(
+      width: surface.width * scale,
+      height: surface.height * scale,
+      text: surface.text,
+      copyEligible: surface.copyEligible,
+      endpoints: surface.endpoints,
+      graphemeBoundaries: surface.graphemeBoundaries,
+      wordBoundaries: surface.wordBoundaries,
+      visualLines: surface.visualLines,
     );
   }
 }
@@ -516,6 +556,149 @@ void main() {
       },
     );
 
+    testWidgets('a comic has no search or notes controls', (tester) async {
+      _setView(tester, const Size(1280, 800));
+      final manga = '${Directory.current.path}/fixtures/cbz/sample-manga.cbz';
+      final bridge = _ChromeBridge(
+        unitCount: 10,
+        books: [
+          FlutterLibraryBook(
+            bookId: 7001,
+            title: 'Sample Manga',
+            format: FlutterBookFormat.cbz,
+            pathKey: manga,
+            managed: false,
+            progress: 0,
+            dateAdded: '2026-11-28T00:00:00Z',
+          ),
+        ],
+      );
+      await _open(
+        tester,
+        _reader(bridge: bridge, initialPath: manga, initialBookId: 7001),
+      );
+      // The archive opens on the real event loop.
+      for (var round = 0; round < 200; round += 1) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+        if (_button(tester, 'reader-header-contents').enabled) break;
+      }
+      await revealReaderChrome(tester);
+
+      expect(_button(tester, 'reader-header-contents').enabled, isTrue);
+      expect(_button(tester, 'reader-header-typography').enabled, isTrue);
+      expect(find.byKey(const ValueKey('reader-header-search')), findsNothing);
+      expect(find.byKey(const ValueKey('reader-header-notes')), findsNothing);
+    });
+
+    testWidgets('a comic in Scroll mode scrolls down its pages on a phone', (
+      tester,
+    ) async {
+      _setView(tester, const Size(390, 844));
+      final comic = '${Directory.current.path}/fixtures/cbz/sample-comic.cbz';
+      final bridge = _ChromeBridge(
+        unitCount: 10,
+        books: [
+          FlutterLibraryBook(
+            bookId: 7002,
+            title: 'Sample Comic',
+            format: FlutterBookFormat.cbz,
+            pathKey: comic,
+            managed: false,
+            progress: 0,
+            dateAdded: '2026-11-28T00:00:00Z',
+          ),
+        ],
+      );
+      Future<void> settle() async {
+        for (var round = 0; round < 40; round += 1) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 32));
+        }
+      }
+
+      await _open(
+        tester,
+        _reader(
+          bridge: bridge,
+          initialPath: comic,
+          initialBookId: 7002,
+          settings: _epub.copyWith(continuous: true),
+        ),
+      );
+      for (var round = 0; round < 300; round += 1) {
+        await settle();
+        if (find.textContaining('of 10').evaluate().isNotEmpty) break;
+      }
+      const stage = Offset(195, 430);
+      expect(find.textContaining('1 of 10'), findsWidgets);
+
+      // Pages run down one strip: dragging up brings later pages in, and
+      // dragging back returns to the first.
+      for (var drag = 0; drag < 3; drag += 1) {
+        await tester.dragFrom(stage, const Offset(0, -500));
+        await settle();
+      }
+      expect(find.textContaining('1 of 10'), findsNothing);
+      for (var drag = 0; drag < 6; drag += 1) {
+        await tester.dragFrom(stage, const Offset(0, 500));
+        await settle();
+      }
+      expect(find.textContaining('1 of 10'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a comic shows spreads on a phone turned sideways', (
+      tester,
+    ) async {
+      // Narrower than spread-min-width, which still keeps PDFs to one page.
+      _setView(tester, const Size(580, 320));
+      final manga = '${Directory.current.path}/fixtures/cbz/sample-manga.cbz';
+      final bridge = _ChromeBridge(
+        unitCount: 10,
+        books: [
+          FlutterLibraryBook(
+            bookId: 7001,
+            title: 'Sample Manga',
+            format: FlutterBookFormat.cbz,
+            pathKey: manga,
+            managed: false,
+            progress: 0,
+            dateAdded: '2026-11-28T00:00:00Z',
+          ),
+        ],
+      );
+      await _open(
+        tester,
+        _reader(
+          bridge: bridge,
+          initialPath: manga,
+          initialBookId: 7001,
+          settings: _epub.copyWith(twoPages: true),
+        ),
+      );
+      for (var round = 0; round < 300; round += 1) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+        if (find.textContaining('of 10').evaluate().isNotEmpty) break;
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      for (var round = 0; round < 60; round += 1) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      expect(find.textContaining('2–3 of 10'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('back on a phone leaves the reader through the injected '
         'adapter', (tester) async {
       // Desktop and tablet leave through the shell's sidebar; the phone
@@ -754,6 +937,184 @@ void main() {
         );
       }
     }
+
+    for (final fitWidth in [false, true]) {
+      testWidgets(
+        'a pinch keeps the page point under the fingers after release '
+        '(fitWidth: $fitWidth)',
+        (tester) async {
+          _setView(tester, const Size(390, 800));
+          final bridge = _ScalingPdfBridge();
+          await _open(
+            tester,
+            _reader(
+              bridge: bridge,
+              initialPath: '/books/atlas.pdf',
+              settings: _epub.copyWith(pdfZoom: fitWidth ? -1 : 0),
+            ),
+          );
+          final surface = find.byKey(
+            const ValueKey('reader-selection-surface'),
+          );
+          final view = tester.getRect(
+            find.byKey(const ValueKey('reader-paginated-presentation')),
+          );
+          // The page as painted, in global coordinates.
+          Rect page() {
+            final box = tester.getRect(surface);
+            final painter = _pagePainter(tester);
+            return SurfaceTransform.create(
+              painter.fit,
+              Size(painter.surface.width, painter.surface.height),
+              box.size,
+            ).destination.shift(box.topLeft);
+          }
+
+          Offset fraction(Rect rect, Offset point) => Offset(
+            (point.dx - rect.left) / rect.width,
+            (point.dy - rect.top) / rect.height,
+          );
+          void anchored(Offset before, Offset focal, String when) {
+            final now = fraction(page(), focal);
+            expect(now.dx, closeTo(before.dx, .01), reason: when);
+            expect(now.dy, closeTo(before.dy, .01), reason: when);
+          }
+
+          // Off centre, so a zoom about the view's centre or its top moves it.
+          final focal = tester.getCenter(surface) + const Offset(70, 140);
+          final fitted = page();
+          final before = fraction(fitted, focal);
+          final left = await tester.startGesture(
+            focal - const Offset(40, 0),
+            pointer: 1,
+          );
+          final right = await tester.startGesture(
+            focal + const Offset(40, 0),
+            pointer: 2,
+          );
+          for (var i = 1; i <= 4; i++) {
+            await left.moveTo(focal - Offset(40 + i * 10, 0));
+            await right.moveTo(focal + Offset(40 + i * 10, 0));
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+          anchored(before, focal, 'preview');
+          final preview = page();
+          expect(preview.width, closeTo(fitted.width * 2, 1));
+
+          // The zoomed page is held back: the preview stays, at its size and
+          // place, over the page laid out at its old fit.
+          bridge.gate = Completer<void>();
+          await left.up();
+          await right.up();
+          for (var frame = 0; frame < 4; frame++) {
+            await tester.pump(const Duration(milliseconds: 20));
+            expect(page().width, closeTo(preview.width, 1));
+            anchored(before, focal, 'held frame $frame');
+          }
+          // A tap during the hold leaves it alone.
+          await tester.tapAt(focal + const Offset(-60, -60));
+          await tester.pump(const Duration(milliseconds: 20));
+          expect(page().width, closeTo(preview.width, 1));
+          anchored(before, focal, 'held after a tap');
+
+          // The first frame of the zoomed page is already in place, and the
+          // page covers the whole view: nothing blank shows on its way in.
+          bridge.gate!.complete();
+          bridge.gate = null;
+          for (var frame = 0; frame < 6; frame++) {
+            await tester.pump();
+            if (_pagePainter(tester).fit == BoxFit.none) break;
+          }
+          expect(_pagePainter(tester).fit, BoxFit.none);
+          expect(page().width, closeTo(preview.width, 1));
+          anchored(before, focal, 'first zoomed frame');
+          // The outer scroll viewport stays put: the page moves inside its
+          // clip, which is never shifted off the view.
+          final rect = tester.getRect(
+            find
+                .descendant(
+                  of: find.byKey(
+                    const ValueKey('reader-paginated-presentation'),
+                  ),
+                  matching: find.ancestor(
+                    of: surface,
+                    matching: find.byType(Scrollable),
+                  ),
+                )
+                .first,
+          );
+          expect(rect.left, closeTo(view.left, 1));
+          expect(rect.top, closeTo(view.top, 1));
+          expect(rect.right, closeTo(view.right, 1));
+          expect(rect.bottom, closeTo(view.bottom, 1));
+          expect(page().contains(view.topLeft), isTrue);
+          expect(
+            page().contains(view.bottomRight - const Offset(1, 1)),
+            isTrue,
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('reader-fit-none')), findsOneWidget);
+          expect(page().width, closeTo(preview.width, 1));
+          anchored(before, focal, 'settled');
+        },
+      );
+    }
+
+    testWidgets('a pinch whose zoomed page fails to render lets go and can '
+        'be asked again', (tester) async {
+      _setView(tester, const Size(390, 800));
+      final bridge = _ScalingPdfBridge();
+      await _open(
+        tester,
+        _reader(bridge: bridge, initialPath: '/books/atlas.pdf'),
+      );
+      final surface = find.byKey(const ValueKey('reader-selection-surface'));
+      Future<void> pinch() async {
+        final center = tester.getCenter(surface);
+        final left = await tester.startGesture(
+          center - const Offset(40, 0),
+          pointer: 1,
+        );
+        final right = await tester.startGesture(
+          center + const Offset(40, 0),
+          pointer: 2,
+        );
+        for (var i = 1; i <= 4; i++) {
+          await left.moveTo(center - Offset(40 + i * 10, 0));
+          await right.moveTo(center + Offset(40 + i * 10, 0));
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        await left.up();
+        await right.up();
+      }
+
+      final fitted = tester.getRect(surface);
+      final fit = _pagePainter(tester).fit;
+      bridge.gate = Completer<void>();
+      await pinch();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(tester.getRect(surface).width, greaterThan(fitted.width * 1.5));
+      // The page's render, not its text, fails.
+      bridge.failRenderPage = 0;
+      bridge.gate!.complete();
+      bridge.gate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('reader-relayout-error')),
+        findsOneWidget,
+      );
+      // The page shown keeps its fit and size, without the preview.
+      expect(_pagePainter(tester).fit, fit);
+      expect(tester.getRect(surface).width, closeTo(fitted.width, 1));
+
+      // The same pinch from the page as shown asks for the zoom that failed,
+      // which is laid out again: twice the fitted page.
+      bridge.failRenderPage = null;
+      await pinch();
+      await tester.pumpAndSettle();
+      expect(_pagePainter(tester).fit, BoxFit.none);
+      expect(_pagePainter(tester).surface.width, closeTo(fitted.width * 2, 1));
+    });
 
     testWidgets(
       'Night PDF pinch zooms, pans, and double tap restores fit without losing its palette',

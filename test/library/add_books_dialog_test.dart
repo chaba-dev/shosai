@@ -552,6 +552,8 @@ void main() {
         expect(types['uniformTypeIdentifiers'], [
           'com.adobe.pdf',
           'org.idpf.epub-container',
+          'dev.shosai.cbz',
+          'dev.shosai.cbr',
         ]);
 
         // The review keeps managed storage on: the inbox copies are temporary.

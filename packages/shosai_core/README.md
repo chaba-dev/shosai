@@ -44,6 +44,28 @@ publication, so the catalog does not record a publication year.
 The source row carries Gutenberg's donation page as `support_url`; a source
 without one leaves it null, and the app then shows no Support action.
 
+Gutenberg often lists one work under several ebook numbers: a new
+transcription, an edited or illustrated release, another translation. Records
+join one work when their titles, main authors and languages match. Titles are
+compared after Unicode compatibility folding, case folding, and dropping
+punctuation and a leading article; subtitles and volume numbers still count.
+Main authors are the credits without a role such as `[Editor]` or
+`[Translator]`. Records by Various, Anonymous or Unknown, and generic titles
+such as “Poems” or “Works of …”, never join. The lowest ebook number names the
+work and keeps its title, authors and details (a later record's details fill
+in only when it has none); the work gains every record's subjects and
+categories. Each record's editions follow in ebook order, and their variant
+label leads with the credits that the work's other records lack (“Edited by
+R. W. Chapman · EPUB3 with images”). When those credits do not tell the record
+apart, because it has none or another record repeats them, its ebook number
+follows them (“Ebook #1342 · EPUB3 with images”, or “Illustrated by Arthur
+Rackham · Ebook #26998 · …” for one of two Rackham releases). Editions keep
+their ebook number in `source_edition_id`. A joined record's credits leave the
+catalog's authors: they no longer appear on the work's byline or under
+Authors, but the app's catalog search indexes the names in edition-label
+credits ([catalogCreditPhrases]), so a search for a translator or illustrator
+still finds the work.
+
 The Nix shell supplies `gzip` and `bzip2`. The importer reads the archive's
 tar stream from `bzip2` without extracting files to disk, parses batches of
 RDF documents on worker isolates and inserts their rows in archive order, so
@@ -59,8 +81,11 @@ reads each book's `src/epub/content.opf` at the listed commit from
 `raw.githubusercontent.com`, and checks every file against its Git blob ID. It
 never requests standardebooks.org pages or their OPDS feeds. Every run reads
 every book; the catalog keeps no state between runs. A book whose OPF names
-exactly one Gutenberg ebook in `dc:source` that the catalog lists, and that no
-other Standard Ebooks book names, joins that work as its first edition, keeping Gutenberg's authors; its title, summary,
+exactly one Gutenberg ebook in `dc:source` that the catalog lists, and whose
+work no other Standard Ebooks book names, joins that work as its first edition,
+keeping Gutenberg's authors. The ebook is found through the Gutenberg editions'
+`source_edition_id`, so a book citing a record that joined another work joins
+that work. Its title, summary,
 reading ease, long description, word count and release date replace
 Gutenberg's. Other books are works of their own, including every book citing a Gutenberg
 ebook that another Standard Ebooks book also cites, even among several
@@ -71,6 +96,32 @@ by `_`, and `.epub?source=download`; repository names are sometimes truncated,
 so they are not used. Genres map to existing Browse categories, `series`
 collections go into `book_series`, and LCSH subjects into `subjects`. A
 malformed OPF fails the whole import.
+
+Aozora Bunko comes last, into the same database: `dart run
+tool/import_aozora.dart NEW.sqlite list_person_all_extended_utf8.zip`, the
+zip of Aozora's extended author and work list. It keeps the works whose
+作品著作権フラグ is `なし` and whose XHTML is on `www.aozora.gr.jp`, as
+`xhtml` editions labelled by their orthography (“新字新仮名”). Records join one
+work when their title and subtitle readings and their credited people and
+roles match and each has a different orthography, such as トロッコ and
+トロツコ. Records repeating an orthography may be different texts from one
+全集 and stay apart, as do different translations. Editions list modern
+spelling first; the lowest work number names the work. Every credited role is
+on the byline, authors first and then by Aozora's person ID, so the output does
+not depend on row order; a person credited in two roles appears once there,
+though both roles count toward joining. Names keep Aozora's surname-first
+order: Japanese names without the space (芥川竜之介), foreign names as given
+(アーヴィング ワシントン). NDC classes map onto the shared Browse categories (911
+Poetry, 912 Plays, 913 Novels, 914 and 915 Essays, 289 Biographies, 100–199
+Philosophy, and every `K` children's class). Life dates keep their year,
+negative before the common era, and the publication date becomes the release
+date. The source credits Aozora's catalog metadata, adapted, under CC BY 4.0
+with the licence link. The list's ZIP entry must pass its CRC check, every row
+of a work must repeat the same work fields, and a malformed record fails the
+whole import.
+
+The app's catalog search also indexes the titles of editions titled apart from
+their work, so the older spelling or a translation's title finds it.
 
 Covers become 300×450 JPEG thumbnails named by the blob ID of the book's
 `images/cover.jpg`, written to `NEW_WORK_DIRECTORY/thumbnails`. Thumbnails

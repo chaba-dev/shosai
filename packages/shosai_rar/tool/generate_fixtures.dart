@@ -13,6 +13,9 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'property/case.dart';
+import 'property/content.dart';
+
 const _password = 'shosai';
 
 void main(List<String> arguments) {
@@ -39,12 +42,18 @@ void main(List<String> arguments) {
   final source = Directory.systemTemp.createTempSync('shosai-rar-fixtures-');
   try {
     final files = _writeSources(source.path);
+    final windowSource = Directory('${source.path}/window')..createSync();
+    final windowFiles = _writeWindowSources(windowSource.path);
+    final mixedSource = Directory('${source.path}/mixed')..createSync();
+    final mixedFiles = _writeMixedSources(mixedSource.path);
     final archives = <String, List<String>>{
       'rar5-stored': ['-ma5', '-m0'],
       'rar5-compressed': ['-ma5', '-m3', '-md1m'],
       'rar5-solid': ['-ma5', '-m3', '-md1m', '-s'],
       'rar5-encrypted': ['-ma5', '-m3', '-md1m', '-p$_password'],
       'rar5-encrypted-headers': ['-ma5', '-m3', '-md1m', '-hp$_password'],
+      'rar5-bla': ['-ma5', '-m3', '-md1m', '-htb'],
+      'rar5-bla-encrypted': ['-ma5', '-m3', '-md1m', '-htb', '-p$_password'],
       'rar4-stored': ['-ma4', '-m0'],
       'rar4-compressed': ['-ma4', '-m3', '-md1m'],
       'rar4-solid': ['-ma4', '-m3', '-md1m', '-s'],
@@ -57,6 +66,9 @@ void main(List<String> arguments) {
         source.path,
         '${generated.path}/${entry.key}.rar',
         entry.value,
+        names: entry.key.startsWith('rar5-bla')
+            ? [for (final file in files) file.name]
+            : null,
       );
     }
     for (final version in [5, 4]) {
@@ -65,6 +77,60 @@ void main(List<String> arguments) {
         source.path,
         '${generated.path}/rar$version-multipart.rar',
         ['-ma$version', '-m3', '-md1m', '-v4k'],
+      );
+    }
+    // Updating an encrypted archive keeps the original file salt while
+    // re-encrypting headers and the appended file with the new session salt.
+    for (final name in ['hello.txt', '空/page.txt']) {
+      _createArchive(
+        rar,
+        source.path,
+        '${generated.path}/rar4-encrypted-appended.rar',
+        ['-ma4', '-m3', '-md1m', '-hp$_password'],
+        names: [name],
+      );
+    }
+    _createArchive(
+      rar,
+      windowSource.path,
+      '${generated.path}/rar4-window-filter.rar',
+      ['-ma4', '-m3', '-md64k'],
+      names: [for (final file in windowFiles) file.name],
+    );
+    _createArchive(
+      rar,
+      mixedSource.path,
+      '${generated.path}/rar4-mixed-solid.rar',
+      ['-ma4', '-m5', '-s', '-ds', '-mct'],
+      names: [for (final file in mixedFiles) file.name],
+    );
+
+    final allocatorCases = CaseSpec.ppmdAllocatorCases();
+    for (final spec in allocatorCases) {
+      final name = spec.id.replaceFirst('matrix-', 'rar4-');
+      final directory = Directory('${source.path}/$name')..createSync();
+      final entries = <Map<String, Object>>[];
+      for (final file in spec.files) {
+        final bytes = file.bytes();
+        File('${directory.path}/${file.path}')
+          ..writeAsBytesSync(bytes)
+          ..setLastModifiedSync(DateTime(2020, 1, 2, 3, 4, 6));
+        entries.add({
+          'name': file.path,
+          'size': bytes.length,
+          'crc32': _crc32(bytes),
+          'sha256': sha256.convert(bytes).toString(),
+        });
+      }
+      _createArchive(
+        rar,
+        directory.path,
+        '${generated.path}/$name.rar',
+        ['-ma4', '-m${spec.level}', if (spec.solid) '-s', ...spec.extraArgs],
+        names: [for (final file in spec.files) file.path],
+      );
+      File('${generated.path}/$name.json').writeAsStringSync(
+        '${const JsonEncoder.withIndent('  ').convert({'entries': entries})}\n',
       );
     }
 
@@ -83,11 +149,25 @@ void main(List<String> arguments) {
     File('${generated.path}/manifest.json').writeAsStringSync(
       '${const JsonEncoder.withIndent('  ').convert(manifest)}\n',
     );
+    final windowManifest = {
+      'entries': [
+        for (final file in windowFiles)
+          {
+            'name': file.name,
+            'size': file.bytes.length,
+            'crc32': _crc32(file.bytes),
+            'sha256': sha256.convert(file.bytes).toString(),
+          },
+      ],
+    };
+    File('${generated.path}/rar4-window-filter.json').writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert(windowManifest)}\n',
+    );
     for (final file in generated.listSync().whereType<File>()) {
       file.copySync('${outputDirectory.path}/${file.uri.pathSegments.last}');
     }
     stdout.writeln(
-      'Wrote ${archives.length + 2} archives and manifest to '
+      'Wrote ${archives.length + 5 + allocatorCases.length} archives and manifests to '
       '${outputDirectory.path}',
     );
   } finally {
@@ -101,6 +181,32 @@ class _SourceFile {
 
   final String name;
   final Uint8List bytes;
+}
+
+List<_SourceFile> _writeWindowSources(String root) {
+  final files = <_SourceFile>[
+    _SourceFile('window.txt', generateContent(ContentKind.text, 602100, 123)),
+    _SourceFile('large.bmp', generateContent(ContentKind.bitmap, 300000, 4)),
+  ];
+  for (final file in files) {
+    final path = '$root/${file.name}';
+    File(path).parent.createSync(recursive: true);
+    File(path).writeAsBytesSync(file.bytes);
+  }
+  return files;
+}
+
+List<_SourceFile> _writeMixedSources(String root) {
+  final files = <_SourceFile>[
+    _SourceFile('cover.bmp', generateContent(ContentKind.bitmap, 300000, 4)),
+    _SourceFile('info.nfo', generateContent(ContentKind.text, 22277, 99)),
+    _SourceFile('page.bmp', generateContent(ContentKind.executable, 200000, 5)),
+    _SourceFile('more.nfo', generateContent(ContentKind.text, 40000, 101)),
+  ];
+  for (final file in files) {
+    File('$root/${file.name}').writeAsBytesSync(file.bytes);
+  }
+  return files;
 }
 
 List<_SourceFile> _writeSources(String root) {
@@ -128,20 +234,22 @@ void _createArchive(
   String rar,
   String workingDirectory,
   String archive,
-  List<String> options,
-) {
-  final names =
-      Directory(workingDirectory)
+  List<String> options, {
+  List<String>? names,
+}) {
+  final archiveNames =
+      names ??
+      (Directory(workingDirectory)
           .listSync()
           .map(
             (entity) =>
                 entity.uri.pathSegments.lastWhere((part) => part.isNotEmpty),
           )
           .toList()
-        ..sort();
+        ..sort());
   final result = Process.runSync(
     rar,
-    ['a', ...options, archive, ...names],
+    ['a', ...options, archive, ...archiveNames],
     workingDirectory: workingDirectory,
     stdoutEncoding: null,
     stderrEncoding: null,

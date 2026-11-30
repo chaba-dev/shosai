@@ -556,6 +556,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "9.5.0"
+  openssl3:
+    dependency: "direct overridden"
+    description:
+      path: "third_party/openssl3"
+      relative: true
+    source: path
+    version: "3.5.8+4"
   package_config:
     dependency: transitive
     description:
@@ -738,6 +745,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.56.3"
+  shosai_cbz:
+    dependency: "direct main"
+    description:
+      path: "packages/shosai_cbz"
+      relative: true
+    source: path
+    version: "0.1.0"
   shosai_core:
     dependency: "direct main"
     description:
@@ -749,6 +763,13 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/shosai_epub"
+      relative: true
+    source: path
+    version: "0.1.0"
+  shosai_rar:
+    dependency: transitive
+    description:
+      path: "packages/shosai_rar"
       relative: true
     source: path
     version: "0.1.0"

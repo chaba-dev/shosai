@@ -25,6 +25,8 @@ dependencies:
   shadcn_ui: ^0.56.3
   shosai_core:
     path: packages/shosai_core
+  shosai_cbz:
+    path: packages/shosai_cbz
   shosai_epub:
     path: packages/shosai_epub
   url_launcher: ^6.3.3
@@ -106,8 +108,13 @@ flutter:
     - fonts/LICENSE-ShipporiMincho.txt
     - fonts/LICENSE-NotoSerifJP.txt
     - assets/catalog/LICENSE-GUTENBERG.txt
+    - assets/licenses/OpenSSL.txt
 
 dependency_overrides:
+  # Same bindings and non-iOS binaries; iOS removes unused filesystem probes.
+  # See third_party/openssl3/README.md.
+  openssl3:
+    path: third_party/openssl3
   # Same 3.5.2 bindings and non-iOS binaries. iOS compiles SQLite 3.53.4
   # without external-filesystem probes, retaining POSIX locks and WAL.
   sqlite3:

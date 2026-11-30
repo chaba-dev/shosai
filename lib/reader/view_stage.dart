@@ -53,17 +53,21 @@ const double _readerSpreadMinColumnEms = 12;
 /// Two pages need the Pages setting, a paginated reader off the phone, a page
 /// area at least `spread-min-width` wide and wider than it is tall, and for
 /// EPUB a text column of at least [_readerSpreadMinColumnEms] on each page.
+/// A comic needs only a page area wider than it is tall, on a phone too, as
+/// comic readers show spreads whenever the screen is turned sideways.
 bool _readerShowsSpread(
   ReaderModel model,
   ShellLayout layout,
   BoxConstraints area,
 ) {
   final typography = model.typography;
-  if (layout == ShellLayout.phone ||
+  final comic = model.document?.format.isComic == true;
+  if ((!comic &&
+          (layout == ShellLayout.phone ||
+              area.maxWidth < ShosaiTokens.sizeSpreadMinWidth)) ||
       model.columnsPresentation ||
       !typography.twoPages ||
       model.continuousPresentation ||
-      area.maxWidth < ShosaiTokens.sizeSpreadMinWidth ||
       area.maxWidth < area.maxHeight) {
     return false;
   }
@@ -574,7 +578,7 @@ class _ReaderFolio extends StatelessWidget {
             ? '${progress.percentage}%'
             : '',
       _ when page == null => '',
-      _ when model.document?.format != FlutterBookFormat.pdf =>
+      _ when !(model.document?.format.fixedPages ?? false) =>
         l10n.readerPageNumber(page),
       // One line under a PDF spread names both of its pages.
       _ => switch (lastOrdinal ??

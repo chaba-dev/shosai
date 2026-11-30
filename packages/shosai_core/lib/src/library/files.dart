@@ -8,7 +8,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:openssl3/evp.dart' as native;
 import 'package:path/path.dart' as p;
+import 'package:shosai_cbz/shosai_cbz.dart';
 
 import '../cancellation.dart';
 import '../errors.dart';
@@ -28,6 +30,8 @@ const maxDiscoveryEntries = 50000;
 const maxDiscoveredBooks = 10000;
 
 const _chunkBytes = 64 * 1024;
+// Amortize worker I/O and native calls without buffering the whole book.
+const _fingerprintChunkBytes = 256 * 1024;
 
 /// A file's content identity.
 final class FileFingerprint {
@@ -76,7 +80,8 @@ void checkBookPath(String path) {
 }
 
 /// The format of the file at [path]: by extension, else by content (a PDF
-/// header, or an EPUB's leading uncompressed `mimetype` entry).
+/// header, an EPUB's leading uncompressed `mimetype` entry, or a ZIP whose
+/// directory lists images, a comic).
 Future<BookFormat?> detectBookFormat(String path) async {
   final extension = p.extension(path);
   final byExtension = extension.isEmpty
@@ -103,11 +108,37 @@ Future<BookFormat?> detectBookFormat(String path) async {
     throw _inaccessible('inspect', path, error);
   }
   if (_startsWith(header, '%PDF-')) return BookFormat.pdf;
+  // RAR signatures identify CBR candidates, including encrypted headers.
+  // The comic inspector subsequently validates the index and page entries.
+  if (_startsWith(header, 'Rar!\x1a\x07\x00') ||
+      _startsWith(header, 'Rar!\x1a\x07\x01\x00')) {
+    return BookFormat.cbr;
+  }
   if (header.length == 58 &&
       _startsWith(header, 'PK\x03\x04') &&
       latin1.decode(header.sublist(30, 38)) == 'mimetype' &&
       latin1.decode(header.sublist(38, 58)) == 'application/epub+zip') {
     return BookFormat.epub;
+  }
+  // Any other ZIP is a comic when its directory lists images; only the
+  // directory is read.
+  if (_startsWith(header, 'PK\x03\x04')) {
+    try {
+      final file = await File(path).open();
+      try {
+        final archive = await CbzArchive.open(
+          CbzFileSource(file, await file.length()),
+        );
+        await archive.close();
+        return BookFormat.cbz;
+      } finally {
+        await file.close();
+      }
+    } on CbzProtectedError {
+      return BookFormat.cbz;
+    } on Exception {
+      return null;
+    }
   }
   return null;
 }
@@ -190,12 +221,16 @@ Future<FileFingerprint> fingerprintFile(
   String path, {
   int maxBytes = maxBookInputBytes,
   CancellationToken? cancellation,
-}) => runCancellable(
-  () => _fingerprintSync(path, maxBytes),
+}) => runCooperatively(
+  (token) => _fingerprint(path, maxBytes, token),
   cancellation: cancellation,
 );
 
-FileFingerprint _fingerprintSync(String path, int maxBytes) {
+Future<FileFingerprint> _fingerprint(
+  String path,
+  int maxBytes,
+  CancellationToken cancellation,
+) async {
   final file = File(path);
   final before = _statSync(file, path, maxBytes);
   final RandomAccessFile input;
@@ -204,28 +239,32 @@ FileFingerprint _fingerprintSync(String path, int maxBytes) {
   } on FileSystemException catch (error) {
     throw _inaccessible('read', path, error);
   }
-  final digest = _DigestSink();
-  final hasher = sha256.startChunkedConversion(digest);
+  native.DigestStream? hasher;
+  final Uint8List digest;
   var read = 0;
   try {
+    hasher = native.Digest.sha256.start();
     while (true) {
-      final chunk = input.readSync(_chunkBytes);
+      cancellation.throwIfCancelled();
+      final chunk = await input.read(_fingerprintChunkBytes);
       if (chunk.isEmpty) break;
       read += chunk.length;
       if (read > before.size) break;
-      hasher.add(chunk);
+      hasher.update(chunk);
     }
+    cancellation.throwIfCancelled();
+    digest = hasher.finish();
   } on FileSystemException catch (error) {
     throw _inaccessible('read', path, error);
   } finally {
+    hasher?.dispose();
     input.closeSync();
   }
-  hasher.close();
   final after = _statSync(file, path);
   if (read != before.size || !_sameVersion(before, after)) {
     throw CoreException.conflict('The file changed while it was read: $path');
   }
-  return FileFingerprint(digest.value.toString(), read, after.modified);
+  return FileFingerprint(Digest(digest).toString(), read, after.modified);
 }
 
 /// Copy [source] to a new file [destination] while hashing it.
@@ -241,31 +280,31 @@ Future<FileFingerprint> copyAndFingerprint(
   CancellationToken? cancellation,
 }) async {
   cancellation.throwIfCancelled();
-  // Created here, so this call knows it owns the destination when a killed
-  // worker leaves it behind.
+  // Created here, so this call knows it owns the destination if the worker
+  // fails or is cancelled.
   try {
     await File(destination).create(exclusive: true);
   } on FileSystemException catch (error) {
     throw _inaccessible('copy to', destination, error);
   }
   try {
-    return await runCancellable(
-      () => _copyAndFingerprintSync(source, destination, maxBytes),
+    return await runCooperatively(
+      (token) => _copyAndFingerprint(source, destination, maxBytes, token),
       cancellation: cancellation,
     );
   } catch (_) {
-    // The worker has exited (runCancellable waits for it), so nothing can
-    // recreate the file after this.
+    // The worker has exited, so nothing can recreate the file after this.
     await _deleteQuietly(File(destination));
     rethrow;
   }
 }
 
-FileFingerprint _copyAndFingerprintSync(
+Future<FileFingerprint> _copyAndFingerprint(
   String source,
   String destination,
   int maxBytes,
-) {
+  CancellationToken cancellation,
+) async {
   final sourceFile = File(source);
   final before = _statSync(sourceFile, source, maxBytes);
   final RandomAccessFile input;
@@ -276,28 +315,30 @@ FileFingerprint _copyAndFingerprintSync(
   }
   final target = File(destination);
   RandomAccessFile? output;
-  final digest = _DigestSink();
-  final hasher = sha256.startChunkedConversion(digest);
+  native.DigestStream? hasher;
   var copied = 0;
   try {
     output = target.openSync(mode: FileMode.writeOnly);
+    hasher = native.Digest.sha256.start();
     while (true) {
-      final chunk = input.readSync(_chunkBytes);
+      cancellation.throwIfCancelled();
+      final chunk = await input.read(_fingerprintChunkBytes);
       if (chunk.isEmpty) break;
       copied += chunk.length;
       if (copied > before.size) break;
-      hasher.add(chunk);
+      hasher.update(chunk);
       output.writeFromSync(chunk);
     }
+    cancellation.throwIfCancelled();
     output.flushSync();
-    hasher.close();
+    final digest = hasher.finish();
     final after = _statSync(sourceFile, source);
     if (copied != before.size || !_sameVersion(before, after)) {
       throw CoreException.conflict(
         'The file changed while it was copied: $source',
       );
     }
-    return FileFingerprint(digest.value.toString(), copied, after.modified);
+    return FileFingerprint(Digest(digest).toString(), copied, after.modified);
   } catch (error) {
     output?.closeSync();
     output = null;
@@ -306,6 +347,7 @@ FileFingerprint _copyAndFingerprintSync(
     }
     rethrow;
   } finally {
+    hasher?.dispose();
     output?.closeSync();
     input.closeSync();
   }

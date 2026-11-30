@@ -274,11 +274,8 @@ final class ReaderTypographyPresentation {
   /// Whether the document is reflowable (EPUB), so the EPUB controls apply.
   bool get reflowable => format == FlutterBookFormat.epub;
 
-  /// Whether the document is searchable. Every supported format (EPUB and
-  /// PDF) is; the retired CBZ format was the one that had no text.
-  bool get searchable => switch (format) {
-    FlutterBookFormat.pdf || FlutterBookFormat.epub => true,
-  };
+  /// Whether the document has text to search: EPUB and PDF, not a comic.
+  bool get searchable => format.hasText;
 
   ReaderTypographyPresentation copyWith({
     FlutterBookFormat? format,
@@ -469,8 +466,10 @@ final class ReaderModel {
     this.pdfColumns,
     this.pdfColumnSelection,
     this.pdfY,
+    this.installedRasterFit,
     this.pdfX,
     this.pdfRightToLeft = false,
+    this.widePages,
     this.readingPage,
     this.locationRequestRevision = 0,
     FlutterSelectionSurface? selectionSurface,
@@ -573,12 +572,21 @@ final class ReaderModel {
   /// Saved height in the original PDF page, independent of the current fit.
   final double? pdfY;
 
+  /// The fit the page on screen was laid out for, which trails a requested
+  /// fit ([ReaderTypographyPresentation.rasterFit]) until its layout lands.
+  /// The view paints and maps the page with it.
+  final ReaderRasterFit? installedRasterFit;
+
   /// Horizontal anchor in page points, disambiguating textless columns.
   final double? pdfX;
 
   /// Whether the open PDF reads right to left (its viewer preferences say
   /// `/Direction /R2L`).
   final bool pdfRightToLeft;
+
+  /// A comic's wide pages, one flag per page, which spreads show alone; null
+  /// for a PDF, whose spreads pair pages by position.
+  final List<bool>? widePages;
 
   /// Whether pages turn leftward: the next page is behind the left margin,
   /// and a spread's first page is on the right.
@@ -623,8 +631,11 @@ final class ReaderModel {
   bool get continuousPresentation => columnsPresentation
       ? typography.continuous && pdfColumns?.strip == null
       : typography.continuous && (epubPage?.continuous ?? true);
+
+  /// PDF Columns, or a comic read in Scroll mode, which scrolls its whole
+  /// pages through the same strip.
   bool get columnsPresentation =>
-      document?.format == FlutterBookFormat.pdf &&
+      (document?.format.fixedPages ?? false) &&
       typography.rasterFit == ReaderRasterFit.columns;
   final FlutterSelectionSurface? selectionSurface;
   final ReaderSelectionPhase selectionPhase;
@@ -800,8 +811,10 @@ final class ReaderModel {
     Object? pdfColumns = _unchanged,
     Object? pdfColumnSelection = _unchanged,
     Object? pdfY = _unchanged,
+    Object? installedRasterFit = _unchanged,
     Object? pdfX = _unchanged,
     bool? pdfRightToLeft,
+    Object? widePages = _unchanged,
     Object? readingPage = _unchanged,
     int? locationRequestRevision,
     Object? selectionSurface = _unchanged,
@@ -889,8 +902,14 @@ final class ReaderModel {
           ? this.pdfColumnSelection
           : pdfColumnSelection as PdfStripSelection?,
       pdfY: identical(pdfY, _unchanged) ? this.pdfY : pdfY as double?,
+      installedRasterFit: identical(installedRasterFit, _unchanged)
+          ? this.installedRasterFit
+          : installedRasterFit as ReaderRasterFit?,
       pdfX: identical(pdfX, _unchanged) ? this.pdfX : pdfX as double?,
       pdfRightToLeft: pdfRightToLeft ?? this.pdfRightToLeft,
+      widePages: identical(widePages, _unchanged)
+          ? this.widePages
+          : widePages as List<bool>?,
       readingPage: identical(readingPage, _unchanged)
           ? this.readingPage
           : readingPage as int?,

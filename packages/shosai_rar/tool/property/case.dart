@@ -109,9 +109,18 @@ class CaseSpec {
     ]..shuffle(random);
     final count = 1 + random.nextInt(5);
     final files = <FileSpec>[];
+    // Keep recorded seeds reproducible when named recipes add content kinds.
+    const kinds = [
+      ContentKind.random,
+      ContentKind.text,
+      ContentKind.pattern,
+      ContentKind.bitmap,
+      ContentKind.audio,
+      ContentKind.executable,
+      ContentKind.empty,
+    ];
     for (var i = 0; i < count; i++) {
-      final kind =
-          ContentKind.values[random.nextInt(ContentKind.values.length)];
+      final kind = kinds[random.nextInt(kinds.length)];
       var size = switch (kind) {
         ContentKind.empty => 0,
         ContentKind.text => 200 + random.nextInt(80 * 1024),
@@ -137,7 +146,7 @@ class CaseSpec {
       password: password,
       encryptHeaders: encryptHeaders,
       files: files,
-      expectUnsupported: !rar5 || password != null,
+      expectUnsupported: false,
     );
   }
 
@@ -174,7 +183,7 @@ class CaseSpec {
                   encryptHeaders: encryption == 'headers',
                   files: files,
                   extraArgs: !rar5 && level == 5 ? const ['-mct-'] : const [],
-                  expectUnsupported: !rar5 || encryption != 'plain',
+                  expectUnsupported: false,
                 ),
               );
             }
@@ -197,6 +206,45 @@ class CaseSpec {
     );
     cases.add(
       CaseSpec(
+        id: 'matrix-r5-bla-encrypted',
+        rar5: true,
+        level: 3,
+        solid: false,
+        volumeSize: null,
+        password: propertyPassword,
+        encryptHeaders: false,
+        files: files,
+        extraArgs: const ['-htb'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-r5-bla-split',
+        rar5: true,
+        level: 3,
+        solid: false,
+        volumeSize: 8192,
+        password: null,
+        encryptHeaders: false,
+        files: files,
+        extraArgs: const ['-htb'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-r5-bla-encrypted-split',
+        rar5: true,
+        level: 3,
+        solid: false,
+        volumeSize: 8192,
+        password: propertyPassword,
+        encryptHeaders: false,
+        files: files,
+        extraArgs: const ['-htb'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
         id: 'matrix-ppmd',
         rar5: false,
         level: 5,
@@ -206,9 +254,145 @@ class CaseSpec {
         encryptHeaders: false,
         files: [FileSpec('text.txt', ContentKind.text, 22277, 99)],
         extraArgs: const ['-mct+'],
-        expectUnsupported: true,
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-ppmd-solid',
+        rar5: false,
+        level: 5,
+        solid: true,
+        volumeSize: null,
+        password: null,
+        encryptHeaders: false,
+        files: [
+          FileSpec('a.txt', ContentKind.text, 22277, 99),
+          FileSpec('b.txt', ContentKind.text, 10000, 100),
+        ],
+        extraArgs: const ['-mct+'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-ppmd-mixed',
+        rar5: false,
+        level: 5,
+        solid: true,
+        volumeSize: null,
+        password: null,
+        encryptHeaders: false,
+        files: [
+          FileSpec('cover.bmp', ContentKind.bitmap, 300000, 4),
+          FileSpec('info.nfo', ContentKind.text, 22277, 99),
+          FileSpec('page.bmp', ContentKind.executable, 200000, 5),
+          FileSpec('more.nfo', ContentKind.text, 40000, 101),
+        ],
+        extraArgs: const ['-mct', '-ds'],
+      ),
+    );
+    cases.add(
+      CaseSpec(
+        id: 'matrix-ppmd-headers',
+        rar5: false,
+        level: 5,
+        solid: false,
+        volumeSize: null,
+        password: propertyPassword,
+        encryptHeaders: true,
+        files: [FileSpec('text.txt', ContentKind.text, 22277, 99)],
+        extraArgs: const ['-mct+'],
+      ),
+    );
+    cases.addAll(ppmdAllocatorCases());
+    cases.add(
+      CaseSpec(
+        id: 'matrix-r4-window64k',
+        rar5: false,
+        level: 3,
+        solid: false,
+        volumeSize: null,
+        password: null,
+        encryptHeaders: false,
+        files: [
+          FileSpec('window.txt', ContentKind.text, 602100, 123),
+          FileSpec('large.bmp', ContentKind.bitmap, 300000, 4),
+        ],
+        extraArgs: const ['-md64k'],
       ),
     );
     return cases;
   }
+
+  /// Also used to generate the committed allocator regression archives.
+  static List<CaseSpec> ppmdAllocatorCases() => [
+    CaseSpec(
+      id: 'matrix-ppmd-allocator-solid',
+      rar5: false,
+      level: 5,
+      solid: true,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [
+        FileSpec('head.txt', ContentKind.smallAlphabet, 180000, 19),
+        FileSpec('tail.txt', ContentKind.smallAlphabet, 50000, 20),
+      ],
+      extraArgs: const ['-mc6:1t+', '-md1m', '-ds'],
+    ),
+    CaseSpec(
+      id: 'matrix-ppmd-rescale',
+      rar5: false,
+      level: 5,
+      solid: false,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [FileSpec('skewed.txt', ContentKind.skewed, 24000, 19)],
+      extraArgs: const ['-mc2:1t+', '-md1m'],
+    ),
+    CaseSpec(
+      id: 'matrix-ppmd-shrink-policy',
+      rar5: false,
+      level: 5,
+      solid: false,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [FileSpec('skewed.txt', ContentKind.skewed, 350000, 19)],
+      extraArgs: const ['-mc4:1t+', '-md1m'],
+    ),
+    CaseSpec(
+      id: 'matrix-ppmd-glue-frontier',
+      rar5: false,
+      level: 5,
+      solid: false,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [FileSpec('alphabet.txt', ContentKind.alphabet64, 300000, 19)],
+      extraArgs: const ['-mc2:1t+', '-md1m'],
+    ),
+    CaseSpec(
+      id: 'matrix-ppmd-text-boundary',
+      rar5: false,
+      level: 5,
+      solid: false,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [FileSpec('alphabet.txt', ContentKind.alphabet32, 700000, 20)],
+      extraArgs: const ['-mc4:1t+', '-md1m'],
+    ),
+    CaseSpec(
+      id: 'matrix-ppmd-glue-cap',
+      rar5: false,
+      level: 5,
+      solid: false,
+      volumeSize: null,
+      password: null,
+      encryptHeaders: false,
+      files: [FileSpec('alphabet.txt', ContentKind.alphabet128, 1250000, 19)],
+      extraArgs: const ['-mc2:16t+', '-md1m'],
+    ),
+  ];
 }

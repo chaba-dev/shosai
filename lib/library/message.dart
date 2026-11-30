@@ -254,12 +254,16 @@ final class _LibraryMutationCompleted extends LibraryMessage {
     this.managedFileDeletionPending = false,
     this.notice,
     this.open,
+    this.removedBookId,
   });
   final LibraryFailure failure;
   final String? error;
   final BigInt? cancellation;
   final bool refresh;
   final bool managedFileDeletionPending;
+
+  /// The book now absent from the library, even if file deletion is pending.
+  final int? removedBookId;
 
   /// The brief success feedback for this mutation, or null.
   ///
