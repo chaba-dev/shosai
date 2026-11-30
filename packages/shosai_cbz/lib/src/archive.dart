@@ -249,6 +249,26 @@ final class CbzArchive {
   /// The encoded bytes of page [index].
   Future<Uint8List> pageBytes(int index) => _readEntry(pages[index]._entry);
 
+  /// Measure in archive order for solid streams, but return reading order.
+  Future<List<CbzImageSize?>> measurePages() async {
+    final order = List.generate(pages.length, (i) => i);
+    if (_rar != null) {
+      order.sort(
+        (a, b) =>
+            pages[a]._entry.rarIndex!.compareTo(pages[b]._entry.rarIndex!),
+      );
+    }
+    final sizes = List<CbzImageSize?>.filled(order.length, null);
+    for (final page in order) {
+      try {
+        sizes[page] = await pageSize(page);
+      } on CbzFormatError {
+        // Leave unreadable pages for the reader's neighbour-size fallback.
+      }
+    }
+    return sizes;
+  }
+
   /// Page [index]'s size in pixels, read from its image header.
   Future<CbzImageSize> pageSize(int index) async {
     if (_sizes[index] case final size?) return size;

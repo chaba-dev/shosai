@@ -59,14 +59,7 @@ final class CbzPageDocument implements PdfEngineDocument {
     CbzArchive? archive;
     try {
       archive = await CbzArchive.open(CbzFileSource(file, await file.length()));
-      final sizes = <CbzImageSize?>[];
-      for (var page = 0; page < archive.pages.length; page++) {
-        try {
-          sizes.add(await archive.pageSize(page));
-        } on CbzFormatError {
-          sizes.add(null);
-        }
-      }
+      final sizes = await archive.measurePages();
       final known = sizes.whereType<CbzImageSize>().firstOrNull;
       if (known == null) {
         throw const PdfEngineException('The comic has no readable pages.');
