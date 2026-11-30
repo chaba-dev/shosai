@@ -185,6 +185,7 @@ All notable changes to this project will be documented in this file.
 - *(android)* Keep picked document names for the core to clean (#391)
 - *(rar)* Bound encrypted header key derivation (#392)
 - *(reader)* Keep phone Aa controls above the toolbar (#394)
+- *(reader)* Keep a pinch's page point under the fingers (#400)
 
 ### 🚜 Refactor
 
@@ -199,6 +200,7 @@ All notable changes to this project will be documented in this file.
 - *(design-system)* Page curl, narrower middle strip and touch chrome timer (#261)
 - *(design-system)* Widen the middle tap zone to half the page (#267)
 - Retire obsolete Rust-era guidance (#328)
+- *(release)* Add CBZ comics and the zoom reset to the v0.1.0 notes (#401)
 
 ### ⚡ Performance
 
