@@ -557,12 +557,11 @@ packages:
     source: hosted
     version: "9.5.0"
   openssl3:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: openssl3
-      sha256: faf8abe5de9ec1d6f103ddf5abef8fe1816a3f54d738a891bcad1c2836b8bcbc
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/openssl3"
+      relative: true
+    source: path
     version: "3.5.8+4"
   package_config:
     dependency: transitive

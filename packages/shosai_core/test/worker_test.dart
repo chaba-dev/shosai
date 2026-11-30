@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:shosai_core/src/worker.dart';
 import 'package:shosai_core/shosai_core.dart';
@@ -41,6 +42,52 @@ void main() {
     );
     expect(File(released).readAsStringSync(), 'released');
   });
+
+  test(
+    'cancellation during a synchronous tail waits for cleanup then fails',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('shosai-tail-');
+      addTearDown(() => directory.delete(recursive: true));
+      final started = '${directory.path}/started';
+      final finish = '${directory.path}/finish';
+      final released = '${directory.path}/released';
+      final cancellation = CancellationToken();
+      final running = runCooperatively<int>((token) async {
+        try {
+          token.throwIfCancelled();
+          File(started).writeAsStringSync('ready');
+          final deadline = DateTime.now().add(const Duration(seconds: 5));
+          // Model the final flush: the worker cannot process cancellation
+          // messages while completing a synchronous operation.
+          while (!File(finish).existsSync()) {
+            if (DateTime.now().isAfter(deadline)) {
+              throw StateError('not released');
+            }
+            sleep(const Duration(milliseconds: 1));
+          }
+          return 42;
+        } finally {
+          File(released).writeAsStringSync('released');
+        }
+      }, cancellation: cancellation);
+      while (!File(started).existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      cancellation.cancel();
+      File(finish).writeAsStringSync('finish');
+      await expectLater(
+        running,
+        throwsA(
+          isA<CoreException>().having(
+            (e) => e.kind,
+            'kind',
+            CoreErrorKind.cancelled,
+          ),
+        ),
+      );
+      expect(File(released).readAsStringSync(), 'released');
+    },
+  );
 
   test('a worker returns its value and rethrows its error', () async {
     final cancellation = CancellationToken();
@@ -104,7 +151,9 @@ void main() {
     final directory = await Directory.systemTemp.createTemp('shosai-worker-');
     addTearDown(() => directory.delete(recursive: true));
     final source = File('${directory.path}/book.pdf')
-      ..writeAsBytesSync(List.filled(256 * 1024 * 1024, 7));
+      ..writeAsBytesSync(
+        Uint8List(256 * 1024 * 1024)..fillRange(0, 256 * 1024 * 1024, 7),
+      );
     final destination = '${directory.path}/copy.pdf';
     final cancellation = CancellationToken();
     final copying = copyAndFingerprint(

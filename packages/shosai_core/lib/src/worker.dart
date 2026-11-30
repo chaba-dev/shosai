@@ -24,7 +24,11 @@ Future<R> runCooperatively<R>(
   };
   final request = (work, ready.sendPort);
   try {
-    return await _runCooperatively(request);
+    final result = await _runCooperatively(request);
+    // A synchronous tail (such as flush) cannot receive the worker's cancel
+    // message. Honor the caller's token after all worker cleanup completes.
+    cancellation.throwIfCancelled();
+    return result;
   } finally {
     ready.close();
   }
