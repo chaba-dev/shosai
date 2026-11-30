@@ -1763,25 +1763,25 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String sourceDisconnect(String source) {
-    return '$source を切断';
+    return '$source との接続を解除';
   }
 
   @override
   String sourceDisconnectAccountHint(String source) {
-    return 'この端末を $source からログアウトします。本とノートはライブラリに残ります。ここにしかない本は利用できなくなります。$source 内のファイルは削除されません。';
+    return 'この端末で $source からログアウトします。本、ノート、しおりはライブラリに残ります。$source にしかない本は、「この端末に保存」したものを除き、もう一度接続するまで開けなくなります。$source 内のファイルは削除されません。';
   }
 
   @override
   String get sourceDisconnectFolderHint =>
-      'このフォルダを読み込まなくなります。本とノートはライブラリに残ります。ここにしかない本は利用できなくなります。フォルダ内のファイルは削除されません。';
+      'このフォルダを読み込まなくなります。本、ノート、しおりはライブラリに残ります。このフォルダにしかない本は、「この端末に保存」したものを除き、フォルダをもう一度追加するまで開けなくなります。フォルダ内のファイルは削除されません。';
 
   @override
   String sourceDisconnectConfirm(String source) {
-    return '$source を切断しますか？';
+    return '$source との接続を解除しますか？';
   }
 
   @override
-  String get sourceDisconnectAction => '切断';
+  String get sourceDisconnectAction => '接続を解除';
 
   @override
   String get sourceChooseFolder => '読み込み元フォルダを選択';
@@ -1806,11 +1806,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get sourceReconnectFolderHint =>
-      'このフォルダを読み込めなくなりました。切断してから「本の場所を追加」でフォルダをもう一度追加してください。ノートとブックマークはライブラリに残ります。';
+      'このフォルダを読み込めなくなりました。接続を解除してから「本の場所を追加」でフォルダをもう一度追加してください。ノートとブックマークはライブラリに残ります。';
 
   @override
   String sourceCleanupFailed(String source) {
-    return '$source は切断されましたが、この端末からログイン情報を削除できませんでした。';
+    return '$source との接続は解除されましたが、この端末からログイン情報を削除できませんでした。';
   }
 
   @override
