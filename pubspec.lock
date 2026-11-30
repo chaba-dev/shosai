@@ -759,6 +759,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  shosai_rar:
+    dependency: transitive
+    description:
+      path: "packages/shosai_rar"
+      relative: true
+    source: path
+    version: "0.1.0"
   sky_engine:
     dependency: transitive
     description: flutter

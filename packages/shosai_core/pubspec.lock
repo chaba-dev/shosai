@@ -359,6 +359,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  shosai_rar:
+    dependency: transitive
+    description:
+      path: "../shosai_rar"
+      relative: true
+    source: path
+    version: "0.1.0"
   source_map_stack_trace:
     dependency: transitive
     description:

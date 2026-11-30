@@ -431,6 +431,10 @@ private object DocumentImportChannel {
                     "application/epub+zip",
                     "application/vnd.comicbook+zip",
                     "application/x-cbz",
+                    "application/vnd.comicbook-rar",
+                    "application/x-cbr",
+                    "application/vnd.rar",
+                    "application/x-rar-compressed",
                     "application/zip",
                     "application/octet-stream",
                 ),
@@ -608,7 +612,7 @@ private fun documentFileName(candidate: String): String? {
         candidate.toByteArray(Charsets.UTF_8).size > MAX_NAME_BYTES
     ) return null
     val extension = candidate.substringAfterLast('.', "").lowercase()
-    if (extension !in setOf("pdf", "epub", "cbz")) return null
+    if (extension !in setOf("pdf", "epub", "cbz", "cbr")) return null
     return if (candidate.dropLast(extension.length + 1).isBlank()) null else candidate
 }
 
@@ -618,6 +622,8 @@ internal val openedDocumentTypes = setOf(
     "application/pdf",
     "application/vnd.comicbook+zip",
     "application/x-cbz",
+    "application/vnd.comicbook-rar",
+    "application/x-cbr",
 )
 
 /** Explicit intents must meet the same contract as the advertised filters. */

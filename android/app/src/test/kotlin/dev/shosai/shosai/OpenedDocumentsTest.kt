@@ -21,6 +21,8 @@ class OpenedDocumentsTest {
             "application/pdf",
             "application/vnd.comicbook+zip",
             "application/x-cbz",
+            "application/vnd.comicbook-rar",
+            "application/x-cbr",
         )) {
             for (uri in listOf(Uri.parse("content://books/42"), Uri.parse("file:///books/a.pdf"))) {
                 assertEquals(uri, openedDocumentUri(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)))

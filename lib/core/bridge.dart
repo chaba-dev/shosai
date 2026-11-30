@@ -440,14 +440,17 @@ class FlutterAnnotationTextRange {
 enum FlutterBookFormat {
   pdf,
   epub,
-  cbz;
+  cbz,
+  cbr;
 
   /// Whether the book is a sequence of fixed pages (a PDF or a comic) the
   /// reader renders and zooms, rather than reflowable text.
   bool get fixedPages => this != epub;
 
   /// Whether the book has text to select, highlight, annotate and search.
-  bool get hasText => this != cbz;
+  bool get hasText => !isComic;
+
+  bool get isComic => this == cbz || this == cbr;
 }
 
 class FlutterBookmark {

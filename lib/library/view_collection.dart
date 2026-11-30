@@ -767,6 +767,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
             BookFormat.epub,
             BookFormat.pdf,
             BookFormat.cbz,
+            BookFormat.cbr,
           ])
             if (item.formats.contains(format))
               FlutterBookFormat.values.byName(format.name),

@@ -105,6 +105,7 @@ class _EditionCard extends StatelessWidget {
                               BookFormat.epub,
                               BookFormat.pdf,
                               BookFormat.cbz,
+                              BookFormat.cbr,
                             ])
                               if (edition.formats.contains(format))
                                 ShellFormatBadge(
@@ -217,6 +218,7 @@ class LibraryQuickPicker extends StatelessWidget {
                 BookFormat.epub,
                 BookFormat.pdf,
                 BookFormat.cbz,
+                BookFormat.cbr,
               ])
                 if (format == null || type.name == format!.name)
                   for (final file in edition.files.where(

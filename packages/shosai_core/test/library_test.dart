@@ -75,6 +75,31 @@ void main() {
     );
 
     test(
+      'RAR comics are detected without an extension and copied as CBR',
+      () async {
+        final t = await TempLibrary.create(
+          inspectors: const {BookFormat.cbr: CbzInspector()},
+        );
+        for (final version in [4, 5]) {
+          final path = File(
+            '../../fixtures/cbr/sample-rar$version.cbr',
+          ).copySync(t.path('download-$version')).path;
+          expect(await detectBookFormat(path), BookFormat.cbr);
+          expect(BookFormat.fromExtension('CBR'), BookFormat.cbr);
+          final book = await t.importBook(path, managed: true);
+          expect(book.format, BookFormat.cbr);
+          expect(book.path, endsWith('.cbr'));
+          expect(book.title, 'Sample Manga');
+          expect(book.hasCover, isTrue);
+          expect(
+            await File(book.path).readAsBytes(),
+            await File(path).readAsBytes(),
+          );
+        }
+      },
+    );
+
+    test(
       'takes PDF metadata from the host inspector, else the file name',
       () async {
         final withInspector = await TempLibrary.create();
@@ -1603,7 +1628,7 @@ void main() {
 
       for (final malformed in <Map<String, Object?>>[
         {'title': ''},
-        {'format': 'cbr'},
+        {'format': 'cba'},
         {'storage_kind': 'cloud'},
         {'content_hash': 'A' * 64},
         {'content_hash': 'a' * 63},

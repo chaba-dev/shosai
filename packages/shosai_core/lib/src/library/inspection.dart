@@ -336,8 +336,8 @@ PublicationMetadata _publication(EpubInspection inspection) =>
     );
 
 /// A comic's ComicInfo.xml title, writers and language, and its first page
-/// as the cover. Reads the archive's directory, its metadata file and one
-/// page, never the whole file.
+/// as the cover. File-backed ZIP and RAR archives are indexed in parts;
+/// solid RAR extraction may decode entries preceding the cover or metadata.
 final class CbzInspector implements BookInspector {
   const CbzInspector({this.limits = const CbzLimits()});
 
@@ -376,8 +376,9 @@ final class CbzInspector implements BookInspector {
 }
 
 /// An unopened comic's metadata and cover, read through [location]'s byte
-/// ranges: the archive's directory, ComicInfo.xml and its first page, at most
-/// [maxPreviewReadBytes] in all.
+/// ranges, at most [maxPreviewReadBytes] in all. ZIP reads the directory,
+/// metadata and cover; RAR buffers the source and has no preview if the
+/// archive exceeds that budget.
 final class CbzPreviewer implements BookPreviewer {
   const CbzPreviewer();
 
@@ -435,8 +436,9 @@ Future<BookMetadata> _inspectComic(
   CbzLimits limits,
   CancellationToken? cancellation,
 ) async {
+  CbzArchive? archive;
   try {
-    final archive = await CbzArchive.open(source, limits: limits);
+    archive = await CbzArchive.open(source, limits: limits);
     cancellation.throwIfCancelled();
     final info = await archive.comicInfo();
     cancellation.throwIfCancelled();
@@ -464,6 +466,8 @@ Future<BookMetadata> _inspectComic(
     throw CoreException.limitExceeded(error.message);
   } on CbzFormatError catch (error) {
     throw CoreException.malformed('The comic cannot be read: ${error.message}');
+  } finally {
+    await archive?.close();
   }
 }
 

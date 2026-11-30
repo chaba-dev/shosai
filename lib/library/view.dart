@@ -889,7 +889,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             acceptedTypeGroups: [
               XTypeGroup(
                 label: l10n.importBooksType,
-                extensions: ['pdf', 'epub', 'cbz'],
+                extensions: ['pdf', 'epub', 'cbz', 'cbr'],
               ),
             ],
             confirmButtonText: l10n.importReviewBooks,
@@ -914,12 +914,13 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       acceptedTypeGroups: [
         XTypeGroup(
           label: l10n.importBooksType,
-          extensions: ['pdf', 'epub', 'cbz'],
+          extensions: ['pdf', 'epub', 'cbz', 'cbr'],
           // iOS filters by UTI rather than extension.
           uniformTypeIdentifiers: [
             'com.adobe.pdf',
             'org.idpf.epub-container',
             'dev.shosai.cbz',
+            'dev.shosai.cbr',
           ],
         ),
       ],

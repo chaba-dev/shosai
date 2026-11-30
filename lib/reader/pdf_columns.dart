@@ -201,7 +201,7 @@ extension on ReaderController {
     if (!_canPeek || !x.isFinite || !y.isFinite) return;
     // Columns is a PDF's text gesture. A comic scrolls by its own choice, so
     // a double tap only returns a zoomed page to the comic's paged fit.
-    if (_model.document?.format == FlutterBookFormat.cbz) {
+    if (_model.document?.format.isComic == true) {
       if (_rasterFit == ReaderRasterFit.manual) {
         _typographyChanged(
           ReaderTypographyChanged(
