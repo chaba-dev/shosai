@@ -22,23 +22,28 @@ void emit(String phase, Map<String, Object?> values) => stdout.writeln(
 );
 
 Future<T> measure<T>(String phase, Future<T> Function() run) async {
-  var last = DateTime.now();
+  final wallStart = DateTime.now();
+  final clock = Stopwatch()..start();
+  var last = 0;
   var lag = 0;
   final timer = Timer.periodic(const Duration(milliseconds: 10), (_) {
-    final now = DateTime.now();
-    lag = max(lag, now.difference(last).inMicroseconds - 10000);
+    final now = clock.elapsedMicroseconds;
+    lag = max(lag, now - last - 10000);
     last = now;
   });
-  final clock = Stopwatch()..start();
   try {
     return await run();
   } finally {
-    clock.stop();
+    final elapsed = clock.elapsedMicroseconds;
+    final wallElapsed = DateTime.now().difference(wallStart).inMicroseconds;
     // Let a timer delayed by synchronous caller-isolate work report its lag.
     await Future<void>.delayed(const Duration(milliseconds: 20));
     timer.cancel();
+    clock.stop();
     emit(phase, {
-      'ms': clock.elapsedMicroseconds / 1000,
+      'ms': elapsed / 1000,
+      'wall_started_utc': wallStart.toUtc().toIso8601String(),
+      'wall_ms': wallElapsed / 1000,
       'rss_bytes': ProcessInfo.currentRss,
       'peak_rss_bytes': ProcessInfo.maxRss,
       'caller_max_timer_lag_ms': lag / 1000,
