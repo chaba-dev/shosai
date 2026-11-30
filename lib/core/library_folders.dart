@@ -1239,35 +1239,42 @@ final class LibraryFolders {
     await _load();
     final grant = _grant(id);
     _cancelPreviews(id);
-    // Unavailable is durable before attempting platform cleanup. A failed
-    // cleanup never deletes a book or makes its annotations inaccessible.
-    await _locations.remove(id);
-    await _locations.clearCatalog(id);
-    await _cache.discardLocation(id);
-    // The sign-in stays recorded until deleting it succeeds, in the same
-    // write that removes the connection.
     final grants = _grants.where((entry) => entry.id != id).toList();
     final releases = [..._releases, grant];
+    String encode(List<LibraryConnection> list) =>
+        jsonEncode([for (final grant in list) grant.toJson()]);
+    var recorded = true;
     try {
-      await _preferences.setAll({
-        'device.library.folders': jsonEncode([
-          for (final grant in grants) grant.toJson(),
-        ]),
-        'device.library.releases': jsonEncode([
-          for (final grant in releases) grant.toJson(),
-        ]),
-      });
+      // Unavailable is durable in the same write that removes the connection
+      // and records its sign-in until deleting it succeeds. A failed cleanup
+      // never deletes a book or makes its annotations inaccessible.
+      await _locations.remove(
+        id,
+        preferences: {
+          'device.library.folders': encode(grants),
+          'device.library.releases': encode(releases),
+        },
+      );
     } on CoreException catch (error) {
-      // A store already at its preference limits still removes the
-      // connection; its sign-in is then kept only until the app closes.
       if (error.kind != CoreErrorKind.limitExceeded) rethrow;
-      await _save(grants);
+      // A store at its preference limits has no room for the record, so the
+      // sign-in is deleted while the connection still holds the only
+      // reference to it. If deleting fails, nothing is removed and
+      // disconnecting can be tried again.
+      recorded = false;
+      await _provider(grant.provider).release(grant);
+      await _locations.remove(
+        id,
+        preferences: {'device.library.folders': encode(grants)},
+      );
     }
     _grants = List.unmodifiable(grants);
-    _releases = List.unmodifiable(releases);
+    if (recorded) _releases = List.unmodifiable(releases);
     _generations.remove(id);
     _discovered = false;
-    await _release([grant]);
+    await _locations.clearCatalog(id);
+    await _cache.discardLocation(id);
+    if (recorded) await _release([grant]);
   });
 
   /// Tries again to delete every sign-in in [pendingReleases]; those that
@@ -1294,16 +1301,11 @@ final class LibraryFolders {
     }
     if (done.isEmpty) return;
     final releases = _releases.where((grant) => !done.contains(grant)).toList();
-    try {
-      await _preferences.set(
-        'device.library.releases',
-        jsonEncode([for (final grant in releases) grant.toJson()]),
-      );
-    } on CoreException catch (error) {
-      // Only a list the store had no room for is missing; deleting a sign-in
-      // again is harmless.
-      if (error.kind != CoreErrorKind.limitExceeded) rethrow;
-    }
+    // The list only shrinks, so it always fits where it was saved.
+    await _preferences.set(
+      'device.library.releases',
+      jsonEncode([for (final grant in releases) grant.toJson()]),
+    );
     _releases = List.unmodifiable(releases);
   }
 

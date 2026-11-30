@@ -298,10 +298,13 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     if (folders == null) return;
     _settingsFolders = null;
     folders.dispose();
-    await folders.drain();
+    // The shelf follows saved changes at once; a sign-in abandoned in the
+    // browser is released whenever it returns.
+    await folders.settled();
     if (folders.changed && mounted) {
       controller.dispatch(const LibraryRefreshed());
     }
+    await folders.drain();
   }
 
   void _notesChanged() => setState(() {});

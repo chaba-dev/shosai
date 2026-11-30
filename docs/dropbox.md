@@ -129,7 +129,10 @@ be retried. Disconnect deletes only this connection's local credential, not
 the account-wide app authorization or any source files. If the credential
 store cannot delete it, the removal still saves together with the connection
 record's opaque credential key under `device.library.releases`, and Settings
-retries the deletion until it succeeds, after a restart too. A kept verified copy
+retries the deletion until it succeeds, after a restart too. A preference
+store with no room for that record deletes the credential first instead, and
+if that fails the source stays connected so disconnecting can be tried again.
+A kept verified copy
 continues to use the existing cache-first path; books and notes survive removal.
 To withdraw the app's account-wide authorization, use Dropbox's Connected apps
 settings. Reconnect a revoked connection to authorize access again; a scan of the

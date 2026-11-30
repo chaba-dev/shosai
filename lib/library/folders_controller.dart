@@ -225,10 +225,10 @@ final class FoldersController extends ChangeNotifier {
   final Map<LibraryConnection, Future<void>> _discards = {};
   FoldersMessage? _queued;
 
-  /// The reconnect or disconnect being saved, until its refreshed list is
-  /// read: closing the details waits for this alone and abandons everything
-  /// else at once.
-  Future<void>? _commit;
+  /// Changes to the sources being saved, each until its refreshed list is
+  /// read: closing the details and leaving Settings wait for these alone,
+  /// never for a sign-in still open in the browser.
+  final Set<Future<void>> _commits = {};
 
   /// Disconnected sources whose sign-in could not be deleted from this
   /// device; the library keeps them until deleting them succeeds.
@@ -241,6 +241,15 @@ final class FoldersController extends ChangeNotifier {
       !_model.busy &&
       _model.pending == null &&
       !_model.choosingDirectory;
+
+  /// Completes once every change to the sources has been saved, so
+  /// [changed] is final for the library's rescan; [drain] also waits for
+  /// abandoned sign-ins to return and be released.
+  Future<void> settled() async {
+    while (_commits.isNotEmpty) {
+      await Future.wait(List.of(_commits));
+    }
+  }
 
   Future<void> drain() async {
     while (_running.isNotEmpty) {
@@ -299,13 +308,20 @@ final class FoldersController extends ChangeNotifier {
             if (message is! FoldersAddRequested) {
               return _FoldersAuthorized(revision, grant);
             }
-            try {
-              await _folders.add(grant);
-              _changed = true;
-            } catch (_) {
-              await _discard(grant);
-              rethrow;
-            }
+            return _committing(() async {
+              try {
+                await _folders.add(grant);
+                _changed = true;
+              } catch (_) {
+                await _discard(grant);
+                rethrow;
+              }
+              return _FoldersLoaded(
+                revision,
+                await _folders.list(),
+                failures: _folders.failures,
+              );
+            });
           }
           return _FoldersLoaded(
             revision,
@@ -339,15 +355,15 @@ final class FoldersController extends ChangeNotifier {
         // Work still running for the details is cancelled, and a sign-in
         // that returns later is released. A reconnect or disconnect already
         // saving settles, and the list is read again once it has.
-        final commit = _commit;
+        final commits = List.of(_commits);
         _cancellation?.cancel();
         _emit(FoldersModel(grants: _model.grants, failures: _model.failures));
-        if (commit == null) {
+        if (commits.isEmpty) {
           _revision++;
           return;
         }
         _effect((revision, _) async {
-          await commit;
+          await Future.wait(commits);
           return _FoldersLoaded(
             revision,
             await _folders.list(),
@@ -444,20 +460,22 @@ final class FoldersController extends ChangeNotifier {
           return;
         }
         final id = _model.selected!;
-        _effect((revision, cancellation) async {
-          final verification = await _folders.revalidate(
-            id,
-            cancellation: cancellation,
-          );
-          _changed = true;
-          return _FoldersLoaded(
-            revision,
-            await _folders.list(),
-            failures: _folders.failures,
-            selected: id,
-            verification: verification,
-          );
-        });
+        _effect(
+          (revision, cancellation) => _committing(() async {
+            final verification = await _folders.revalidate(
+              id,
+              cancellation: cancellation,
+            );
+            _changed = true;
+            return _FoldersLoaded(
+              revision,
+              await _folders.list(),
+              failures: _folders.failures,
+              selected: id,
+              verification: verification,
+            );
+          }),
+        );
       case FoldersChooseDirectoryRequested():
         if (_model.busy || _model.selected == null) return;
         _emit(
@@ -479,26 +497,29 @@ final class FoldersController extends ChangeNotifier {
         final label = directory == null
             ? null
             : _model.parents.map((entry) => entry.name).join('/');
-        _effect((revision, _) async {
-          if (pending != null) {
-            // Explicit confirmation is the adoption boundary, including root.
-            await _folders.add(pending.withDirectory(directory?.key, label));
+        _effect(
+          (revision, _) => _committing(() async {
+            if (pending != null) {
+              // Explicit confirmation is the adoption boundary, including
+              // root.
+              await _folders.add(pending.withDirectory(directory?.key, label));
+            } else {
+              await _folders.configure(
+                id,
+                directory: directory?.key,
+                label: label,
+              );
+            }
             _changed = true;
-          } else {
-            await _folders.configure(
-              id,
-              directory: directory?.key,
-              label: label,
+            return _FoldersLoaded(
+              revision,
+              await _folders.list(),
+              failures: _folders.failures,
+              selected: id,
             );
-          }
-          _changed = true;
-          return _FoldersLoaded(
-            revision,
-            await _folders.list(),
-            failures: _folders.failures,
-            selected: id,
-          );
-        }, saving: true);
+          }),
+          saving: true,
+        );
       case FoldersCancelRequested():
         final pending = _model.pending;
         if (pending == null || _model.saving) return;
@@ -658,12 +679,12 @@ final class FoldersController extends ChangeNotifier {
 
   Future<T> _committing<T>(Future<T> Function() run) async {
     final commit = Completer<void>();
-    _commit = commit.future;
+    _commits.add(commit.future);
     try {
       return await run();
     } finally {
+      _commits.remove(commit.future);
       commit.complete();
-      if (identical(_commit, commit.future)) _commit = null;
     }
   }
 

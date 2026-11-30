@@ -35,13 +35,16 @@ final class _FixtureProvider implements ConnectionProvider {
   final locations = <String, LibraryLocation>{};
   Future<void> Function()? beforeOpen;
   Future<void>? releaseGate;
+  Future<void>? setupGate;
 
   @override
   final String id;
 
   @override
-  Future<LibraryConnection?> setup(String connectionId) async =>
-      LibraryConnection(connectionId, 'Books', id, {'root': root});
+  Future<LibraryConnection?> setup(String connectionId) async {
+    await setupGate;
+    return LibraryConnection(connectionId, 'Books', id, {'root': root});
+  }
 
   @override
   Future<LibraryConnection> refresh(LibraryConnection connection) async {
@@ -1597,6 +1600,133 @@ void main() {
     await settle();
   });
 
+  testWidgets('leaving Settings refreshes the shelf without waiting for an '
+      'abandoned sign-in', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final signIn = Completer<void>();
+    final (directory, store, folders) = (await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('leave-settings');
+      final drive = Directory('${directory.path}/drive')..createSync();
+      final dropbox = Directory('${directory.path}/dropbox')..createSync();
+      File(
+        'packages/shosai_core/test/fixtures/sample.epub',
+      ).copySync('${dropbox.path}/discovered.epub');
+      final folder = Directory('${directory.path}/folder')..createSync();
+      File(
+        'packages/shosai_core/test/fixtures/sample.pdf',
+      ).copySync('${folder.path}/Added Later.pdf');
+      final store = await Store.open('${directory.path}/library.sqlite3');
+      final driveProvider = _FixtureProvider(drive.path, id: 'google-drive')
+        ..setupGate = signIn.future;
+      final folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [
+          driveProvider,
+          _FixtureProvider(dropbox.path, id: 'dropbox'),
+          _FixtureProvider(folder.path, id: 'folder'),
+        ],
+      );
+      await folders.add(
+        LibraryConnection('a', 'Drive A', 'google-drive', {
+          'root': drive.path,
+          'credential': 'a',
+        }),
+      );
+      await folders.add(
+        LibraryConnection('b', 'Dropbox B', 'dropbox', {
+          'root': dropbox.path,
+          'credential': 'b',
+        }),
+      );
+      return (directory, store, folders);
+    }))!;
+    final bridge = _SourceBridge(folders, books: const []);
+    addTearDown(() async {
+      if (!signIn.isCompleted) signIn.complete();
+      await tester.pumpWidget(const SizedBox());
+      var closed = false;
+      final closing = () async {
+        await folders.close();
+        await store.close();
+        await directory.delete(recursive: true);
+      }().whenComplete(() => closed = true);
+      for (var frame = 0; frame < 500 && !closed; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      expect(closed, isTrue);
+      await closing;
+    });
+    await tester.pumpWidget(
+      productionShell(
+        home: ProductShell(
+          bridgeFactory: () => bridge,
+          readerBuilder: (_, _, _, _, _, _, _, _, _, _) => const SizedBox(),
+        ),
+      ),
+    );
+    Future<void> settle() async {
+      for (var attempt = 0; attempt < 30; attempt++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+    }
+
+    Future<void> settleUntil(bool Function() ready) async {
+      for (var attempt = 0; attempt < 20 && !ready(); attempt++) {
+        await settle();
+      }
+    }
+
+    final book = find.text('Sample Book');
+    final added = find.textContaining('Added Later');
+    await settleUntil(() => book.evaluate().isNotEmpty);
+    expect(book, findsWidgets);
+    expect(added, findsNothing);
+
+    await tester.tap(find.text('Settings'));
+    await settle();
+    // Drive A's sign-in is opened in the browser and abandoned there.
+    await tester.tap(find.byKey(const ValueKey('settings-source-a')));
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-sign-in')));
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-close')));
+    await settle();
+    // Dropbox B is disconnected.
+    await tester.tap(find.byKey(const ValueKey('settings-source-b')));
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-disconnect')));
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('settings-disconnect-confirm')));
+    await settle();
+    expect(find.text('Dropbox B'), findsNothing);
+    // And a folder is added.
+    await tester.tap(find.byKey(const ValueKey('settings-add-folder')));
+    await settle();
+
+    await tester.tap(find.text('Library'));
+    await settleUntil(() => added.evaluate().isNotEmpty);
+    expect(signIn.isCompleted, isFalse);
+    expect(book, findsNothing);
+    expect(
+      added,
+      findsWidgets,
+      reason: 'the library rescans its sources at once',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   for (final (locale, action, useRoot) in [
     for (final locale in [const Locale('en'), const Locale('ja')])
       for (final action in ['folder', 'dropbox', 'google-drive'])
@@ -2118,6 +2248,70 @@ void main() {
         'ok',
         reason: 'the remaining source keeps its sign-in',
       );
+    });
+
+    test('with no room to record a sign-in, disconnecting deletes it first '
+        'and keeps the source if that fails', () async {
+      await addConnections([
+        ('keep', 'dropbox', 'ok'),
+        ('drop', 'dropbox', 'old'),
+      ]);
+      final preferences = Preferences(store);
+      final values = await preferences.getAll();
+      for (var index = 0; values.length < maxPreferenceRows; index++) {
+        values['padding-$index'] = '';
+      }
+      await preferences.setAll(values);
+      provider.releaseFailures['drop'] = StateError('vault locked');
+      final controller = controllerFor(
+        'unused',
+        confirmRemoval: (_) async => true,
+      );
+      controller.dispatch(const FoldersStarted());
+      await controller.drain();
+      controller.dispatch(const FoldersRemoveRequested('drop'));
+      await controller.drain();
+      expect(controller.model.error, isNotNull, reason: 'not disconnected');
+      expect(controller.model.grants.map((grant) => grant.id), [
+        'keep',
+        'drop',
+      ]);
+      expect(controller.cleanupPending, isEmpty);
+      expect(provider.releasedCredentials, isEmpty);
+      controller.dispose();
+      await controller.drain();
+
+      // After a restart the source and its sign-in are both still there.
+      await folders.close();
+      folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [provider, folderProvider],
+      );
+      expect(
+        (await folders.list())
+            .firstWhere((grant) => grant.id == 'drop')
+            .configuration['credential'],
+        'old',
+      );
+      await folders.browse('drop');
+
+      // With the vault unlocked, disconnecting again completes.
+      provider.releaseFailures.clear();
+      final again = controllerFor('unused', confirmRemoval: (_) async => true);
+      addTearDown(again.dispose);
+      again.dispatch(const FoldersStarted());
+      await again.drain();
+      again.dispatch(const FoldersRemoveRequested('drop'));
+      await again.drain();
+      expect(again.model.error, isNull);
+      expect(again.model.grants.map((grant) => grant.id), ['keep']);
+      expect(again.cleanupPending, isEmpty);
+      expect(provider.releasedCredentials, ['old']);
+      expect(await preferences.get('device.library.releases'), isNull);
     });
 
     test('retrying a sign-in cleanup waits while a new connection chooses '

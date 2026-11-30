@@ -753,7 +753,15 @@ final class LibraryLocations {
     ],
   );
 
-  Future<void> remove(String id) => _store.transaction((db) {
+  /// Writes [preferences] in the same transaction, so a connection's saved
+  /// configuration never outlives or predates its removal.
+  Future<void> remove(
+    String id, {
+    Map<String, String> preferences = const {},
+  }) => _store.transaction((db) {
+    if (preferences.isNotEmpty) {
+      Preferences.setAllInTransaction(db, preferences);
+    }
     db.execute(
       '''UPDATE library_locations SET removed = 1, generation = generation + 1
          WHERE id = ?''',
