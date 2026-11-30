@@ -9,7 +9,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_android_apk.py"
 
 ABIS = ("armeabi-v7a", "arm64-v8a", "x86_64")
-LIBRARIES = ("libflutter.so", "libapp.so", "libpdfium.so", "libsqlite3.so")
+LIBRARIES = (
+    "libflutter.so", "libapp.so", "libpdfium.so", "libsqlite3.so", "libopenssl3_crypto.so",
+)
 
 
 class CheckAndroidApkTest(unittest.TestCase):
@@ -55,11 +57,13 @@ class CheckAndroidApkTest(unittest.TestCase):
         self.assertNotIn("arm64-v8a", result.stderr)
 
     def test_one_missing_native_library_fails(self):
-        self._write_apk(skip={"lib/x86_64/libpdfium.so"})
-        result = self._run()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("lib/x86_64/libpdfium.so is missing", result.stderr)
-        self.assertEqual(result.stderr.count("is missing"), 1)
+        for library in LIBRARIES:
+            with self.subTest(library=library):
+                self._write_apk(skip={f"lib/x86_64/{library}"})
+                result = self._run()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"lib/x86_64/{library} is missing", result.stderr)
+                self.assertEqual(result.stderr.count("is missing"), 1)
 
     def test_an_empty_native_library_fails(self):
         self._write_apk(empty={"lib/armeabi-v7a/libsqlite3.so"})
