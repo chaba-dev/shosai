@@ -166,4 +166,108 @@ void main() {
       expect(await read(cache, a), File(a.path).readAsBytesSync());
     },
   );
+
+  test('a chosen download limit replaces the default budget and is reported '
+      'beside the bytes automatic files take', () async {
+    final t = await TempLibrary.create();
+    final a = await book(t, 30), b = await book(t, 10);
+    final cache = BookFileCache(t.store, t.path('cache'), capacity: 20);
+    expect(await cache.storage(), (limit: 20, removeUnread: true, used: 0));
+    await read(cache, a); // over the 20-byte default: read, not retained
+    await read(cache, b, keep: true); // kept copies never count
+    expect((await cache.storage()).used, 0);
+    expect(() => cache.setLimit(1000), throwsArgumentError);
+
+    await cache.setLimit(downloadLimits[1]);
+    await read(cache, a);
+    final restarted = BookFileCache(t.store, cache.directory, capacity: 20);
+    expect(await restarted.storage(), (
+      limit: downloadLimits[1],
+      removeUnread: true,
+      used: 30,
+    ));
+    File(a.path).deleteSync();
+    expect(await read(restarted, a), hasLength(30));
+  });
+
+  test(
+    'only automatic files whose book has gone unread for 30 days are removed, '
+    'a never-read file counting from its fetch, and only while removal is on',
+    () async {
+      final t = await TempLibrary.create();
+      final now = DateTime.utc(2026, 12, 1, 12);
+      final readLongAgo = await book(t, 11),
+          readRecently = await book(t, 12),
+          fetchedLongAgo = await book(t, 13),
+          fetchedRecently = await book(t, 14),
+          keptLongAgo = await book(t, 15),
+          readRecentlyFetchedLongAgo = await book(t, 16);
+      final cache = BookFileCache(t.store, t.path('cache'), now: () => now);
+      for (final book in [
+        readLongAgo,
+        readRecently,
+        fetchedLongAgo,
+        fetchedRecently,
+        readRecentlyFetchedLongAgo,
+      ]) {
+        await read(cache, book);
+      }
+      await read(cache, keptLongAgo, keep: true);
+      await _setLastRead(t.store, {
+        for (final (book, age) in [
+          (readLongAgo, const Duration(days: 31)),
+          (readRecently, const Duration(days: 29)),
+          (keptLongAgo, const Duration(days: 90)),
+          (readRecentlyFetchedLongAgo, const Duration(days: 1)),
+        ])
+          book.id: now.subtract(age).toIso8601String(),
+      });
+      File cached(Book book) =>
+          File('${cache.directory}/${book.contentHash}.${book.format.name}');
+      final longAgo = now.subtract(const Duration(days: 31));
+      for (final book in [
+        readLongAgo,
+        readRecently,
+        fetchedLongAgo,
+        keptLongAgo,
+        readRecentlyFetchedLongAgo,
+      ]) {
+        cached(book).setLastModifiedSync(longAgo);
+      }
+      cached(
+        fetchedRecently,
+      ).setLastModifiedSync(now.subtract(const Duration(days: 29)));
+
+      await cache.setRemoveUnread(false);
+      await BookFileCache(t.store, cache.directory, now: () => now).sweep();
+      expect(
+        (await cache.storage()).used,
+        11 + 12 + 13 + 14 + 16,
+        reason: 'nothing is removed while removal is off',
+      );
+
+      await cache.setRemoveUnread(true);
+      final remaining = {
+        for (final book in [
+          readLongAgo,
+          readRecently,
+          fetchedLongAgo,
+          fetchedRecently,
+          keptLongAgo,
+          readRecentlyFetchedLongAgo,
+        ])
+          if (cached(book).existsSync()) book.fileSize,
+      };
+      expect(remaining, {12, 14, 15, 16});
+      expect((await cache.storage()).used, 12 + 14 + 16);
+      expect((await t.library.page()).bookCount, 6);
+    },
+  );
 }
+
+Future<void> _setLastRead(Store store, Map<int, String> lastRead) =>
+    store.transaction((db) {
+      for (final MapEntry(key: id, value: stamp) in lastRead.entries) {
+        db.execute('UPDATE books SET last_read = ? WHERE id = ?', [stamp, id]);
+      }
+    });

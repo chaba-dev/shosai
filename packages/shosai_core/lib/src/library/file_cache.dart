@@ -8,14 +8,36 @@ import 'package:path/path.dart' as p;
 
 import '../cancellation.dart';
 import '../errors.dart';
+import '../preferences.dart';
 import '../store/store.dart';
 import 'book.dart';
 import 'files.dart';
 import 'location.dart';
 import 'records.dart';
 
+/// The automatic download limits a person can choose, smallest first.
+const downloadLimits = [
+  256 * 1024 * 1024,
+  512 * 1024 * 1024,
+  1024 * 1024 * 1024,
+  2048 * 1024 * 1024,
+  4096 * 1024 * 1024,
+];
+
+/// How long an automatic copy stays after its book was last read.
+const unreadDownloadAge = Duration(days: 30);
+
+/// The device's automatic download settings and the bytes those downloads
+/// take now. Kept copies and private books count toward neither.
+typedef DownloadStorage = ({int limit, bool removeUnread, int used});
+
 /// Automatic files share a byte budget and a 256-entry ceiling. Explicitly
 /// kept files are outside that budget and are never automatically evicted.
+/// The budget is the device's chosen limit, or [capacity] until one is
+/// chosen. With unread removal on, an automatic file whose book has not been
+/// read for [unreadDownloadAge] is removed when the cache starts; a file never
+/// read counts from when it was fetched, so fetching it for search does not
+/// keep it longer.
 /// A consumer owns its file until its callback completes; serial access and a
 /// process lock prevent eviction while a document takes its immutable snapshot.
 final class BookFileCache {
@@ -23,19 +45,110 @@ final class BookFileCache {
     this._store,
     this.directory, {
     this.capacity = 256 * 1024 * 1024,
-  }) {
+    DateTime Function() now = DateTime.now,
+  }) : _now = now,
+       _preferences = Preferences(_store) {
     if (capacity < 0) throw ArgumentError.value(capacity, 'capacity');
   }
 
+  static const _limitKey = 'device.storage.downloadLimit';
+  static const _removeUnreadKey = 'device.storage.removeUnread';
+
   final Store _store;
+  final Preferences _preferences;
+  final DateTime Function() _now;
   final String directory;
+
+  /// The budget until the device chooses one of [downloadLimits].
   final int capacity;
+  int _limit = 0;
   Future<void> _tail = Future.value();
   String? _root;
   static final _held = <String>{};
 
-  /// Reconcile durable availability before the first library listing.
-  Future<void> sweep() => _serial(() async {});
+  /// Reconcile durable availability before the first library listing, and
+  /// remove automatic files left unread too long.
+  Future<void> sweep() => _serial(_removeUnread);
+
+  /// The chosen settings and the bytes automatic files take now.
+  Future<DownloadStorage> storage() => _serial(() async {
+    final settings = await _settings();
+    final used = await _used();
+    return (
+      limit: settings.limit,
+      removeUnread: settings.removeUnread,
+      used: used,
+    );
+  });
+
+  /// Choose one of [downloadLimits]; a smaller one removes the files used
+  /// longest ago at once.
+  Future<void> setLimit(int limit) {
+    if (!downloadLimits.contains(limit)) {
+      throw ArgumentError.value(limit, 'limit');
+    }
+    return _serial(() async {
+      await _preferences.set(_limitKey, '$limit');
+      _limit = limit;
+      await _trim();
+    });
+  }
+
+  /// Turning unread removal on applies it at once.
+  Future<void> setRemoveUnread(bool remove) => _serial(() async {
+    await _preferences.set(_removeUnreadKey, '$remove');
+    if (remove) await _removeUnread();
+  });
+
+  Future<({int limit, bool removeUnread})> _settings() async {
+    final limit = int.tryParse(await _preferences.get(_limitKey) ?? '');
+    return (
+      limit: downloadLimits.contains(limit) ? limit! : capacity,
+      removeUnread: await _preferences.get(_removeUnreadKey) != 'false',
+    );
+  }
+
+  // Runs inside _serial.
+  Future<void> _removeUnread() async {
+    if (!(await _settings()).removeUnread) return;
+    final cutoff = _now().toUtc().subtract(unreadDownloadAge);
+    for (final row in await _automaticWithLastRead()) {
+      final lastRead = row.lastRead == null
+          ? null
+          : DateTime.tryParse(row.lastRead!);
+      if (lastRead != null && lastRead.isAfter(cutoff)) continue;
+      final fetched = (await File(_path(row.hash, row.format)).stat()).modified;
+      if (fetched.isAfter(cutoff)) continue;
+      await _drop(row.hash, row.format);
+    }
+  }
+
+  Future<int> _used() => _store.read(
+    (db) =>
+        db
+                .select(
+                  'SELECT coalesce(sum(size), 0) FROM book_file_cache WHERE kept = 0',
+                )
+                .first
+                .columnAt(0)
+            as int,
+  );
+
+  Future<List<({String hash, BookFormat format, String? lastRead})>>
+  _automaticWithLastRead() => _store.read(
+    (db) => [
+      for (final row in db.select('''
+        SELECT c.content_hash, c.format, b.last_read
+        FROM book_file_cache c JOIN books b USING (content_hash)
+        WHERE c.kept = 0
+      '''))
+        (
+          hash: row.columnAt(0) as String,
+          format: BookFormat.fromDatabase(row.columnAt(1) as String),
+          lastRead: row.columnAt(2) as String?,
+        ),
+    ],
+  );
 
   Future<T> _serial<T>(Future<T> Function() effect) {
     final result = _tail.then((_) => _locked(effect));
@@ -59,6 +172,7 @@ final class BookFileCache {
       await lock.lock(FileLock.exclusive);
       await _validateRoot(root);
       _root = root;
+      _limit = (await _settings()).limit;
       await _reconcile();
       return await effect();
     } finally {
@@ -113,7 +227,7 @@ final class BookFileCache {
       }
       await _drop(hash, book.format);
     }
-    final retain = kept || book.fileSize <= capacity;
+    final retain = kept || book.fileSize <= _limit;
     if (retain && !kept) await _trim(reserve: book.fileSize, entries: 1);
     await _validateRoot(_root!);
     final incoming = File(uniqueTemporaryPath(_root!, 'incoming'));
@@ -241,7 +355,7 @@ final class BookFileCache {
     var size = rows.fold(0, (sum, row) => sum + row.size);
     var count = rows.length;
     for (final row in rows) {
-      if (size + reserve <= capacity && count + entries <= 256) break;
+      if (size + reserve <= _limit && count + entries <= 256) break;
       await _drop(row.hash, row.format);
       size -= row.size;
       count--;

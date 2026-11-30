@@ -1832,6 +1832,41 @@ class AppLocalizationsEn extends AppLocalizations {
       'Every book opens with these. Aa in the reader changes them too.';
 
   @override
+  String get settingsStorageTab => 'Storage';
+
+  @override
+  String get settingsStorageIntro =>
+      'Shōsai saves a copy of each book you open from a source, so it opens again without downloading.';
+
+  @override
+  String get storageDownloadLimit => 'Automatic download limit';
+
+  @override
+  String storageDownloadLimitHint(String used) {
+    return '$used used. Kept books and books copied into Shōsai don’t count toward this limit.';
+  }
+
+  @override
+  String get storageRemoveUnread => 'Remove downloads unread for 30 days';
+
+  @override
+  String get storageRemoveUnreadHint =>
+      'A removed book downloads again the next time you open it, which needs a connection. Its notes and your place stay. Kept books are never removed.';
+
+  @override
+  String get storageFailed => 'Couldn’t read or save the storage settings.';
+
+  @override
+  String storageMegabytes(String size) {
+    return '$size MB';
+  }
+
+  @override
+  String storageGigabytes(String size) {
+    return '$size GB';
+  }
+
+  @override
   String get settingsTextSizeHint => 'EPUB books open at this size.';
 
   @override
