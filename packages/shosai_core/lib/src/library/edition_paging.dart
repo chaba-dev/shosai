@@ -1,0 +1,470 @@
+part of 'editions.dart';
+
+// Prototype read model. TEMP tables deliberately leave the durable schema
+// unchanged: reopening pays the rebuild again. All cache writes participate in
+// the caller's transaction, including rollback after an unsendable result.
+EditionPage _indexedPage(
+  Database db,
+  Set<String> allowed,
+  String query,
+  BookFormat? format,
+  LibrarySort sort,
+  int limit,
+  int offset,
+) {
+  _preparePages(db);
+  final version = db.select('PRAGMA data_version').single.columnAt(0);
+  final state = db.select('SELECT * FROM edition_page_state').single;
+  final scope = jsonEncode(allowed.toList());
+  final dirty = db.select('SELECT location, locator FROM edition_page_dirty');
+  var rebuild = state['dirty'] == 1 || state['version'] != version;
+  if (!rebuild && state['scope'] != scope) {
+    final old = (jsonDecode(state['scope'] as String) as List)
+        .cast<String>()
+        .toSet();
+    final changed = {
+      for (final row in dirty) jsonEncode([row['location'], row['locator']]),
+    };
+    rebuild =
+        old.difference(allowed).any((key) => !changed.contains(key)) ||
+        allowed.difference(old).any((key) => !changed.contains(key));
+  }
+  if (!rebuild && dirty.isNotEmpty) {
+    rebuild =
+        state['all_visible'] != 1 ||
+        dirty.length > 500 ||
+        !_updateIsolatedSources(db, allowed, dirty);
+  }
+  if (rebuild) {
+    final editions = _snapshot(db, allowed);
+    db.execute(
+      'DELETE FROM edition_pages; DELETE FROM edition_page_files; '
+      'DELETE FROM edition_page_keys; DELETE FROM edition_page_search;',
+    );
+    var visibleSources = 0;
+    for (final edition in editions) {
+      _savePageEdition(db, edition);
+      visibleSources += edition.files.where((f) => f.locator != null).length;
+    }
+    final sources = db
+        .select('''SELECT count(*) FROM library_source_files f
+      JOIN library_locations l ON l.id = f.location_id WHERE l.removed = 0''')
+        .single
+        .columnAt(0);
+    db.execute('UPDATE edition_page_state SET all_visible = ?', [
+      visibleSources == sources ? 1 : 0,
+    ]);
+  }
+  // Internal membership writes fired invalidation triggers too. Clear them
+  // only after every affected cached row is in the same transaction.
+  db.execute('DELETE FROM edition_page_dirty');
+  db.execute(
+    'UPDATE edition_page_state SET dirty = 0, version = ?, scope = ?',
+    [version, scope],
+  );
+  final needle = _normalized(query);
+  final conditions = <String>[];
+  final arguments = <Object?>[];
+  if (format != null) {
+    conditions.add('(formats & ?) != 0');
+    arguments.add(1 << format.index);
+  }
+  if (needle.isNotEmpty) {
+    // Preserve arbitrary normalized substring matching, including punctuation
+    // and CJK. FTS token matching would silently change this contract.
+    conditions.add(
+      'id IN (SELECT id FROM edition_page_search WHERE instr(text, ?) > 0)',
+    );
+    arguments.add(needle);
+  }
+  final order = switch (sort) {
+    LibrarySort.recent => 'recent DESC, title, id',
+    LibrarySort.author => 'missing_author, author, title, id',
+    LibrarySort.title => 'title, id',
+  };
+  final rows = db.select(
+    '''SELECT payload FROM edition_pages
+    ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
+    ORDER BY $order LIMIT ? OFFSET ?''',
+    [...arguments, limit + 1, offset],
+  );
+  return EditionPage(
+    List.unmodifiable(
+      rows.take(limit).map((r) => _decodeEdition(r['payload'] as String)),
+    ),
+    hasMore: rows.length > limit,
+    bookCount:
+        db.select('SELECT count(*) FROM edition_pages').single.columnAt(0)
+            as int,
+  );
+}
+
+void _preparePages(Database db) {
+  if (db
+      .select("SELECT 1 FROM sqlite_temp_schema WHERE name = 'edition_pages'")
+      .isNotEmpty) {
+    return;
+  }
+  db.execute('''
+CREATE TEMP TABLE edition_page_state(dirty INTEGER, version INTEGER, scope TEXT, all_visible INTEGER);
+INSERT INTO edition_page_state VALUES(1, -1, '[]', 0);
+CREATE TEMP TABLE edition_pages(
+  id TEXT PRIMARY KEY, title BLOB, author BLOB, missing_author INTEGER,
+  recent TEXT, formats INTEGER, payload TEXT);
+CREATE INDEX temp.edition_pages_title ON edition_pages(title, id);
+CREATE INDEX temp.edition_pages_author ON edition_pages(missing_author, author, title, id);
+CREATE INDEX temp.edition_pages_recent ON edition_pages(recent DESC, title, id);
+CREATE TEMP TABLE edition_page_files(location TEXT, locator TEXT, id TEXT,
+  PRIMARY KEY(location, locator));
+CREATE INDEX temp.edition_page_files_id ON edition_page_files(id);
+CREATE TEMP TABLE edition_page_keys(key TEXT, id TEXT, PRIMARY KEY(key, id));
+CREATE INDEX temp.edition_page_keys_id ON edition_page_keys(id);
+CREATE TEMP TABLE edition_page_search(id TEXT, text TEXT);
+CREATE INDEX temp.edition_page_search_id ON edition_page_search(id);
+CREATE TEMP TABLE edition_page_dirty(location TEXT, locator TEXT,
+  PRIMARY KEY(location, locator));
+''');
+  // Conservative prototype invalidation: any durable write outside the two
+  // source tables rebuilds. This also covers annotations and explicit grouping.
+  // Another connection cannot fire TEMP triggers; data_version catches it.
+  for (final row in db.select(
+    "SELECT name FROM main.sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+  )) {
+    final name = row['name'] as String;
+    final quoted = '"${name.replaceAll('"', '""')}"';
+    for (final event in ['INSERT', 'UPDATE', 'DELETE']) {
+      final body =
+          name == 'library_source_files' || name == 'library_source_previews'
+          ? [
+              if (event != 'INSERT')
+                'INSERT INTO edition_page_dirty VALUES(old.location_id, old.locator_key) ON CONFLICT DO NOTHING;',
+              if (event != 'DELETE')
+                'INSERT INTO edition_page_dirty VALUES(new.location_id, new.locator_key) ON CONFLICT DO NOTHING;',
+            ].join('\n')
+          : 'UPDATE edition_page_state SET dirty = 1;';
+      db.execute(
+        'CREATE TEMP TRIGGER "edition_page_${name}_$event" AFTER $event ON main.$quoted BEGIN $body END',
+      );
+    }
+  }
+}
+
+bool _updateIsolatedSources(Database db, Set<String> allowed, List<Row> dirty) {
+  final plans =
+      <({String location, String locator, String? oldId, BookEdition? next})>[];
+  final pendingKeys = <String>{};
+  for (final row in dirty) {
+    final location = row['location'] as String;
+    final locator = row['locator'] as String;
+    final oldId =
+        db.select(
+              'SELECT id FROM edition_page_files WHERE location = ? AND locator = ?',
+              [location, locator],
+            ).firstOrNull?['id']
+            as String?;
+    if (oldId != null) {
+      if (db
+              .select(
+                'SELECT count(*) FROM shelf_members WHERE edition_id = ?',
+                [oldId],
+              )
+              .single
+              .columnAt(0) !=
+          1) {
+        return false;
+      }
+      // A suggestion in either direction makes this a connected component,
+      // not an isolated row. Recompute it using the established algorithm.
+      if (db
+          .select(
+            '''SELECT 1 FROM edition_page_keys a JOIN edition_page_keys b
+          ON b.key = a.key AND b.id != a.id WHERE a.id = ? LIMIT 1''',
+            [oldId],
+          )
+          .isNotEmpty) {
+        return false;
+      }
+    }
+    final files = _sourceFiles(db, location: location, locatorKey: locator);
+    BookEdition? next;
+    if (files.isNotEmpty) {
+      // Incremental updates require the complete source scope. A hidden source
+      // could otherwise provide grouping evidence absent from this read model.
+      if (!allowed.contains(jsonEncode([location, locator]))) return false;
+      final file = files.single;
+      final keys = {..._evidence(file), ..._candidateKeys(file)};
+      for (final key in keys) {
+        if (pendingKeys.contains(key) ||
+            db.select(
+              'SELECT 1 FROM edition_page_keys WHERE key = ? AND id != ? LIMIT 1',
+              [key, oldId ?? ''],
+            ).isNotEmpty) {
+          return false;
+        }
+      }
+      pendingKeys.addAll(keys);
+      final membership = db
+          .select(
+            '''SELECT m.edition_id, e.preferred_key FROM shelf_members m
+          JOIN shelf_editions e ON e.id = m.edition_id WHERE m.file_key = ?''',
+            [file.key],
+          )
+          .firstOrNull;
+      final id = membership?['edition_id'] as String? ?? newUuid();
+      if (membership != null &&
+          db
+                  .select(
+                    'SELECT count(*) FROM shelf_members WHERE edition_id = ?',
+                    [id],
+                  )
+                  .single
+                  .columnAt(0) !=
+              1) {
+        return false;
+      }
+      next = BookEdition(
+        id,
+        List.unmodifiable([file]),
+        preferredKey: membership?['preferred_key'] == file.key
+            ? file.key
+            : null,
+      );
+    }
+    plans.add((location: location, locator: locator, oldId: oldId, next: next));
+  }
+  // Validate the complete delta before changing either decisions or the cache.
+  for (final plan in plans) {
+    if (plan.oldId case final id?) {
+      for (final table in [
+        'edition_pages',
+        'edition_page_files',
+        'edition_page_keys',
+        'edition_page_search',
+      ]) {
+        db.execute('DELETE FROM $table WHERE id = ?', [id]);
+      }
+    }
+    if (plan.next case final edition?) {
+      db.execute('INSERT OR IGNORE INTO shelf_editions(id) VALUES (?)', [
+        edition.id,
+      ]);
+      db.execute(
+        'INSERT OR IGNORE INTO shelf_members(file_key, edition_id) VALUES (?, ?)',
+        [edition.files.single.key, edition.id],
+      );
+      db.execute('UPDATE shelf_editions SET preferred_key = ? WHERE id = ?', [
+        edition.preferredKey,
+        edition.id,
+      ]);
+      _savePageEdition(db, edition);
+    }
+  }
+  return true;
+}
+
+void _savePageEdition(Database db, BookEdition edition) {
+  final keys = _EditionSortKeys(edition);
+  db.execute('INSERT INTO edition_pages VALUES (?, ?, ?, ?, ?, ?, ?)', [
+    edition.id,
+    _sortBytes(keys.title),
+    _sortBytes(keys.author),
+    (keys.displayFile.author ?? '').isEmpty ? 1 : 0,
+    keys.recent,
+    edition.formats.fold<int>(0, (bits, f) => bits | (1 << f.index)),
+    _encodeEdition(edition),
+  ]);
+  for (final file in edition.files) {
+    if (file.locator case final locator?) {
+      db.execute('INSERT INTO edition_page_files VALUES (?, ?, ?)', [
+        locator.locationId,
+        locator.key,
+        edition.id,
+      ]);
+    }
+    for (final key in {..._evidence(file), ..._candidateKeys(file)}) {
+      db.execute('INSERT OR IGNORE INTO edition_page_keys VALUES (?, ?)', [
+        key,
+        edition.id,
+      ]);
+    }
+    db.execute('INSERT INTO edition_page_search VALUES (?, ?)', [
+      edition.id,
+      _normalized('${file.title}\n${file.author ?? ''}\n${file.name}'),
+    ]);
+  }
+}
+
+// SQLite compares BLOB bytes. Big-endian UTF-16 preserves Dart's string order
+// without a Dart callback on every comparison while building three indexes.
+Uint8List _sortBytes(String value) {
+  final bytes = Uint8List(value.length * 2);
+  for (var i = 0; i < value.length; i++) {
+    final unit = value.codeUnitAt(i);
+    bytes[i * 2] = unit >> 8;
+    bytes[i * 2 + 1] = unit & 255;
+  }
+  return bytes;
+}
+
+List<EditionFile> _sourceFiles(
+  Database db, {
+  String? location,
+  String? locatorKey,
+}) {
+  final files = <EditionFile>[];
+  for (final row in db.select(
+    '''SELECT f.location_id, f.locator_key, f.name, f.size, f.revision,
+      p.title, p.author, p.cover IS NOT NULL, p.publication_metadata, l.label, f.folder_name, p.protection
+    FROM library_source_files f JOIN library_locations l ON l.id = f.location_id
+    LEFT JOIN library_source_previews p ON p.location_id = f.location_id AND p.locator_key = f.locator_key
+    WHERE l.removed = 0 ${location == null ? '' : 'AND f.location_id = ? AND f.locator_key = ?'}''',
+    location == null ? [] : [location, locatorKey],
+  )) {
+    final locator = (
+      locationId: row.columnAt(0) as String,
+      key: row.columnAt(1) as String,
+    );
+    final name = row.columnAt(2) as String;
+    final format = BookFormat.fromExtension(name.split('.').last);
+    if (format == null) continue;
+    final size = row.columnAt(3) as int?;
+    files.add(
+      EditionFile(
+        key: sourceEditionKey(locator, size, row.columnAt(4) as String?),
+        locator: locator,
+        title:
+            row.columnAt(5) as String? ??
+            name.replaceFirst(RegExp(r'\.[^.]+$'), '').replaceAll('_', ' '),
+        author: row.columnAt(6) as String?,
+        format: format,
+        name: name,
+        source: row.columnAt(9) as String,
+        size: size,
+        hasCover: row.columnAt(7) == 1,
+        publication: PublicationMetadata.decode(row.columnAt(8) as String?),
+        folderName: row.columnAt(10) as String?,
+        protection: BookProtection.values.byName(
+          row.columnAt(11) as String? ?? 'none',
+        ),
+      ),
+    );
+  }
+  return files;
+}
+
+String _encodeEdition(BookEdition edition) => jsonEncode([
+  edition.id,
+  edition.preferredKey,
+  {
+    for (final e in edition.possibleMatches.entries)
+      e.key: e.value.map((v) => v.index).toList(),
+  },
+  [
+    for (final f in edition.files)
+      [
+        f.key,
+        f.title,
+        f.author,
+        f.format.index,
+        f.name,
+        f.source,
+        f.size,
+        f.hasCover,
+        f.publication.encode(),
+        f.locator == null ? null : [f.locator!.locationId, f.locator!.key],
+        f.unavailable,
+        [
+          for (final l in f.locations) [l.label, l.key, l.unavailable],
+        ],
+        f.folderName,
+        f.protection.index,
+        if (f.book case final b?)
+          [
+            b.id,
+            b.title,
+            b.author,
+            b.format.index,
+            b.path,
+            b.storageKind.index,
+            b.originalPath,
+            b.contentHash,
+            b.fileSize,
+            b.hasCover,
+            b.progress,
+            b.dateAdded,
+            b.lastRead,
+            b.locationFailure?.index,
+            b.located,
+            b.keptOnDevice,
+            b.protection.index,
+            b.protectionChecked,
+          ]
+        else
+          null,
+      ],
+  ],
+]);
+
+BookEdition _decodeEdition(String payload) {
+  final value = jsonDecode(payload) as List;
+  return BookEdition(
+    value[0] as String,
+    List.unmodifiable([
+      for (final f in value[3] as List)
+        EditionFile(
+          key: f[0] as String,
+          title: f[1] as String,
+          author: f[2] as String?,
+          format: BookFormat.values[f[3] as int],
+          name: f[4] as String,
+          source: f[5] as String,
+          size: f[6] as int?,
+          hasCover: f[7] as bool,
+          publication: PublicationMetadata.decode(f[8] as String),
+          locator: f[9] == null
+              ? null
+              : (locationId: f[9][0] as String, key: f[9][1] as String),
+          unavailable: f[10] as bool,
+          locations: List.unmodifiable([
+            for (final l in f[11] as List)
+              (
+                label: l[0] as String,
+                key: l[1] as String,
+                unavailable: l[2] as bool,
+              ),
+          ]),
+          folderName: f[12] as String?,
+          protection: BookProtection.values[f[13] as int],
+          book: f[14] == null ? null : _decodeBook(f[14] as List),
+        ),
+    ]),
+    preferredKey: value[1] as String?,
+    possibleMatches: Map.unmodifiable({
+      for (final e in (value[2] as Map).entries)
+        e.key as String: Set<EditionMatchEvidence>.unmodifiable(
+          (e.value as List).map((i) => EditionMatchEvidence.values[i as int]),
+        ),
+    }),
+  );
+}
+
+Book _decodeBook(List b) => Book(
+  id: b[0] as int,
+  title: b[1] as String,
+  author: b[2] as String?,
+  format: BookFormat.values[b[3] as int],
+  path: b[4] as String,
+  storageKind: StorageKind.values[b[5] as int],
+  originalPath: b[6] as String,
+  contentHash: b[7] as String,
+  fileSize: b[8] as int,
+  hasCover: b[9] as bool,
+  progress: (b[10] as num).toDouble(),
+  dateAdded: b[11] as String,
+  lastRead: b[12] as String?,
+  locationFailure: b[13] == null ? null : LocationFailure.values[b[13] as int],
+  located: b[14] as bool,
+  keptOnDevice: b[15] as bool,
+  protection: BookProtection.values[b[16] as int],
+  protectionChecked: b[17] as bool,
+);
