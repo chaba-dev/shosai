@@ -148,6 +148,11 @@ final class LibraryFolders {
                   : _refreshFailures[grant.id],
             ),
       ]);
+
+  /// Each connection's last scan or refresh failure, by connection id. A
+  /// connection that last read without one is absent.
+  Map<String, LocationFailure?> get failures =>
+      Map.unmodifiable({..._refreshFailures, ..._scanFailures});
   bool _discovered = false;
   bool _catalogLoaded = false;
   bool _loaded = false;
@@ -808,9 +813,12 @@ final class LibraryFolders {
     _generations[current.id] = generation;
     _cancelPreviews(current.id);
     _discovered = false;
+    // The new authorization just listed the source, so neither an earlier
+    // refresh nor an earlier scan failure describes it any more.
     _refreshFailures = Map.unmodifiable(
       {..._refreshFailures}..remove(current.id),
     );
+    _scanFailures = Map.unmodifiable({..._scanFailures}..remove(current.id));
     try {
       await provider.release(current);
     } catch (_) {

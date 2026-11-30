@@ -29,9 +29,21 @@ final class FoldersAddGoogleDriveRequested extends FoldersMessage {
   const FoldersAddGoogleDriveRequested();
 }
 
+/// Opens the first connection that must be reconnected, if any: the
+/// library's reconnect notice leads here.
+final class FoldersAttentionRequested extends FoldersMessage {
+  const FoldersAttentionRequested();
+}
+
 final class FoldersSelected extends FoldersMessage {
   const FoldersSelected(this.id);
   final String id;
+}
+
+/// Closes a connection's details, including a folder being chosen; a new
+/// connection whose folder was not chosen yet is released.
+final class FoldersClosed extends FoldersMessage {
+  const FoldersClosed();
 }
 
 final class FoldersChooseDirectoryRequested extends FoldersMessage {
@@ -80,12 +92,14 @@ final class _FoldersLoaded extends FoldersMessage {
   const _FoldersLoaded(
     this.revision,
     this.grants, {
+    this.failures = const {},
     this.selected,
     this.then,
     this.verification,
   });
   final int revision;
   final List<LibraryConnection> grants;
+  final Map<String, LocationFailure?> failures;
   final String? selected;
   final FoldersMessage? then;
   final ({int verified, int unavailable})? verification;
@@ -113,6 +127,7 @@ final class _FoldersFailed extends FoldersMessage {
 final class FoldersModel {
   const FoldersModel({
     this.grants = const [],
+    this.failures = const {},
     this.selected,
     this.parents = const [],
     this.entries = const [],
@@ -125,6 +140,10 @@ final class FoldersModel {
     this.verification,
   });
   final List<LibraryConnection> grants;
+
+  /// Each connection's last scan or refresh failure, by id; absent when it
+  /// last read without one.
+  final Map<String, LocationFailure?> failures;
   final String? selected;
   final List<LocationEntry> parents;
   final List<LocationEntry> entries;
@@ -137,7 +156,7 @@ final class FoldersModel {
   final ({int verified, int unavailable})? verification;
 }
 
-/// Dialog-local navigation state. Connections and imported content belong to
+/// Settings-local navigation state. Connections and imported content belong to
 /// the shared application service, so closing this controller cancels work but
 /// never destroys durable books or notes.
 final class FoldersController extends ChangeNotifier {
@@ -171,6 +190,12 @@ final class FoldersController extends ChangeNotifier {
   final bool supportsFolders;
   final Future<bool> Function(LibraryConnection connection) _confirmRemoval;
   FoldersModel _model = const FoldersModel();
+
+  /// Whether a connection was added, reconnected, pointed at another folder,
+  /// checked or removed since this controller started, so the library
+  /// rescans its sources once the controller is done.
+  bool get changed => _changed;
+  bool _changed = false;
   FoldersModel get model => _model;
   int _revision = 0;
   bool _closed = false;
@@ -200,6 +225,7 @@ final class FoldersController extends ChangeNotifier {
           (revision, _) async => _FoldersLoaded(
             revision,
             await _folders.list(),
+            failures: _folders.failures,
             then: message.then,
           ),
         );
@@ -226,16 +252,46 @@ final class FoldersController extends ChangeNotifier {
             }
             try {
               await _folders.add(grant);
+              _changed = true;
             } catch (_) {
               await _discard(grant);
               rethrow;
             }
           }
-          return _FoldersLoaded(revision, await _folders.list());
+          return _FoldersLoaded(
+            revision,
+            await _folders.list(),
+            failures: _folders.failures,
+          );
         });
+      case FoldersAttentionRequested():
+        if (_model.busy) return;
+        final grant = _model.grants
+            .where(
+              (grant) => _model.failures[grant.id] == LocationFailure.revoked,
+            )
+            .firstOrNull;
+        if (grant != null) dispatch(FoldersSelected(grant.id));
       case FoldersSelected():
         if (_model.busy) return;
-        _emit(FoldersModel(grants: _model.grants, selected: message.id));
+        _emit(
+          FoldersModel(
+            grants: _model.grants,
+            failures: _model.failures,
+            selected: message.id,
+          ),
+        );
+      case FoldersClosed():
+        if (_model.saving || _model.selected == null) return;
+        if (_model.pending != null) {
+          dispatch(const FoldersCancelRequested());
+          return;
+        }
+        // A folder listing or a book check still running for the details
+        // has nothing left to show.
+        _revision++;
+        _cancellation?.cancel();
+        _emit(FoldersModel(grants: _model.grants, failures: _model.failures));
       case FoldersReconnectRequested():
         if (_model.busy || _model.pending != null || _model.choosingDirectory) {
           return;
@@ -257,6 +313,7 @@ final class FoldersController extends ChangeNotifier {
                 authorization,
                 cancellation: cancellation,
               );
+              _changed = true;
             } finally {
               // Adopted credentials are retained; every other completion,
               // including authorization returning after close, is released.
@@ -267,6 +324,7 @@ final class FoldersController extends ChangeNotifier {
           return _FoldersLoaded(
             revision,
             await _folders.list(),
+            failures: _folders.failures,
             selected: previous.id,
           );
         });
@@ -283,9 +341,11 @@ final class FoldersController extends ChangeNotifier {
             id,
             cancellation: cancellation,
           );
+          _changed = true;
           return _FoldersLoaded(
             revision,
             await _folders.list(),
+            failures: _folders.failures,
             selected: id,
             verification: verification,
           );
@@ -295,6 +355,7 @@ final class FoldersController extends ChangeNotifier {
         _emit(
           FoldersModel(
             grants: _model.grants,
+            failures: _model.failures,
             selected: _model.selected,
             choosingDirectory: true,
           ),
@@ -314,6 +375,7 @@ final class FoldersController extends ChangeNotifier {
           if (pending != null) {
             // Explicit confirmation is the adoption boundary, including root.
             await _folders.add(pending.withDirectory(directory?.key, label));
+            _changed = true;
           } else {
             await _folders.configure(
               id,
@@ -321,14 +383,24 @@ final class FoldersController extends ChangeNotifier {
               label: label,
             );
           }
-          return _FoldersLoaded(revision, await _folders.list(), selected: id);
+          _changed = true;
+          return _FoldersLoaded(
+            revision,
+            await _folders.list(),
+            failures: _folders.failures,
+            selected: id,
+          );
         }, saving: true);
       case FoldersCancelRequested():
         final pending = _model.pending;
         if (pending == null || _model.saving) return;
         _effect((revision, _) async {
           await _discard(pending);
-          return _FoldersLoaded(revision, await _folders.list());
+          return _FoldersLoaded(
+            revision,
+            await _folders.list(),
+            failures: _folders.failures,
+          );
         }, saving: true);
       case FoldersRetryRequested():
         if (!_model.busy && _model.choosingDirectory) {
@@ -340,6 +412,7 @@ final class FoldersController extends ChangeNotifier {
           _emit(
             FoldersModel(
               grants: _model.grants,
+              failures: _model.failures,
               selected: _model.selected,
               choosingDirectory: true,
               pending: _model.pending,
@@ -351,19 +424,24 @@ final class FoldersController extends ChangeNotifier {
       case FoldersBackRequested():
         if (_model.saving || (_model.busy && _model.pending == null)) return;
         if (!_model.choosingDirectory) {
-          _emit(FoldersModel(grants: _model.grants));
+          _emit(FoldersModel(grants: _model.grants, failures: _model.failures));
         } else if (_model.parents.isEmpty) {
           if (_model.pending != null) {
             dispatch(const FoldersCancelRequested());
           } else {
             _emit(
-              FoldersModel(grants: _model.grants, selected: _model.selected),
+              FoldersModel(
+                grants: _model.grants,
+                failures: _model.failures,
+                selected: _model.selected,
+              ),
             );
           }
         } else {
           _emit(
             FoldersModel(
               grants: _model.grants,
+              failures: _model.failures,
               selected: _model.selected,
               choosingDirectory: true,
               pending: _model.pending,
@@ -387,14 +465,20 @@ final class FoldersController extends ChangeNotifier {
           if (await _confirmRemoval(grant)) {
             cancellation.throwIfCancelled();
             await _folders.remove(grant.id);
+            _changed = true;
           }
-          return _FoldersLoaded(revision, await _folders.list());
+          return _FoldersLoaded(
+            revision,
+            await _folders.list(),
+            failures: _folders.failures,
+          );
         });
       case _FoldersLoaded():
         if (message.revision != _revision) return;
         _emit(
           FoldersModel(
             grants: List.unmodifiable(message.grants),
+            failures: message.failures,
             selected: message.selected,
             verification: message.verification,
           ),
@@ -405,6 +489,7 @@ final class FoldersController extends ChangeNotifier {
         _emit(
           FoldersModel(
             grants: _model.grants,
+            failures: _model.failures,
             selected: message.grant.id,
             pending: message.grant,
             choosingDirectory: true,
@@ -416,6 +501,7 @@ final class FoldersController extends ChangeNotifier {
         _emit(
           FoldersModel(
             grants: _model.grants,
+            failures: _model.failures,
             selected: _model.selected,
             choosingDirectory: true,
             pending: _model.pending,
@@ -429,6 +515,7 @@ final class FoldersController extends ChangeNotifier {
         _emit(
           FoldersModel(
             grants: _model.grants,
+            failures: _model.failures,
             selected: _model.selected,
             choosingDirectory: _model.choosingDirectory,
             pending: _model.pending,
@@ -483,6 +570,7 @@ final class FoldersController extends ChangeNotifier {
     _emit(
       FoldersModel(
         grants: _model.grants,
+        failures: _model.failures,
         selected: _model.selected,
         choosingDirectory: _model.choosingDirectory,
         pending: _model.pending,

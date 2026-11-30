@@ -14,12 +14,12 @@ import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
 import 'package:shosai_flutter/library/folders_controller.dart';
-import 'package:shosai_flutter/library/folders_view.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/main.dart' show ShosaiShell;
 import 'package:shosai_flutter/reader/pdf/pdfrx_engine.dart';
 
 import '../support/production_shell_harness.dart';
+import '../support/settings_sources_harness.dart';
 
 /// A local test adapter whose configuration has no folder-grant fields. This
 /// exercises the Settings/service contract, not a pretend cloud integration.
@@ -316,7 +316,7 @@ void main() {
             locale: locale,
             home: RepaintBoundary(
               key: harnessBoundaryKey,
-              child: LibraryFoldersDialog(controller: controller),
+              child: SettingsSourcesHarness(controller: controller),
             ),
           ),
         );
@@ -338,7 +338,7 @@ void main() {
 
         await settle();
         expect(find.text(l10n.locationReconnect), findsNothing);
-        await tester.tap(find.text(providerLabel));
+        await tester.tap(find.byKey(const ValueKey('settings-source-saved')));
         await tester.pumpAndSettle();
         expect(find.text(l10n.locationReconnectDescription), findsOneWidget);
         await captureHarnessArtifact(
@@ -363,10 +363,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.byType(LinearProgressIndicator), findsOneWidget);
-        for (final label in [
-          l10n.locationReconnect,
-          l10n.locationChooseFolder,
-        ]) {
+        for (final label in [l10n.locationReconnect, l10n.locationCheckBooks]) {
           expect(
             tester.getSemantics(find.text(label)),
             isSemantics(
@@ -400,10 +397,7 @@ void main() {
           await tester.scrollUntilVisible(
             find.text(l10n.locationCheckBooks),
             100,
-            scrollable: find.descendant(
-              of: find.byType(ListView),
-              matching: find.byType(Scrollable),
-            ),
+            scrollable: SettingsSourcesHarness.detailsScrollable,
           );
           if (busy) {
             await tester.pump(const Duration(milliseconds: 200));
@@ -554,20 +548,8 @@ void main() {
           openBook: (_) async {},
           drainReaderSaves: (_) async {},
           localizations: () => l10n,
-          manageConnections: (_) async {
-            managed++;
-            failure = null;
-            final previous = (await folders.list()).single;
-            await folders.reconnect(
-              previous,
-              LibraryConnection(
-                previous.id,
-                previous.label,
-                previous.provider,
-                {'root': provider.root, 'credential': 'new-device-key'},
-              ),
-            );
-          },
+          // The reconnect notice opens the connections in Settings.
+          manageConnections: (_) => managed++,
         );
         tester.view.physicalSize = withBooks
             ? const Size(1024, 768)
@@ -628,6 +610,23 @@ void main() {
           await tester.tap(find.text(l10n.libraryLocations));
           await settle();
           expect(managed, 1);
+          // Settings reconnects the source and, once left, refreshes the
+          // library.
+          failure = null;
+          await tester.runAsync(() async {
+            final previous = (await folders.list()).single;
+            await folders.reconnect(
+              previous,
+              LibraryConnection(
+                previous.id,
+                previous.label,
+                previous.provider,
+                {'root': provider.root, 'credential': 'new-device-key'},
+              ),
+            );
+          });
+          controller.dispatch(const LibraryRefreshed());
+          await settle();
           expect(controller.model.displayError, isNull);
           expect(
             controller.model.books.length,
@@ -1518,16 +1517,18 @@ void main() {
     expect(find.text('Connections'), findsNothing);
     await tester.tap(find.text('Settings'));
     await settle();
-    expect(find.text('Library connections'), findsOneWidget);
-    final continuous = find.byType(ShadSwitch).first;
+    // Settings opens on its sources, listed in place.
+    expect(find.text('Books one'), findsOneWidget);
+    expect(find.text('Books two'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings-tab-reading')));
+    await settle();
+    final continuous = find.byType(ShadSwitch).last;
     final before = tester.widget<ShadSwitch>(continuous).value;
     await tester.tap(continuous);
-    await tester.tap(find.text('Manage connections'));
+    await tester.tap(find.byKey(const ValueKey('settings-tab-sources')));
     await settle();
-    expect(find.text('Books one'), findsOneWidget);
-    expect(find.text('Connect Dropbox'), findsOneWidget);
     await captureHarnessArtifact(tester, 'dropbox-connections');
-    await tester.tap(find.text('Connect Dropbox'));
+    await tester.tap(find.byKey(const ValueKey('settings-add-dropbox')));
     await settle();
     if (DropboxConnectionProvider.defaultClientId.isEmpty) {
       expect(authorization, null);
@@ -1547,34 +1548,20 @@ void main() {
     }
     await settle();
     expect((await tester.runAsync(core.folders.list))!.length, 2);
-    expect(
-      find.descendant(
-        of: find.byType(LibraryFoldersDialog),
-        matching: find.text('Books two'),
-      ),
-      findsOneWidget,
-    );
-    final first = find.ancestor(
-      of: find.text('Books one'),
-      matching: find.byType(ListTile),
-    );
-    await tester.tap(
-      find.descendant(of: first, matching: find.byIcon(Icons.link_off)),
-    );
+    expect(find.text('Books two'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings-source-one')));
     await settle();
-    await tester.tap(find.widgetWithText(ShadButton, 'Disconnect folder').last);
+    expect(find.byKey(const ValueKey('settings-source-panel')), findsOne);
+    await tester.tap(find.byKey(const ValueKey('settings-source-disconnect')));
+    await settle();
+    expect(find.text('Disconnect Books one?'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings-disconnect-confirm')));
     await settle();
     expect(find.text('Books one'), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byType(LibraryFoldersDialog),
-        matching: find.text('Books two'),
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Close'));
+    expect(find.text('Books two'), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-source-panel')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('settings-tab-reading')));
     await settle();
-    expect(find.text('Library connections'), findsOneWidget);
     expect(
       tester.widget<ShadSwitch>(continuous).value,
       !before,
@@ -1693,7 +1680,7 @@ void main() {
             locale: locale,
             home: RepaintBoundary(
               key: harnessBoundaryKey,
-              child: LibraryFoldersDialog(controller: controller),
+              child: SettingsSourcesHarness(controller: controller),
             ),
           ),
         );
@@ -1715,21 +1702,20 @@ void main() {
         }
 
         await settle();
-        expect(find.text(l10n.dropboxConnect), findsOneWidget);
-        expect(find.text(l10n.locationAddGoogleDrive), findsOneWidget);
-        await tester.tap(
-          find.text(switch (action) {
-            'dropbox' => l10n.dropboxConnect,
-            'google-drive' => l10n.locationAddGoogleDrive,
-            _ => l10n.locationAddFolder,
-          }),
+        expect(find.byKey(const ValueKey('settings-add-dropbox')), findsOne);
+        expect(
+          find.byKey(const ValueKey('settings-add-google-drive')),
+          findsOne,
         );
+        await tester.tap(find.byKey(ValueKey('settings-add-$action')));
         await settle();
         if (action == 'folder') {
           await tester.tap(find.text('Books'));
           await settle();
           expect(find.text(l10n.locationSourceFolder), findsOneWidget);
-          await tester.tap(find.text(l10n.locationChooseFolder));
+          await tester.tap(
+            find.byKey(const ValueKey('settings-source-change')),
+          );
           await settle();
         } else {
           expect(find.text(l10n.locationConfirmSource), findsOneWidget);
@@ -1757,18 +1743,12 @@ void main() {
           await settle();
           expect(await tester.runAsync(folders.list), isEmpty);
           expect(provider.released, hasLength(1));
-          expect(find.text(l10n.dropboxConnect), findsOneWidget);
+          expect(controller.model.selected, isNull);
           await captureHarnessArtifact(
             tester,
             'onboarding-$action-${locale.languageCode}-cancelled',
           );
-          await tester.tap(
-            find.text(
-              action == 'dropbox'
-                  ? l10n.dropboxConnect
-                  : l10n.locationAddGoogleDrive,
-            ),
-          );
+          await tester.tap(find.byKey(ValueKey('settings-add-$action')));
           await settle();
         }
         expect(find.text('unopened.pdf'), findsNothing);
@@ -1804,7 +1784,9 @@ void main() {
           'root': source.path,
           'setup': action,
         });
-        await tester.tap(find.widgetWithText(ShadButton, l10n.locationRemove));
+        await tester.tap(
+          find.byKey(const ValueKey('settings-source-disconnect')),
+        );
         await settle();
         expect(find.text('Books'), findsNothing);
         expect((await tester.runAsync(library.page))!.bookCount, 0);
@@ -1816,6 +1798,103 @@ void main() {
       },
     );
   }
+
+  group('Settings sources', () {
+    late Directory directory;
+    late Store store;
+    late _FixtureProvider provider;
+    late LibraryFolders folders;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('settings-sources');
+      store = await Store.open('${directory.path}/library.sqlite3');
+      provider = _FixtureProvider(directory.path, id: 'dropbox');
+      folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [provider],
+      );
+    });
+
+    tearDown(() async {
+      await folders.close();
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+
+    FoldersController controllerFor(String credential) => FoldersController(
+      folders: folders,
+      setup: (_) async => null,
+      setupDropbox: (id) async => LibraryConnection(id, 'Dropbox', 'dropbox', {
+        'root': directory.path,
+        'credential': credential,
+      }),
+      confirmRemoval: (_) async => false,
+    );
+
+    test('the reconnect notice opens the source that stopped allowing '
+        'access, and reconnecting clears its status', () async {
+      for (final (id, credential) in [('working', 'ok'), ('revoked', 'gone')]) {
+        await folders.add(
+          LibraryConnection(id, id, 'dropbox', {
+            'root': directory.path,
+            'credential': credential,
+          }),
+        );
+      }
+      provider.releasedCredentials.add('gone');
+      await folders.discover();
+      final controller = controllerFor('new');
+      addTearDown(controller.dispose);
+
+      controller.dispatch(
+        const FoldersStarted(then: FoldersAttentionRequested()),
+      );
+      await controller.drain();
+      expect(controller.model.selected, 'revoked');
+      expect(controller.model.failures, {'revoked': LocationFailure.revoked});
+      expect(controller.changed, isFalse);
+
+      controller.dispatch(const FoldersReconnectRequested());
+      await controller.drain();
+      expect(controller.model.selected, 'revoked');
+      expect(
+        controller.model.failures,
+        isEmpty,
+        reason: 'the new authorization has read the source',
+      );
+      expect(
+        controller.model.grants
+            .firstWhere((grant) => grant.id == 'revoked')
+            .configuration['credential'],
+        'new',
+      );
+      expect(controller.changed, isTrue, reason: 'the library rescans');
+    });
+
+    test('closing a new connection before its folder is chosen releases '
+        'it', () async {
+      final controller = controllerFor('pending');
+      addTearDown(controller.dispose);
+      controller.dispatch(
+        const FoldersStarted(then: FoldersAddDropboxRequested()),
+      );
+      await controller.drain();
+      expect(controller.model.pending, isNotNull);
+      expect(controller.model.choosingDirectory, isTrue);
+
+      controller.dispatch(const FoldersClosed());
+      await controller.drain();
+      expect(controller.model.selected, isNull);
+      expect(controller.model.pending, isNull);
+      expect(await folders.list(), isEmpty);
+      expect(provider.releasedCredentials, contains('pending'));
+      expect(controller.changed, isFalse);
+    });
+  });
 
   test(
     'pending cloud cancellation isolates saved roots and ignores late pages',

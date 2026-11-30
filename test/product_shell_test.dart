@@ -647,7 +647,7 @@ void main() {
     expect(find.byType(ShadDialog), findsNothing);
     expect(find.text('Save'), findsNothing);
     expect(find.text('Cancel'), findsNothing);
-    expect(find.text('Reader theme'), findsOneWidget);
+    expect(find.text('Page theme'), findsOneWidget);
     expect(find.text('Continuous reading'), findsOneWidget);
     expect(
       find.text(
@@ -655,9 +655,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('EPUB text size'), findsOneWidget);
-    expect(find.text('EPUB line spacing'), findsOneWidget);
-    expect(find.text('PDF zoom'), findsOneWidget);
+    expect(find.text('Text size'), findsOneWidget);
+    expect(find.text('Line spacing'), findsOneWidget);
 
     Future<void> settlePopover() async {
       for (var i = 0; i < 12; i += 1) {
@@ -665,9 +664,9 @@ void main() {
       }
     }
 
-    await tester.tap(find.text('Paper'));
+    await tester.tap(find.text('Night'));
     await settlePopover();
-    await tester.tap(find.text('Night').last);
+    await tester.ensureVisible(find.text('Continuous reading'));
     await settlePopover();
     await tester.tap(find.text('Continuous reading'));
     await tester.pump();
@@ -678,12 +677,13 @@ void main() {
 
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();
-    expect(find.text('Reader theme'), findsNothing);
+    expect(find.text('Page theme'), findsNothing);
     await _openReaderSettings(tester);
     expect(find.text('Night'), findsOneWidget);
     expect(
-      tester.widget<ShadSwitch>(find.byType(ShadSwitch).first).value,
+      tester.widget<ShadSwitch>(find.byType(ShadSwitch).last).value,
       isTrue,
+      reason: 'Continuous reading is the last switch',
     );
   });
 
@@ -710,6 +710,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await _openReaderSettings(tester);
+    await tester.tap(find.byKey(const ValueKey('settings-tab-pdfComics')));
+    await tester.pumpAndSettle();
 
     expect(find.text('275% (custom)'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -747,7 +749,7 @@ void main() {
       expect(bridge.savedSettings?.continuous, isTrue);
       await tester.tap(find.text('Library'));
       await tester.pumpAndSettle();
-      expect(find.text('Reader theme'), findsNothing);
+      expect(find.text('Page theme'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1230,21 +1232,19 @@ void main() {
     await bridge.disposed.future;
   });
 
-  for (final adapter in ['picker', 'removal', 'connections']) {
+  for (final adapter in ['picker', 'removal']) {
     test(
       '$adapter affirmative completion after dispose makes no bridge writes',
       () async {
         final bridge = _ControlledLibraryBridge();
         final picker = Completer<LibraryImportSelection?>();
         final removal = Completer<bool>();
-        final connections = Completer<void>();
         final controller = LibraryController(
           bridge: bridge,
           confirmRemoval: (_) => removal.future,
           pickImport: () => picker.future,
           openBook: (_) async {},
           drainReaderSaves: (_) async {},
-          manageConnections: (_) => connections.future,
         );
         controller.dispatch(const LibraryStarted());
         await _waitUntil(() => !controller.model.busy);
@@ -1253,8 +1253,6 @@ void main() {
             controller.dispatch(const LibraryImportRequested());
           case 'removal':
             controller.dispatch(LibraryBookRemovalRequested(_book(1, 'Book')));
-          case 'connections':
-            controller.dispatch(const LibraryConnectionsRequested());
         }
         await Future<void>.delayed(Duration.zero);
         controller.dispose();
@@ -1265,8 +1263,6 @@ void main() {
             );
           case 'removal':
             removal.complete(true);
-          case 'connections':
-            connections.complete();
         }
         await bridge.disposed.future;
         expect(bridge.importCalls, 0);

@@ -92,8 +92,7 @@ SDK handoff/cancellation acceptance does not validate this browser-only flow.
 
 ## Use and recovery
 
-In Settings → Library connections → Manage connections, choose **Connect
-Dropbox**, approve access in the browser, and return to Shōsai
+In Settings → Sources, under **Add a source**, choose **Dropbox**, approve access in the browser, and return to Shōsai
 (desktop only: enter the displayed code). Copy or
 move your books into `Apps/<app folder name>` in Dropbox. That app folder
 is shown as **Dropbox app folder**, not automatically saved as a source. Before

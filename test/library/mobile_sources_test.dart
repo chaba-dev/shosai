@@ -7,10 +7,10 @@ import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/platform_folder_location.dart';
 import 'package:shosai_flutter/library/folders_controller.dart';
-import 'package:shosai_flutter/library/folders_view.dart';
 import 'package:shosai_flutter/library/view.dart';
 
 import '../support/production_shell_harness.dart';
+import '../support/settings_sources_harness.dart';
 
 /// A folder-backed adapter registered under [id], so one fixture stands in
 /// for a device folder (`folder`) and a storage account (`dropbox`).
@@ -170,8 +170,9 @@ void main() {
     expect(folderSetups, 0, reason: 'no folder is connected on mobile');
   });
 
-  testWidgets('the mobile connections dialog lists an old folder only to '
-      'disconnect it', (tester) async {
+  testWidgets('mobile Settings lists an old folder only to disconnect it', (
+    tester,
+  ) async {
     late final LibraryFolders folders;
     late final Directory directory;
     late final Store store;
@@ -200,7 +201,7 @@ void main() {
 
     await tester.pumpWidget(
       productionShell(
-        home: Scaffold(body: LibraryFoldersDialog(controller: controller)),
+        home: Scaffold(body: SettingsSourcesHarness(controller: controller)),
       ),
     );
     await tester.runAsync(() async {
@@ -209,18 +210,19 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(find.text('Connect folder'), findsNothing);
+    expect(find.byKey(const ValueKey('settings-add-folder')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-add-dropbox')), findsOneWidget);
+    expect(find.text('Folders aren’t read on phones and tablets'), findsOne);
+
+    await tester.tap(find.text('Device'));
+    await tester.pumpAndSettle();
+    // Its details offer nothing to browse or check, only disconnecting.
+    expect(find.byKey(const ValueKey('settings-source-change')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-source-check')), findsNothing);
     expect(
-      find.text('Manage the storage accounts that supply your library.'),
+      find.byKey(const ValueKey('settings-source-disconnect')),
       findsOneWidget,
     );
-    expect(find.text('Connect Dropbox'), findsOneWidget);
-    expect(find.text('Folders aren’t read on phones and tablets'), findsOne);
-    expect(find.byTooltip('Disconnect folder'), findsNWidgets(2));
-    final device = tester.widget<ListTile>(
-      find.ancestor(of: find.text('Device'), matching: find.byType(ListTile)),
-    );
-    expect(device.onTap, isNull, reason: 'its folder cannot be browsed');
   });
 
   group('controller', () {
@@ -275,7 +277,7 @@ void main() {
         pickImport: () async => const LibraryImportSelection.connect(
           LibraryConnectionKind.googleDrive,
         ),
-        manageConnections: (start) async => starts.add(start),
+        manageConnections: starts.add,
       );
       addTearDown(controller.dispose);
       controller.dispatch(const LibraryStarted());

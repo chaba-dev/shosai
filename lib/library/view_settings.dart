@@ -1,0 +1,683 @@
+part of 'view.dart';
+
+/// A part of Settings: its own tab on tablets and desktop, a section of the
+/// one page on phones.
+enum _SettingsSection { sources, reading, pdfComics }
+
+/// The Settings place (`docs/design-system.md`, Settings): the book sources,
+/// then the settings every book opens with. Changes apply and save as they
+/// are made.
+class _SettingsPage extends StatelessWidget {
+  const _SettingsPage({
+    required this.layout,
+    required this.model,
+    required this.folders,
+    required this.section,
+    required this.onSection,
+    required this.onChanged,
+    required this.onRetry,
+  });
+
+  final ShellLayout layout;
+  final LibraryModel model;
+
+  /// The connections while Settings shows; null where this build has none.
+  final FoldersController? folders;
+  final _SettingsSection section;
+  final ValueChanged<_SettingsSection> onSection;
+  final ValueChanged<FlutterReaderSettings> onChanged;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final folders = this.folders;
+    if (folders == null) return _build(context, null);
+    return ListenableBuilder(
+      listenable: folders,
+      builder: (context, _) => _build(context, folders),
+    );
+  }
+
+  Widget _build(BuildContext context, FoldersController? folders) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final phone = layout == ShellLayout.phone;
+    final gutter = switch (layout) {
+      ShellLayout.phone => ShosaiTokens.space4,
+      ShellLayout.tablet => ShosaiTokens.space6,
+      ShellLayout.desktop => ShosaiTokens.space7,
+    };
+    final sections = [
+      if (folders != null) _SettingsSection.sources,
+      _SettingsSection.reading,
+      _SettingsSection.pdfComics,
+    ];
+    final current = sections.contains(section) ? section : sections.first;
+    final settings = model.settings;
+    Widget body(_SettingsSection section) => switch (section) {
+      _SettingsSection.sources => SourcesSection(
+        layout: layout,
+        folders: folders!,
+      ),
+      _ when settings == null => const Center(
+        child: CircularProgressIndicator(),
+      ),
+      _SettingsSection.reading => _ReadingSettings(
+        layout: layout,
+        value: settings,
+        onChanged: onChanged,
+      ),
+      _SettingsSection.pdfComics => _PdfComicsSettings(
+        layout: layout,
+        value: settings,
+        onChanged: onChanged,
+      ),
+    };
+    String? intro(_SettingsSection section) => switch (section) {
+      _SettingsSection.sources => l10n.settingsSourcesIntro,
+      _SettingsSection.reading => l10n.settingsReadingIntro,
+      _SettingsSection.pdfComics => null,
+    };
+    final attention = folders?.model.failures.values.any(
+      (failure) => failure == LocationFailure.revoked,
+    );
+    final page = ColoredBox(
+      color: palette.canvas,
+      child: SafeArea(
+        bottom: !phone,
+        child: SingleChildScrollView(
+          key: const ValueKey('settings-page'),
+          padding: EdgeInsets.fromLTRB(gutter, gutter * .75, gutter, gutter),
+          child: Align(
+            alignment: AlignmentDirectional.topStart,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      l10n.filterSettings,
+                      style: shellScreenTitleStyle(
+                        layout,
+                      ).copyWith(color: palette.ink),
+                    ),
+                  ),
+                  SizedBox(
+                    height: phone ? ShosaiTokens.space6 : ShosaiTokens.space4,
+                  ),
+                  if (model.failure == LibraryFailure.settings) ...[
+                    ShadAlert.destructive(
+                      title: Text(l10n.noticeSettingsSaveFailed),
+                      description: ShadButton.outline(
+                        onPressed: onRetry,
+                        child: Text(l10n.libraryRetry),
+                      ),
+                    ),
+                    const SizedBox(height: ShosaiTokens.space5),
+                  ],
+                  if (phone)
+                    for (final (index, section) in sections.indexed) ...[
+                      if (index > 0) const SizedBox(height: 40),
+                      _SettingsHeading(
+                        title: _sectionLabel(l10n, section),
+                        intro: intro(section),
+                      ),
+                      body(section),
+                    ]
+                  else ...[
+                    _SettingsTabs(
+                      sections: sections,
+                      current: current,
+                      attention: attention ?? false,
+                      onSelected: onSection,
+                    ),
+                    const SizedBox(height: ShosaiTokens.space5),
+                    if (intro(current) case final intro?) ...[
+                      Text(
+                        intro,
+                        style: shellInterfaceStyle(
+                          14,
+                          20,
+                        ).copyWith(color: palette.inkMuted),
+                      ),
+                      const SizedBox(height: ShosaiTokens.space4),
+                    ],
+                    body(current),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // Desktop docks a source's details beside the page; phones and tablets
+    // raise them in a sheet over the whole screen ([SourceSheet]).
+    if (layout != ShellLayout.desktop ||
+        folders == null ||
+        folders.model.selected == null) {
+      return page;
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: page),
+        SourcePanel(folders: folders, layout: layout),
+      ],
+    );
+  }
+}
+
+String _sectionLabel(AppLocalizations l10n, _SettingsSection section) =>
+    switch (section) {
+      _SettingsSection.sources => l10n.settingsSourcesTab,
+      _SettingsSection.reading => l10n.settingsReadingTab,
+      _SettingsSection.pdfComics => l10n.settingsPdfComicsTab,
+    };
+
+/// The section tabs on tablets and desktop: Search's scope chips, with a
+/// warning on Sources while a source must be reconnected.
+class _SettingsTabs extends StatelessWidget {
+  const _SettingsTabs({
+    required this.sections,
+    required this.current,
+    required this.attention,
+    required this.onSelected,
+  });
+
+  final List<_SettingsSection> sections;
+  final _SettingsSection current;
+  final bool attention;
+  final ValueChanged<_SettingsSection> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    return Semantics(
+      container: true,
+      label: l10n.settingsSections,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          spacing: ShosaiTokens.space2,
+          children: [
+            for (final section in sections)
+              ChoiceChip(
+                key: ValueKey('settings-tab-${section.name}'),
+                avatar:
+                    attention &&
+                        section == _SettingsSection.sources &&
+                        section != current
+                    ? Icon(
+                        LucideIcons.triangleAlert,
+                        size: 16,
+                        color: settingsWarningColor(palette),
+                        semanticLabel: l10n.sourceStatusReconnect,
+                      )
+                    : null,
+                label: Text(_sectionLabel(l10n, section)),
+                selected: section == current,
+                onSelected: (_) => onSelected(section),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A phone section's heading: the editorial title over a hairline that runs
+/// to the edge, then its introduction.
+class _SettingsHeading extends StatelessWidget {
+  const _SettingsHeading({required this.title, this.intro});
+
+  final String title;
+  final String? intro;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ShellPalette.of(context);
+    final intro = this.intro;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: ShosaiTokens.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 6,
+        children: [
+          // The title keeps its width and the rule takes the rest; a long
+          // title wraps before the rule is squeezed away.
+          LayoutBuilder(
+            builder: (context, constraints) => Row(
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * .8,
+                  ),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: shellEditorialStyle(
+                        22,
+                        26,
+                      ).copyWith(color: palette.ink),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: ShosaiTokens.space3),
+                Expanded(child: Container(height: 1, color: palette.line)),
+              ],
+            ),
+          ),
+          if (intro != null)
+            Text(
+              intro,
+              style: shellInterfaceStyle(
+                14,
+                20,
+              ).copyWith(color: palette.inkMuted),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One setting in a card: its label and hint, with the control beside them
+/// or, on a phone, under them. A switch stays beside its label everywhere.
+class _SettingRow extends StatelessWidget {
+  const _SettingRow({
+    required this.layout,
+    required this.label,
+    required this.control,
+    this.hint,
+    this.inline = false,
+  });
+
+  final ShellLayout layout;
+  final String label;
+  final String? hint;
+  final Widget control;
+  final bool inline;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ShellPalette.of(context);
+    final hint = this.hint;
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 2,
+      children: [
+        Text(
+          label,
+          style: shellInterfaceStyle(
+            14,
+            20,
+            weight: FontWeight.w500,
+          ).copyWith(color: palette.ink),
+        ),
+        if (hint != null)
+          Text(
+            hint,
+            style: shellInterfaceStyle(
+              13,
+              18,
+            ).copyWith(color: palette.inkMuted),
+          ),
+      ],
+    );
+    final stacked = layout == ShellLayout.phone && !inline;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ShosaiTokens.space4,
+        vertical: ShosaiTokens.space3,
+      ),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [text, control],
+            )
+          : Row(
+              // The control keeps to the trailing edge.
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(child: text),
+                const SizedBox(width: 20),
+                // At large text the control wraps rather than overflowing; a
+                // switch keeps its size and leaves the label the rest.
+                if (inline) control else Flexible(child: control),
+              ],
+            ),
+    );
+  }
+}
+
+/// A labelled switch row: the whole row toggles it.
+class _SettingToggle extends StatelessWidget {
+  const _SettingToggle({
+    required this.layout,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.hint,
+  });
+
+  final ShellLayout layout;
+  final String label;
+  final String? hint;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: InkWell(
+      onTap: () => onChanged(!value),
+      excludeFromSemantics: true,
+      canRequestFocus: false,
+      child: _SettingRow(
+        layout: layout,
+        label: label,
+        hint: hint,
+        inline: true,
+        control: ShadSwitch(value: value, onChanged: onChanged),
+      ),
+    ),
+  );
+}
+
+/// The Reading section: Aa's page and page-turning settings, saved as the
+/// ones every book opens with.
+class _ReadingSettings extends StatelessWidget {
+  const _ReadingSettings({
+    required this.layout,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final ShellLayout layout;
+  final FlutterReaderSettings value;
+  final ValueChanged<FlutterReaderSettings> onChanged;
+
+  /// Aa's text sizes: a share of 18 pt in tenths, from 70 % to 160 %.
+  static const double baseFontSize = 18;
+  static const int minTextPercent = 70;
+  static const int maxTextPercent = 160;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final touch = layout.touch;
+    final percent =
+        ((value.epubFontSize / baseFontSize * 100) / 10).round() * 10;
+    // A step moves the size itself by a tenth of the base, as Aa does, so a
+    // step up and a step down return to the same size.
+    void textSize(int direction) {
+      final size = (value.epubFontSize + direction * baseFontSize / 10).clamp(
+        baseFontSize * minTextPercent / 100,
+        baseFontSize * maxTextPercent / 100,
+      );
+      onChanged(value.copyWith(epubFontSize: (size * 100).round() / 100));
+    }
+
+    final spacing = value.epubLineSpacing;
+    final lower = readerLineSpacingSteps
+        .where((step) => step < spacing - .001)
+        .lastOrNull;
+    final higher = readerLineSpacingSteps
+        .where((step) => step > spacing + .001)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsKicker(l10n.settingsReadingPage),
+        SettingsCard(
+          children: [
+            _SettingRow(
+              layout: layout,
+              label: l10n.readerPageTheme,
+              control: SizedBox(
+                width: 290,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Row(
+                    spacing: ShosaiTokens.space3,
+                    children: [
+                      for (final theme in readerThemes)
+                        Expanded(
+                          child: ReaderThemeTile(
+                            key: ValueKey('settings-theme-$theme'),
+                            theme: theme,
+                            label: readerThemeLabel(l10n, theme),
+                            selected: value.theme == theme,
+                            onPressed: () =>
+                                onChanged(value.copyWith(theme: theme)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            _SettingRow(
+              layout: layout,
+              label: l10n.readerTextSize,
+              hint: l10n.settingsTextSizeHint,
+              control: SizedBox(
+                width: touch ? 200 : 176,
+                child: ReaderStepper(
+                  decreaseKey: const ValueKey('settings-font-decrease'),
+                  increaseKey: const ValueKey('settings-font-increase'),
+                  decreaseLabel: l10n.readerDecreaseFontSize,
+                  increaseLabel: l10n.readerIncreaseFontSize,
+                  value: '$percent%',
+                  onDecrease: percent > minTextPercent
+                      ? () => textSize(-1)
+                      : null,
+                  onIncrease: percent < maxTextPercent
+                      ? () => textSize(1)
+                      : null,
+                ),
+              ),
+            ),
+            _SettingRow(
+              layout: layout,
+              label: l10n.readerLineSpacingLabel,
+              control: SizedBox(
+                width: touch ? 200 : 176,
+                child: ReaderStepper(
+                  decreaseKey: const ValueKey('settings-line-spacing-decrease'),
+                  increaseKey: const ValueKey('settings-line-spacing-increase'),
+                  decreaseLabel: l10n.readerLineSpacingLabel,
+                  increaseLabel: l10n.readerLineSpacingLabel,
+                  value: l10n.readerLineSpacingValue(
+                    spacing.toStringAsFixed(1),
+                  ),
+                  onDecrease: lower == null
+                      ? null
+                      : () => onChanged(value.copyWith(epubLineSpacing: lower)),
+                  onIncrease: higher == null
+                      ? null
+                      : () =>
+                            onChanged(value.copyWith(epubLineSpacing: higher)),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: ShosaiTokens.space5),
+        SettingsKicker(l10n.settingsReadingTurning),
+        SettingsCard(
+          children: [
+            _SettingRow(
+              layout: layout,
+              label: l10n.readerPages,
+              hint: l10n.readerPagesHint,
+              control: ShellSegmentedControl<bool>(
+                label: l10n.readerPages,
+                touch: touch,
+                segments: [
+                  (value: false, label: l10n.readerOnePage),
+                  (value: true, label: l10n.readerTwoPages),
+                ],
+                selected: value.twoPages,
+                onSelected: (twoPages) =>
+                    onChanged(value.copyWith(twoPages: twoPages)),
+              ),
+            ),
+            _SettingRow(
+              layout: layout,
+              label: l10n.readerProgressLabel,
+              control: ShellSegmentedControl<FlutterReaderProgress>(
+                label: l10n.readerProgressLabel,
+                touch: touch,
+                segments: [
+                  (
+                    value: FlutterReaderProgress.page,
+                    label: l10n.readerProgressPage,
+                  ),
+                  (
+                    value: FlutterReaderProgress.percent,
+                    label: l10n.readerProgressPercent,
+                  ),
+                  (
+                    value: FlutterReaderProgress.off,
+                    label: l10n.readerProgressOff,
+                  ),
+                ],
+                selected: value.progress,
+                onSelected: (progress) =>
+                    onChanged(value.copyWith(progress: progress)),
+              ),
+            ),
+            _SettingToggle(
+              layout: layout,
+              label: l10n.readerPageAnimations,
+              value: value.animations,
+              onChanged: (animations) =>
+                  onChanged(value.copyWith(animations: animations)),
+            ),
+            _SettingToggle(
+              layout: layout,
+              label: l10n.settingsContinuousReading,
+              // A vertical chapter's columns would scroll sideways, so it
+              // reads in pages whatever this says.
+              hint: l10n.settingsContinuousReadingHint,
+              value: value.continuous,
+              onChanged: (continuous) =>
+                  onChanged(value.copyWith(continuous: continuous)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// The PDF & comics section: the PDF zoom default and the direction comics
+/// not marked as manga read in.
+class _PdfComicsSettings extends StatelessWidget {
+  const _PdfComicsSettings({
+    required this.layout,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final ShellLayout layout;
+  final FlutterReaderSettings value;
+  final ValueChanged<FlutterReaderSettings> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final custom = !const [0.0, -1.0, 1.0, 1.5, 2.0].contains(value.pdfZoom);
+    return SettingsCard(
+      children: [
+        _SettingRow(
+          layout: layout,
+          label: l10n.settingsPdfZoom,
+          control: SizedBox(
+            width: 220,
+            child: ShadSelect<Object>(
+              initialValue:
+                  value.pdfFit ??
+                  switch (value.pdfZoom) {
+                    -1 => FlutterPdfFit.fitWidth,
+                    final zoom => zoom,
+                  },
+              minWidth: 220,
+              options: [
+                ShadOption<Object>(
+                  value: 0.0,
+                  child: Text(l10n.settingsPdfAutomatic),
+                ),
+                ShadOption<Object>(
+                  value: FlutterPdfFit.columns,
+                  child: Text(l10n.readerColumns),
+                ),
+                ShadOption<Object>(
+                  value: FlutterPdfFit.fitPage,
+                  child: Text(l10n.readerFitPage),
+                ),
+                ShadOption<Object>(
+                  value: FlutterPdfFit.fitWidth,
+                  child: Text(l10n.readerFitWidth),
+                ),
+                const ShadOption<Object>(value: 1.0, child: Text('100%')),
+                const ShadOption<Object>(value: 1.5, child: Text('150%')),
+                const ShadOption<Object>(value: 2.0, child: Text('200%')),
+                if (custom)
+                  ShadOption<Object>(
+                    value: value.pdfZoom,
+                    child: Text(
+                      l10n.settingsCustomZoom((value.pdfZoom * 100).round()),
+                    ),
+                  ),
+              ],
+              selectedOptionBuilder: (context, pdfZoom) =>
+                  Text(_pdfZoomLabel(pdfZoom, l10n)),
+              onChanged: (pdfZoom) {
+                if (pdfZoom is FlutterPdfFit) {
+                  onChanged(value.copyWith(pdfFit: pdfZoom));
+                } else if (pdfZoom is double) {
+                  onChanged(value.copyWith(pdfFit: null, pdfZoom: pdfZoom));
+                }
+              },
+            ),
+          ),
+        ),
+        _SettingRow(
+          layout: layout,
+          label: l10n.settingsComicsRead,
+          hint: l10n.settingsComicDirectionHint,
+          control: ShellSegmentedControl<bool>(
+            label: l10n.settingsComicsRead,
+            touch: layout.touch,
+            segments: [
+              (value: false, label: l10n.readerLeftToRight),
+              (value: true, label: l10n.readerRightToLeft),
+            ],
+            selected: value.comicsRightToLeft,
+            onSelected: (rightToLeft) =>
+                onChanged(value.copyWith(comicsRightToLeft: rightToLeft)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String _pdfZoomLabel(Object pdfZoom, AppLocalizations l10n) =>
+    switch (pdfZoom) {
+      0 => l10n.settingsPdfAutomatic,
+      FlutterPdfFit.columns => l10n.readerColumns,
+      FlutterPdfFit.fitPage => l10n.readerFitPage,
+      FlutterPdfFit.fitWidth => l10n.readerFitWidth,
+      1 => '100%',
+      1.5 => '150%',
+      2 => '200%',
+      _ => l10n.settingsCustomZoom(((pdfZoom as double) * 100).round()),
+    };
