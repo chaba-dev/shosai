@@ -208,6 +208,9 @@ All notable changes to this project will be documented in this file.
 - *(epub)* Resolve named entities in linear time (#190)
 - *(dropbox)* Discover recursively with source progress (#249)
 - *(rar)* Reuse BLAKE2 compression buffers (#393)
+- *(library)* Avoid repeated edition cover scans (#404)
+- *(core)* Cache edition sort keys per page (#403)
+- *(core)* Reuse edition suggestion candidates (#405)
 
 ### 🎨 Styling
 
