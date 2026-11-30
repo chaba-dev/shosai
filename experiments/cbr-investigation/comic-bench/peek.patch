@@ -1,0 +1,20 @@
+diff --git a/packages/shosai_rar/lib/src/rar5_unpack.dart b/packages/shosai_rar/lib/src/rar5_unpack.dart
+index 6cd6113c38..7193419e76 100644
+--- a/packages/shosai_rar/lib/src/rar5_unpack.dart
++++ b/packages/shosai_rar/lib/src/rar5_unpack.dart
+@@ -436,6 +436,15 @@
+ 
+   @override
+   int peek(int count) {
++    // Every Huffman symbol looks ahead 16 bits. Three bytes cover the
++    // unaligned case; retain the zero-padded reader at the end of input.
++    if (count == 16 && bytePos + 2 < _bytes.length) {
++      final word =
++          (_bytes[bytePos] << 16) |
++          (_bytes[bytePos + 1] << 8) |
++          _bytes[bytePos + 2];
++      return (word >> (8 - bitPos)) & 0xffff;
++    }
+     RangeError.checkValueInInterval(count, 0, 64, 'count');
+     final savedByte = bytePos;
+     final savedBit = bitPos;

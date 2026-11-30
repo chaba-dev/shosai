@@ -1,0 +1,62 @@
+[
+  {
+    "file": "typical200-stored.cbz",
+    "bytes": 338709317,
+    "pages": 200
+  },
+  {
+    "file": "typical200-deflated.cbz",
+    "bytes": 337869886,
+    "pages": 200
+  },
+  {
+    "file": "typical200-nonsolid.cbr",
+    "bytes": 338263622,
+    "pages": 200
+  },
+  {
+    "file": "typical200-solid.cbr",
+    "bytes": 338237547,
+    "pages": 200
+  },
+  {
+    "file": "large500-stored.cbz",
+    "bytes": 1107556274,
+    "pages": 200
+  },
+  {
+    "file": "large500-deflated.cbz",
+    "bytes": 1106804822,
+    "pages": 200
+  },
+  {
+    "file": "large500-nonsolid.cbr",
+    "bytes": 1107316303,
+    "pages": 200
+  },
+  {
+    "file": "large500-solid.cbr",
+    "bytes": 1108221162,
+    "pages": 200
+  },
+  {
+    "file": "long1000-stored.cbz",
+    "bytes": 1693351144,
+    "pages": 1000
+  },
+  {
+    "file": "long1000-deflated.cbz",
+    "bytes": 1689155888,
+    "pages": 1000
+  },
+  {
+    "file": "long1000-nonsolid.cbr",
+    "bytes": 1691124074,
+    "pages": 1000
+  },
+  {
+    "file": "long1000-solid.cbr",
+    "bytes": 1690997993,
+    "pages": 1000
+  }
+]

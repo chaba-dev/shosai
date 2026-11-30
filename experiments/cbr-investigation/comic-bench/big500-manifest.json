@@ -1,0 +1,42 @@
+[
+  {
+    "file": "big500-stored.cbz",
+    "bytes": 521342661,
+    "pages": 190,
+    "dimensions": [
+      2400,
+      3600
+    ],
+    "jpegQuality": 83
+  },
+  {
+    "file": "big500-deflated.cbz",
+    "bytes": 518395542,
+    "pages": 190,
+    "dimensions": [
+      2400,
+      3600
+    ],
+    "jpegQuality": 83
+  },
+  {
+    "file": "big500-nonsolid.cbr",
+    "bytes": 519087385,
+    "pages": 190,
+    "dimensions": [
+      2400,
+      3600
+    ],
+    "jpegQuality": 83
+  },
+  {
+    "file": "big500-solid.cbr",
+    "bytes": 519036127,
+    "pages": 190,
+    "dimensions": [
+      2400,
+      3600
+    ],
+    "jpegQuality": 83
+  }
+]

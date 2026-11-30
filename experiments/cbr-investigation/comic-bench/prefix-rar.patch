@@ -1,0 +1,150 @@
+diff --git a/packages/shosai_cbz/lib/src/archive.dart b/packages/shosai_cbz/lib/src/archive.dart
+index 9401743d07..76de20aea5 100644
+--- a/packages/shosai_cbz/lib/src/archive.dart
++++ b/packages/shosai_cbz/lib/src/archive.dart
+@@ -253,10 +253,9 @@
+   Future<CbzImageSize> pageSize(int index) async {
+     if (_sizes[index] case final size?) return size;
+     final entry = pages[index]._entry;
+-    var size = imageSizeFromHeader(
+-      await _readEntry(entry, prefix: _probeBytes),
+-    );
+-    if (size == null && entry.uncompressedSize > _probeBytes) {
++    final probe = _rar == null ? _probeBytes : 4096;
++    var size = imageSizeFromHeader(await _readEntry(entry, prefix: probe));
++    if (size == null && entry.uncompressedSize > probe) {
+       // A JPEG whose frame header follows large metadata segments.
+       size = imageSizeFromHeader(await _readEntry(entry));
+     }
+@@ -274,10 +273,7 @@
+ 
+   Future<Uint8List> _readEntry(_Entry entry, {int? prefix}) async {
+     if (entry.rarIndex case final index?) {
+-      final bytes = await _rar!.read(index);
+-      return prefix != null && prefix < bytes.length
+-          ? Uint8List.sublistView(bytes, 0, prefix)
+-          : bytes;
++      return _rar!.read(index, prefix: prefix);
+     }
+     final nameLength = entry.nameBytes.length;
+     final header = await _readExact(
+diff --git a/packages/shosai_cbz/lib/src/rar.dart b/packages/shosai_cbz/lib/src/rar.dart
+index 99415e6ae2..775ea770c0 100644
+--- a/packages/shosai_cbz/lib/src/rar.dart
++++ b/packages/shosai_cbz/lib/src/rar.dart
+@@ -96,11 +96,11 @@
+     );
+   }
+ 
+-  Future<Uint8List> read(int index) async {
++  Future<Uint8List> read(int index, {int? prefix}) async {
+     if (_closed) throw const CbzFormatError('The comic archive is closed.');
+     final id = ++_next;
+     final response = _response(id);
+-    _commands!.send((id, index));
++    _commands!.send((id, index, prefix));
+     return (await response as TransferableTypedData)
+         .materialize()
+         .asUint8List();
+@@ -192,9 +192,10 @@
+     ));
+     await for (final message in commands) {
+       if (message == null) break;
+-      final (id, index) = message as (int, int);
++      final (id, index, prefix) = message as (int, int, int?);
+       try {
+-        final bytes = archive.entries[index].read();
++        final entry = archive.entries[index];
++        final bytes = prefix == null ? entry.read() : entry.readPrefix(prefix);
+         reply.send((id, TransferableTypedData.fromList([bytes])));
+       } catch (error, stack) {
+         reply.send((id, _comicError(error), stack));
+diff --git a/packages/shosai_rar/lib/src/entry.dart b/packages/shosai_rar/lib/src/entry.dart
+index 48cb41dfd0..682aec98c0 100644
+--- a/packages/shosai_rar/lib/src/entry.dart
++++ b/packages/shosai_rar/lib/src/entry.dart
+@@ -36,6 +36,15 @@
+   ///
+   /// Solid state is kept by the archive, so entries may be read in any order.
+   Uint8List read() => _data.read();
++
++  /// Provisional metadata only: a partial read cannot verify the checksum.
++  /// Use [read] to verify and consume the file contents.
++  Uint8List readPrefix(int length) {
++    RangeError.checkNotNegative(length);
++    if (length >= size) return read();
++    final bytes = _data.prefixDecoder?.call(length) ?? read();
++    return Uint8List.sublistView(bytes, 0, length);
++  }
+ }
+ 
+ /// Wraps parsed entry state in the public, read-only view.
+diff --git a/packages/shosai_rar/lib/src/entry_data.dart b/packages/shosai_rar/lib/src/entry_data.dart
+index bcf811c8bf..7b4cc71c27 100644
+--- a/packages/shosai_rar/lib/src/entry_data.dart
++++ b/packages/shosai_rar/lib/src/entry_data.dart
+@@ -68,6 +68,9 @@
+   /// Decodes an entry; installed by the container reader.
+   Uint8List Function()? decoder;
+ 
++  /// Probe an independent compressed entry without consuming solid state.
++  Uint8List Function(int)? prefixDecoder;
++
+   /// Whether [decoder] decrypts encrypted data itself.
+   final bool decryptsData;
+ 
+diff --git a/packages/shosai_rar/lib/src/rar5.dart b/packages/shosai_rar/lib/src/rar5.dart
+index 0ec0cea956..72e26f7b9a 100644
+--- a/packages/shosai_rar/lib/src/rar5.dart
++++ b/packages/shosai_rar/lib/src/rar5.dart
+@@ -91,6 +91,11 @@
+       if (entry.method != 0) {
+         final entryIndex = index;
+         entry.decoder = () => unpacker.read(entryIndex);
++        if (!entry.isEncrypted &&
++            !entry.isSolid &&
++            (index + 1 == _entries.length || !_entries[index + 1].isSolid)) {
++          entry.prefixDecoder = (n) => unpacker.prefix(entry, n);
++        }
+       }
+     }
+     return ArchiveContents(
+diff --git a/packages/shosai_rar/lib/src/rar5_unpack.dart b/packages/shosai_rar/lib/src/rar5_unpack.dart
+index 6cd6113c38..1e06caf2f7 100644
+--- a/packages/shosai_rar/lib/src/rar5_unpack.dart
++++ b/packages/shosai_rar/lib/src/rar5_unpack.dart
+@@ -44,13 +44,16 @@
+     return decoded!;
+   }
+ 
+-  Uint8List _decode(EntryData entry, _SolidState state) {
++  Uint8List prefix(EntryData entry, int limit) =>
++      _decode(entry, _SolidState(entry.dictionarySize), limit: limit);
++
++  Uint8List _decode(EntryData entry, _SolidState state, {int? limit}) {
+     if (entry.method == 0) return entry.readStored();
+     final packed = entry.packedBytes();
+     if (entry.size == 0 && packed.isEmpty) return Uint8List(0);
+ 
+     final input = _PackedBits(packed);
+-    final output = Uint8List(entry.size);
++    final output = Uint8List(limit ?? entry.size);
+     final filters = <Rar5Filter>[];
+     final fileStart = state.produced;
+     var written = 0;
+@@ -160,6 +163,7 @@
+     }
+ 
+     while (true) {
++      if (limit != null && written >= limit) return output;
+       if (atChunkEnd()) {
+         if (chunk != null && chunk!.last) break;
+         if (!readChunkHeader()) {
+@@ -184,6 +188,7 @@
+       if (symbol == 256) {
+         final filter = _readFilter(input, state, fileStart, entry);
+         if (filter != null) {
++          if (limit != null && filter.start < limit) return entry.read();
+           filters.add(filter);
+           if (filters.length >= _maxFilters) {
+             throw RarCorruptException('"${entry.name}" has too many filters');

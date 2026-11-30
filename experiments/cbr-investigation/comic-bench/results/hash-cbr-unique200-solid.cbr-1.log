@@ -1,0 +1,8 @@
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+
+(dev.shosai.shosai_flutter:66045): Atk-CRITICAL **: 19:32:42.309: atk_socket_embed: assertion 'plug_id != NULL' failed
+
+** (dev.shosai.shosai_flutter:66045): WARNING **: 19:32:42.312: Failed to create OpenGL context: No GL implementation is available
+OPENING unique200-solid.cbr
+COMIC_RESULT {"file":"unique200-solid.cbr","rssStart":117284864,"snapshotMs":279.591,"admissionMs":11.13,"stage":"complete","engineOpenMs":19907.726,"pages":200,"rssOpen":135843840,"firstRenderMs":92.607,"firstPageMs":20291.06,"turnMs":[4161.761,468.626,484.655,427.496,439.482],"farPage":181,"farMs":3426.808,"backMs":66.618,"rssAfter":211677184,"rssPeak":211677184}

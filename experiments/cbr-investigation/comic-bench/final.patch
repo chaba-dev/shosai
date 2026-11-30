@@ -1,0 +1,67 @@
+diff --git a/lib/reader/cbz/engine.dart b/lib/reader/cbz/engine.dart
+index 6efeec21cd..20a1e120c5 100644
+--- a/lib/reader/cbz/engine.dart
++++ b/lib/reader/cbz/engine.dart
+@@ -8,6 +8,7 @@
+ library;
+ 
+ import 'dart:io';
++import 'dart:isolate';
+ import 'dart:math' as math;
+ import 'dart:typed_data';
+ import 'dart:ui' as ui;
+@@ -58,15 +59,15 @@
+     }
+     CbzArchive? archive;
+     try {
++      final signature = String.fromCharCodes(await file.read(4));
+       archive = await CbzArchive.open(CbzFileSource(file, await file.length()));
+-      final sizes = <CbzImageSize?>[];
+-      for (var page = 0; page < archive.pages.length; page++) {
+-        try {
+-          sizes.add(await archive.pageSize(page));
+-        } on CbzFormatError {
+-          sizes.add(null);
+-        }
+-      }
++      // Keep exact geometry for every page without thousands of file I/O
++      // completions on Flutter's UI isolate. RAR retains its existing worker
++      // and solid-stream state; this extra scan is only for ZIP comics, from
++      // the application's immutable document snapshot.
++      final sizes = signature == 'Rar!'
++          ? await _measurePages(archive)
++          : await Isolate.run(() => _measureComic(path));
+       final known = sizes.whereType<CbzImageSize>().firstOrNull;
+       if (known == null) {
+         throw const PdfEngineException('The comic has no readable pages.');
+@@ -99,6 +100,30 @@
+     }
+   }
+ 
++  static Future<List<CbzImageSize?>> _measureComic(String path) async {
++    final file = await File(path).open();
++    CbzArchive? archive;
++    try {
++      archive = await CbzArchive.open(CbzFileSource(file, await file.length()));
++      return await _measurePages(archive);
++    } finally {
++      await archive?.close();
++      await file.close();
++    }
++  }
++
++  static Future<List<CbzImageSize?>> _measurePages(CbzArchive archive) async {
++    final sizes = <CbzImageSize?>[];
++    for (var page = 0; page < archive.pages.length; page++) {
++      try {
++        sizes.add(await archive.pageSize(page));
++      } on CbzFormatError {
++        sizes.add(null);
++      }
++    }
++    return sizes;
++  }
++
+   @override
+   int get pageCount => _sizes.length;
+ 

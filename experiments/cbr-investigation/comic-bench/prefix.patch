@@ -1,0 +1,16 @@
+Modified regular file packages/shosai_cbz/lib/src/archive.dart:
+    ...
+ 253  253:   Future<CbzImageSize> pageSize(int index) async {
+ 254  254:     if (_sizes[index] case final size?) return size;
+ 255  255:     final entry = pages[index]._entry;
+      256:     final prefix = _rar == null ? 1024 : _probeBytes;
+ 256  257:     var size = imageSizeFromHeader(
+ 257  258:       await _readEntry(entry, prefix: _probeBytesprefix),
+ 258  259:     );
+      260:     if (size == null && prefix < _probeBytes && entry.uncompressedSize > prefix) {
+      261:       size = imageSizeFromHeader(await _readEntry(entry, prefix: _probeBytes));
+      262:     }
+ 259  263:     if (size == null && entry.uncompressedSize > _probeBytes) {
+ 260  264:       // A JPEG whose frame header follows large metadata segments.
+ 261  265:       size = imageSizeFromHeader(await _readEntry(entry));
+    ...

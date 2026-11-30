@@ -1,0 +1,51 @@
+diff --git a/lib/reader/cbz/engine.dart b/lib/reader/cbz/engine.dart
+index 6efeec21cd..3c985378e1 100644
+--- a/lib/reader/cbz/engine.dart
++++ b/lib/reader/cbz/engine.dart
+@@ -59,14 +59,7 @@
+     CbzArchive? archive;
+     try {
+       archive = await CbzArchive.open(CbzFileSource(file, await file.length()));
+-      final sizes = <CbzImageSize?>[];
+-      for (var page = 0; page < archive.pages.length; page++) {
+-        try {
+-          sizes.add(await archive.pageSize(page));
+-        } on CbzFormatError {
+-          sizes.add(null);
+-        }
+-      }
++      final sizes = await archive.measurePages();
+       final known = sizes.whereType<CbzImageSize>().firstOrNull;
+       if (known == null) {
+         throw const PdfEngineException('The comic has no readable pages.');
+diff --git a/packages/shosai_cbz/lib/src/archive.dart b/packages/shosai_cbz/lib/src/archive.dart
+index 9401743d07..cc84273657 100644
+--- a/packages/shosai_cbz/lib/src/archive.dart
++++ b/packages/shosai_cbz/lib/src/archive.dart
+@@ -249,6 +249,26 @@
+   /// The encoded bytes of page [index].
+   Future<Uint8List> pageBytes(int index) => _readEntry(pages[index]._entry);
+ 
++  /// Measure in archive order for solid streams, but return reading order.
++  Future<List<CbzImageSize?>> measurePages() async {
++    final order = List.generate(pages.length, (i) => i);
++    if (_rar != null) {
++      order.sort(
++        (a, b) =>
++            pages[a]._entry.rarIndex!.compareTo(pages[b]._entry.rarIndex!),
++      );
++    }
++    final sizes = List<CbzImageSize?>.filled(order.length, null);
++    for (final page in order) {
++      try {
++        sizes[page] = await pageSize(page);
++      } on CbzFormatError {
++        // Leave unreadable pages for the reader's neighbour-size fallback.
++      }
++    }
++    return sizes;
++  }
++
+   /// Page [index]'s size in pixels, read from its image header.
+   Future<CbzImageSize> pageSize(int index) async {
+     if (_sizes[index] case final size?) return size;
