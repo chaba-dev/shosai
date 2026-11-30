@@ -9,9 +9,9 @@ book server.
 
 ## App registration and builds
 
-Dev builds use Shōsai's registered **Scoped access → App folder** app by
-default (public app key `3yy8xd4pncextkh`). No build define is needed. Forks
-using their own registration must choose **App folder**, not Full Dropbox, in
+Dev and lab builds default to the separate development app's public key
+`4xwy0ftga3bcmrb`. No build define is needed. This registration and forks
+using their own registration must use **App folder**, not Full Dropbox, in
 the [Dropbox App Console](https://www.dropbox.com/developers/apps).
 Dropbox creates a dedicated folder under `Apps/<app folder name>` and
 enforces access to that folder only. Users add books by copying or moving them
@@ -39,7 +39,7 @@ to enable it. Side-by-side Android installs must use different keys so only
 the app that started sign-in claims its `db-<app key>` callback. Do not reuse a
 custom development key for the production build either.
 
-The registered app was in Development status at acceptance: the owner's account
+The previous app was in Development status at acceptance: the owner's account
 can authorize it, but including its public key does not grant Dropbox production
 approval or access for all users. Manage development users and request production
 approval in the App Console before general distribution.
@@ -64,9 +64,11 @@ URI `db-<app key>://2/token`, then stores only the refresh token in the existing
 per-connection credential store. No Dropbox SDK or second token store is used.
 Book access and token renewal remain the existing Dart HTTP paths.
 
-The official key accepts exactly `db-3yy8xd4pncextkh://2/token` without an
+The previous key accepts exactly `db-3yy8xd4pncextkh://2/token` without an
 additional console redirect registration (owner-verified 2026-11-05). Do not replace
-`/2/token` with `/oauth` or use an unrelated scheme. Forks must verify the same
+`/2/token` with `/oauth` or use an unrelated scheme. The new development key
+must be checked with `db-4xwy0ftga3bcmrb://2/token`; the previous acceptance does
+not verify this registration. Forks must verify the same
 redirect shape for their own registered key. Android's AppAuth receiver uses
 `db-<app key>`, derived from the Flutter build define. iOS's browser session
 receives its callback directly and does not need a registered Dropbox URL scheme;

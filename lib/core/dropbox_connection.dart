@@ -35,7 +35,7 @@ final class DropboxConnectionProvider implements ConnectionProvider {
     'SHOSAI_DROPBOX_APP_KEY',
     defaultValue: bool.fromEnvironment('SHOSAI_PRODUCTION')
         ? ''
-        : '3yy8xd4pncextkh',
+        : '4xwy0ftga3bcmrb',
   );
 
   final ConnectionCredentialStore credentials;
