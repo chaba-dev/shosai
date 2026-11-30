@@ -625,11 +625,14 @@ class _SourceSheetState extends State<SourceSheet> {
                   alignment: Alignment.bottomCenter,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: math.min(
-                        size.height * .88,
-                        constraints.maxHeight -
-                            MediaQuery.paddingOf(context).top -
-                            ShosaiTokens.space2,
+                      maxHeight: math.max(
+                        0,
+                        math.min(
+                          size.height * .88,
+                          constraints.maxHeight -
+                              MediaQuery.paddingOf(context).top -
+                              ShosaiTokens.space2,
+                        ),
                       ),
                       maxWidth: 640,
                     ),
@@ -642,39 +645,42 @@ class _SourceSheetState extends State<SourceSheet> {
                       clipBehavior: Clip.antiAlias,
                       child: SafeArea(
                         top: false,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Center(
-                              child: Container(
-                                width: 36,
-                                height: 4,
-                                margin: const EdgeInsets.symmetric(
-                                  vertical: ShosaiTokens.space2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: palette.lineStrong,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                            ),
-                            Flexible(
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.fromLTRB(
-                                  ShosaiTokens.space4,
-                                  ShosaiTokens.space2,
-                                  ShosaiTokens.space4,
-                                  ShosaiTokens.space6,
-                                ),
-                                child: _SourceDetails(
-                                  folders: folders,
-                                  layout: layout,
-                                  onClose: close,
+                        // The handle scrolls with the details, so a sheet
+                        // squeezed shorter than the handle still lays out
+                        // and grows back with its field still focused.
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(
+                            ShosaiTokens.space4,
+                            0,
+                            ShosaiTokens.space4,
+                            ShosaiTokens.space6,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Center(
+                                child: Container(
+                                  width: 36,
+                                  height: 4,
+                                  margin: const EdgeInsets.fromLTRB(
+                                    0,
+                                    ShosaiTokens.space2,
+                                    0,
+                                    ShosaiTokens.space2 * 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: palette.lineStrong,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                              _SourceDetails(
+                                folders: folders,
+                                layout: layout,
+                                onClose: close,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

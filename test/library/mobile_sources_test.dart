@@ -280,6 +280,28 @@ void main() {
     );
     expect(sheet.top, greaterThanOrEqualTo(24));
     expect(sheet.bottom, lessThanOrEqualTo(2960 / 3.5 - 300));
+
+    // A window resized to 328 dp leaves 4 dp above the keyboard, less than
+    // the status bar: the sheet shrinks away and comes back with the name
+    // still being edited.
+    final name = find.descendant(
+      of: find.byKey(const ValueKey('settings-source-name')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(name, 'Work Dropbox');
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1440, 328 * 3.5);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(1440, 2960);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('settings-source-sheet'))).top,
+      greaterThanOrEqualTo(24),
+    );
+    expect(tester.widget<EditableText>(name).focusNode.hasFocus, isTrue);
+    expect(tester.widget<EditableText>(name).controller.text, 'Work Dropbox');
   });
 
   group('controller', () {
