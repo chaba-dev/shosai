@@ -96,11 +96,11 @@ final class RarComicReader {
     );
   }
 
-  Future<Uint8List> read(int index) async {
+  Future<Uint8List> read(int index, {int? prefix}) async {
     if (_closed) throw const CbzFormatError('The comic archive is closed.');
     final id = ++_next;
     final response = _response(id);
-    _commands!.send((id, index));
+    _commands!.send((id, index, prefix));
     return (await response as TransferableTypedData)
         .materialize()
         .asUint8List();
@@ -192,9 +192,10 @@ Future<void> _run((Object, int, CbzLimits, SendPort) request) async {
     ));
     await for (final message in commands) {
       if (message == null) break;
-      final (id, index) = message as (int, int);
+      final (id, index, prefix) = message as (int, int, int?);
       try {
-        final bytes = archive.entries[index].read();
+        final entry = archive.entries[index];
+        final bytes = prefix == null ? entry.read() : entry.readPrefix(prefix);
         reply.send((id, TransferableTypedData.fromList([bytes])));
       } catch (error, stack) {
         reply.send((id, _comicError(error), stack));

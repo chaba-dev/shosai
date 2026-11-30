@@ -36,6 +36,15 @@ class RarEntry {
   ///
   /// Solid state is kept by the archive, so entries may be read in any order.
   Uint8List read() => _data.read();
+
+  /// Provisional metadata only: a partial read cannot verify the checksum.
+  /// Use [read] to verify and consume the file contents.
+  Uint8List readPrefix(int length) {
+    RangeError.checkNotNegative(length);
+    if (length >= size) return read();
+    final bytes = _data.prefixDecoder?.call(length) ?? read();
+    return Uint8List.sublistView(bytes, 0, length);
+  }
 }
 
 /// Wraps parsed entry state in the public, read-only view.

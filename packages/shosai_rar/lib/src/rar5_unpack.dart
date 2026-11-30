@@ -44,13 +44,16 @@ class Rar5Unpacker {
     return decoded!;
   }
 
-  Uint8List _decode(EntryData entry, _SolidState state) {
+  Uint8List prefix(EntryData entry, int limit) =>
+      _decode(entry, _SolidState(entry.dictionarySize), limit: limit);
+
+  Uint8List _decode(EntryData entry, _SolidState state, {int? limit}) {
     if (entry.method == 0) return entry.readStored();
     final packed = entry.packedBytes();
     if (entry.size == 0 && packed.isEmpty) return Uint8List(0);
 
     final input = _PackedBits(packed);
-    final output = Uint8List(entry.size);
+    final output = Uint8List(limit ?? entry.size);
     final filters = <Rar5Filter>[];
     final fileStart = state.produced;
     var written = 0;
@@ -160,6 +163,7 @@ class Rar5Unpacker {
     }
 
     while (true) {
+      if (limit != null && written >= limit) return output;
       if (atChunkEnd()) {
         if (chunk != null && chunk!.last) break;
         if (!readChunkHeader()) {
@@ -184,6 +188,7 @@ class Rar5Unpacker {
       if (symbol == 256) {
         final filter = _readFilter(input, state, fileStart, entry);
         if (filter != null) {
+          if (limit != null && filter.start < limit) return entry.read();
           filters.add(filter);
           if (filters.length >= _maxFilters) {
             throw RarCorruptException('"${entry.name}" has too many filters');

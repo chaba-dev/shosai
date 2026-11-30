@@ -68,6 +68,9 @@ class EntryData {
   /// Decodes an entry; installed by the container reader.
   Uint8List Function()? decoder;
 
+  /// Probe an independent compressed entry without consuming solid state.
+  Uint8List Function(int)? prefixDecoder;
+
   /// Whether [decoder] decrypts encrypted data itself.
   final bool decryptsData;
 

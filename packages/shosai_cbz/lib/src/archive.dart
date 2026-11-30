@@ -253,10 +253,9 @@ final class CbzArchive {
   Future<CbzImageSize> pageSize(int index) async {
     if (_sizes[index] case final size?) return size;
     final entry = pages[index]._entry;
-    var size = imageSizeFromHeader(
-      await _readEntry(entry, prefix: _probeBytes),
-    );
-    if (size == null && entry.uncompressedSize > _probeBytes) {
+    final probe = _rar == null ? _probeBytes : 4096;
+    var size = imageSizeFromHeader(await _readEntry(entry, prefix: probe));
+    if (size == null && entry.uncompressedSize > probe) {
       // A JPEG whose frame header follows large metadata segments.
       size = imageSizeFromHeader(await _readEntry(entry));
     }
@@ -274,10 +273,7 @@ final class CbzArchive {
 
   Future<Uint8List> _readEntry(_Entry entry, {int? prefix}) async {
     if (entry.rarIndex case final index?) {
-      final bytes = await _rar!.read(index);
-      return prefix != null && prefix < bytes.length
-          ? Uint8List.sublistView(bytes, 0, prefix)
-          : bytes;
+      return _rar!.read(index, prefix: prefix);
     }
     final nameLength = entry.nameBytes.length;
     final header = await _readExact(

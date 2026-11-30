@@ -91,6 +91,11 @@ class Rar5Reader {
       if (entry.method != 0) {
         final entryIndex = index;
         entry.decoder = () => unpacker.read(entryIndex);
+        if (!entry.isEncrypted &&
+            !entry.isSolid &&
+            (index + 1 == _entries.length || !_entries[index + 1].isSolid)) {
+          entry.prefixDecoder = (n) => unpacker.prefix(entry, n);
+        }
       }
     }
     return ArchiveContents(
