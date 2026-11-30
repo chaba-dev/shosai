@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-11-29
+## [0.1.0] - 2026-11-30
 
 ### 🚀 Features
 
@@ -102,6 +102,7 @@ All notable changes to this project will be documented in this file.
 - *(rar)* Verify RAR 5 BLAKE2 hashes and bound KDF salts (#390)
 - *(catalog)* Import Aozora Bunko works (#395)
 - *(catalog)* Add Aozora Bunko works as EPUB (#397)
+- *(cbr)* Read RAR comics with the in-tree Dart decoder (#399)
 
 ### 🐛 Bug Fixes
 
