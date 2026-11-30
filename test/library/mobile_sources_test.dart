@@ -225,6 +225,63 @@ void main() {
     );
   });
 
+  testWidgets('a phone source sheet stays below the status bar while the '
+      'keyboard is open', (tester) async {
+    // A Pixel 3 XL in portrait: 411 × 846 dp, a 24 dp status bar, and a
+    // keyboard 300 dp tall, so the sheet's usual cap (88 % of the screen)
+    // no longer fits above the keyboard.
+    tester.view
+      ..devicePixelRatio = 3.5
+      ..physicalSize = const Size(1440, 2960)
+      ..padding = const FakeViewPadding(top: 24 * 3.5)
+      ..viewInsets = const FakeViewPadding(bottom: 300 * 3.5);
+    addTearDown(tester.view.reset);
+    late final LibraryFolders folders;
+    late final Directory directory;
+    late final Store store;
+    await tester.runAsync(() async {
+      final opened = await _folders(tester, folderSources: false);
+      folders = opened.folders;
+      directory = opened.directory;
+      store = opened.store;
+    });
+    final controller = FoldersController(
+      folders: folders,
+      supportsFolders: false,
+      setup: (_) async => null,
+      setupDropbox: (_) async => null,
+      confirmRemoval: (_) async => false,
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(() async {
+        await controller.drain();
+        await folders.close();
+        await store.close();
+        await directory.delete(recursive: true);
+      });
+    });
+
+    await tester.pumpWidget(
+      productionShell(
+        home: Scaffold(body: SettingsSourcesHarness(controller: controller)),
+      ),
+    );
+    await tester.runAsync(() async {
+      controller.dispatch(const FoldersStarted());
+      await controller.drain();
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-account')));
+    await tester.pumpAndSettle();
+
+    final sheet = tester.getRect(
+      find.byKey(const ValueKey('settings-source-sheet')),
+    );
+    expect(sheet.top, greaterThanOrEqualTo(24));
+    expect(sheet.bottom, lessThanOrEqualTo(2960 / 3.5 - 300));
+  });
+
   group('controller', () {
     LibraryController controllerFor(
       HarnessBridge bridge, {

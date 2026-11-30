@@ -4,6 +4,8 @@
 /// (`docs/design-system.md`, Settings).
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -615,55 +617,65 @@ class _SourceSheetState extends State<SourceSheet> {
                   semanticsLabel: l10n.locationClose,
                 ),
               ),
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: size.height * .88,
-                    maxWidth: 640,
-                  ),
-                  child: Material(
-                    key: const ValueKey('settings-source-sheet'),
-                    color: palette.chrome,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(ShosaiTokens.radiusLg),
+              // The sheet takes at most 88 % of the screen, and never the
+              // status bar: while the keyboard is open, the space above it
+              // can be shorter than that 88 %.
+              LayoutBuilder(
+                builder: (context, constraints) => Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: math.min(
+                        size.height * .88,
+                        constraints.maxHeight -
+                            MediaQuery.paddingOf(context).top -
+                            ShosaiTokens.space2,
+                      ),
+                      maxWidth: 640,
                     ),
-                    clipBehavior: Clip.antiAlias,
-                    child: SafeArea(
-                      top: false,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Center(
-                            child: Container(
-                              width: 36,
-                              height: 4,
-                              margin: const EdgeInsets.symmetric(
-                                vertical: ShosaiTokens.space2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: palette.lineStrong,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                          Flexible(
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(
-                                ShosaiTokens.space4,
-                                ShosaiTokens.space2,
-                                ShosaiTokens.space4,
-                                ShosaiTokens.space6,
-                              ),
-                              child: _SourceDetails(
-                                folders: folders,
-                                layout: layout,
-                                onClose: close,
+                    child: Material(
+                      key: const ValueKey('settings-source-sheet'),
+                      color: palette.chrome,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(ShosaiTokens.radiusLg),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: SafeArea(
+                        top: false,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 36,
+                                height: 4,
+                                margin: const EdgeInsets.symmetric(
+                                  vertical: ShosaiTokens.space2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.lineStrong,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                            Flexible(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.fromLTRB(
+                                  ShosaiTokens.space4,
+                                  ShosaiTokens.space2,
+                                  ShosaiTokens.space4,
+                                  ShosaiTokens.space6,
+                                ),
+                                child: _SourceDetails(
+                                  folders: folders,
+                                  layout: layout,
+                                  onClose: close,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
