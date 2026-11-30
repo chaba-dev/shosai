@@ -110,7 +110,7 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
         contentKey?.currentContext?.findRenderObject() as RenderBox?;
     if (boundary == null || content == null) return null;
     final fitted = applyBoxFit(
-      _readerFit(model.typography),
+      _readerFit(model),
       Size(image.width.toDouble(), image.height.toDouble()),
       content.size,
     );

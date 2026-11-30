@@ -175,6 +175,7 @@ final class _RelayoutIntent {
     required this.length,
     required this.replaceReadingOffset,
     required this.epubEdge,
+    required this.rasterFit,
   });
 
   final int unit;
@@ -182,6 +183,9 @@ final class _RelayoutIntent {
   final int? length;
   final bool replaceReadingOffset;
   final EpubPositionEdge epubEdge;
+
+  /// The fit the relayout lays the page out for.
+  final ReaderRasterFit rasterFit;
 }
 
 /// The layout identity of one Dart-rendered EPUB chapter.

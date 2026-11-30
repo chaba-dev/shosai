@@ -565,10 +565,11 @@ class _ReachableSelectableSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fit = _readerFit(model.typography);
+    final fit = _readerFit(model);
     return LayoutBuilder(
       builder: (context, constraints) {
         Widget gestures(
+          Size contentSize,
           Widget Function(ScrollController, ScrollController) builder,
         ) => _ReaderPageGestures(
           model: model,
@@ -579,13 +580,24 @@ class _ReachableSelectableSurface extends StatelessWidget {
                         ? constraints.maxWidth / surface.width
                         : 1)
               : null,
+          // The zoom of the page as shown: its installed layout's, which a
+          // failed request does not replace.
           fittedZoom: document.format.fixedPages
-              ? model.typography.rasterZoom *
+              ? model.layout.scale *
                     SurfaceTransform.create(
                       fit,
                       Size(surface.width, surface.height),
                       constraints.biggest,
                     ).scaleX
+              : null,
+          viewport: constraints.biggest,
+          contentSize: document.format.fixedPages ? contentSize : null,
+          pageRect: document.format.fixedPages
+              ? SurfaceTransform.create(
+                  fit,
+                  Size(surface.width, surface.height),
+                  contentSize,
+                ).destination
               : null,
           builder: builder,
         );
@@ -641,7 +653,10 @@ class _ReachableSelectableSurface extends StatelessWidget {
             fit == BoxFit.contain) {
           return KeyedSubtree(
             key: presentationKey,
-            child: gestures((_, _) => content(constraints.biggest)),
+            child: gestures(
+              constraints.biggest,
+              (_, _) => content(constraints.biggest),
+            ),
           );
         }
         final natural = fit == BoxFit.fitWidth
@@ -656,7 +671,7 @@ class _ReachableSelectableSurface extends StatelessWidget {
         );
         return KeyedSubtree(
           key: presentationKey,
-          child: gestures((horizontal, vertical) {
+          child: gestures(reachable, (horizontal, vertical) {
             final scrolled = SingleChildScrollView(
               key: ValueKey(
                 'reader-vertical-scroll-${model.generation}-${model.unit}',
@@ -692,11 +707,21 @@ class _ReaderPageGestures extends StatefulWidget {
     required this.builder,
     this.columnsScreen,
     this.pdfScrollScale,
+    this.viewport,
+    this.contentSize,
+    this.pageRect,
   });
 
   final ReaderModel model;
   final void Function(ReaderMessage) dispatch;
   final double? fittedZoom;
+
+  /// The size of the view, of the scrolled content, and where the page is
+  /// painted in that content.
+  /// A pinch keeps the point of the page under the fingers in place.
+  final Size? viewport;
+  final Size? contentSize;
+  final Rect? pageRect;
   final PdfStripScreen? columnsScreen;
   final double? pdfScrollScale;
   final Widget Function(ScrollController, ScrollController) builder;
@@ -706,8 +731,8 @@ class _ReaderPageGestures extends StatefulWidget {
 }
 
 class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
-  final _horizontal = ScrollController();
-  final _vertical = ScrollController();
+  final _horizontal = _SettlingScrollController();
+  final _vertical = _SettlingScrollController();
   final Map<int, Offset> _pointers = {};
   Offset _distance = Offset.zero;
   Offset _origin = Offset.zero;
@@ -716,6 +741,27 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
   double _startZoom = 1;
   double _startSpan = 1;
   double _previewScale = 1;
+
+  /// Where the second finger joined the pinch, which its preview scales
+  /// about.
+  Offset _focal = Offset.zero;
+
+  /// A committed pinch, held with its preview until the page is laid out at
+  /// the zoom it asked for: the page point under the fingers as a fraction of
+  /// the page, the page it was on, that zoom, and the layout error showing
+  /// when it was asked.
+  ({
+    Offset focal,
+    Offset fraction,
+    (int, int, int?) page,
+    double zoom,
+    String? error,
+  })?
+  _zoomAnchor;
+
+  /// Whether this frame's layout placed a settled pinch, whose place is then
+  /// saved rather than the saved place restored.
+  bool _settled = false;
   PdfStripPiece? _columnsZoomPiece;
   bool get _canZoom => widget.fittedZoom != null || _columnsZoomPiece != null;
   bool _multiTouch = false;
@@ -817,6 +863,84 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
     });
   }
 
+  /// Hold a committed pinch's preview, anchored at the page point under the
+  /// fingers, until the page is laid out at [zoom].
+  void _holdZoom(double zoom) {
+    final rect = widget.pageRect;
+    if (rect == null || rect.isEmpty) {
+      setState(() => _previewScale = 1);
+      return;
+    }
+    final point = _focal + _scroll - rect.topLeft;
+    _zoomAnchor = (
+      focal: _focal,
+      fraction: Offset(point.dx / rect.width, point.dy / rect.height),
+      page: _page,
+      zoom: zoom,
+      error: widget.model.relayoutError,
+    );
+    // A zoom the reader declines never shows in the model it renders.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _zoomAnchor != null && _updateHold()) setState(() {});
+    });
+  }
+
+  Offset get _scroll => Offset(
+    _horizontal.hasClients ? _horizontal.offset : 0,
+    _vertical.hasClients ? _vertical.offset : 0,
+  );
+
+  /// Settle a held pinch once its zoom is laid out, or drop its preview when
+  /// the page, the request or the layout went another way. True when the
+  /// hold ended.
+  bool _updateHold() {
+    final anchor = _zoomAnchor;
+    if (anchor == null) return false;
+    final model = widget.model;
+    final asked =
+        model.typography.rasterFit == ReaderRasterFit.manual &&
+        model.typography.rasterZoom == anchor.zoom;
+    final failed =
+        !model.relayoutBusy &&
+        model.relayoutError != null &&
+        !identical(model.relayoutError, anchor.error);
+    if (anchor.page != _page || !asked || failed) {
+      _zoomAnchor = null;
+      _previewScale = 1;
+      return true;
+    }
+    final installed =
+        !model.relayoutBusy &&
+        model.installedRasterFit == ReaderRasterFit.manual &&
+        model.layout.scale == anchor.zoom;
+    if (!installed) return false;
+    _zoomAnchor = null;
+    _previewScale = 1;
+    final rect = widget.pageRect;
+    final content = widget.contentSize;
+    final view = widget.viewport;
+    if (rect == null || content == null || view == null) return true;
+    final wanted =
+        rect.topLeft +
+        Offset(
+          anchor.fraction.dx * rect.width,
+          anchor.fraction.dy * rect.height,
+        ) -
+        anchor.focal;
+    // Placed while the zoomed page is laid out, so its first frame paints
+    // there; an axis the page does not overflow stays centred.
+    _horizontal.settleAt = wanted.dx;
+    _vertical.settleAt = wanted.dy;
+    _settled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _horizontal.settleAt = null;
+      _vertical.settleAt = null;
+      _settled = false;
+      if (mounted) _pdfScrolled();
+    });
+    return true;
+  }
+
   @override
   void dispose() {
     _horizontal.dispose();
@@ -840,14 +964,19 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
   @override
   void didUpdateWidget(_ReaderPageGestures oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.model.locationRequestRevision !=
-            widget.model.locationRequestRevision ||
-        oldWidget.pdfScrollScale != widget.pdfScrollScale ||
-        oldWidget.columnsScreen != widget.columnsScreen ||
-        oldWidget.model.relayoutBusy && !widget.model.relayoutBusy) {
+    _updateHold();
+    // A held pinch keeps its preview where it is, and a settled one has
+    // placed the zoomed page itself.
+    if (_zoomAnchor == null &&
+        !_settled &&
+        (oldWidget.model.locationRequestRevision !=
+                widget.model.locationRequestRevision ||
+            oldWidget.pdfScrollScale != widget.pdfScrollScale ||
+            oldWidget.columnsScreen != widget.columnsScreen ||
+            oldWidget.model.relayoutBusy && !widget.model.relayoutBusy)) {
       _revealPdfPlace();
     }
-    if (_startedPage != _page) {
+    if (_startedPage != _page && _zoomAnchor == null) {
       _startedPage = null;
       _previewScale = 1;
     }
@@ -858,15 +987,26 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
     _startedPage = null;
     final model = widget.model;
     final scale = _previewScale;
-    setState(() => _previewScale = 1);
     final turn = _ReaderTurnScope.of(context);
+    final commits =
+        started == _page &&
+        _enabled &&
+        !_cancelled &&
+        _multiTouch &&
+        _canZoom &&
+        (scale - 1).abs() >= .03;
+    // A pinch held for its layout keeps its preview whatever later touches
+    // do.
+    if (_zoomAnchor == null && (!commits || widget.columnsScreen != null)) {
+      setState(() => _previewScale = 1);
+    }
     if (started != _page || !_enabled || _cancelled) {
       turn?.release(complete: false);
       return;
     }
     if (_multiTouch) {
       turn?.release(complete: false);
-      if (_canZoom && (scale - 1).abs() >= .03) {
+      if (commits) {
         final screen = widget.columnsScreen;
         if (screen != null) {
           widget.dispatch(
@@ -877,7 +1017,11 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
             ),
           );
         } else {
-          widget.dispatch(ReaderTypographyChanged(zoom: _startZoom * scale));
+          // One clamped zoom for the hold and the request, so they agree
+          // exactly at the limits.
+          final zoom = (_startZoom * scale).clamp(.25, 5.0);
+          _holdZoom(zoom);
+          widget.dispatch(ReaderTypographyChanged(zoom: zoom));
         }
       }
       return;
@@ -885,7 +1029,7 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
     if (_pannedColumns ||
         (widget.columnsScreen?.detailZoom ?? 1) > 1 ||
         model.continuousPresentation ||
-        _readerFit(model.typography) != BoxFit.contain ||
+        _readerFit(model) != BoxFit.contain ||
         _distance.dx.abs() < 18 ||
         _distance.dx.abs() < _distance.dy.abs() * 1.5) {
       turn?.release(complete: false);
@@ -925,6 +1069,9 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
       _pointers[event.pointer] = event.localPosition;
       if (_pointers.length == 2) {
         _startSpan = (_pointers.values.first - _pointers.values.last).distance;
+        if (_zoomAnchor == null) {
+          _focal = (_pointers.values.first + _pointers.values.last) / 2;
+        }
       }
       _multiTouch |= _pointers.length > 1;
     },
@@ -948,7 +1095,7 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
       _cancelled = true;
       _startedPage = null;
       _ReaderTurnScope.of(context)?.release(complete: false);
-      setState(() => _previewScale = 1);
+      if (_zoomAnchor == null) setState(() => _previewScale = 1);
     },
     child: _scaleGestures(context),
   );
@@ -985,7 +1132,9 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
         }
       }
       _startZoom = screen?.detailZoom ?? widget.fittedZoom ?? 1;
-      _startedPage = _enabled && !_cancelled ? _page : null;
+      _startedPage = _enabled && !_cancelled && _zoomAnchor == null
+          ? _page
+          : null;
     },
     onScaleUpdate: (details) {
       _multiTouch |= details.pointerCount > 1;
@@ -999,12 +1148,13 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
               _horizontal.hasClients &&
               _horizontal.position.maxScrollExtent > 0) &&
           !widget.model.continuousPresentation &&
-          _readerFit(widget.model.typography) == BoxFit.contain &&
+          _readerFit(widget.model) == BoxFit.contain &&
           _distance.dx.abs() >= 18 &&
           _distance.dx.abs() >= _distance.dy.abs() * 1.5) {
         turn?.drag(_distance.dx);
       }
       if (!_multiTouch &&
+          _zoomAnchor == null &&
           (widget.fittedZoom != null || widget.columnsScreen != null) &&
           _enabled) {
         for (final (controller, delta) in [
@@ -1062,8 +1212,11 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
       clipBehavior: _previewScale == 1 ? Clip.none : Clip.hardEdge,
       child: Transform.scale(
         // Columns detail adopts freshly clipped PDF pixels after the pinch;
-        // it never magnifies the old strip bitmap, even as a preview.
+        // it never magnifies the old strip bitmap, even as a preview. A page
+        // grows about the point between the fingers.
         scale: widget.columnsScreen == null ? _previewScale : 1,
+        alignment: Alignment.topLeft,
+        origin: _focal,
         child: ScrollConfiguration(
           // Only the inner PDF owner pans its scroll controllers itself.
           // A furniture fallback must preserve descendant touch scrolling.
@@ -1081,6 +1234,51 @@ class _ReaderPageGesturesState extends State<_ReaderPageGestures> {
       ),
     ),
   );
+}
+
+/// A scroll controller whose next layout can start at [settleAt]: the
+/// offset is applied while the content is laid out, so the first frame of
+/// new content already paints there.
+final class _SettlingScrollController extends ScrollController {
+  double? settleAt;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _SettlingScrollPosition(
+    this,
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+    debugLabel: debugLabel,
+  );
+}
+
+final class _SettlingScrollPosition extends ScrollPositionWithSingleContext {
+  _SettlingScrollPosition(
+    this._owner, {
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+  });
+
+  final _SettlingScrollController _owner;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    if (_owner.settleAt case final target?) {
+      _owner.settleAt = null;
+      correctPixels(target.clamp(minScrollExtent, maxScrollExtent));
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
 }
 
 /// Scrolls a continuous EPUB chapter, and brings the location each explicit
