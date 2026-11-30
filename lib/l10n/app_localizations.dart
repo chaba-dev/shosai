@@ -3111,8 +3111,14 @@ abstract class AppLocalizations {
   /// No description provided for @sourceReconnectFolderHint.
   ///
   /// In en, this message translates to:
-  /// **'Choose the same folder again. Your books, notes and bookmarks stay in place.'**
+  /// **'Shōsai can no longer read this folder. Disconnect it, then add the folder again under Add a source. Your notes and bookmarks stay in your library.'**
   String get sourceReconnectFolderHint;
+
+  /// No description provided for @sourceCleanupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{source} is disconnected, but its sign-in couldn’t be removed from this device.'**
+  String sourceCleanupFailed(String source);
 }
 
 class _AppLocalizationsDelegate

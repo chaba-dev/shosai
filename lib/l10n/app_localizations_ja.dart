@@ -1806,5 +1806,10 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get sourceReconnectFolderHint =>
-      '同じフォルダをもう一度選んでください。本、ノート、ブックマークはそのまま残ります。';
+      'このフォルダを読み込めなくなりました。切断してから「本の場所を追加」でフォルダをもう一度追加してください。ノートとブックマークはライブラリに残ります。';
+
+  @override
+  String sourceCleanupFailed(String source) {
+    return '$source は切断されましたが、この端末からログイン情報を削除できませんでした。';
+  }
 }

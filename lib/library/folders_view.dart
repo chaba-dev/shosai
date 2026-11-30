@@ -371,6 +371,29 @@ class SourcesSection extends StatelessWidget {
               semanticsLabel: l10n.locationLoading,
             ),
           ),
+        if (folders.cleanupPending case final grant?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: ShosaiTokens.space4),
+            child: ShadAlert.destructive(
+              key: const ValueKey('settings-cleanup-failed'),
+              title: Text(l10n.sourceCleanupFailed(grant.label)),
+              description: Padding(
+                padding: const EdgeInsets.only(top: ShosaiTokens.space2),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ShadButton.outline(
+                    key: const ValueKey('settings-cleanup-retry'),
+                    height: shosaiShadButtonHeight(context),
+                    enabled: !model.busy,
+                    onPressed: model.busy
+                        ? null
+                        : () => folders.dispatch(const FoldersCleanupRetried()),
+                    child: Text(l10n.libraryRetry),
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (idle && model.error != null)
           Padding(
             padding: const EdgeInsets.only(bottom: ShosaiTokens.space4),
@@ -837,17 +860,19 @@ class _SourceDetails extends StatelessWidget {
       children.add(Text(l10n.locationFolderNotRead, style: muted));
     } else {
       final reconnect = folders.canReconnect(grant);
-      // An account signs in again; a desktop folder is chosen again.
-      final reconnectHint = account
-          ? l10n.locationReconnectDescription
-          : l10n.sourceReconnectFolderHint;
       void reconnectNow() =>
           folders.dispatch(const FoldersReconnectRequested());
       if (status == _SourceStatus.reconnect) {
         children.add(
           _SourceNotice(
             title: l10n.sourceRevokedTitle(grant.label),
-            body: reconnect ? reconnectHint : l10n.locationRevoked,
+            // A folder is not chosen again in place: another folder with the
+            // same layout could take its books' place.
+            body: reconnect
+                ? l10n.locationReconnectDescription
+                : account
+                ? l10n.locationRevoked
+                : l10n.sourceReconnectFolderHint,
             action: reconnect
                 ? ShadButton(
                     key: const ValueKey('settings-source-reconnect'),

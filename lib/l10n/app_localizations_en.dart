@@ -1921,5 +1921,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceReconnectFolderHint =>
-      'Choose the same folder again. Your books, notes and bookmarks stay in place.';
+      'Shōsai can no longer read this folder. Disconnect it, then add the folder again under Add a source. Your notes and bookmarks stay in your library.';
+
+  @override
+  String sourceCleanupFailed(String source) {
+    return '$source is disconnected, but its sign-in couldn’t be removed from this device.';
+  }
 }

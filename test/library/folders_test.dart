@@ -1901,28 +1901,76 @@ void main() {
       expect(controller.model.selected, 'revoked');
     });
 
-    test('a desktop folder that stopped allowing access is chosen again '
-        'under its own connection', () async {
+    test('a desktop folder that stopped allowing access is never swapped '
+        'for another folder chosen in its place', () async {
       await addConnections([('shelf', 'folder', 'old')]);
       folderProvider.releasedCredentials.add('old');
       await folders.discover();
-      final controller = controllerFor('picked-again');
+      // A second folder with the same layout could be picked instead.
+      final controller = controllerFor('another-folder');
       addTearDown(controller.dispose);
       controller.dispatch(
         const FoldersStarted(then: FoldersAttentionRequested()),
       );
       await controller.drain();
       expect(controller.model.selected, 'shelf');
-      expect(controller.canReconnect(controller.model.grants.single), isTrue);
+      expect(controller.canReconnect(controller.model.grants.single), isFalse);
 
       controller.dispatch(const FoldersReconnectRequested());
       await controller.drain();
-      expect(controller.model.failures, isEmpty);
-      expect(controller.model.grants.single.id, 'shelf');
       expect(
-        controller.model.grants.single.configuration['credential'],
-        'picked-again',
+        (await folders.list()).single.configuration['credential'],
+        'old',
+        reason: 'the folder is disconnected and added anew instead',
       );
+      expect(controller.changed, isFalse);
+    });
+
+    test('closing the details while a sign-in is open abandons it at once '
+        'and releases the late authorization', () async {
+      await addConnections([
+        ('working', 'dropbox', 'ok'),
+        ('revoked', 'dropbox', 'gone'),
+      ]);
+      provider.releasedCredentials.add('gone');
+      await folders.discover();
+      final authorization = Completer<LibraryConnection?>();
+      final controller = FoldersController(
+        folders: folders,
+        setup: (_) async => null,
+        setupDropbox: (_) => authorization.future,
+        confirmRemoval: (_) async => false,
+      );
+      addTearDown(controller.dispose);
+      controller.dispatch(
+        const FoldersStarted(then: FoldersAttentionRequested()),
+      );
+      await controller.drain();
+      controller.dispatch(const FoldersReconnectRequested());
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.model.busy, isTrue);
+
+      controller.dispatch(const FoldersClosed());
+      expect(controller.model.busy, isFalse);
+      controller.dispatch(const FoldersSelected('working'));
+      expect(controller.model.selected, 'working');
+
+      authorization.complete(
+        LibraryConnection('revoked', 'Dropbox', 'dropbox', {
+          'root': directory.path,
+          'credential': 'late',
+        }),
+      );
+      await controller.drain();
+      expect(controller.model.selected, 'working');
+      expect(provider.releasedCredentials, contains('late'));
+      expect(
+        (await folders.list())
+            .firstWhere((grant) => grant.id == 'revoked')
+            .configuration['credential'],
+        'gone',
+      );
+      expect(controller.changed, isFalse);
     });
 
     test('a new connection waiting for its folder is neither replaced nor '
@@ -1984,6 +2032,8 @@ void main() {
       release.complete();
       await controller.drain();
       expect(controller.model.error, isNull);
+      expect(provider.released, isNot(contains('drop')));
+      expect(controller.cleanupPending?.id, 'drop');
       expect(controller.model.selected, isNull);
       expect(controller.model.busy, isFalse);
       expect(controller.model.grants.map((grant) => grant.id), ['keep']);
@@ -1992,6 +2042,15 @@ void main() {
         isTrue,
         reason: 'a failed cleanup still leaves the connection removed',
       );
+
+      // The sign-in left on the device is deleted when asked again.
+      provider.releaseGate = null;
+      provider.releaseFailures.remove('drop');
+      controller.dispatch(const FoldersCleanupRetried());
+      await controller.drain();
+      expect(provider.released, contains('drop'));
+      expect(controller.cleanupPending, isNull);
+      expect(controller.model.error, isNull);
     });
   });
 

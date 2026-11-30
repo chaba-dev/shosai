@@ -59,6 +59,11 @@ final class FoldersStatusChanged extends FoldersMessage {
   const FoldersStatusChanged();
 }
 
+/// Tries again to delete the sign-in a disconnect left on this device.
+final class FoldersCleanupRetried extends FoldersMessage {
+  const FoldersCleanupRetried();
+}
+
 final class FoldersChooseDirectoryRequested extends FoldersMessage {
   const FoldersChooseDirectoryRequested();
 }
@@ -192,12 +197,13 @@ final class FoldersController extends ChangeNotifier {
   final Future<LibraryConnection?> Function(String id)? _setupGoogleDrive;
   bool get canAddGoogleDrive => _setupGoogleDrive != null;
 
-  /// Whether [grant] can be authorized again under its own id: an account
-  /// signs in again, and a desktop folder is chosen again.
+  /// Whether [grant] can be authorized again under its own id. Only an
+  /// account signs in again: a folder chosen again could be another folder
+  /// with the same layout, so a folder is disconnected and added anew.
   bool canReconnect(LibraryConnection grant) => switch (grant.provider) {
     'google-drive' => canAddGoogleDrive,
     'dropbox' => supportsDropbox,
-    _ => supportsFolders,
+    _ => false,
   };
 
   /// Whether device folders can be connected here; phones and tablets read
@@ -218,6 +224,15 @@ final class FoldersController extends ChangeNotifier {
   final Set<Future<void>> _running = {};
   final Map<LibraryConnection, Future<void>> _discards = {};
   FoldersMessage? _queued;
+
+  /// Reconnects and disconnects that have started saving: closing the
+  /// details waits for these, and abandons everything else at once.
+  int _committing = 0;
+
+  /// A disconnected source whose sign-in could not be deleted from this
+  /// device; it stays here until deleting it succeeds.
+  LibraryConnection? get cleanupPending => _cleanup;
+  LibraryConnection? _cleanup;
 
   Future<void> drain() async {
     while (_running.isNotEmpty) {
@@ -313,13 +328,13 @@ final class FoldersController extends ChangeNotifier {
           dispatch(const FoldersCancelRequested());
           return;
         }
-        // Work still running for the details is cancelled, but a reconnect
-        // or disconnect may already have been saved, so the list is read
-        // again once it ends.
+        // Work still running for the details is cancelled, and a sign-in
+        // that returns later is released. A reconnect or disconnect already
+        // saving finishes, and the list is read again once it has.
         final running = List.of(_running);
         _cancellation?.cancel();
         _emit(FoldersModel(grants: _model.grants, failures: _model.failures));
-        if (running.isEmpty) {
+        if (_committing == 0) {
           _revision++;
           return;
         }
@@ -333,6 +348,18 @@ final class FoldersController extends ChangeNotifier {
         });
       case FoldersQueued():
         _queued = message.message;
+      case FoldersCleanupRetried():
+        final grant = _cleanup;
+        if (_model.busy || grant == null) return;
+        _effect((revision, _) async {
+          await _discard(grant);
+          if (identical(_cleanup, grant)) _cleanup = null;
+          return _FoldersLoaded(
+            revision,
+            await _folders.list(),
+            failures: _folders.failures,
+          );
+        });
       case FoldersStatusChanged():
         final failures = _folders.failures;
         if (mapEquals(failures, _model.failures)) return;
@@ -361,20 +388,23 @@ final class FoldersController extends ChangeNotifier {
             .firstOrNull;
         if (previous == null || !canReconnect(previous)) return;
         _effect((revision, cancellation) async {
-          final setup = switch (previous.provider) {
-            'dropbox' => _setupDropbox!,
-            'google-drive' => _setupGoogleDrive!,
-            _ => _setup,
-          };
+          final setup = previous.provider == 'dropbox'
+              ? _setupDropbox!
+              : _setupGoogleDrive!;
           final authorization = await setup(previous.id);
           if (authorization != null) {
             try {
               cancellation.throwIfCancelled();
-              await _folders.reconnect(
-                previous,
-                authorization,
-                cancellation: cancellation,
-              );
+              _committing++;
+              try {
+                await _folders.reconnect(
+                  previous,
+                  authorization,
+                  cancellation: cancellation,
+                );
+              } finally {
+                _committing--;
+              }
               _changed = true;
             } finally {
               // Adopted credentials are retained; every other completion,
@@ -527,19 +557,23 @@ final class FoldersController extends ChangeNotifier {
           Object? failure;
           if (await _confirmRemoval(grant)) {
             cancellation.throwIfCancelled();
+            _committing++;
             try {
               await _folders.remove(grant.id);
             } catch (error) {
               failure = error;
+            } finally {
+              _committing--;
             }
             _changed = true;
           }
           final grants = await _folders.list();
-          // Releasing the credential can fail after the removal was saved:
-          // the list shows it gone either way, and only a removal that was
-          // not saved reports.
-          if (failure != null && grants.any((entry) => entry.id == grant.id)) {
-            throw failure;
+          if (failure != null) {
+            // A removal that was not saved reports as it is. One that was
+            // saved and then could not delete the sign-in shows the source
+            // gone and keeps the sign-in to delete again.
+            if (grants.any((entry) => entry.id == grant.id)) throw failure;
+            _cleanup = grant;
           }
           return _FoldersLoaded(revision, grants, failures: _folders.failures);
         });
@@ -668,11 +702,11 @@ final class FoldersController extends ChangeNotifier {
     _closed = true;
     _revision++;
     _cancellation?.cancel();
-    if (_model.pending case final pending?) {
+    for (final grant in [?_model.pending, ?_cleanup]) {
       // Serialized discard skips an already-adopted grant if confirmation was
       // in flight; otherwise it releases only this unused local credential.
       _effect((revision, _) async {
-        await _discard(pending);
+        await _discard(grant);
         return _FoldersLoaded(revision, const []);
       });
     }
