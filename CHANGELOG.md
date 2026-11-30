@@ -211,6 +211,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Avoid repeated edition cover scans (#404)
 - *(core)* Cache edition sort keys per page (#403)
 - *(core)* Reuse edition suggestion candidates (#405)
+- *(cbz)* Measure ZIP page headers off the UI isolate (#406)
 
 ### 🎨 Styling
 
