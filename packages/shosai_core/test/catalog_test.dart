@@ -10,7 +10,7 @@ import '../tool/export_catalog_json.dart';
 import 'support/temp_store.dart';
 
 Map<String, Object> _manifest({Map<String, Object>? files}) => {
-  'formatVersion': 2,
+  'formatVersion': 3,
   'builtAt': '2026-10-24T12:00:00.000Z',
   'sourceCounts': {'gutenberg': 2},
   'files': files ?? _files,
@@ -174,7 +174,7 @@ void main() {
       final after = _snapshot(changed);
       expect(after.keys.toSet(), before.keys.toSet());
       expect(after.keys.where((path) => after[path] != before[path]).toSet(), {
-        'books/0.json',
+        'books/b.json',
         'editions/b.json',
         'manifest.json',
       });
@@ -277,6 +277,7 @@ void main() {
   test('rejects incompatible versions and invalid snapshot metadata', () {
     final invalid = [
       _manifest()..['formatVersion'] = 1,
+      _manifest()..['formatVersion'] = 2,
       _manifest()..['builtAt'] = '2026-02-30T12:00:00.000Z',
       _manifest()..['sourceCounts'] = {'gutenberg': -1},
       _manifest(files: {}),
@@ -303,8 +304,8 @@ void main() {
       _manifest()..['thumbnails'] = {'thumbnails/${'a' * 40}.png': _file},
       _manifest()..['thumbnails'] = [],
     ];
-    // Snapshots published before the descriptive tables remain valid.
-    expect(CatalogManifest.parse(jsonEncode(_manifest())).files, hasLength(24));
+    // Format-3 snapshots without descriptive tables remain valid.
+    expect(CatalogManifest.parse(jsonEncode(_manifest())).files, hasLength(39));
     expect(
       CatalogManifest.parse(
         jsonEncode(
@@ -318,13 +319,13 @@ void main() {
           ),
         ),
       ).files,
-      hasLength(42),
+      hasLength(57),
     );
     final cover = 'thumbnails/${'a' * 40}.jpg';
     final listed = CatalogManifest.parse(
       jsonEncode(_manifest()..['thumbnails'] = {cover: _file}),
     );
-    expect(listed.files, hasLength(24));
+    expect(listed.files, hasLength(39));
     expect(listed.thumbnails.keys, [cover]);
     for (final input in invalid) {
       expect(

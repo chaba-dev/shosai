@@ -282,13 +282,14 @@ void main() {
         'Edited by R. W. Chapman · With images',
       );
 
-      final books = File('${snapshot.path}/books/0.json');
+      // SHA-256('pride') starts with 4; edit a populated books partition.
+      final books = File('${snapshot.path}/books/4.json');
       final original = books.readAsBytesSync();
-      rewrite('books/0.json', (row) => row.remove('title'));
+      rewrite('books/4.json', (row) => row.remove('title'));
       now = now.add(const Duration(days: 1));
       await expectLater(client.refresh(), throwsFormatException);
       books.writeAsBytesSync(original);
-      _reinventory(snapshot, 'books/0.json');
+      _reinventory(snapshot, 'books/4.json');
       for (final part in catalogTables['editions']!.parts.split('')) {
         rewrite('editions/$part.json', (row) => row['another_column'] = 1);
       }
@@ -401,7 +402,7 @@ void main() {
       final original = File(
         '${client.directory}/catalog.sqlite3',
       ).readAsBytesSync();
-      final books = File('${snapshot.path}/books/0.json');
+      final books = File('${snapshot.path}/books/4.json');
       final oldBytes = books.readAsBytesSync();
       books.writeAsStringSync(
         books.readAsStringSync().replaceAll(
@@ -409,7 +410,7 @@ void main() {
           'A changed title',
         ),
       );
-      _reinventory(snapshot, 'books/0.json');
+      _reinventory(snapshot, 'books/4.json');
       books.writeAsStringSync(
         books.readAsStringSync().replaceAll('changed', 'damaged'),
       );

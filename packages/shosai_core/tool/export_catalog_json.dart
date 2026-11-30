@@ -93,7 +93,11 @@ void exportCatalogJson(
             final part = layout.parts.length == 1
                 ? '0'
                 : sha256
-                      .convert(utf8.encode(row['book_id'] as String))
+                      .convert(
+                        utf8.encode(
+                          row[table == 'books' ? 'id' : 'book_id'] as String,
+                        ),
+                      )
                       .toString()[0];
             final handle = handles[part]!;
             final prefix = handle.positionSync() == 2 ? '  ' : ',\n  ';

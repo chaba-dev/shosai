@@ -14,15 +14,17 @@ export 'src/catalog/aozora_epub.dart'
 export 'src/catalog/catalog_client.dart';
 
 const catalogDatabaseVersion = 4;
-const catalogFormatVersion = 2;
+// Scale prototype only: publishing this format requires a compatible reader
+// rollout. This branch does not implement format-2 refresh compatibility.
+const catalogFormatVersion = 3;
 
 /// Published tables in foreign-key insertion order. Each `<table>/<part>.json`
-/// is an array with one row per line, ordered by `orderBy`. Editions use the
-/// first hex digit of SHA-256(book_id) for stable partitions; other tables
-/// occupy a single file. Partitions never depend on the number or size of rows.
+/// is an array with one row per line, ordered by `orderBy`. Books and editions
+/// use the first hex digit of SHA-256(book ID) for stable partitions; other
+/// tables occupy a single file. Partitions do not depend on row count or size.
 const catalogTables = {
   'sources': (orderBy: 'id', parts: '0'),
-  'books': (orderBy: 'id', parts: '0'),
+  'books': (orderBy: 'id', parts: '0123456789abcdef'),
   'authors': (orderBy: 'id', parts: '0'),
   'subjects': (orderBy: 'id', parts: '0'),
   'categories': (orderBy: 'id', parts: '0'),
