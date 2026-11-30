@@ -436,6 +436,15 @@ class _PackedBits implements BitSource {
 
   @override
   int peek(int count) {
+    // Every Huffman symbol looks ahead 16 bits. Three bytes cover the
+    // unaligned case; retain the zero-padded reader at the end of input.
+    if (count == 16 && bytePos + 2 < _bytes.length) {
+      final word =
+          (_bytes[bytePos] << 16) |
+          (_bytes[bytePos + 1] << 8) |
+          _bytes[bytePos + 2];
+      return (word >> (8 - bitPos)) & 0xffff;
+    }
     RangeError.checkValueInInterval(count, 0, 64, 'count');
     final savedByte = bytePos;
     final savedBit = bitPos;
