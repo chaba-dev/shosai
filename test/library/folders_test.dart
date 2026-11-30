@@ -1574,7 +1574,14 @@ void main() {
     await tester.pump();
     await tester.tap(save);
     await settle();
-    expect(find.text('Books one'), findsNothing);
+    // The folder keeps its own name; only the source is called otherwise.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('settings-source-panel')),
+        matching: find.text('Books one'),
+      ),
+      findsOneWidget,
+    );
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('settings-source-one')),
@@ -1585,7 +1592,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('settings-source-one')),
-        matching: find.textContaining('Folder · Source folder'),
+        matching: find.text('Folder · Source folder: Books one'),
       ),
       findsOneWidget,
     );
@@ -1929,8 +1936,16 @@ void main() {
         await settle();
         expect(find.text(l10n.locationSourceFolder), findsOneWidget);
         expect(controller.model.pending, isNull);
-        expect(find.text(l10n.locationMyDrive), findsNothing);
-        expect(find.text(l10n.locationDropboxAppFolder), findsNothing);
+        // The details name the folder chosen: the account's root by its
+        // own name, never the source's.
+        final root = switch (action) {
+          'google-drive' => l10n.locationMyDrive,
+          'dropbox' => l10n.locationDropboxAppFolder,
+          _ => null,
+        };
+        if (root != null) {
+          expect(find.text(root), useRoot ? findsOneWidget : findsNothing);
+        }
         expect(
           controller.model.grants.single.directory,
           useRoot ? null : 'Reading',
@@ -2363,6 +2378,14 @@ void main() {
       addTearDown(controller.dispose);
       controller.dispatch(const FoldersStarted());
       await controller.drain();
+      Future<int> generation() async => (await folders.saveOptions()).locations
+          .firstWhere((location) => location.connection.id == 'work')
+          .generation;
+      final before = await generation();
+      await folders.previewSourceFiles(
+        await folders.discover(),
+        onPreviewed: (_) {},
+      );
       controller.dispatch(const FoldersSelected('work'));
       controller.dispatch(const FoldersRenameRequested('  Work Dropbox  '));
       await controller.drain();
@@ -2379,10 +2402,18 @@ void main() {
       );
       expect(controller.changed, isTrue, reason: 'the library rescans');
       expect(
-        (await folders.discover())
-            .where((file) => file.locationId == 'work')
-            .map((file) => file.source),
-        everyElement('Work Dropbox'),
+        await generation(),
+        before,
+        reason: 'a download already headed for the source still lands',
+      );
+      final listed = (await folders.discover()).where(
+        (file) => file.locationId == 'work',
+      );
+      expect(listed.map((file) => file.source), everyElement('Work Dropbox'));
+      expect(
+        listed.map((file) => file.title),
+        allOf(isNotEmpty, everyElement('Sample Book')),
+        reason: 'what the file says about itself is kept',
       );
 
       // An empty name is refused and the source keeps its name.

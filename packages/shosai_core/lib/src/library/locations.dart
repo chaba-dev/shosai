@@ -691,6 +691,26 @@ final class LibraryLocations {
     });
   }
 
+  /// Renames a source while keeping its generation, so a scan, download or
+  /// admission already under way for it stays valid. Writes [preferences] in
+  /// the same transaction.
+  Future<void> rename(
+    String id,
+    String label, {
+    Map<String, String> preferences = const {},
+  }) {
+    _checkText(label, 1024);
+    return _store.transaction((db) {
+      if (preferences.isNotEmpty) {
+        Preferences.setAllInTransaction(db, preferences);
+      }
+      db.execute('UPDATE library_locations SET label = ? WHERE id = ?', [
+        label,
+        id,
+      ]);
+    });
+  }
+
   /// Associate already identified content with another device-local copy.
   /// The book must exist; keys never become content identities.
   Future<void> locate(

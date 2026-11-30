@@ -146,6 +146,16 @@ String sourceTypeName(AppLocalizations l10n, String provider) =>
       _ => l10n.sourceTypeFolder,
     };
 
+/// The folder a source reads from when no folder inside it was chosen: an
+/// account's root, or the device folder that was picked, never the name the
+/// reader gave the source.
+String sourceRootName(AppLocalizations l10n, LibraryConnection grant) =>
+    switch (grant.provider) {
+      'google-drive' => l10n.locationMyDrive,
+      'dropbox' => l10n.locationDropboxAppFolder,
+      _ => grant.configuration['name'] ?? grant.label,
+    };
+
 /// A source's status: an icon and words, never colour alone.
 class _SourceStatusLabel extends StatelessWidget {
   const _SourceStatusLabel(this.status);
@@ -433,7 +443,7 @@ class SourcesSection extends StatelessWidget {
                     Text(
                       '${sourceTypeName(l10n, grant.provider)} · '
                       '${l10n.locationSourceFolder}: '
-                      '${grant.directoryLabel ?? grant.label}',
+                      '${grant.directoryLabel ?? sourceRootName(l10n, grant)}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: muted,
@@ -867,11 +877,7 @@ class _SourceDetails extends StatelessWidget {
     ];
 
     if (model.choosingDirectory) {
-      final startingFolder = switch (grant.provider) {
-        'google-drive' => l10n.locationMyDrive,
-        'dropbox' => l10n.locationDropboxAppFolder,
-        _ => grant.label,
-      };
+      final startingFolder = sourceRootName(l10n, grant);
       final directory = model.parents.lastOrNull?.name ?? startingFolder;
       children.addAll([
         _SourceField(
@@ -1024,7 +1030,7 @@ class _SourceDetails extends StatelessWidget {
           ),
         );
       }
-      final folder = grant.directoryLabel ?? grant.label;
+      final folder = grant.directoryLabel ?? sourceRootName(l10n, grant);
       children.addAll([
         _SourceField(
           label: l10n.sourceName,

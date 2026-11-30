@@ -61,6 +61,14 @@ final class LibrarySourceFile {
   /// Whether a preview may still be read: a book, reachable, not yet read.
   bool get previewable => preview == null && failure == null && format != null;
 
+  LibrarySourceFile _withSource(String source) => LibrarySourceFile(
+    locationId,
+    source,
+    entry,
+    failure: failure,
+    preview: preview,
+  );
+
   LibrarySourceFile _withPreview(SourcePreview? preview) => LibrarySourceFile(
     locationId,
     source,
@@ -888,14 +896,20 @@ final class LibraryFolders {
       grant.id,
       name,
       grant.provider,
-      grant.configuration,
+      // A folder was named after itself; keep that name for its root once
+      // the reader names the source otherwise.
+      grant.provider == FolderConnectionProvider.providerId &&
+              !grant.configuration.containsKey('name')
+          ? {...grant.configuration, 'name': grant.label}
+          : grant.configuration,
       directory: grant.directory,
       directoryLabel: grant.directoryLabel,
     );
     final grants = [for (final item in _grants) item.id == id ? next : item];
     // The library's own record of the source carries its name too, saved in
-    // the same transaction as the connection.
-    _generations[id] = await _locations.connect(
+    // the same transaction as the connection. Its generation stays, so work
+    // already under way for the source, such as a download, still lands.
+    await _locations.rename(
       id,
       name,
       preferences: {
@@ -907,9 +921,7 @@ final class LibraryFolders {
     _grants = List.unmodifiable(grants);
     _catalog = List.unmodifiable([
       for (final file in _catalog)
-        file.locationId == id
-            ? LibrarySourceFile(file.locationId, name, file.entry)
-            : file,
+        file.locationId == id ? file._withSource(name) : file,
     ]);
   });
 
@@ -1160,13 +1172,15 @@ final class LibraryFolders {
         metadata,
       );
       if (saved == null) return;
-      final previewed = file._withPreview(saved);
+      // Merged into the current entry, which may carry a name the source
+      // was given while this preview was read.
+      var previewed = file._withPreview(saved);
       _catalog = List.unmodifiable([
         for (final known in _catalog)
           known.locator == file.locator &&
                   known.entry.size == file.entry.size &&
                   known.entry.revision == file.entry.revision
-              ? previewed
+              ? previewed = known._withPreview(saved)
               : known,
       ]);
       if (!token.isCancelled) onPreviewed(previewed);
