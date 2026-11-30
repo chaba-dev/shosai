@@ -65,6 +65,10 @@ class _Credentials implements ConnectionCredentialStore {
   final writeFailures = <String, Object>{};
   Object? writeFailure;
   Object? deleteFailure;
+  final deleteFailures = <Object>[];
+  Future<void>? deleteGate;
+  Completer<void>? writeStarted;
+  Future<void>? writeGate;
   @override
   Future<String?> read(String key) async {
     if (readFailures[key] case final failure?) throw failure;
@@ -75,12 +79,17 @@ class _Credentials implements ConnectionCredentialStore {
   Future<void> write(String key, String value) async {
     if (writeFailure case final failure?) throw failure;
     if (writeFailures[key] case final failure?) throw failure;
+    writeStarted?.complete();
+    writeStarted = null;
+    await writeGate;
     values[key] = value;
   }
 
   @override
   Future<void> delete(String key) async {
     if (deleteFailure case final failure?) throw failure;
+    await deleteGate;
+    if (deleteFailures.isNotEmpty) throw deleteFailures.removeAt(0);
     values.remove(key);
   }
 }
@@ -1119,6 +1128,75 @@ void main() {
     await access();
 
     // Deleting it later succeeds, and no renewal brings it back.
+    await provider.release(connection);
+    expect(credentials.values.containsKey(key), isFalse);
+    await expectLater(
+      access(),
+      throwsA(
+        isA<LocationException>().having(
+          (error) => error.failure,
+          'failure',
+          LocationFailure.revoked,
+        ),
+      ),
+    );
+    expect(credentials.values.containsKey(key), isFalse);
+  });
+
+  test('a disconnect that cannot delete waits for a renewal writing the '
+      'credential, and the credential survives', () async {
+    final credentials = _Credentials();
+    final provider = GoogleDriveConnectionProvider(
+      credentials: credentials,
+      authorize: () async => {
+        'refresh_token': 'fixture-refresh',
+        'access_token': 'fixture-access',
+      },
+      renew: (value, {bool force = false}) async => {
+        ...value,
+        'access_token': 'renewed-access',
+      },
+    );
+    final connection = (await provider.setup('kept'))!;
+    final key = connection.configuration['credential']!;
+    Future<void> access() => HttpOverrides.runZoned(
+      () async => (await provider.open(connection)).stat('book'),
+      createHttpClient: (context) =>
+          _RedirectClient(native.createHttpClient(context), server.port),
+    );
+    handler = (request) async => _json(request, _file('book'));
+
+    // The renewal's vault write is under way when the disconnect starts.
+    final started = credentials.writeStarted = Completer<void>();
+    final gate = Completer<void>();
+    credentials.writeGate = gate.future;
+    final renewing = access().then((_) {}, onError: (Object _) {});
+    await started.future;
+    // Only the first deletion is rejected: the vault unlocks right after.
+    final deleting = Completer<void>();
+    credentials.deleteGate = deleting.future;
+    credentials.deleteFailures.add(PlatformException(code: 'locked'));
+    final release = provider.release(connection);
+    final rejected = expectLater(release, throwsA(isA<PlatformException>()));
+    for (var turn = 0; turn < 5; turn++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    gate.complete();
+    credentials.writeGate = null;
+    for (var turn = 0; turn < 5; turn++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    deleting.complete();
+    credentials.deleteGate = null;
+    await rejected;
+    await renewing;
+    expect(credentials.values[key], isNotNull);
+    expect(credentials.values[key], contains('renewed-access'));
+
+    // The vault unlocks: the same provider reads the source, and a later
+    // disconnect deletes the credential for good.
+    credentials.deleteFailure = null;
+    await access();
     await provider.release(connection);
     expect(credentials.values.containsKey(key), isFalse);
     await expectLater(
