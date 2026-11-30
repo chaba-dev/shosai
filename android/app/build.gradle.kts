@@ -15,7 +15,7 @@ val dartDefines = (project.findProperty("dart-defines") as? String)
         value.substringBefore("=") to value.substringAfter("=", "")
     }
 val production = dartDefines["SHOSAI_PRODUCTION"] == "true"
-val devDropboxKey = "3yy8xd4pncextkh"
+val devDropboxKey = "4xwy0ftga3bcmrb"
 val dropboxKey = dartDefines["SHOSAI_DROPBOX_APP_KEY"] ?: if (production) "" else devDropboxKey
 require(dropboxKey.matches(Regex("[a-zA-Z0-9]*"))) { "Invalid Dropbox app key" }
 require(!production || dropboxKey != devDropboxKey) {
