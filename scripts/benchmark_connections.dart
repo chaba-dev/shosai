@@ -1,5 +1,5 @@
 /// Synthetic only. Run from the repository root through `.agents/dev dart run`.
-/// Usage: `scripts/benchmark_connections.dart source|catalog|covers count new-directory`
+/// Usage: `scripts/benchmark_connections.dart source|admitted|catalog|covers|dropbox count new-directory`
 /// Emits JSONL after every phase, so a killed run retains completed evidence.
 /// Never opens an existing directory, real document, credential or network URL.
 library;
@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import 'package:shosai_core/catalog.dart';
 import 'package:shosai_core/shosai_core.dart';
+import 'package:shosai_flutter/core/dropbox_location.dart';
 
 late String mode;
 late int count;
@@ -63,7 +64,9 @@ Future<void> disk(Store store) async {
   emit('disk', {
     'database_bytes': await File(store.path).length(),
     'wal_bytes': await File('${store.path}-wal').length(),
-    'schema_version': store.schemaVersion,
+    'schema_version': await store.read(
+      (db) => db.select('PRAGMA user_version').single.columnAt(0),
+    ),
   });
   emit(
     'objects',
@@ -287,10 +290,105 @@ Future<void> catalog(String root) async {
   await client.close();
 }
 
+Future<void> admitted(String root) async {
+  final store = await Store.open('$root/library.sqlite3');
+  final n = count;
+  await measure(
+    'seed_admitted_metadata',
+    () => store.transaction((db) {
+      db.execute(
+        "INSERT INTO library_locations(id,label) VALUES ('synthetic','Synthetic')",
+      );
+      final book = db.prepare(
+        '''INSERT INTO books(title,author,format,file_path,
+      storage_kind,original_path,content_hash,file_size)
+      VALUES (?,?,'cbz',?,'referenced',?,?,?)''',
+      );
+      final locator = db.prepare(
+        'INSERT INTO book_locators(content_hash,location_id,locator_key) VALUES (?,\'synthetic\',?)',
+      );
+      final admission = db.prepare(
+        'INSERT INTO library_source_admissions VALUES (\'synthetic\',?,?,?,?)',
+      );
+      try {
+        for (var i = 0; i < n; i++) {
+          final e = entry(i);
+          final hash = i.toRadixString(16).padLeft(64, '0');
+          book.execute([
+            name(i),
+            'Synthetic artist ${i % 100}',
+            'synthetic/$i.cbz',
+            name(i),
+            hash,
+            e.size,
+          ]);
+          locator.execute([hash, e.key]);
+          admission.execute([e.key, hash, e.size, e.revision]);
+        }
+      } finally {
+        book.close();
+        locator.close();
+        admission.close();
+      }
+    }),
+  );
+  await disk(store);
+  final library = Library(store, managedDirectory: '$root/unused');
+  for (final sort in LibrarySort.values) {
+    await measure('direct_books_${sort.name}', () async {
+      final page = await library.page(sort: sort, limit: 50);
+      if (page.books.length != 50 || page.bookCount != count) {
+        throw StateError('Wrong page');
+      }
+    });
+  }
+  await measure('direct_books_search_miss', () async {
+    if ((await library.page(query: 'no-such-title-xyz')).books.isNotEmpty) {
+      throw StateError('Wrong search');
+    }
+  });
+  await measure('direct_books_deep_page', () async {
+    final page = await library.page(offset: count - 50, limit: 50);
+    if (page.books.length != 50 || page.hasMore) {
+      throw StateError('Wrong deep page');
+    }
+  });
+  emit(
+    'query_plans',
+    await store.read(
+      (db) => {
+        'rows': [
+          for (final query in [
+            'SELECT id FROM books ORDER BY last_read DESC,date_added DESC,id DESC LIMIT 50',
+            'SELECT id FROM books ORDER BY title COLLATE unicode_nocase,id LIMIT 50',
+            "SELECT id FROM books WHERE title LIKE '%missing%' OR author LIKE '%missing%'",
+            "SELECT * FROM library_source_admissions WHERE content_hash='${'0' * 64}'",
+          ])
+            {
+              'sql': query,
+              'plan': [
+                for (final row in db.select('EXPLAIN QUERY PLAN $query'))
+                  row['detail'],
+              ],
+            },
+        ],
+      },
+    ),
+  );
+  await store.close();
+}
+
 Future<void> main(List<String> args) async {
-  if (args.length != 3 || !['source', 'catalog', 'covers'].contains(args[0])) {
+  if (args.length != 3 ||
+      ![
+        'source',
+        'admitted',
+        'catalog',
+        'covers',
+        'dropbox',
+      ].contains(args[0])) {
     throw ArgumentError(
-      'Expected <source|catalog|covers> <count> <new-directory>',
+      'Expected <source|admitted|catalog|covers|dropbox> <count> <new-directory>',
     );
   }
   mode = args[0];
@@ -314,9 +412,94 @@ Future<void> main(List<String> args) async {
   switch (mode) {
     case 'source':
       await source(root.path);
+    case 'admitted':
+      await admitted(root.path);
     case 'covers':
       await covers(root.path);
     case 'catalog':
       await catalog(root.path);
+    case 'dropbox':
+      await dropbox();
+  }
+}
+
+Future<void> dropbox() async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  var calls = 0;
+  var responseBytes = 0;
+  var rateLimit = false;
+  server.listen((request) async {
+    calls++;
+    if (rateLimit) {
+      request.response.statusCode = 429;
+      request.response.headers.set('Retry-After', '2');
+      await request.drain<void>();
+      await request.response.close();
+      return;
+    }
+    final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+    final start = body['cursor'] == null
+        ? 0
+        : int.parse(body['cursor'] as String);
+    final stop = min(start + 2000, count);
+    final bytes = utf8.encode(
+      jsonEncode({
+        'entries': [
+          for (var i = start; i < stop; i++)
+            {
+              '.tag': 'file',
+              'id': entry(i).key,
+              'name': name(i),
+              'path_lower': '/${name(i).toLowerCase()}',
+              'size': entry(i).size,
+              'rev': entry(i).revision,
+            },
+        ],
+        'has_more': stop < count,
+        'cursor': '$stop',
+      }),
+    );
+    responseBytes += bytes.length;
+    request.response.headers.contentType = ContentType.json;
+    request.response.add(bytes);
+    await request.response.close();
+  });
+  final client = DropboxClient(
+    accessToken: ({bool renew = false}) async => 'synthetic-not-a-token',
+    api: Uri.parse('http://127.0.0.1:${server.port}/'),
+  );
+  try {
+    await measure('dropbox_loopback_full_listing', () async {
+      var received = 0;
+      await for (final page in DropboxLocation(
+        'synthetic',
+        client,
+      ).listRecursive()) {
+        received += page.length;
+      }
+      if (received != count || calls != (count / 2000).ceil()) {
+        throw StateError('Incorrect pagination');
+      }
+    });
+    emit('dropbox_calls', {
+      'listing_calls': calls,
+      'response_bytes': responseBytes,
+      'synthetic_page_size': 2000,
+    });
+    calls = 0;
+    rateLimit = true;
+    try {
+      await client.rpc('files/list_folder', {'path': ''});
+      throw StateError('Rate limit unexpectedly succeeded');
+    } on LocationException catch (e) {
+      if (e.failure != LocationFailure.offline || calls != 1) rethrow;
+      emit('dropbox_429', {
+        'attempts': calls,
+        'result': e.failure.name,
+        'retry_after_seconds': 2,
+      });
+    }
+  } finally {
+    await server.close(force: true);
   }
 }
