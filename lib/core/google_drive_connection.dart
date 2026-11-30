@@ -180,9 +180,19 @@ final class GoogleDriveConnectionProvider implements ConnectionProvider {
   @override
   Future<void> release(LibraryConnection connection) async {
     final key = _key(connection);
-    _released.add(key);
-    // Google revocation is project-wide, NOT per token/connection. Deleting
-    // this device-local credential leaves independent connections authorized.
-    await _credentials.delete(key);
+    final marked = _released.add(key);
+    try {
+      // A renewal in flight sees the mark and never writes the credential
+      // again, so the mark stays once deleting succeeds.
+      // Google revocation is project-wide, NOT per token/connection. Deleting
+      // this device-local credential leaves independent connections
+      // authorized.
+      await _credentials.delete(key);
+    } catch (_) {
+      // The connection stays saved when its credential cannot be deleted,
+      // so it must keep working once the vault opens again.
+      if (marked) _released.remove(key);
+      rethrow;
+    }
   }
 }

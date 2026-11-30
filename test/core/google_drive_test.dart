@@ -64,6 +64,7 @@ class _Credentials implements ConnectionCredentialStore {
   final readFailures = <String, Object>{};
   final writeFailures = <String, Object>{};
   Object? writeFailure;
+  Object? deleteFailure;
   @override
   Future<String?> read(String key) async {
     if (readFailures[key] case final failure?) throw failure;
@@ -79,6 +80,7 @@ class _Credentials implements ConnectionCredentialStore {
 
   @override
   Future<void> delete(String key) async {
+    if (deleteFailure case final failure?) throw failure;
     values.remove(key);
   }
 }
@@ -1084,6 +1086,53 @@ void main() {
       );
     },
   );
+
+  test('a credential the vault could not delete keeps its connection '
+      'working once the vault opens', () async {
+    final credentials = _Credentials();
+    final provider = GoogleDriveConnectionProvider(
+      credentials: credentials,
+      authorize: () async => {
+        'refresh_token': 'fixture-refresh',
+        'access_token': 'fixture-access',
+      },
+      renew: (value, {bool force = false}) async => value,
+    );
+    final connection = (await provider.setup('kept'))!;
+    final key = connection.configuration['credential']!;
+    Future<void> access() => HttpOverrides.runZoned(
+      () async => (await provider.open(connection)).stat('book'),
+      createHttpClient: (context) =>
+          _RedirectClient(native.createHttpClient(context), server.port),
+    );
+    handler = (request) async => _json(request, _file('book'));
+
+    credentials.deleteFailure = PlatformException(code: 'locked');
+    await expectLater(
+      provider.release(connection),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(credentials.values.containsKey(key), isTrue);
+
+    // The vault unlocks; the same provider still reads the source.
+    credentials.deleteFailure = null;
+    await access();
+
+    // Deleting it later succeeds, and no renewal brings it back.
+    await provider.release(connection);
+    expect(credentials.values.containsKey(key), isFalse);
+    await expectLater(
+      access(),
+      throwsA(
+        isA<LocationException>().having(
+          (error) => error.failure,
+          'failure',
+          LocationFailure.revoked,
+        ),
+      ),
+    );
+    expect(credentials.values.containsKey(key), isFalse);
+  });
 
   test(
     'desktop code exchange and refresh use matching registration with PKCE',
