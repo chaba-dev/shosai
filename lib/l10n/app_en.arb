@@ -1453,5 +1453,8 @@
   "settingsReadingPage": "Page",
   "settingsReadingTurning": "Turning pages",
   "sourceDropbox": "Dropbox",
-  "sourceGoogleDrive": "Google Drive"
+  "sourceGoogleDrive": "Google Drive",
+  "readerDecreaseLineSpacing": "Decrease line spacing",
+  "readerIncreaseLineSpacing": "Increase line spacing",
+  "sourceReconnectFolderHint": "Choose the same folder again. Your books, notes and bookmarks stay in place."
 }

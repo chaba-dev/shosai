@@ -107,6 +107,10 @@ _SourceStatus _sourceStatus(
       : _SourceStatus.unreachable;
 }
 
+/// Whether [grant] stopped allowing access and must be reconnected.
+bool sourceNeedsReconnect(FoldersController folders, LibraryConnection grant) =>
+    _sourceStatus(folders, grant) == _SourceStatus.reconnect;
+
 bool _isAccount(LibraryConnection grant) =>
     grant.provider != FolderConnectionProvider.providerId;
 
@@ -304,6 +308,9 @@ class SourcesSection extends StatelessWidget {
     final muted = shellInterfaceStyle(13, 18).copyWith(color: palette.inkMuted);
     // While a source's details are open they report their own work.
     final idle = model.selected == null;
+    // A new connection waiting for its folder keeps the list until it is
+    // saved or cancelled.
+    final blocked = model.busy || model.pending != null;
     void add(FoldersMessage message) {
       if (!model.busy) folders.dispatch(message);
     }
@@ -323,9 +330,9 @@ class SourcesSection extends StatelessWidget {
       trailing: Icon(
         LucideIcons.plus,
         size: 16,
-        color: model.busy ? palette.inkMuted : palette.accent,
+        color: blocked ? palette.inkMuted : palette.accent,
       ),
-      onPressed: model.busy ? null : () => add(message),
+      onPressed: blocked ? null : () => add(message),
     );
 
     final adds = [
@@ -412,7 +419,7 @@ class SourcesSection extends StatelessWidget {
                       ),
                     ],
                   ),
-                  onPressed: model.busy
+                  onPressed: blocked
                       ? null
                       : () => folders.dispatch(FoldersSelected(grant.id)),
                 ),
@@ -475,14 +482,39 @@ class SourcePanel extends StatelessWidget {
 
 /// A source's details in a bottom sheet on phones and tablets, over the
 /// whole screen; the scrim, Escape and Back close it.
-class SourceSheet extends StatelessWidget {
+class SourceSheet extends StatefulWidget {
   const SourceSheet({super.key, required this.folders, required this.layout});
 
   final FoldersController folders;
   final ShellLayout layout;
 
   @override
+  State<SourceSheet> createState() => _SourceSheetState();
+}
+
+class _SourceSheetState extends State<SourceSheet> {
+  /// The sheet takes focus when it opens: the screen behind it already holds
+  /// focus, so autofocus alone would leave Escape with the page.
+  final _scope = FocusScopeNode(debugLabel: 'Source sheet');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scope.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final folders = widget.folders;
+    final layout = widget.layout;
     final l10n = AppLocalizations.of(context);
     final palette = ShellPalette.of(context);
     void close() => folders.dispatch(const FoldersClosed());
@@ -495,7 +527,7 @@ class SourceSheet extends StatelessWidget {
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
         child: FocusScope(
-          autofocus: true,
+          node: _scope,
           child: Stack(
             children: [
               Positioned.fill(
@@ -805,15 +837,17 @@ class _SourceDetails extends StatelessWidget {
       children.add(Text(l10n.locationFolderNotRead, style: muted));
     } else {
       final reconnect = folders.canReconnect(grant);
+      // An account signs in again; a desktop folder is chosen again.
+      final reconnectHint = account
+          ? l10n.locationReconnectDescription
+          : l10n.sourceReconnectFolderHint;
       void reconnectNow() =>
           folders.dispatch(const FoldersReconnectRequested());
       if (status == _SourceStatus.reconnect) {
         children.add(
           _SourceNotice(
             title: l10n.sourceRevokedTitle(grant.label),
-            body: reconnect
-                ? l10n.locationReconnectDescription
-                : l10n.locationRevoked,
+            body: reconnect ? reconnectHint : l10n.locationRevoked,
             action: reconnect
                 ? ShadButton(
                     key: const ValueKey('settings-source-reconnect'),
@@ -900,7 +934,7 @@ class _SourceDetails extends StatelessWidget {
             ],
           ),
         ),
-        if (reconnect && status != _SourceStatus.reconnect)
+        if (reconnect && account && status != _SourceStatus.reconnect)
           _SourceField(
             label: l10n.sourceSignIn,
             hint: l10n.locationReconnectDescription,

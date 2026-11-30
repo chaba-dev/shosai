@@ -901,8 +901,8 @@ class _ReaderDisplayPanel extends StatelessWidget {
                 increaseKey: const ValueKey(
                   'reader-typography-line-spacing-increase',
                 ),
-                decreaseLabel: l10n.readerLineSpacingLabel,
-                increaseLabel: l10n.readerLineSpacingLabel,
+                decreaseLabel: l10n.readerDecreaseLineSpacing,
+                increaseLabel: l10n.readerIncreaseLineSpacing,
                 value: l10n.readerLineSpacingValue(spacing.toStringAsFixed(1)),
                 onDecrease: enabled && spacingIndex > 0
                     ? () => dispatch(

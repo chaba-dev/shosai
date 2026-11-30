@@ -34,6 +34,7 @@ final class _FixtureProvider implements ConnectionProvider {
   final refreshedConfiguration = <String, Map<String, String>>{};
   final locations = <String, LibraryLocation>{};
   Future<void> Function()? beforeOpen;
+  Future<void>? releaseGate;
 
   @override
   final String id;
@@ -80,6 +81,7 @@ final class _FixtureProvider implements ConnectionProvider {
   @override
   Future<void> release(LibraryConnection connection) async {
     releaseCalls.update(connection.id, (count) => count + 1, ifAbsent: () => 1);
+    await releaseGate;
     if (releaseFailures[connection.id] case final failure?) throw failure;
     released.add(connection.id);
     if (connection.configuration['credential'] case final credential?) {
@@ -1803,19 +1805,21 @@ void main() {
     late Directory directory;
     late Store store;
     late _FixtureProvider provider;
+    late _FixtureProvider folderProvider;
     late LibraryFolders folders;
 
     setUp(() async {
       directory = await Directory.systemTemp.createTemp('settings-sources');
       store = await Store.open('${directory.path}/library.sqlite3');
       provider = _FixtureProvider(directory.path, id: 'dropbox');
+      folderProvider = _FixtureProvider(directory.path, id: 'folder');
       folders = LibraryFolders(
         Preferences(store),
         Library(store, managedDirectory: '${directory.path}/books'),
         LibraryLocations(store),
         () async => '${directory.path}/stage',
         BookFileCache(store, '${directory.path}/cache'),
-        providers: [provider],
+        providers: [provider, folderProvider],
       );
     });
 
@@ -1825,34 +1829,49 @@ void main() {
       await directory.delete(recursive: true);
     });
 
-    FoldersController controllerFor(String credential) => FoldersController(
+    FoldersController controllerFor(
+      String credential, {
+      Future<bool> Function(LibraryConnection)? confirmRemoval,
+    }) => FoldersController(
       folders: folders,
-      setup: (_) async => null,
+      setup: (id) async => LibraryConnection(id, 'Books', 'folder', {
+        'root': directory.path,
+        'credential': credential,
+      }),
       setupDropbox: (id) async => LibraryConnection(id, 'Dropbox', 'dropbox', {
         'root': directory.path,
         'credential': credential,
       }),
-      confirmRemoval: (_) async => false,
+      confirmRemoval: confirmRemoval ?? (_) async => false,
     );
 
-    test('the reconnect notice opens the source that stopped allowing '
-        'access, and reconnecting clears its status', () async {
-      for (final (id, credential) in [('working', 'ok'), ('revoked', 'gone')]) {
+    Future<void> addConnections(
+      List<(String, String, String)> connections,
+    ) async {
+      for (final (id, kind, credential) in connections) {
         await folders.add(
-          LibraryConnection(id, id, 'dropbox', {
+          LibraryConnection(id, id, kind, {
             'root': directory.path,
             'credential': credential,
           }),
         );
       }
+    }
+
+    test('the reconnect notice opens the source that stopped allowing '
+        'access, and reconnecting clears its status', () async {
+      await addConnections([
+        ('working', 'dropbox', 'ok'),
+        ('revoked', 'dropbox', 'gone'),
+      ]);
       provider.releasedCredentials.add('gone');
       await folders.discover();
       final controller = controllerFor('new');
       addTearDown(controller.dispose);
 
-      controller.dispatch(
-        const FoldersStarted(then: FoldersAttentionRequested()),
-      );
+      // The notice's request arrives while the connections still load.
+      controller.dispatch(const FoldersStarted());
+      controller.dispatch(const FoldersQueued(FoldersAttentionRequested()));
       await controller.drain();
       expect(controller.model.selected, 'revoked');
       expect(controller.model.failures, {'revoked': LocationFailure.revoked});
@@ -1873,26 +1892,106 @@ void main() {
         'new',
       );
       expect(controller.changed, isTrue, reason: 'the library rescans');
+
+      // A later scan by the library shows in the open Settings.
+      provider.releasedCredentials.add('ok');
+      await folders.discover(refresh: true);
+      controller.dispatch(const FoldersStatusChanged());
+      expect(controller.model.failures, {'working': LocationFailure.revoked});
+      expect(controller.model.selected, 'revoked');
     });
 
-    test('closing a new connection before its folder is chosen releases '
-        'it', () async {
+    test('a desktop folder that stopped allowing access is chosen again '
+        'under its own connection', () async {
+      await addConnections([('shelf', 'folder', 'old')]);
+      folderProvider.releasedCredentials.add('old');
+      await folders.discover();
+      final controller = controllerFor('picked-again');
+      addTearDown(controller.dispose);
+      controller.dispatch(
+        const FoldersStarted(then: FoldersAttentionRequested()),
+      );
+      await controller.drain();
+      expect(controller.model.selected, 'shelf');
+      expect(controller.canReconnect(controller.model.grants.single), isTrue);
+
+      controller.dispatch(const FoldersReconnectRequested());
+      await controller.drain();
+      expect(controller.model.failures, isEmpty);
+      expect(controller.model.grants.single.id, 'shelf');
+      expect(
+        controller.model.grants.single.configuration['credential'],
+        'picked-again',
+      );
+    });
+
+    test('a new connection waiting for its folder is neither replaced nor '
+        'abandoned, and closing releases it', () async {
+      await addConnections([('saved', 'dropbox', 'ok')]);
       final controller = controllerFor('pending');
       addTearDown(controller.dispose);
       controller.dispatch(
         const FoldersStarted(then: FoldersAddDropboxRequested()),
       );
       await controller.drain();
-      expect(controller.model.pending, isNotNull);
+      final pending = controller.model.pending;
+      expect(pending, isNotNull);
       expect(controller.model.choosingDirectory, isTrue);
+
+      controller.dispatch(const FoldersSelected('saved'));
+      controller.dispatch(const FoldersAddDropboxRequested());
+      controller.dispatch(const FoldersAddRequested());
+      controller.dispatch(const FoldersAttentionRequested());
+      await controller.drain();
+      expect(controller.model.pending, same(pending));
+      expect(controller.model.selected, pending!.id);
 
       controller.dispatch(const FoldersClosed());
       await controller.drain();
       expect(controller.model.selected, isNull);
       expect(controller.model.pending, isNull);
-      expect(await folders.list(), isEmpty);
+      expect((await folders.list()).map((grant) => grant.id), ['saved']);
       expect(provider.releasedCredentials, contains('pending'));
       expect(controller.changed, isFalse);
+    });
+
+    test('closing the details after a disconnect was saved still shows it '
+        'and rescans', () async {
+      await addConnections([
+        ('keep', 'dropbox', 'ok'),
+        ('drop', 'dropbox', 'old'),
+      ]);
+      final confirmed = Completer<bool>();
+      final controller = controllerFor(
+        'unused',
+        confirmRemoval: (_) => confirmed.future,
+      );
+      addTearDown(controller.dispose);
+      controller.dispatch(const FoldersStarted());
+      await controller.drain();
+      controller.dispatch(const FoldersSelected('drop'));
+      // Releasing the credential, after the removal was saved, is held and
+      // then fails.
+      final release = Completer<void>();
+      provider.releaseGate = release.future;
+      provider.releaseFailures['drop'] = StateError('vault unavailable');
+      controller.dispatch(const FoldersRemoveRequested('drop'));
+      confirmed.complete(true);
+      while (provider.releaseCalls['drop'] == null) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      controller.dispatch(const FoldersClosed());
+      release.complete();
+      await controller.drain();
+      expect(controller.model.error, isNull);
+      expect(controller.model.selected, isNull);
+      expect(controller.model.busy, isFalse);
+      expect(controller.model.grants.map((grant) => grant.id), ['keep']);
+      expect(
+        controller.changed,
+        isTrue,
+        reason: 'a failed cleanup still leaves the connection removed',
+      );
     });
   });
 

@@ -46,6 +46,19 @@ final class FoldersClosed extends FoldersMessage {
   const FoldersClosed();
 }
 
+/// Runs [message] now, or once the work in progress and any new connection
+/// waiting for its folder are done: Add books and the library's reconnect
+/// notice ask through this so their request is not lost.
+final class FoldersQueued extends FoldersMessage {
+  const FoldersQueued(this.message);
+  final FoldersMessage message;
+}
+
+/// The library read its sources again: the connections' status follows it.
+final class FoldersStatusChanged extends FoldersMessage {
+  const FoldersStatusChanged();
+}
+
 final class FoldersChooseDirectoryRequested extends FoldersMessage {
   const FoldersChooseDirectoryRequested();
 }
@@ -179,10 +192,12 @@ final class FoldersController extends ChangeNotifier {
   final Future<LibraryConnection?> Function(String id)? _setupGoogleDrive;
   bool get canAddGoogleDrive => _setupGoogleDrive != null;
 
+  /// Whether [grant] can be authorized again under its own id: an account
+  /// signs in again, and a desktop folder is chosen again.
   bool canReconnect(LibraryConnection grant) => switch (grant.provider) {
     'google-drive' => canAddGoogleDrive,
     'dropbox' => supportsDropbox,
-    _ => false,
+    _ => supportsFolders,
   };
 
   /// Whether device folders can be connected here; phones and tablets read
@@ -202,6 +217,7 @@ final class FoldersController extends ChangeNotifier {
   CancellationToken? _cancellation;
   final Set<Future<void>> _running = {};
   final Map<LibraryConnection, Future<void>> _discards = {};
+  FoldersMessage? _queued;
 
   Future<void> drain() async {
     while (_running.isNotEmpty) {
@@ -218,6 +234,15 @@ final class FoldersController extends ChangeNotifier {
 
   void dispatch(FoldersMessage message) {
     if (_closed) return;
+    _handle(message);
+    if (_queued case final queued?
+        when !_model.busy && _model.pending == null) {
+      _queued = null;
+      _handle(queued);
+    }
+  }
+
+  void _handle(FoldersMessage message) {
     switch (message) {
       case FoldersStarted():
         if (_model.busy) return;
@@ -232,7 +257,8 @@ final class FoldersController extends ChangeNotifier {
       case FoldersAddRequested() ||
           FoldersAddDropboxRequested() ||
           FoldersAddGoogleDriveRequested():
-        if (_model.busy) return;
+        // A new connection still waiting for its folder would be lost.
+        if (_model.busy || _model.pending != null) return;
         if (message is FoldersAddRequested && !supportsFolders) return;
         final setup = switch (message) {
           FoldersAddDropboxRequested() => _setupDropbox,
@@ -265,7 +291,7 @@ final class FoldersController extends ChangeNotifier {
           );
         });
       case FoldersAttentionRequested():
-        if (_model.busy) return;
+        if (_model.busy || _model.pending != null) return;
         final grant = _model.grants
             .where(
               (grant) => _model.failures[grant.id] == LocationFailure.revoked,
@@ -273,7 +299,7 @@ final class FoldersController extends ChangeNotifier {
             .firstOrNull;
         if (grant != null) dispatch(FoldersSelected(grant.id));
       case FoldersSelected():
-        if (_model.busy) return;
+        if (_model.busy || _model.pending != null) return;
         _emit(
           FoldersModel(
             grants: _model.grants,
@@ -287,11 +313,45 @@ final class FoldersController extends ChangeNotifier {
           dispatch(const FoldersCancelRequested());
           return;
         }
-        // A folder listing or a book check still running for the details
-        // has nothing left to show.
-        _revision++;
+        // Work still running for the details is cancelled, but a reconnect
+        // or disconnect may already have been saved, so the list is read
+        // again once it ends.
+        final running = List.of(_running);
         _cancellation?.cancel();
         _emit(FoldersModel(grants: _model.grants, failures: _model.failures));
+        if (running.isEmpty) {
+          _revision++;
+          return;
+        }
+        _effect((revision, _) async {
+          await Future.wait(running);
+          return _FoldersLoaded(
+            revision,
+            await _folders.list(),
+            failures: _folders.failures,
+          );
+        });
+      case FoldersQueued():
+        _queued = message.message;
+      case FoldersStatusChanged():
+        final failures = _folders.failures;
+        if (mapEquals(failures, _model.failures)) return;
+        _emit(
+          FoldersModel(
+            grants: _model.grants,
+            failures: failures,
+            selected: _model.selected,
+            parents: _model.parents,
+            entries: _model.entries,
+            nextCursor: _model.nextCursor,
+            busy: _model.busy,
+            error: _model.error,
+            choosingDirectory: _model.choosingDirectory,
+            pending: _model.pending,
+            saving: _model.saving,
+            verification: _model.verification,
+          ),
+        );
       case FoldersReconnectRequested():
         if (_model.busy || _model.pending != null || _model.choosingDirectory) {
           return;
@@ -301,9 +361,11 @@ final class FoldersController extends ChangeNotifier {
             .firstOrNull;
         if (previous == null || !canReconnect(previous)) return;
         _effect((revision, cancellation) async {
-          final setup = previous.provider == 'dropbox'
-              ? _setupDropbox!
-              : _setupGoogleDrive!;
+          final setup = switch (previous.provider) {
+            'dropbox' => _setupDropbox!,
+            'google-drive' => _setupGoogleDrive!,
+            _ => _setup,
+          };
           final authorization = await setup(previous.id);
           if (authorization != null) {
             try {
@@ -462,16 +524,24 @@ final class FoldersController extends ChangeNotifier {
           (entry) => entry.id == message.id,
         );
         _effect((revision, cancellation) async {
+          Object? failure;
           if (await _confirmRemoval(grant)) {
             cancellation.throwIfCancelled();
-            await _folders.remove(grant.id);
+            try {
+              await _folders.remove(grant.id);
+            } catch (error) {
+              failure = error;
+            }
             _changed = true;
           }
-          return _FoldersLoaded(
-            revision,
-            await _folders.list(),
-            failures: _folders.failures,
-          );
+          final grants = await _folders.list();
+          // Releasing the credential can fail after the removal was saved:
+          // the list shows it gone either way, and only a removal that was
+          // not saved reports.
+          if (failure != null && grants.any((entry) => entry.id == grant.id)) {
+            throw failure;
+          }
+          return _FoldersLoaded(revision, grants, failures: _folders.failures);
         });
       case _FoldersLoaded():
         if (message.revision != _revision) return;

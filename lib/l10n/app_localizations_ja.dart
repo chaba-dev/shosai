@@ -1797,4 +1797,14 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get sourceGoogleDrive => 'Google ドライブ';
+
+  @override
+  String get readerDecreaseLineSpacing => '行間を狭くする';
+
+  @override
+  String get readerIncreaseLineSpacing => '行間を広くする';
+
+  @override
+  String get sourceReconnectFolderHint =>
+      '同じフォルダをもう一度選んでください。本、ノート、ブックマークはそのまま残ります。';
 }

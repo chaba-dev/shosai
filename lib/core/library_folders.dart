@@ -149,10 +149,16 @@ final class LibraryFolders {
             ),
       ]);
 
-  /// Each connection's last scan or refresh failure, by connection id. A
-  /// connection that last read without one is absent.
-  Map<String, LocationFailure?> get failures =>
-      Map.unmodifiable({..._refreshFailures, ..._scanFailures});
+  /// Each current connection's last scan or refresh failure, by connection
+  /// id. A connection that last read without one is absent.
+  Map<String, LocationFailure?> get failures {
+    final failures = {..._refreshFailures, ..._scanFailures};
+    return Map.unmodifiable({
+      for (final grant in _grants)
+        if (failures.containsKey(grant.id)) grant.id: failures[grant.id],
+    });
+  }
+
   bool _discovered = false;
   bool _catalogLoaded = false;
   bool _loaded = false;

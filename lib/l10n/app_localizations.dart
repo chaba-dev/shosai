@@ -3095,6 +3095,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Google Drive'**
   String get sourceGoogleDrive;
+
+  /// No description provided for @readerDecreaseLineSpacing.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease line spacing'**
+  String get readerDecreaseLineSpacing;
+
+  /// No description provided for @readerIncreaseLineSpacing.
+  ///
+  /// In en, this message translates to:
+  /// **'Increase line spacing'**
+  String get readerIncreaseLineSpacing;
+
+  /// No description provided for @sourceReconnectFolderHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the same folder again. Your books, notes and bookmarks stay in place.'**
+  String get sourceReconnectFolderHint;
 }
 
 class _AppLocalizationsDelegate

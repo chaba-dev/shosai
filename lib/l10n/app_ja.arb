@@ -497,5 +497,8 @@
   "settingsReadingPage": "ページ",
   "settingsReadingTurning": "ページめくり",
   "sourceDropbox": "Dropbox",
-  "sourceGoogleDrive": "Google ドライブ"
+  "sourceGoogleDrive": "Google ドライブ",
+  "readerDecreaseLineSpacing": "行間を狭くする",
+  "readerIncreaseLineSpacing": "行間を広くする",
+  "sourceReconnectFolderHint": "同じフォルダをもう一度選んでください。本、ノート、ブックマークはそのまま残ります。"
 }

@@ -1912,4 +1912,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceGoogleDrive => 'Google Drive';
+
+  @override
+  String get readerDecreaseLineSpacing => 'Decrease line spacing';
+
+  @override
+  String get readerIncreaseLineSpacing => 'Increase line spacing';
+
+  @override
+  String get sourceReconnectFolderHint =>
+      'Choose the same folder again. Your books, notes and bookmarks stay in place.';
 }

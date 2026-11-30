@@ -15,8 +15,7 @@ import 'package:shosai_core/shosai_core.dart'
         EditionFile,
         BookFormat,
         BookProtection,
-        EditionMatchEvidence,
-        LocationFailure;
+        EditionMatchEvidence;
 import 'package:shosai_flutter/android_document_import_adapter.dart';
 import 'package:shosai_flutter/app_theme.dart';
 import 'package:shosai_flutter/core/records.dart';
@@ -243,6 +242,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
 
   void _changed() {
     setState(() {});
+    // A scan the library finished updates the sources Settings shows.
+    _settingsFolders?.dispatch(const FoldersStatusChanged());
     final books = controller.model.books;
     if (!identical(books, _listedBooks)) {
       _listedBooks = books;
@@ -433,7 +434,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// Ctrl+K or ⌘K, or `/` outside a text field, opens the search palette from
   /// any screen.
   KeyEventResult _searchShortcut(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent || _sourceSheetOpen()) {
+      return KeyEventResult.ignored;
+    }
     final keyboard = HardwareKeyboard.instance;
     final command = keyboard.isControlPressed || keyboard.isMetaPressed;
     final key = event.logicalKey;
@@ -456,6 +459,15 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     unawaited(_openSearch());
     return KeyEventResult.handled;
   }
+
+  /// Whether a source's details cover the screen as a sheet: it is modal, so
+  /// the shell's shortcuts wait until it closes.
+  bool _sourceSheetOpen() =>
+      _settingsFolders?.model.selected != null &&
+      _shell.model.place == ShellPlace.settings &&
+      !_shell.model.reading &&
+      ShellLayout.forWidth(MediaQuery.sizeOf(context).width) !=
+          ShellLayout.desktop;
 
   /// Whether the focused widget takes text, where `/` is typed.
   bool _typing() {
@@ -1289,10 +1301,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     };
     setState(() => _settingsSection = _SettingsSection.sources);
     final folders = _settingsFolders;
-    if (folders != null && !folders.model.busy) {
-      folders.dispatch(then);
-    } else if (folders == null) {
+    if (folders == null) {
       _openSettingsFolders(then);
+    } else {
+      // Settings may be busy with a connection; the request waits for it.
+      folders.dispatch(FoldersQueued(then));
     }
     _shell.dispatch(const ShellPlaceSelected(ShellPlace.settings));
   }

@@ -78,8 +78,8 @@ class _SettingsPage extends StatelessWidget {
       _SettingsSection.reading => l10n.settingsReadingIntro,
       _SettingsSection.pdfComics => null,
     };
-    final attention = folders?.model.failures.values.any(
-      (failure) => failure == LocationFailure.revoked,
+    final attention = folders?.model.grants.any(
+      (grant) => sourceNeedsReconnect(folders, grant),
     );
     final page = ColoredBox(
       color: palette.canvas,
@@ -207,10 +207,7 @@ class _SettingsTabs extends StatelessWidget {
             for (final section in sections)
               ChoiceChip(
                 key: ValueKey('settings-tab-${section.name}'),
-                avatar:
-                    attention &&
-                        section == _SettingsSection.sources &&
-                        section != current
+                avatar: attention && section == _SettingsSection.sources
                     ? Icon(
                         LucideIcons.triangleAlert,
                         size: 16,
@@ -219,6 +216,9 @@ class _SettingsTabs extends StatelessWidget {
                       )
                     : null,
                 label: Text(_sectionLabel(l10n, section)),
+                // The warning stays in place of the check while it applies.
+                showCheckmark:
+                    !(attention && section == _SettingsSection.sources),
                 selected: section == current,
                 onSelected: (_) => onSelected(section),
               ),
@@ -491,8 +491,8 @@ class _ReadingSettings extends StatelessWidget {
                 child: ReaderStepper(
                   decreaseKey: const ValueKey('settings-line-spacing-decrease'),
                   increaseKey: const ValueKey('settings-line-spacing-increase'),
-                  decreaseLabel: l10n.readerLineSpacingLabel,
-                  increaseLabel: l10n.readerLineSpacingLabel,
+                  decreaseLabel: l10n.readerDecreaseLineSpacing,
+                  increaseLabel: l10n.readerIncreaseLineSpacing,
                   value: l10n.readerLineSpacingValue(
                     spacing.toStringAsFixed(1),
                   ),
