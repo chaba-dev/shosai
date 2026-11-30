@@ -3045,13 +3045,13 @@ abstract class AppLocalizations {
   /// No description provided for @sourceDisconnectAccountHint.
   ///
   /// In en, this message translates to:
-  /// **'Signs this device out of {source}. Your books, notes and bookmarks stay in your library. Books that are only in {source} won’t open until you connect it again, unless you kept them on this device. Nothing in {source} is deleted.'**
+  /// **'Removes the sign-in for this {source} connection from this device. Books you haven’t opened yet no longer appear in your library. Books you’ve opened stay, with their notes and bookmarks, but those available only through this connection won’t open until you connect it again, unless you kept them on this device. Nothing in {source} is deleted.'**
   String sourceDisconnectAccountHint(String source);
 
   /// No description provided for @sourceDisconnectFolderHint.
   ///
   /// In en, this message translates to:
-  /// **'Stops reading this folder. Your books, notes and bookmarks stay in your library. Books that are only in this folder won’t open until you add it again, unless you kept them on this device. Nothing in the folder is deleted.'**
+  /// **'Stops reading this folder. Books you haven’t opened yet no longer appear in your library. Books you’ve opened stay, with their notes and bookmarks, but those available only from this folder won’t open until you add it again, unless you kept them on this device. Nothing in the folder is deleted.'**
   String get sourceDisconnectFolderHint;
 
   /// No description provided for @sourceDisconnectConfirm.
