@@ -845,7 +845,7 @@ class _ReaderDisplayPanel extends StatelessWidget {
     }
 
     final spacing = typography.epubLineSpacing;
-    final spacingIndex = _readerLineSpacingSteps.indexWhere(
+    final spacingIndex = readerLineSpacingSteps.indexWhere(
       (step) => step >= spacing - .001,
     );
     return SingleChildScrollView(
@@ -859,11 +859,11 @@ class _ReaderDisplayPanel extends StatelessWidget {
             child: Row(
               spacing: ShosaiTokens.space2,
               children: [
-                for (final theme in _readerThemes)
+                for (final theme in readerThemes)
                   Expanded(
-                    child: _ReaderThemeTile(
+                    child: ReaderThemeTile(
                       theme: theme,
-                      label: _readerThemeLabel(l10n, theme),
+                      label: readerThemeLabel(l10n, theme),
                       selected: typography.theme == theme,
                       onPressed: enabled
                           ? () =>
@@ -878,7 +878,7 @@ class _ReaderDisplayPanel extends StatelessWidget {
             _ReaderField(
               label: l10n.readerTextSize,
               hint: l10n.readerTextSizeHint,
-              child: _ReaderStepper(
+              child: ReaderStepper(
                 decreaseKey: const ValueKey('reader-typography-font-decrease'),
                 increaseKey: const ValueKey('reader-typography-font-increase'),
                 decreaseLabel: l10n.readerDecreaseFontSize,
@@ -894,32 +894,30 @@ class _ReaderDisplayPanel extends StatelessWidget {
             ),
             _ReaderField(
               label: l10n.readerLineSpacingLabel,
-              child: _ReaderStepper(
+              child: ReaderStepper(
                 decreaseKey: const ValueKey(
                   'reader-typography-line-spacing-decrease',
                 ),
                 increaseKey: const ValueKey(
                   'reader-typography-line-spacing-increase',
                 ),
-                decreaseLabel: l10n.readerLineSpacingLabel,
-                increaseLabel: l10n.readerLineSpacingLabel,
+                decreaseLabel: l10n.readerDecreaseLineSpacing,
+                increaseLabel: l10n.readerIncreaseLineSpacing,
                 value: l10n.readerLineSpacingValue(spacing.toStringAsFixed(1)),
                 onDecrease: enabled && spacingIndex > 0
                     ? () => dispatch(
                         ReaderTypographyChanged(
-                          lineSpacing:
-                              _readerLineSpacingSteps[spacingIndex - 1],
+                          lineSpacing: readerLineSpacingSteps[spacingIndex - 1],
                         ),
                       )
                     : null,
                 onIncrease:
                     enabled &&
                         spacingIndex >= 0 &&
-                        spacingIndex < _readerLineSpacingSteps.length - 1
+                        spacingIndex < readerLineSpacingSteps.length - 1
                     ? () => dispatch(
                         ReaderTypographyChanged(
-                          lineSpacing:
-                              _readerLineSpacingSteps[spacingIndex + 1],
+                          lineSpacing: readerLineSpacingSteps[spacingIndex + 1],
                         ),
                       )
                     : null,
@@ -982,7 +980,7 @@ class _ReaderDisplayPanel extends StatelessWidget {
                       ),
                     ],
                   ),
-                  _ReaderStepper(
+                  ReaderStepper(
                     decreaseKey: const ValueKey('reader-typography-zoom-out'),
                     increaseKey: const ValueKey('reader-typography-zoom-in'),
                     decreaseLabel: l10n.readerZoomOut,
@@ -1202,8 +1200,9 @@ bool _phonePortrait(BuildContext context) {
 ///
 /// The tile is a keyboard control like the toolbar's buttons: it takes focus,
 /// shows the 2 px `accent` focus ring and activates on Enter or Space.
-class _ReaderThemeTile extends StatefulWidget {
-  const _ReaderThemeTile({
+class ReaderThemeTile extends StatefulWidget {
+  const ReaderThemeTile({
+    super.key,
     required this.theme,
     required this.label,
     required this.selected,
@@ -1216,10 +1215,10 @@ class _ReaderThemeTile extends StatefulWidget {
   final VoidCallback? onPressed;
 
   @override
-  State<_ReaderThemeTile> createState() => _ReaderThemeTileState();
+  State<ReaderThemeTile> createState() => _ReaderThemeTileState();
 }
 
-class _ReaderThemeTileState extends State<_ReaderThemeTile> {
+class _ReaderThemeTileState extends State<ReaderThemeTile> {
   bool _focused = false;
 
   @override
@@ -1310,8 +1309,9 @@ class _ReaderThemeTileState extends State<_ReaderThemeTile> {
 }
 
 /// A −/value/+ stepper (`sh-stepper`).
-class _ReaderStepper extends StatelessWidget {
-  const _ReaderStepper({
+class ReaderStepper extends StatelessWidget {
+  const ReaderStepper({
+    super.key,
     required this.decreaseKey,
     required this.increaseKey,
     required this.decreaseLabel,

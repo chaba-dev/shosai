@@ -449,12 +449,12 @@ void main() {
         await tester.tap(find.byTooltip('Settings'));
         for (
           var frame = 0;
-          frame < 10 && find.text('Reader theme').evaluate().isEmpty;
+          frame < 10 && find.text('Page theme').evaluate().isEmpty;
           frame++
         ) {
           await tester.pump(const Duration(milliseconds: 100));
         }
-        expect(find.text('Reader theme'), findsOneWidget);
+        expect(find.text('Page theme'), findsOneWidget);
         await tester.pumpAndSettle();
         expect(find.byType(ShellRail), findsNothing);
         await tester.tap(find.text('Library'));
@@ -646,7 +646,7 @@ void main() {
 
       await tester.tap(navigationEntry('Settings'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Reader theme'), findsOneWidget);
+      expect(find.text('Page theme'), findsOneWidget);
       await tester.tap(find.text('Library'));
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -1077,7 +1077,7 @@ void main() {
 
       await tester.tap(navigationEntry('Settings'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Reader theme'), findsOneWidget);
+      expect(find.text('Page theme'), findsOneWidget);
     });
 
     testWidgets('a Japanese label keeps its ink inside the button', (
@@ -1360,7 +1360,7 @@ void main() {
 
       await tester.tap(navigationEntry('Settings'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Reader theme'), findsOneWidget);
+      expect(find.text('Page theme'), findsOneWidget);
     });
   });
 
@@ -1377,15 +1377,13 @@ void main() {
           );
           await tester.tap(navigationEntry('設定'));
           await tester.pumpAndSettle();
-          final select = find.descendant(
-            of: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Column &&
-                  widget.children.any(
-                    (child) => child is Text && child.data == 'PDF のズーム',
-                  ),
-            ),
-            matching: find.byWidgetPredicate((widget) => widget is ShadSelect),
+          await tester.tap(
+            find.byKey(const ValueKey('settings-tab-pdfComics')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('PDF のズーム'), findsOneWidget);
+          final select = find.byWidgetPredicate(
+            (widget) => widget is ShadSelect,
           );
           await tester.ensureVisible(select);
           expect(
@@ -1449,34 +1447,109 @@ void main() {
           expect(find.text(paper), findsOneWidget);
           expect(find.text('Light'), findsNothing);
           expect(find.text('Dark'), findsNothing);
-          for (final (label, value) in [
-            (sepia, 'sepia'),
-            (night, 'dark'),
-            (paper, 'light'),
-          ]) {
-            await tester.tap(find.byType(ShadSelect<String>));
-            await tester.pumpAndSettle();
-            for (final theme in [paper, sepia, night]) {
-              expect(find.text(theme), findsWidgets);
-            }
-            await tester.tap(
-              find.widgetWithText(ShadOption<String>, label).last,
-            );
+          for (final value in ['sepia', 'dark', 'light']) {
+            await tester.tap(find.byKey(ValueKey('settings-theme-$value')));
             await tester.pumpAndSettle();
             expect(bridge.savedSettings?.theme, value);
           }
+          expect(find.text(sepia), findsOneWidget);
+          expect(find.text(night), findsOneWidget);
           if (locale == 'ja') {
             expect(find.text('連続スクロール'), findsOneWidget);
             expect(
               find.text('横書きの本とPDFの段組みをスクロールします。縦書きの本はページ単位で表示します。'),
               findsOneWidget,
             );
-            expect(find.text('EPUB の文字サイズ'), findsOneWidget);
-            expect(find.text('EPUB の行間'), findsOneWidget);
+            expect(find.text('文字サイズ'), findsOneWidget);
+            expect(find.text('行間'), findsOneWidget);
+          }
+          await captureHarnessArtifact(tester, 'localized-settings-$locale');
+          await tester.tap(
+            find.byKey(const ValueKey('settings-tab-pdfComics')),
+          );
+          await tester.pumpAndSettle();
+          if (locale == 'ja') {
             expect(find.text('PDF のズーム'), findsOneWidget);
             expect(find.text('自動'), findsOneWidget);
           }
-          await captureHarnessArtifact(tester, 'localized-settings-$locale');
+        },
+      );
+    }
+
+    testWidgets('Settings saves each reading default it shows', (tester) async {
+      final bridge = await pumpLibrary(
+        tester,
+        const Size(1280, 1000),
+        settings: harnessReaderSettings,
+      );
+      await tester.tap(navigationEntry('Settings'));
+      await tester.pumpAndSettle();
+      // 18 pt is 100 %; a step is a tenth of it, as in Aa.
+      expect(find.text('100%'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('settings-font-increase')));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.epubFontSize, 19.8);
+      expect(find.text('110%'), findsOneWidget);
+      // 1.5 sits between Aa's steps: it moves to the next step up, 1.6.
+      await tester.tap(
+        find.byKey(const ValueKey('settings-line-spacing-increase')),
+      );
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.epubLineSpacing, 1.6);
+      await tester.tap(find.text('One'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.twoPages, isFalse);
+      await tester.tap(find.text('Off'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.progress, FlutterReaderProgress.off);
+      await tester.tap(find.text('Page animations'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.animations, isFalse);
+      await tester.tap(find.text('Continuous reading'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.continuous, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('settings-tab-pdfComics')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Right to left'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.comicsRightToLeft, isTrue);
+      expect(
+        bridge.savedSettings?.epubFontSize,
+        19.8,
+        reason: 'one change keeps the others',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final (layout, size) in const [
+      ('phone', Size(390, 844)),
+      ('tablet', Size(834, 1112)),
+    ]) {
+      testWidgets(
+        'Settings on a $layout ${layout == 'phone' ? 'is one page' : 'has tabs'}',
+        (tester) async {
+          await pumpLibrary(tester, size);
+          await tester.tap(navigationEntry('Settings'));
+          await tester.pumpAndSettle();
+          final tabs = find.byKey(const ValueKey('settings-tab-reading'));
+          if (layout == 'phone') {
+            expect(tabs, findsNothing);
+            // Both sections are on the page, one after the other.
+            expect(find.text('Reading'), findsWidgets);
+            await tester.scrollUntilVisible(find.text('PDF & comics'), 200);
+            expect(find.text('Comics read'), findsOneWidget);
+          } else {
+            expect(tabs, findsOneWidget);
+            expect(find.text('Comics read'), findsNothing);
+            await tester.tap(
+              find.byKey(const ValueKey('settings-tab-pdfComics')),
+            );
+            await tester.pumpAndSettle();
+            expect(find.text('Comics read'), findsOneWidget);
+            expect(find.text('Page theme'), findsNothing);
+          }
+          expect(tester.takeException(), isNull);
         },
       );
     }

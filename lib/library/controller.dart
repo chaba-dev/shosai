@@ -364,6 +364,9 @@ class LibraryController implements Listenable {
               pdfZoom: edited.pdfZoom,
               pdfFit: edited.pdfFit,
               comicsRightToLeft: edited.comicsRightToLeft,
+              twoPages: edited.twoPages,
+              progress: edited.progress,
+              animations: edited.animations,
             ),
           ),
         );
@@ -1524,28 +1527,12 @@ class LibraryController implements Listenable {
     }());
   }
 
+  /// Opens the connections in Settings. Settings keeps them open as long as
+  /// it shows and refreshes the library after a change, so the library stays
+  /// usable meanwhile.
   void _connections(LibraryConnectionKind? start) {
-    final manage = _manageConnections;
-    if (_closing || _model.busy || manage == null) return;
-    _beginEffect();
-    final adapterRevision = ++_adapterRevision;
-    unawaited(() async {
-      try {
-        await manage(start);
-        if (_ownsAdapter(adapterRevision)) {
-          dispatch(const LibraryRefreshed());
-        }
-      } catch (error) {
-        dispatch(
-          _LibraryMutationCompleted(
-            failure: LibraryFailure.settings,
-            error: safeError(error, _localizations()),
-          ),
-        );
-      } finally {
-        dispatch(const _LibraryEffectFinished());
-      }
-    }());
+    if (_closing) return;
+    _manageConnections?.call(start);
   }
 
   /// Saves the model's settings in the background, after the write already

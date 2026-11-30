@@ -8,10 +8,9 @@ typedef LibraryImportPicker = Future<LibraryImportSelection?> Function();
 /// desktop, and storage accounts everywhere.
 enum LibraryConnectionKind { folder, dropbox, googleDrive }
 
-/// Opens the connections dialog, starting the given connection when there is
-/// one.
-typedef LibraryConnectionsManager =
-    Future<void> Function(LibraryConnectionKind? start);
+/// Opens the connections in Settings, starting the given connection when
+/// there is one, or else showing one that must be reconnected.
+typedef LibraryConnectionsManager = void Function(LibraryConnectionKind? start);
 typedef LibraryImportRunner =
     Future<FlutterImportReport> Function(
       ShosaiRecords records,
@@ -70,7 +69,7 @@ final class LibraryImportSelection {
   }) : connect = null;
 
   /// Add books chose a connection rather than files: nothing is imported, and
-  /// the connections dialog opens on that connection.
+  /// Settings opens on its sources and starts that connection.
   const LibraryImportSelection.connect(LibraryConnectionKind this.connect)
     : paths = const [],
       managed = false,

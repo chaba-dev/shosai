@@ -160,7 +160,7 @@ final class LibraryBookKeepRequested extends LibraryMessage {
 final class LibraryConnectionsRequested extends LibraryMessage {
   const LibraryConnectionsRequested({this.start});
 
-  /// The connection to start once the dialog is open, if any.
+  /// The connection to start once Settings shows them, if any.
   final LibraryConnectionKind? start;
 }
 
