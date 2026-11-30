@@ -479,6 +479,9 @@ void main() {
     await tester.pump();
 
     expect(bridge.offsets, contains(libraryPageSize));
+    // Releasing the held shelf rechecks paging after layout. Paint the pending
+    // state published by that post-frame request before inspecting its row.
+    await tester.pump();
     expect(find.text('Loading more…'), findsOneWidget);
     expect(find.byType(LibrarySkeletonCard), findsNothing);
     expect(find.byType(LibraryBookCard), findsWidgets);

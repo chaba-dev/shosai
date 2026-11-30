@@ -129,6 +129,7 @@ class LibraryController implements Listenable {
   bool _readerActive = false;
   LibraryMessage? _pendingRead;
   (String, FlutterLibraryBook)? _admittedEdition;
+  bool _editionsStale = false;
   Timer? _searchTimer;
   int _loadRevision = 0;
   int _queryRevision = 0;
@@ -477,6 +478,7 @@ class LibraryController implements Listenable {
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
           if (!message.append) {
+            _editionsStale = false;
             _displayedQuery = _model.query;
             _displayedFormat = _model.format;
             _displayedSort = message.sort;
@@ -634,6 +636,9 @@ class LibraryController implements Listenable {
           _disposeBridgeIfIdle();
         }
         if (_closing) break;
+        // A cancelled or superseded close refresh can leave the old page on
+        // screen. It must not restore preferences changed by the reader.
+        _editionsStale = true;
         if (message.error case final error?) {
           _emit(_model.copyWith(error: error));
         }
@@ -1344,13 +1349,15 @@ class LibraryController implements Listenable {
   void _openEdition(BookEdition requested, {required bool choose}) {
     final host = _bridge;
     if (_closing || _model.busy || host is! LibraryEditionsHost) return;
-    final visible = _model.editions
-        ?.where((edition) => edition.id == requested.id)
-        .firstOrNull;
+    // Only an accepted replacement load makes the pre-close page current.
+    final visible = !_editionsStale && _model.loadError == null
+        ? _model.editions
+              ?.where((edition) => edition.id == requested.id)
+              .firstOrNull
+        : null;
     final editions = (host as LibraryEditionsHost).editions;
     final revision = ++_adapterRevision;
     final filter = _model.format;
-    final sources = [for (final source in _model.sourceFiles) source.locator];
     final cancellation = _sourceCancellation = CancellationToken();
     _readerActive = true;
     _previewSources(const []);
@@ -1363,7 +1370,11 @@ class LibraryController implements Listenable {
         // Close refresh resets paging. A queued card can be outside that first
         // page and carry a preference that Read as has since replaced.
         final catalog = visible == null
-            ? await editions.all(sources: sources)
+            ? await editions.all(
+                sources: [
+                  for (final source in _model.sourceFiles) source.locator,
+                ],
+              )
             : const <BookEdition>[];
         cancellation.throwIfCancelled();
         if (!_ownsAdapter(revision)) return;

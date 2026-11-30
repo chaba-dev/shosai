@@ -679,6 +679,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
   final ScrollController _scroll = ScrollController();
   final Set<int> _shelfPointers = {};
   List<Object>? _touchedItems;
+  bool _retainedEditionCovers = false;
   final _editionCoverFiles = <BookEdition, EditionFile>{};
   final _editionBooks = <int, FlutterLibraryBook>{};
   final _editionSources = <BookLocator, LibrarySourceFile>{};
@@ -691,8 +692,11 @@ class _LibraryGridState extends State<_LibraryGrid> {
       if (mounted && _shelfPointers.isEmpty && _touchedItems != null) {
         setState(() {
           _touchedItems = null;
-          _selectEditionCovers();
-          _indexEditionCovers();
+          if (_retainedEditionCovers) {
+            _retainedEditionCovers = false;
+            _selectEditionCovers();
+            _indexEditionCovers();
+          }
         });
       }
     });
@@ -748,7 +752,10 @@ class _LibraryGridState extends State<_LibraryGrid> {
       oldWidget.model.editions,
       widget.model.editions,
     );
-    if (editionsChanged) _selectEditionCovers();
+    if (editionsChanged) {
+      if (_touchedItems != null) _retainedEditionCovers = true;
+      _selectEditionCovers();
+    }
     if (editionsChanged ||
         !identical(oldWidget.model.books, widget.model.books) ||
         !identical(oldWidget.model.sourceFiles, widget.model.sourceFiles)) {
@@ -771,6 +778,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
   /// reads the model the widget was last built with. A mutation error (a
   /// partial import, say) is a different surface and does not stop paging.
   bool get _canRequestNextPage =>
+      // The held page's extent does not describe the refreshed shelf. Release
+      // rebuilds it and the post-frame trigger checks the live extent instead.
+      _touchedItems == null &&
       widget.model.hasMore &&
       !widget.model.loading &&
       widget.model.loadError == null &&

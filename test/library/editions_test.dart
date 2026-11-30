@@ -329,12 +329,12 @@ void main() {
 
   for (final layout in FlutterLibraryLayout.values) {
     for (final scroll in [false, true]) {
-      testWidgets('scrolled close refresh: $layout drag=$scroll', (
+      testWidgets('scrolled close refresh with paging: $layout drag=$scroll', (
         tester,
       ) async {
         const HarnessView(size: Size(390, 844)).apply(tester);
         final rows = [
-          for (var i = 0; i < 48; i++)
+          for (var i = 0; i < 75; i++)
             core.BookEdition('$i', [
               core.EditionFile(
                 key: '$i',
@@ -365,13 +365,22 @@ void main() {
             home: Scaffold(
               body: ValueListenableBuilder(
                 valueListenable: model,
-                builder: (_, model, _) => LibraryCollection(
-                  model: model,
+                builder: (_, current, _) => LibraryCollection(
+                  model: current,
                   openBook: (_) {},
                   openEdition: (edition, _) => opened.add(edition.id),
                   openNotes: () {},
                   removeBook: (_) {},
-                  loadMore: () {},
+                  loadMore: () {
+                    if (!model.value.hasMore || model.value.loading) return;
+                    // A real append disables Read until the next page arrives.
+                    // It must not start using the held page's scroll extent.
+                    model.value = model.value.copyWith(
+                      busy: true,
+                      loading: true,
+                      loadingMore: true,
+                    );
+                  },
                   retryPaging: () {},
                   loadCover: (_) => false,
                   retry: () {},
@@ -383,7 +392,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final target = find.byKey(const ValueKey('edition-30'));
+        final target = find.byKey(const ValueKey('edition-74'));
         await tester.scrollUntilVisible(
           target,
           360,
@@ -392,9 +401,7 @@ void main() {
         await tester.ensureVisible(target);
         await tester.pumpAndSettle();
         final touch = await tester.startGesture(tester.getCenter(target));
-        final refreshed = [...rows]
-          ..removeAt(30)
-          ..insert(0, rows[30]);
+        final refreshed = [rows.last, ...rows.take(49)];
         model.value = model.value.copyWith(loading: true);
         await tester.pump();
         model.value = model.value.copyWith(
@@ -402,6 +409,7 @@ void main() {
           busy: false,
           savingReader: false,
           loading: false,
+          hasMore: true,
         );
         await tester.pumpAndSettle();
         expect(
@@ -412,7 +420,7 @@ void main() {
         if (scroll) await touch.moveBy(const Offset(0, -120));
         await touch.up();
         await tester.pumpAndSettle();
-        expect(opened, scroll ? isEmpty : ['30']);
+        expect(opened, scroll ? isEmpty : ['74']);
         expect(
           target,
           findsNothing,
@@ -480,14 +488,16 @@ void main() {
     },
   );
 
-  for (final (firstSource, preceding) in [
-    (false, 0),
-    (false, 49),
-    (false, 50),
-    (true, 0),
+  for (final (firstSource, preceding, cancelRefresh, editQuery) in [
+    (false, 0, false, false),
+    (false, 49, false, false),
+    (false, 50, false, false),
+    (true, 0, false, false),
+    (false, 0, true, false),
+    (false, 0, false, true),
   ]) {
     test(
-      'grouped Read respects refreshed selection: source=$firstSource before=$preceding',
+      'grouped Read respects refreshed selection: source=$firstSource before=$preceding cancel=$cancelRefresh query=$editQuery',
       () async {
         await _addPrecedingEditions(data.store, preceding);
         if (firstSource) {
@@ -567,7 +577,32 @@ void main() {
         expect(opened, [FlutterBookFormat.epub]);
         dismissed.complete();
         await _until(() => controller.model.savingReader);
-        if (!firstSource) controller.dispatch(LibraryEditionOpened(before));
+        if (!firstSource && !editQuery) {
+          controller.dispatch(LibraryEditionOpened(before));
+        }
+        var cancelled = false;
+        var editedQuery = false;
+        controller.addListener(() {
+          if (cancelRefresh &&
+              !cancelled &&
+              controller.model.loading &&
+              controller.canCancel) {
+            cancelled = true;
+            scheduleMicrotask(
+              () => controller.dispatch(const LibraryOperationCancelled()),
+            );
+          }
+          if (editQuery &&
+              !editedQuery &&
+              controller.model.loading &&
+              controller.model.savingReader) {
+            editedQuery = true;
+            scheduleMicrotask(() {
+              controller.dispatch(const LibraryQueryChanged('AI Agents'));
+              controller.dispatch(LibraryEditionOpened(before));
+            });
+          }
+        });
         saved.complete();
         if (firstSource) {
           await _until(() => !controller.model.busy);
@@ -581,6 +616,8 @@ void main() {
           controller.dispatch(LibraryEditionOpened(refreshed));
         }
         await _until(() => opened.length == 2);
+        expect(cancelled, cancelRefresh);
+        expect(editedQuery, editQuery);
         expect(opened, [
           FlutterBookFormat.epub,
           firstSource ? FlutterBookFormat.pdf : FlutterBookFormat.epub,
