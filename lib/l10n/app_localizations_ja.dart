@@ -873,15 +873,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get libraryLocations => '接続';
 
   @override
-  String get libraryConnections => 'ライブラリの接続';
-
-  @override
-  String get manageConnections => '接続を管理';
-
-  @override
-  String get libraryLocationsDescription => 'ライブラリの本を読み込むフォルダを管理します。';
-
-  @override
   String get locationSourceFolder => '読み込み元フォルダ';
 
   @override
@@ -902,9 +893,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get locationUseFolder => 'このフォルダを使用';
-
-  @override
-  String get locationAddFolder => 'フォルダを接続';
 
   @override
   String get locationAddGoogleDrive => 'Google Drive を接続';
@@ -997,13 +985,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get locationBack => '戻る';
 
   @override
-  String get locationRemove => 'フォルダを切断';
-
-  @override
-  String get locationRemoveDescription =>
-      '本とノートはライブラリに残ります。他の保存場所がない本は利用できなくなります。元のファイルは削除されません。';
-
-  @override
   String get locationNoFolders =>
       '端末のフォルダ、またはシステムのファイルプロバイダが提供するフォルダを接続してください。';
 
@@ -1016,10 +997,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get locationFolderNotRead => 'スマートフォンとタブレットではフォルダを読み込みません';
-
-  @override
-  String get libraryLocationsDescriptionMobile =>
-      'ライブラリの本を読み込むストレージアカウントを管理します。';
 
   @override
   String get shellSwitcherDone => '完了';
@@ -1085,9 +1062,6 @@ class AppLocalizationsJa extends AppLocalizations {
       'この本は左へめくります。\n左右をタップでページ、中央でメニュー。スワイプでもめくれます。タップして始める。';
 
   @override
-  String get settingsReaderTheme => '読書テーマ';
-
-  @override
   String get settingsContinuousReading => '連続スクロール';
 
   @override
@@ -1095,17 +1069,8 @@ class AppLocalizationsJa extends AppLocalizations {
       '横書きの本とPDFの段組みをスクロールします。縦書きの本はページ単位で表示します。';
 
   @override
-  String get settingsComicDirection => 'コミックを右から左に読む';
-
-  @override
   String get settingsComicDirectionHint =>
       'マンガ指定のないコミックに使います。マンガは常に右から左で開き、コミックごとに選んだ方向はそのコミックに保存されます。';
-
-  @override
-  String get settingsEpubTextSize => 'EPUB の文字サイズ';
-
-  @override
-  String get settingsEpubLineSpacing => 'EPUB の行間';
 
   @override
   String get settingsPdfZoom => 'PDF のズーム';
@@ -1733,4 +1698,136 @@ class AppLocalizationsJa extends AppLocalizations {
   String editionLocations(int count) {
     return '$countか所';
   }
+
+  @override
+  String get settingsSections => '設定の項目';
+
+  @override
+  String get settingsSourcesTab => '本の場所';
+
+  @override
+  String get settingsReadingTab => '読書';
+
+  @override
+  String get settingsPdfComicsTab => 'PDF とコミック';
+
+  @override
+  String get settingsSourcesIntro => 'これらのフォルダにある本が本棚に表示されます。';
+
+  @override
+  String get settingsReadingIntro => 'すべての本はこの設定で開きます。リーダーの Aa でも変更できます。';
+
+  @override
+  String get settingsTextSizeHint => 'EPUB の本はこのサイズで開きます。';
+
+  @override
+  String get settingsComicsRead => 'コミックを読む方向';
+
+  @override
+  String get settingsAddSource => '本の場所を追加';
+
+  @override
+  String get settingsAddDropboxHint => '「アプリ」内の専用フォルダにある本';
+
+  @override
+  String get settingsAddGoogleDriveHint => 'マイドライブのフォルダを選びます';
+
+  @override
+  String get settingsAddFolder => 'このコンピュータのフォルダ';
+
+  @override
+  String get settingsAddFolderHint => '本は元の場所のまま読み込みます。同期フォルダも使えます。';
+
+  @override
+  String get sourceStatusConnected => '接続済み';
+
+  @override
+  String get sourceStatusReconnect => '再接続が必要です';
+
+  @override
+  String get sourceStatusUnreachable => '更新できませんでした';
+
+  @override
+  String sourceRevokedTitle(String source) {
+    return '$source へのアクセスが止まりました';
+  }
+
+  @override
+  String get sourceChange => '変更';
+
+  @override
+  String get sourceBookAccess => '本へのアクセス';
+
+  @override
+  String get sourceSignIn => 'ログイン';
+
+  @override
+  String sourceDisconnect(String source) {
+    return '$source との接続を解除';
+  }
+
+  @override
+  String sourceDisconnectAccountHint(String source) {
+    return 'この端末から、この $source 接続のログイン情報を削除します。この接続の本のうち、まだ開いたりライブラリに追加したりしていないものは、ライブラリに表示されなくなります。開いた本や追加した本はノートやしおりと一緒に残りますが、この接続からしか開けない本は、「この端末に保存」したものを除き、もう一度接続するまで開けなくなります。$source 内のファイルは削除されません。';
+  }
+
+  @override
+  String get sourceDisconnectFolderHint =>
+      'このフォルダを読み込まなくなります。このフォルダの本のうち、まだ開いたりライブラリに追加したりしていないものは、ライブラリに表示されなくなります。開いた本や追加した本はノートやしおりと一緒に残りますが、このフォルダからしか開けない本は、「この端末に保存」したものを除き、フォルダをもう一度追加するまで開けなくなります。フォルダ内のファイルは削除されません。';
+
+  @override
+  String sourceDisconnectConfirm(String source) {
+    return '$source との接続を解除しますか？';
+  }
+
+  @override
+  String get sourceDisconnectAction => '接続を解除';
+
+  @override
+  String get sourceChooseFolder => '読み込み元フォルダを選択';
+
+  @override
+  String get settingsReadingPage => 'ページ';
+
+  @override
+  String get settingsReadingTurning => 'ページめくり';
+
+  @override
+  String get sourceDropbox => 'Dropbox';
+
+  @override
+  String get sourceGoogleDrive => 'Google ドライブ';
+
+  @override
+  String get readerDecreaseLineSpacing => '行間を狭くする';
+
+  @override
+  String get readerIncreaseLineSpacing => '行間を広くする';
+
+  @override
+  String get sourceReconnectFolderHint =>
+      'このフォルダを読み込めなくなりました。接続を解除してから「本の場所を追加」でフォルダをもう一度追加してください。ノートとブックマークはライブラリに残ります。';
+
+  @override
+  String sourceCleanupFailed(String source) {
+    return '$source との接続は解除されましたが、この端末からログイン情報を削除できませんでした。';
+  }
+
+  @override
+  String get sourceName => '名前';
+
+  @override
+  String get sourceNameHint => '本の場所を見分けるための名前です。この端末に保存されます。';
+
+  @override
+  String get sourceNameSave => '保存';
+
+  @override
+  String get sourceTypeDropbox => 'Dropbox';
+
+  @override
+  String get sourceTypeGoogleDrive => 'Google Drive';
+
+  @override
+  String get sourceTypeFolder => 'フォルダ';
 }

@@ -37,6 +37,23 @@ final class GoogleDriveConnectionProvider implements ConnectionProvider {
   final Map<String, Future<String>> _renewing = {};
   final Set<String> _released = {};
 
+  /// Each credential's vault writes and deletion, in order: a deletion waits
+  /// for a write already under way, and a write queued after it sees the
+  /// credential released.
+  final Map<String, Future<void>> _vault = {};
+
+  Future<T> _inVault<T>(String key, Future<T> Function() run) {
+    final result = (_vault[key] ?? Future<void>.value()).then((_) => run());
+    final tail = result.then((_) {}, onError: (Object _) {});
+    _vault[key] = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_vault[key], tail)) _vault.remove(key);
+      }),
+    );
+    return result;
+  }
+
   @override
   String get id => 'google-drive';
 
@@ -110,14 +127,23 @@ final class GoogleDriveConnectionProvider implements ConnectionProvider {
         throw const LocationException(LocationFailure.revoked);
       }
       stage = GoogleDriveDiagnosticStage.credentialWrite;
-      await _credentials.write(key, jsonEncode(next));
+      // Release owns deletion: a write it finds under way finishes first and
+      // is then deleted, and one queued behind it is never made.
+      await _inVault(key, () async {
+        if (_released.contains(key)) {
+          reportGoogleDriveDiagnostic(
+            GoogleDriveDiagnosticStage.connection,
+            GoogleDriveDiagnosticReason.released,
+          );
+          throw const LocationException(LocationFailure.revoked);
+        }
+        await _credentials.write(key, jsonEncode(next));
+      });
       if (_released.contains(key)) {
         reportGoogleDriveDiagnostic(
           GoogleDriveDiagnosticStage.connection,
           GoogleDriveDiagnosticReason.released,
         );
-        stage = GoogleDriveDiagnosticStage.credentialDelete;
-        await _credentials.delete(key);
         throw const LocationException(LocationFailure.revoked);
       }
       stage = GoogleDriveDiagnosticStage.tokenRenewal;
@@ -180,9 +206,19 @@ final class GoogleDriveConnectionProvider implements ConnectionProvider {
   @override
   Future<void> release(LibraryConnection connection) async {
     final key = _key(connection);
-    _released.add(key);
-    // Google revocation is project-wide, NOT per token/connection. Deleting
-    // this device-local credential leaves independent connections authorized.
-    await _credentials.delete(key);
+    // Marked before deleting, so a renewal never writes the credential back;
+    // the mark stays once deleting succeeds.
+    final marked = _released.add(key);
+    try {
+      // Google revocation is project-wide, NOT per token/connection. Deleting
+      // this device-local credential leaves independent connections
+      // authorized.
+      await _inVault(key, () => _credentials.delete(key));
+    } catch (_) {
+      // The connection stays saved when its credential cannot be deleted,
+      // so it must keep working once the vault opens again.
+      if (marked) _released.remove(key);
+      rethrow;
+    }
   }
 }

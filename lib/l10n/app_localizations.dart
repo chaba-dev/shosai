@@ -1620,24 +1620,6 @@ abstract class AppLocalizations {
   /// **'Connections'**
   String get libraryLocations;
 
-  /// No description provided for @libraryConnections.
-  ///
-  /// In en, this message translates to:
-  /// **'Library connections'**
-  String get libraryConnections;
-
-  /// No description provided for @manageConnections.
-  ///
-  /// In en, this message translates to:
-  /// **'Manage connections'**
-  String get manageConnections;
-
-  /// No description provided for @libraryLocationsDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Manage the folders that supply your library.'**
-  String get libraryLocationsDescription;
-
   /// No description provided for @locationSourceFolder.
   ///
   /// In en, this message translates to:
@@ -1679,12 +1661,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Use this folder'**
   String get locationUseFolder;
-
-  /// No description provided for @locationAddFolder.
-  ///
-  /// In en, this message translates to:
-  /// **'Connect folder'**
-  String get locationAddFolder;
 
   /// No description provided for @locationAddGoogleDrive.
   ///
@@ -1836,18 +1812,6 @@ abstract class AppLocalizations {
   /// **'Back'**
   String get locationBack;
 
-  /// No description provided for @locationRemove.
-  ///
-  /// In en, this message translates to:
-  /// **'Disconnect folder'**
-  String get locationRemove;
-
-  /// No description provided for @locationRemoveDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Books and notes stay in your library. Books with no other location become unavailable. No source files are deleted.'**
-  String get locationRemoveDescription;
-
   /// No description provided for @locationNoFolders.
   ///
   /// In en, this message translates to:
@@ -1871,12 +1835,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Folders aren’t read on phones and tablets'**
   String get locationFolderNotRead;
-
-  /// No description provided for @libraryLocationsDescriptionMobile.
-  ///
-  /// In en, this message translates to:
-  /// **'Manage the storage accounts that supply your library.'**
-  String get libraryLocationsDescriptionMobile;
 
   /// The tab switcher's action that returns to the current book.
   ///
@@ -1986,12 +1944,6 @@ abstract class AppLocalizations {
   /// **'This book turns leftward.\nTap the sides to turn, the middle for controls. You can also swipe. Tap anywhere to begin.'**
   String get readerZonesLeftward;
 
-  /// No description provided for @settingsReaderTheme.
-  ///
-  /// In en, this message translates to:
-  /// **'Reader theme'**
-  String get settingsReaderTheme;
-
   /// No description provided for @settingsContinuousReading.
   ///
   /// In en, this message translates to:
@@ -2004,29 +1956,11 @@ abstract class AppLocalizations {
   /// **'Scroll horizontal books and PDF Columns. Vertical books turn pages.'**
   String get settingsContinuousReadingHint;
 
-  /// Settings switch: the reading direction of comics without a manga mark. Off means left to right.
-  ///
-  /// In en, this message translates to:
-  /// **'Comics read right to left'**
-  String get settingsComicDirection;
-
   /// No description provided for @settingsComicDirectionHint.
   ///
   /// In en, this message translates to:
   /// **'For comics not marked as manga. Manga always open right to left, and a direction chosen in a comic is kept for it.'**
   String get settingsComicDirectionHint;
-
-  /// No description provided for @settingsEpubTextSize.
-  ///
-  /// In en, this message translates to:
-  /// **'EPUB text size'**
-  String get settingsEpubTextSize;
-
-  /// No description provided for @settingsEpubLineSpacing.
-  ///
-  /// In en, this message translates to:
-  /// **'EPUB line spacing'**
-  String get settingsEpubLineSpacing;
 
   /// No description provided for @settingsPdfZoom.
   ///
@@ -2981,6 +2915,246 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 location} other{{count} locations}}'**
   String editionLocations(int count);
+
+  /// No description provided for @settingsSections.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings sections'**
+  String get settingsSections;
+
+  /// No description provided for @settingsSourcesTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources'**
+  String get settingsSourcesTab;
+
+  /// No description provided for @settingsReadingTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading'**
+  String get settingsReadingTab;
+
+  /// No description provided for @settingsPdfComicsTab.
+  ///
+  /// In en, this message translates to:
+  /// **'PDF & comics'**
+  String get settingsPdfComicsTab;
+
+  /// No description provided for @settingsSourcesIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Books in these folders appear on your shelf.'**
+  String get settingsSourcesIntro;
+
+  /// No description provided for @settingsReadingIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Every book opens with these. Aa in the reader changes them too.'**
+  String get settingsReadingIntro;
+
+  /// No description provided for @settingsTextSizeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'EPUB books open at this size.'**
+  String get settingsTextSizeHint;
+
+  /// No description provided for @settingsComicsRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Comics read'**
+  String get settingsComicsRead;
+
+  /// No description provided for @settingsAddSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a source'**
+  String get settingsAddSource;
+
+  /// No description provided for @settingsAddDropboxHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Books in this app’s folder under Apps'**
+  String get settingsAddDropboxHint;
+
+  /// No description provided for @settingsAddGoogleDriveHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a folder in My Drive'**
+  String get settingsAddGoogleDriveHint;
+
+  /// No description provided for @settingsAddFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'A folder on this computer'**
+  String get settingsAddFolder;
+
+  /// No description provided for @settingsAddFolderHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Books stay where they are. Synced folders work too.'**
+  String get settingsAddFolderHint;
+
+  /// No description provided for @sourceStatusConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get sourceStatusConnected;
+
+  /// No description provided for @sourceStatusReconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnect needed'**
+  String get sourceStatusReconnect;
+
+  /// No description provided for @sourceStatusUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t refresh'**
+  String get sourceStatusUnreachable;
+
+  /// No description provided for @sourceRevokedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{source} stopped allowing access'**
+  String sourceRevokedTitle(String source);
+
+  /// No description provided for @sourceChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change'**
+  String get sourceChange;
+
+  /// No description provided for @sourceBookAccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Book access'**
+  String get sourceBookAccess;
+
+  /// No description provided for @sourceSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in'**
+  String get sourceSignIn;
+
+  /// No description provided for @sourceDisconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect {source}'**
+  String sourceDisconnect(String source);
+
+  /// No description provided for @sourceDisconnectAccountHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Removes the sign-in for this {source} connection from this device. Books from this connection that you haven’t opened or added to your library no longer appear in it. Books you’ve opened or added stay, with their notes and bookmarks, but those available only through this connection won’t open until you connect it again, unless you kept them on this device. Nothing in {source} is deleted.'**
+  String sourceDisconnectAccountHint(String source);
+
+  /// No description provided for @sourceDisconnectFolderHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Stops reading this folder. Books from this folder that you haven’t opened or added to your library no longer appear in it. Books you’ve opened or added stay, with their notes and bookmarks, but those available only from this folder won’t open until you add it again, unless you kept them on this device. Nothing in the folder is deleted.'**
+  String get sourceDisconnectFolderHint;
+
+  /// No description provided for @sourceDisconnectConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect {source}?'**
+  String sourceDisconnectConfirm(String source);
+
+  /// No description provided for @sourceDisconnectAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect'**
+  String get sourceDisconnectAction;
+
+  /// No description provided for @sourceChooseFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a source folder'**
+  String get sourceChooseFolder;
+
+  /// No description provided for @settingsReadingPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Page'**
+  String get settingsReadingPage;
+
+  /// No description provided for @settingsReadingTurning.
+  ///
+  /// In en, this message translates to:
+  /// **'Turning pages'**
+  String get settingsReadingTurning;
+
+  /// No description provided for @sourceDropbox.
+  ///
+  /// In en, this message translates to:
+  /// **'Dropbox'**
+  String get sourceDropbox;
+
+  /// No description provided for @sourceGoogleDrive.
+  ///
+  /// In en, this message translates to:
+  /// **'Google Drive'**
+  String get sourceGoogleDrive;
+
+  /// No description provided for @readerDecreaseLineSpacing.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease line spacing'**
+  String get readerDecreaseLineSpacing;
+
+  /// No description provided for @readerIncreaseLineSpacing.
+  ///
+  /// In en, this message translates to:
+  /// **'Increase line spacing'**
+  String get readerIncreaseLineSpacing;
+
+  /// No description provided for @sourceReconnectFolderHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Shōsai can no longer read this folder. Disconnect it, then add the folder again under Add a source. Your notes and bookmarks stay in your library.'**
+  String get sourceReconnectFolderHint;
+
+  /// No description provided for @sourceCleanupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{source} is disconnected, but its sign-in couldn’t be removed from this device.'**
+  String sourceCleanupFailed(String source);
+
+  /// No description provided for @sourceName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get sourceName;
+
+  /// No description provided for @sourceNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Helps you tell sources apart. Kept on this device.'**
+  String get sourceNameHint;
+
+  /// No description provided for @sourceNameSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get sourceNameSave;
+
+  /// No description provided for @sourceTypeDropbox.
+  ///
+  /// In en, this message translates to:
+  /// **'Dropbox'**
+  String get sourceTypeDropbox;
+
+  /// No description provided for @sourceTypeGoogleDrive.
+  ///
+  /// In en, this message translates to:
+  /// **'Google Drive'**
+  String get sourceTypeGoogleDrive;
+
+  /// No description provided for @sourceTypeFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder'**
+  String get sourceTypeFolder;
 }
 
 class _AppLocalizationsDelegate

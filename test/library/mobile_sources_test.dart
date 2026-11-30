@@ -7,10 +7,10 @@ import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/platform_folder_location.dart';
 import 'package:shosai_flutter/library/folders_controller.dart';
-import 'package:shosai_flutter/library/folders_view.dart';
 import 'package:shosai_flutter/library/view.dart';
 
 import '../support/production_shell_harness.dart';
+import '../support/settings_sources_harness.dart';
 
 /// A folder-backed adapter registered under [id], so one fixture stands in
 /// for a device folder (`folder`) and a storage account (`dropbox`).
@@ -170,8 +170,9 @@ void main() {
     expect(folderSetups, 0, reason: 'no folder is connected on mobile');
   });
 
-  testWidgets('the mobile connections dialog lists an old folder only to '
-      'disconnect it', (tester) async {
+  testWidgets('mobile Settings lists an old folder only to disconnect it', (
+    tester,
+  ) async {
     late final LibraryFolders folders;
     late final Directory directory;
     late final Store store;
@@ -200,7 +201,7 @@ void main() {
 
     await tester.pumpWidget(
       productionShell(
-        home: Scaffold(body: LibraryFoldersDialog(controller: controller)),
+        home: Scaffold(body: SettingsSourcesHarness(controller: controller)),
       ),
     );
     await tester.runAsync(() async {
@@ -209,18 +210,98 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(find.text('Connect folder'), findsNothing);
+    expect(find.byKey(const ValueKey('settings-add-folder')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-add-dropbox')), findsOneWidget);
+    expect(find.text('Folders aren’t read on phones and tablets'), findsOne);
+
+    await tester.tap(find.text('Device'));
+    await tester.pumpAndSettle();
+    // Its details offer nothing to browse or check, only disconnecting.
+    expect(find.byKey(const ValueKey('settings-source-change')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-source-check')), findsNothing);
     expect(
-      find.text('Manage the storage accounts that supply your library.'),
+      find.byKey(const ValueKey('settings-source-disconnect')),
       findsOneWidget,
     );
-    expect(find.text('Connect Dropbox'), findsOneWidget);
-    expect(find.text('Folders aren’t read on phones and tablets'), findsOne);
-    expect(find.byTooltip('Disconnect folder'), findsNWidgets(2));
-    final device = tester.widget<ListTile>(
-      find.ancestor(of: find.text('Device'), matching: find.byType(ListTile)),
+  });
+
+  testWidgets('a phone source sheet stays below the status bar while the '
+      'keyboard is open', (tester) async {
+    // A Pixel 3 XL in portrait: 411 × 846 dp, a 24 dp status bar, and a
+    // keyboard 300 dp tall, so the sheet's usual cap (88 % of the screen)
+    // no longer fits above the keyboard.
+    tester.view
+      ..devicePixelRatio = 3.5
+      ..physicalSize = const Size(1440, 2960)
+      ..padding = const FakeViewPadding(top: 24 * 3.5)
+      ..viewInsets = const FakeViewPadding(bottom: 300 * 3.5);
+    addTearDown(tester.view.reset);
+    late final LibraryFolders folders;
+    late final Directory directory;
+    late final Store store;
+    await tester.runAsync(() async {
+      final opened = await _folders(tester, folderSources: false);
+      folders = opened.folders;
+      directory = opened.directory;
+      store = opened.store;
+    });
+    final controller = FoldersController(
+      folders: folders,
+      supportsFolders: false,
+      setup: (_) async => null,
+      setupDropbox: (_) async => null,
+      confirmRemoval: (_) async => false,
     );
-    expect(device.onTap, isNull, reason: 'its folder cannot be browsed');
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(() async {
+        await controller.drain();
+        await folders.close();
+        await store.close();
+        await directory.delete(recursive: true);
+      });
+    });
+
+    await tester.pumpWidget(
+      productionShell(
+        home: Scaffold(body: SettingsSourcesHarness(controller: controller)),
+      ),
+    );
+    await tester.runAsync(() async {
+      controller.dispatch(const FoldersStarted());
+      await controller.drain();
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-account')));
+    await tester.pumpAndSettle();
+
+    final sheet = tester.getRect(
+      find.byKey(const ValueKey('settings-source-sheet')),
+    );
+    expect(sheet.top, greaterThanOrEqualTo(24));
+    expect(sheet.bottom, lessThanOrEqualTo(2960 / 3.5 - 300));
+
+    // A window resized to 328 dp leaves 4 dp above the keyboard, less than
+    // the status bar: the sheet shrinks away and comes back with the name
+    // still being edited.
+    final name = find.descendant(
+      of: find.byKey(const ValueKey('settings-source-name')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(name, 'Work Dropbox');
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1440, 328 * 3.5);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(1440, 2960);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('settings-source-sheet'))).top,
+      greaterThanOrEqualTo(24),
+    );
+    expect(tester.widget<EditableText>(name).focusNode.hasFocus, isTrue);
+    expect(tester.widget<EditableText>(name).controller.text, 'Work Dropbox');
   });
 
   group('controller', () {
@@ -275,7 +356,7 @@ void main() {
         pickImport: () async => const LibraryImportSelection.connect(
           LibraryConnectionKind.googleDrive,
         ),
-        manageConnections: (start) async => starts.add(start),
+        manageConnections: starts.add,
       );
       addTearDown(controller.dispose);
       controller.dispatch(const LibraryStarted());

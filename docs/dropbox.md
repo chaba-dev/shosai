@@ -92,8 +92,7 @@ SDK handoff/cancellation acceptance does not validate this browser-only flow.
 
 ## Use and recovery
 
-In Settings → Library connections → Manage connections, choose **Connect
-Dropbox**, approve access in the browser, and return to Shōsai
+In Settings → Sources, under **Add a source**, choose **Dropbox**, approve access in the browser, and return to Shōsai
 (desktop only: enter the displayed code). Copy or
 move your books into `Apps/<app folder name>` in Dropbox. That app folder
 is shown as **Dropbox app folder**, not automatically saved as a source. Before
@@ -127,7 +126,13 @@ Access tokens are memory-only, renewed on demand with a single shared refresh
 per connection; a rejected token is retried once before any response bytes are
 published. Refresh failures do not delete credentials, so offline failures can
 be retried. Disconnect deletes only this connection's local credential, not
-the account-wide app authorization or any source files. A kept verified copy
+the account-wide app authorization or any source files. If the credential
+store cannot delete it, the removal still saves together with the connection
+record's opaque credential key under `device.library.releases`, and Settings
+retries the deletion until it succeeds, after a restart too. A preference
+store with no room for that record deletes the credential first instead, and
+if that fails the source stays connected so disconnecting can be tried again.
+A kept verified copy
 continues to use the existing cache-first path; books and notes survive removal.
 To withdraw the app's account-wide authorization, use Dropbox's Connected apps
 settings. Reconnect a revoked connection to authorize access again; a scan of the

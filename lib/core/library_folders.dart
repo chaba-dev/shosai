@@ -61,6 +61,14 @@ final class LibrarySourceFile {
   /// Whether a preview may still be read: a book, reachable, not yet read.
   bool get previewable => preview == null && failure == null && format != null;
 
+  LibrarySourceFile _withSource(String source) => LibrarySourceFile(
+    locationId,
+    source,
+    entry,
+    failure: failure,
+    preview: preview,
+  );
+
   LibrarySourceFile _withPreview(SourcePreview? preview) => LibrarySourceFile(
     locationId,
     source,
@@ -131,6 +139,7 @@ final class LibraryFolders {
   final List<ConnectionProvider> _providers;
   final Map<String, int> _generations = {};
   List<LibraryConnection> _grants = const [];
+  List<LibraryConnection> _releases = const [];
   List<LibrarySourceFile> _catalog = const [];
   Map<String, LocationFailure?> _scanFailures = const {};
   Map<String, LocationFailure?> _refreshFailures = const {};
@@ -148,6 +157,23 @@ final class LibraryFolders {
                   : _refreshFailures[grant.id],
             ),
       ]);
+
+  /// Each current connection's last scan or refresh failure, by connection
+  /// id. A connection that last read without one is absent.
+  Map<String, LocationFailure?> get failures {
+    final failures = {..._refreshFailures, ..._scanFailures};
+    return Map.unmodifiable({
+      for (final grant in _grants)
+        if (failures.containsKey(grant.id)) grant.id: failures[grant.id],
+    });
+  }
+
+  /// Disconnected sources whose sign-in could not be deleted from this device
+  /// yet. Each is saved together with its removal, as the same opaque
+  /// credential reference the connection kept, never a token, so deleting it
+  /// can be tried again after Settings closes or the app restarts.
+  List<LibraryConnection> get pendingReleases => _releases;
+
   bool _discovered = false;
   bool _catalogLoaded = false;
   bool _loaded = false;
@@ -185,6 +211,14 @@ final class LibraryFolders {
   // configuration read/write failures must be retryable in this same service.
   Future<void> _load({CancellationToken? cancellation}) async {
     if (_loaded) return;
+    final releases = await _preferences.get('device.library.releases');
+    if (releases != null) {
+      _releases = List.unmodifiable(
+        (jsonDecode(releases) as List).map(
+          (value) => LibraryConnection.fromJson(value as List),
+        ),
+      );
+    }
     final raw = await _preferences.get('device.library.folders');
     if (raw == null) {
       _loaded = true;
@@ -808,9 +842,12 @@ final class LibraryFolders {
     _generations[current.id] = generation;
     _cancelPreviews(current.id);
     _discovered = false;
+    // The new authorization just listed the source, so neither an earlier
+    // refresh nor an earlier scan failure describes it any more.
     _refreshFailures = Map.unmodifiable(
       {..._refreshFailures}..remove(current.id),
     );
+    _scanFailures = Map.unmodifiable({..._scanFailures}..remove(current.id));
     try {
       await provider.release(current);
     } catch (_) {
@@ -838,6 +875,54 @@ final class LibraryFolders {
       _generations[id]!,
       cancellation: cancellation,
     );
+  });
+
+  /// The longest name a reader can give a connection, in characters.
+  static const maxNameLength = 80;
+
+  /// Names a connection as the reader chose; its kind, account, folder and
+  /// books stay as they are.
+  Future<void> rename(String id, String label) => _serial(() async {
+    await _load();
+    final name = label.trim();
+    if (name.isEmpty || name.runes.length > maxNameLength) {
+      throw const CoreException.invalidRequest(
+        'A source name has 1 to $maxNameLength characters.',
+      );
+    }
+    final grant = _grant(id);
+    if (grant.label == name) return;
+    final next = LibraryConnection(
+      grant.id,
+      name,
+      grant.provider,
+      // A folder was named after itself; keep that name for its root once
+      // the reader names the source otherwise.
+      grant.provider == FolderConnectionProvider.providerId &&
+              !grant.configuration.containsKey('name')
+          ? {...grant.configuration, 'name': grant.label}
+          : grant.configuration,
+      directory: grant.directory,
+      directoryLabel: grant.directoryLabel,
+    );
+    final grants = [for (final item in _grants) item.id == id ? next : item];
+    // The library's own record of the source carries its name too, saved in
+    // the same transaction as the connection. Its generation stays, so work
+    // already under way for the source, such as a download, still lands.
+    await _locations.rename(
+      id,
+      name,
+      preferences: {
+        'device.library.folders': jsonEncode([
+          for (final grant in grants) grant.toJson(),
+        ]),
+      },
+    );
+    _grants = List.unmodifiable(grants);
+    _catalog = List.unmodifiable([
+      for (final file in _catalog)
+        file.locationId == id ? file._withSource(name) : file,
+    ]);
   });
 
   Future<void> configure(String id, {String? directory, String? label}) =>
@@ -1087,13 +1172,15 @@ final class LibraryFolders {
         metadata,
       );
       if (saved == null) return;
-      final previewed = file._withPreview(saved);
+      // Merged into the current entry, which may carry a name the source
+      // was given while this preview was read.
+      var previewed = file._withPreview(saved);
       _catalog = List.unmodifiable([
         for (final known in _catalog)
           known.locator == file.locator &&
                   known.entry.size == file.entry.size &&
                   known.entry.revision == file.entry.revision
-              ? previewed
+              ? previewed = known._withPreview(saved)
               : known,
       ]);
       if (!token.isCancelled) onPreviewed(previewed);
@@ -1210,17 +1297,75 @@ final class LibraryFolders {
     await _load();
     final grant = _grant(id);
     _cancelPreviews(id);
-    // Unavailable is durable before attempting platform cleanup. A failed
-    // cleanup never deletes a book or makes its annotations inaccessible.
-    await _locations.remove(id);
-    await _locations.clearCatalog(id);
-    await _cache.discardLocation(id);
-    await _save(_grants.where((entry) => entry.id != id).toList());
-    _grants = List.unmodifiable(_grants.where((entry) => entry.id != id));
+    final grants = _grants.where((entry) => entry.id != id).toList();
+    final releases = [..._releases, grant];
+    String encode(List<LibraryConnection> list) =>
+        jsonEncode([for (final grant in list) grant.toJson()]);
+    var recorded = true;
+    try {
+      // Unavailable is durable in the same write that removes the connection
+      // and records its sign-in until deleting it succeeds. A failed cleanup
+      // never deletes a book or makes its annotations inaccessible.
+      await _locations.remove(
+        id,
+        preferences: {
+          'device.library.folders': encode(grants),
+          'device.library.releases': encode(releases),
+        },
+      );
+    } on CoreException catch (error) {
+      if (error.kind != CoreErrorKind.limitExceeded) rethrow;
+      // A store at its preference limits has no room for the record, so the
+      // sign-in is deleted while the connection still holds the only
+      // reference to it. If deleting fails, nothing is removed and
+      // disconnecting can be tried again.
+      recorded = false;
+      await _provider(grant.provider).release(grant);
+      await _locations.remove(
+        id,
+        preferences: {'device.library.folders': encode(grants)},
+      );
+    }
+    _grants = List.unmodifiable(grants);
+    if (recorded) _releases = List.unmodifiable(releases);
     _generations.remove(id);
     _discovered = false;
-    await _provider(grant.provider).release(grant);
+    await _locations.clearCatalog(id);
+    await _cache.discardLocation(id);
+    if (recorded) await _release([grant]);
   });
+
+  /// Tries again to delete every sign-in in [pendingReleases]; those that
+  /// still fail stay there.
+  Future<void> releasePending() => _serial(() async {
+    await _load();
+    await _release(_releases);
+  });
+
+  // Runs inside _serial. A failed deletion is kept for the next attempt
+  // rather than reported: the removal it belongs to is already saved.
+  Future<void> _release(List<LibraryConnection> attempt) async {
+    final done = <LibraryConnection>{};
+    for (final grant in attempt) {
+      try {
+        // Access chosen again since then belongs to its new connection.
+        if (!_grants.any((entry) => _sameAccess(entry, grant))) {
+          await _provider(grant.provider).release(grant);
+        }
+        done.add(grant);
+      } catch (_) {
+        // Kept in [pendingReleases] for the next attempt.
+      }
+    }
+    if (done.isEmpty) return;
+    final releases = _releases.where((grant) => !done.contains(grant)).toList();
+    // The list only shrinks, so it always fits where it was saved.
+    await _preferences.set(
+      'device.library.releases',
+      jsonEncode([for (final grant in releases) grant.toJson()]),
+    );
+    _releases = List.unmodifiable(releases);
+  }
 
   // Retain the historical key and replace its value atomically. Adding a row
   // would lock out a valid legacy store at the preference row/total-byte limit.

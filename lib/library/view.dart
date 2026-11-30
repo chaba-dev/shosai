@@ -24,6 +24,7 @@ import 'package:shosai_flutter/shared/protected_book_dialog.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/connection_credentials.dart';
+import 'package:shosai_flutter/core/platform_folder_location.dart';
 import 'package:shosai_flutter/core/dropbox_authorization.dart';
 import 'package:shosai_flutter/core/dropbox_connection.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
@@ -36,6 +37,13 @@ import 'package:shosai_flutter/notices/library_notice_text.dart';
 import 'package:shosai_flutter/notices/notices.dart';
 import 'package:shosai_flutter/opened_documents.dart';
 import 'package:shosai_flutter/reader/controller.dart';
+import 'package:shosai_flutter/reader/view.dart'
+    show
+        ReaderStepper,
+        ReaderThemeTile,
+        readerLineSpacingSteps,
+        readerThemeLabel,
+        readerThemes;
 import 'package:shosai_flutter/shared/shad_widgets.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/shell/view.dart';
@@ -49,6 +57,7 @@ part 'view_dialogs.dart';
 part 'view_editions.dart';
 part 'view_list.dart';
 part 'view_navigation.dart';
+part 'view_settings.dart';
 
 typedef ProductReaderBuilder =
     Widget Function(
@@ -133,6 +142,15 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
 
   /// Whether the Add books chooser is open over the library.
   bool _choosingImport = false;
+
+  /// The connections while Settings shows: created when it opens and
+  /// closed when it goes, after which the library rescans its sources if a
+  /// connection changed.
+  FoldersController? _settingsFolders;
+  bool _settingsShowing = false;
+
+  /// The Settings tab on tablets and desktop.
+  _SettingsSection _settingsSection = _SettingsSection.sources;
 
   /// The search palette's searches; its query carries over between openings.
   late final ShellSearchController _search = ShellSearchController(
@@ -224,6 +242,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
 
   void _changed() {
     setState(() {});
+    // A scan the library finished updates the sources Settings shows.
+    _settingsFolders?.dispatch(const FoldersStatusChanged());
     final books = controller.model.books;
     if (!identical(books, _listedBooks)) {
       _listedBooks = books;
@@ -253,6 +273,38 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       }
     }
     _browseShowing = browseShowing;
+    final settingsShowing =
+        model.place == ShellPlace.settings && !model.reading;
+    if (settingsShowing != _settingsShowing) {
+      _settingsShowing = settingsShowing;
+      if (settingsShowing) {
+        _openSettingsFolders();
+      } else {
+        unawaited(_closeSettingsFolders());
+      }
+    }
+  }
+
+  /// Starts Settings' connections, then [then] once they have loaded.
+  void _openSettingsFolders([FoldersMessage? then]) {
+    if (_settingsFolders != null) return;
+    final folders = _createFolders();
+    if (folders == null) return;
+    _settingsFolders = folders..dispatch(FoldersStarted(then: then));
+  }
+
+  Future<void> _closeSettingsFolders() async {
+    final folders = _settingsFolders;
+    if (folders == null) return;
+    _settingsFolders = null;
+    folders.dispose();
+    // The shelf follows saved changes at once; a sign-in abandoned in the
+    // browser is released whenever it returns.
+    await folders.settled();
+    if (folders.changed && mounted) {
+      controller.dispatch(const LibraryRefreshed());
+    }
+    await folders.drain();
   }
 
   void _notesChanged() => setState(() {});
@@ -385,7 +437,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// Ctrl+K or ⌘K, or `/` outside a text field, opens the search palette from
   /// any screen.
   KeyEventResult _searchShortcut(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent || _sourceSheetOpen()) {
+      return KeyEventResult.ignored;
+    }
     final keyboard = HardwareKeyboard.instance;
     final command = keyboard.isControlPressed || keyboard.isMetaPressed;
     final key = event.logicalKey;
@@ -408,6 +462,15 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     unawaited(_openSearch());
     return KeyEventResult.handled;
   }
+
+  /// Whether a source's details cover the screen as a sheet: it is modal, so
+  /// the shell's shortcuts wait until it closes.
+  bool _sourceSheetOpen() =>
+      _settingsFolders?.model.selected != null &&
+      _shell.model.place == ShellPlace.settings &&
+      !_shell.model.reading &&
+      ShellLayout.forWidth(MediaQuery.sizeOf(context).width) !=
+          ShellLayout.desktop;
 
   /// Whether the focused widget takes text, where `/` is typed.
   bool _typing() {
@@ -610,6 +673,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       }
     }
     _lifecycle.dispose();
+    final folders = _settingsFolders;
+    _settingsFolders = null;
+    folders?.dispose();
     controller.removeListener(_changed);
     controller.dispose();
     _shell.removeListener(_shellChanged);
@@ -1224,93 +1290,104 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     );
   }
 
-  Future<void> _manageLocations([LibraryConnectionKind? start]) async {
-    final host = _sessionBridge;
-    if (host is! LibraryFoldersHost) return;
-    final folders =
-        FoldersController(
-          folders: (host as LibraryFoldersHost).folders,
-          supportsFolders: (host as LibraryFoldersHost).folders.folderSources,
-          setup: (id) =>
-              (host as LibraryFoldersHost).folders.setup('folder', id),
-          setupDropbox: (id) async {
-            if (DropboxConnectionProvider.defaultClientId.isEmpty) {
-              await _showOwnedDialog<void>(
-                (context) => ShadDialog.alert(
-                  title: Text(AppLocalizations.of(context).dropboxConnect),
-                  description: Text(
-                    AppLocalizations.of(context).dropboxRegistrationRequired,
-                  ),
-                  actions: [
-                    ShadButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text(AppLocalizations.of(context).locationClose),
-                    ),
-                  ],
-                ),
-              );
-              return null;
-            }
-            return DropboxConnectionProvider(
-              credentials: const PlatformConnectionCredentialStore(),
-              authorizeRedirect: DropboxAuthorization.supported
-                  ? const DropboxAuthorization().authorize
-                  : null,
-              authorize: (authorization) async {
-                if (!await launchUrl(
-                  authorization,
-                  mode: LaunchMode.externalApplication,
-                )) {
-                  throw StateError('The system browser could not be opened.');
-                }
-                if (!mounted) return null;
-                return _showOwnedDialog<String>(
-                  (_) => const DropboxCodeDialog(),
-                );
-              },
-            ).setup(id);
-          },
-          setupGoogleDrive: (id) =>
-              (host as LibraryFoldersHost).folders.setup('google-drive', id),
-          confirmRemoval: (grant) async =>
-              await _showOwnedDialog<bool>((context) {
-                final l10n = AppLocalizations.of(context);
-                return ShadDialog.alert(
-                  title: Text(l10n.locationRemove),
-                  description: Text(l10n.locationRemoveDescription),
-                  actions: [
-                    ShadButton.outline(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: Text(l10n.locationCancel),
-                    ),
-                    ShadButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Text(l10n.locationRemove),
-                    ),
-                  ],
-                );
-              }) ??
-              false,
-        )..dispatch(
-          FoldersStarted(
-            then: switch (start) {
-              LibraryConnectionKind.folder => const FoldersAddRequested(),
-              LibraryConnectionKind.dropbox =>
-                const FoldersAddDropboxRequested(),
-              LibraryConnectionKind.googleDrive =>
-                const FoldersAddGoogleDriveRequested(),
-              null => null,
-            },
-          ),
-        );
-    try {
-      await _showOwnedDialog<void>(
-        (_) => LibraryFoldersDialog(controller: folders),
-      );
-    } finally {
-      folders.dispose();
-      await folders.drain();
+  /// Opens the connections in Settings, on the Sources tab: [start] begins
+  /// adding that connection; without one, the first connection that must be
+  /// reconnected opens.
+  void _manageLocations([LibraryConnectionKind? start]) {
+    if (!mounted || _sessionBridge is! LibraryFoldersHost) return;
+    final then = switch (start) {
+      LibraryConnectionKind.folder => const FoldersAddRequested(),
+      LibraryConnectionKind.dropbox => const FoldersAddDropboxRequested(),
+      LibraryConnectionKind.googleDrive =>
+        const FoldersAddGoogleDriveRequested(),
+      null => const FoldersAttentionRequested(),
+    };
+    setState(() => _settingsSection = _SettingsSection.sources);
+    final folders = _settingsFolders;
+    if (folders == null) {
+      _openSettingsFolders(then);
+    } else {
+      // Settings may be busy with a connection; the request waits for it.
+      folders.dispatch(FoldersQueued(then));
     }
+    _shell.dispatch(const ShellPlaceSelected(ShellPlace.settings));
+  }
+
+  /// The connections controller with this session's setup and confirmation
+  /// adapters; null where the build connects no sources.
+  FoldersController? _createFolders() {
+    final host = _sessionBridge;
+    if (host is! LibraryFoldersHost) return null;
+    return FoldersController(
+      folders: (host as LibraryFoldersHost).folders,
+      supportsFolders: (host as LibraryFoldersHost).folders.folderSources,
+      setup: (id) => (host as LibraryFoldersHost).folders.setup('folder', id),
+      setupDropbox: (id) async {
+        if (DropboxConnectionProvider.defaultClientId.isEmpty) {
+          await _showOwnedDialog<void>(
+            (context) => ShadDialog.alert(
+              title: Text(AppLocalizations.of(context).dropboxConnect),
+              description: Text(
+                AppLocalizations.of(context).dropboxRegistrationRequired,
+              ),
+              actions: [
+                ShadButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(AppLocalizations.of(context).locationClose),
+                ),
+              ],
+            ),
+          );
+          return null;
+        }
+        return DropboxConnectionProvider(
+          credentials: const PlatformConnectionCredentialStore(),
+          authorizeRedirect: DropboxAuthorization.supported
+              ? const DropboxAuthorization().authorize
+              : null,
+          authorize: (authorization) async {
+            if (!await launchUrl(
+              authorization,
+              mode: LaunchMode.externalApplication,
+            )) {
+              throw StateError('The system browser could not be opened.');
+            }
+            if (!mounted) return null;
+            return _showOwnedDialog<String>((_) => const DropboxCodeDialog());
+          },
+        ).setup(id);
+      },
+      setupGoogleDrive: (id) =>
+          (host as LibraryFoldersHost).folders.setup('google-drive', id),
+      confirmRemoval: (grant) async =>
+          await _showOwnedDialog<bool>((context) {
+            final l10n = AppLocalizations.of(context);
+            return ShadDialog.alert(
+              title: Text(l10n.sourceDisconnectConfirm(grant.label)),
+              description: Text(
+                grant.provider == FolderConnectionProvider.providerId
+                    ? l10n.sourceDisconnectFolderHint
+                    : l10n.sourceDisconnectAccountHint(
+                        sourceTypeName(l10n, grant.provider),
+                      ),
+              ),
+              actions: [
+                ShadButton.outline(
+                  height: shosaiShadButtonHeight(context),
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(l10n.locationCancel),
+                ),
+                ShadButton.destructive(
+                  key: const ValueKey('settings-disconnect-confirm'),
+                  height: shosaiShadButtonHeight(context),
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(l10n.sourceDisconnectAction),
+                ),
+              ],
+            );
+          }) ??
+          false,
+    );
   }
 
   Future<T?> _showOwnedDialog<T>(WidgetBuilder builder) async {
@@ -1366,7 +1443,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
           builder: (context, constraints) {
             final layout = ShellLayout.forWidth(constraints.maxWidth);
             final shell = _shell.model;
-            return ShellFrame(
+            final frame = ShellFrame(
               layout: layout,
               model: shell.copyWith(reading: false),
               covers: controller.model.covers,
@@ -1419,18 +1496,40 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                   ? _SettingsPage(
                       layout: layout,
                       model: controller.model,
+                      folders: _settingsFolders,
+                      section: _settingsSection,
+                      onSection: (section) =>
+                          setState(() => _settingsSection = section),
                       onChanged: (value) =>
                           controller.dispatch(LibrarySettingsChanged(value)),
-                      onConnections: _sessionBridge is LibraryFoldersHost
-                          ? () => controller.dispatch(
-                              const LibraryConnectionsRequested(),
-                            )
-                          : null,
                       onRetry: () => controller.dispatch(
                         const LibrarySettingsSaveRetried(),
                       ),
                     )
                   : ShellPlacePage(layout: layout, place: shell.place),
+            );
+            // Phones and tablets raise a source's details over the whole
+            // screen, bottom bar included.
+            final folders = _settingsFolders;
+            if (folders == null ||
+                layout == ShellLayout.desktop ||
+                shell.place != ShellPlace.settings) {
+              return frame;
+            }
+            return ListenableBuilder(
+              listenable: folders,
+              child: frame,
+              builder: (context, frame) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  ExcludeFocus(
+                    excluding: folders.model.selected != null,
+                    child: frame!,
+                  ),
+                  if (folders.model.selected != null)
+                    SourceSheet(folders: folders, layout: layout),
+                ],
+              ),
             );
           },
         ),

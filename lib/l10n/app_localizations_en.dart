@@ -929,16 +929,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get libraryLocations => 'Connections';
 
   @override
-  String get libraryConnections => 'Library connections';
-
-  @override
-  String get manageConnections => 'Manage connections';
-
-  @override
-  String get libraryLocationsDescription =>
-      'Manage the folders that supply your library.';
-
-  @override
   String get locationSourceFolder => 'Source folder';
 
   @override
@@ -960,9 +950,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get locationUseFolder => 'Use this folder';
-
-  @override
-  String get locationAddFolder => 'Connect folder';
 
   @override
   String get locationAddGoogleDrive => 'Connect Google Drive';
@@ -1059,13 +1046,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get locationBack => 'Back';
 
   @override
-  String get locationRemove => 'Disconnect folder';
-
-  @override
-  String get locationRemoveDescription =>
-      'Books and notes stay in your library. Books with no other location become unavailable. No source files are deleted.';
-
-  @override
   String get locationNoFolders =>
       'Connect a device folder or a folder offered by your system’s file provider.';
 
@@ -1079,10 +1059,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get locationFolderNotRead =>
       'Folders aren’t read on phones and tablets';
-
-  @override
-  String get libraryLocationsDescriptionMobile =>
-      'Manage the storage accounts that supply your library.';
 
   @override
   String get shellSwitcherDone => 'Done';
@@ -1148,9 +1124,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'This book turns leftward.\nTap the sides to turn, the middle for controls. You can also swipe. Tap anywhere to begin.';
 
   @override
-  String get settingsReaderTheme => 'Reader theme';
-
-  @override
   String get settingsContinuousReading => 'Continuous reading';
 
   @override
@@ -1158,17 +1131,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Scroll horizontal books and PDF Columns. Vertical books turn pages.';
 
   @override
-  String get settingsComicDirection => 'Comics read right to left';
-
-  @override
   String get settingsComicDirectionHint =>
       'For comics not marked as manga. Manga always open right to left, and a direction chosen in a comic is kept for it.';
-
-  @override
-  String get settingsEpubTextSize => 'EPUB text size';
-
-  @override
-  String get settingsEpubLineSpacing => 'EPUB line spacing';
 
   @override
   String get settingsPdfZoom => 'PDF zoom';
@@ -1846,4 +1810,140 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get settingsSections => 'Settings sections';
+
+  @override
+  String get settingsSourcesTab => 'Sources';
+
+  @override
+  String get settingsReadingTab => 'Reading';
+
+  @override
+  String get settingsPdfComicsTab => 'PDF & comics';
+
+  @override
+  String get settingsSourcesIntro =>
+      'Books in these folders appear on your shelf.';
+
+  @override
+  String get settingsReadingIntro =>
+      'Every book opens with these. Aa in the reader changes them too.';
+
+  @override
+  String get settingsTextSizeHint => 'EPUB books open at this size.';
+
+  @override
+  String get settingsComicsRead => 'Comics read';
+
+  @override
+  String get settingsAddSource => 'Add a source';
+
+  @override
+  String get settingsAddDropboxHint => 'Books in this app’s folder under Apps';
+
+  @override
+  String get settingsAddGoogleDriveHint => 'Choose a folder in My Drive';
+
+  @override
+  String get settingsAddFolder => 'A folder on this computer';
+
+  @override
+  String get settingsAddFolderHint =>
+      'Books stay where they are. Synced folders work too.';
+
+  @override
+  String get sourceStatusConnected => 'Connected';
+
+  @override
+  String get sourceStatusReconnect => 'Reconnect needed';
+
+  @override
+  String get sourceStatusUnreachable => 'Couldn’t refresh';
+
+  @override
+  String sourceRevokedTitle(String source) {
+    return '$source stopped allowing access';
+  }
+
+  @override
+  String get sourceChange => 'Change';
+
+  @override
+  String get sourceBookAccess => 'Book access';
+
+  @override
+  String get sourceSignIn => 'Sign-in';
+
+  @override
+  String sourceDisconnect(String source) {
+    return 'Disconnect $source';
+  }
+
+  @override
+  String sourceDisconnectAccountHint(String source) {
+    return 'Removes the sign-in for this $source connection from this device. Books from this connection that you haven’t opened or added to your library no longer appear in it. Books you’ve opened or added stay, with their notes and bookmarks, but those available only through this connection won’t open until you connect it again, unless you kept them on this device. Nothing in $source is deleted.';
+  }
+
+  @override
+  String get sourceDisconnectFolderHint =>
+      'Stops reading this folder. Books from this folder that you haven’t opened or added to your library no longer appear in it. Books you’ve opened or added stay, with their notes and bookmarks, but those available only from this folder won’t open until you add it again, unless you kept them on this device. Nothing in the folder is deleted.';
+
+  @override
+  String sourceDisconnectConfirm(String source) {
+    return 'Disconnect $source?';
+  }
+
+  @override
+  String get sourceDisconnectAction => 'Disconnect';
+
+  @override
+  String get sourceChooseFolder => 'Choose a source folder';
+
+  @override
+  String get settingsReadingPage => 'Page';
+
+  @override
+  String get settingsReadingTurning => 'Turning pages';
+
+  @override
+  String get sourceDropbox => 'Dropbox';
+
+  @override
+  String get sourceGoogleDrive => 'Google Drive';
+
+  @override
+  String get readerDecreaseLineSpacing => 'Decrease line spacing';
+
+  @override
+  String get readerIncreaseLineSpacing => 'Increase line spacing';
+
+  @override
+  String get sourceReconnectFolderHint =>
+      'Shōsai can no longer read this folder. Disconnect it, then add the folder again under Add a source. Your notes and bookmarks stay in your library.';
+
+  @override
+  String sourceCleanupFailed(String source) {
+    return '$source is disconnected, but its sign-in couldn’t be removed from this device.';
+  }
+
+  @override
+  String get sourceName => 'Name';
+
+  @override
+  String get sourceNameHint =>
+      'Helps you tell sources apart. Kept on this device.';
+
+  @override
+  String get sourceNameSave => 'Save';
+
+  @override
+  String get sourceTypeDropbox => 'Dropbox';
+
+  @override
+  String get sourceTypeGoogleDrive => 'Google Drive';
+
+  @override
+  String get sourceTypeFolder => 'Folder';
 }

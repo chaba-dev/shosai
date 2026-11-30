@@ -317,18 +317,17 @@ class _ReaderPanelNote extends StatelessWidget {
 }
 
 /// The page themes in Display settings order: Paper, Sepia, Night.
-const List<String> _readerThemes = ['light', 'sepia', 'dark'];
+const List<String> readerThemes = ['light', 'sepia', 'dark'];
 
 /// The reader's line-spacing steps (the pinned settings values).
-const List<double> _readerLineSpacingSteps = [1.2, 1.4, 1.6, 1.8, 2.0];
+const List<double> readerLineSpacingSteps = [1.2, 1.4, 1.6, 1.8, 2.0];
 
 /// The localized name of a reader theme value.
-String _readerThemeLabel(AppLocalizations l10n, String theme) =>
-    switch (theme) {
-      'dark' => l10n.readerThemeDark,
-      'sepia' => l10n.readerThemeSepia,
-      _ => l10n.readerThemeLight,
-    };
+String readerThemeLabel(AppLocalizations l10n, String theme) => switch (theme) {
+  'dark' => l10n.readerThemeDark,
+  'sepia' => l10n.readerThemeSepia,
+  _ => l10n.readerThemeLight,
+};
 
 /// The reader open-failure alert (RD-17).
 ///
