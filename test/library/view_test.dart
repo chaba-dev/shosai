@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shosai_core/shosai_core.dart' as core;
+import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/shell/view.dart';
@@ -45,6 +47,68 @@ LibraryCollection _collection(
 
 void main() {
   setUpAll(loadHarnessFonts);
+
+  testWidgets('edition covers follow source updates and page membership', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    LibrarySourceFile source(String connection, String title) =>
+        LibrarySourceFile(
+          connection,
+          connection,
+          const core.LocationEntry(
+            key: 'same-key',
+            name: 'original.cbz',
+            isDirectory: false,
+          ),
+          preview: core.SourcePreview(title: title),
+        );
+    core.BookEdition edition(LibrarySourceFile source) =>
+        core.BookEdition(source.locationId, [
+          core.EditionFile(
+            key: source.locationId,
+            title: 'Shelf title',
+            author: null,
+            format: core.BookFormat.cbz,
+            name: source.entry.name,
+            source: source.source,
+            size: null,
+            hasCover: false,
+            publication: const core.PublicationMetadata(),
+            locator: source.locator,
+          ),
+        ]);
+    for (final layout in FlutterLibraryLayout.values) {
+      final alpha = source('a', 'Alpha');
+      final beta = source('b', 'Beta');
+      var model = LibraryModel(
+        sourceFiles: [alpha, beta],
+        editions: [edition(alpha)],
+        loaded: true,
+        layout: layout,
+      );
+      Future<void> show(String? title) async {
+        await tester.pumpWidget(_app(_collection(model)));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widgetList<ShellGeneratedCover>(find.byType(ShellGeneratedCover))
+              .map((cover) => cover.title),
+          title == null ? isEmpty : [title],
+        );
+      }
+
+      await show('Alpha');
+      model = model.copyWith(sourceFiles: [source('a', 'Updated alpha'), beta]);
+      await show('Updated alpha');
+      model = model.copyWith(editions: [edition(beta)]);
+      await show('Beta');
+      model = model.copyWith(sourceFiles: [alpha]);
+      await show(null);
+    }
+  });
 
   testWidgets(
     'source warnings keep Retry reachable with healthy or empty results',
