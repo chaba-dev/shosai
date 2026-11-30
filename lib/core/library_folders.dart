@@ -131,6 +131,7 @@ final class LibraryFolders {
   final List<ConnectionProvider> _providers;
   final Map<String, int> _generations = {};
   List<LibraryConnection> _grants = const [];
+  List<LibraryConnection> _releases = const [];
   List<LibrarySourceFile> _catalog = const [];
   Map<String, LocationFailure?> _scanFailures = const {};
   Map<String, LocationFailure?> _refreshFailures = const {};
@@ -158,6 +159,12 @@ final class LibraryFolders {
         if (failures.containsKey(grant.id)) grant.id: failures[grant.id],
     });
   }
+
+  /// Disconnected sources whose sign-in could not be deleted from this device
+  /// yet. Each is saved together with its removal, as the same opaque
+  /// credential reference the connection kept, never a token, so deleting it
+  /// can be tried again after Settings closes or the app restarts.
+  List<LibraryConnection> get pendingReleases => _releases;
 
   bool _discovered = false;
   bool _catalogLoaded = false;
@@ -196,6 +203,14 @@ final class LibraryFolders {
   // configuration read/write failures must be retryable in this same service.
   Future<void> _load({CancellationToken? cancellation}) async {
     if (_loaded) return;
+    final releases = await _preferences.get('device.library.releases');
+    if (releases != null) {
+      _releases = List.unmodifiable(
+        (jsonDecode(releases) as List).map(
+          (value) => LibraryConnection.fromJson(value as List),
+        ),
+      );
+    }
     final raw = await _preferences.get('device.library.folders');
     if (raw == null) {
       _loaded = true;
@@ -1229,12 +1244,68 @@ final class LibraryFolders {
     await _locations.remove(id);
     await _locations.clearCatalog(id);
     await _cache.discardLocation(id);
-    await _save(_grants.where((entry) => entry.id != id).toList());
-    _grants = List.unmodifiable(_grants.where((entry) => entry.id != id));
+    // The sign-in stays recorded until deleting it succeeds, in the same
+    // write that removes the connection.
+    final grants = _grants.where((entry) => entry.id != id).toList();
+    final releases = [..._releases, grant];
+    try {
+      await _preferences.setAll({
+        'device.library.folders': jsonEncode([
+          for (final grant in grants) grant.toJson(),
+        ]),
+        'device.library.releases': jsonEncode([
+          for (final grant in releases) grant.toJson(),
+        ]),
+      });
+    } on CoreException catch (error) {
+      // A store already at its preference limits still removes the
+      // connection; its sign-in is then kept only until the app closes.
+      if (error.kind != CoreErrorKind.limitExceeded) rethrow;
+      await _save(grants);
+    }
+    _grants = List.unmodifiable(grants);
+    _releases = List.unmodifiable(releases);
     _generations.remove(id);
     _discovered = false;
-    await _provider(grant.provider).release(grant);
+    await _release([grant]);
   });
+
+  /// Tries again to delete every sign-in in [pendingReleases]; those that
+  /// still fail stay there.
+  Future<void> releasePending() => _serial(() async {
+    await _load();
+    await _release(_releases);
+  });
+
+  // Runs inside _serial. A failed deletion is kept for the next attempt
+  // rather than reported: the removal it belongs to is already saved.
+  Future<void> _release(List<LibraryConnection> attempt) async {
+    final done = <LibraryConnection>{};
+    for (final grant in attempt) {
+      try {
+        // Access chosen again since then belongs to its new connection.
+        if (!_grants.any((entry) => _sameAccess(entry, grant))) {
+          await _provider(grant.provider).release(grant);
+        }
+        done.add(grant);
+      } catch (_) {
+        // Kept in [pendingReleases] for the next attempt.
+      }
+    }
+    if (done.isEmpty) return;
+    final releases = _releases.where((grant) => !done.contains(grant)).toList();
+    try {
+      await _preferences.set(
+        'device.library.releases',
+        jsonEncode([for (final grant in releases) grant.toJson()]),
+      );
+    } on CoreException catch (error) {
+      // Only a list the store had no room for is missing; deleting a sign-in
+      // again is harmless.
+      if (error.kind != CoreErrorKind.limitExceeded) rethrow;
+    }
+    _releases = List.unmodifiable(releases);
+  }
 
   // Retain the historical key and replace its value atomically. Adding a row
   // would lock out a valid legacy store at the preference row/total-byte limit.

@@ -225,14 +225,22 @@ final class FoldersController extends ChangeNotifier {
   final Map<LibraryConnection, Future<void>> _discards = {};
   FoldersMessage? _queued;
 
-  /// Reconnects and disconnects that have started saving: closing the
-  /// details waits for these, and abandons everything else at once.
-  int _committing = 0;
+  /// The reconnect or disconnect being saved, until its refreshed list is
+  /// read: closing the details waits for this alone and abandons everything
+  /// else at once.
+  Future<void>? _commit;
 
-  /// A disconnected source whose sign-in could not be deleted from this
-  /// device; it stays here until deleting it succeeds.
-  LibraryConnection? get cleanupPending => _cleanup;
-  LibraryConnection? _cleanup;
+  /// Disconnected sources whose sign-in could not be deleted from this
+  /// device; the library keeps them until deleting them succeeds.
+  List<LibraryConnection> get cleanupPending => _folders.pendingReleases;
+
+  /// Whether deleting the sign-ins in [cleanupPending] can be tried again
+  /// now; it waits while a folder is being chosen.
+  bool get canRetryCleanup =>
+      cleanupPending.isNotEmpty &&
+      !_model.busy &&
+      _model.pending == null &&
+      !_model.choosingDirectory;
 
   Future<void> drain() async {
     while (_running.isNotEmpty) {
@@ -330,16 +338,16 @@ final class FoldersController extends ChangeNotifier {
         }
         // Work still running for the details is cancelled, and a sign-in
         // that returns later is released. A reconnect or disconnect already
-        // saving finishes, and the list is read again once it has.
-        final running = List.of(_running);
+        // saving settles, and the list is read again once it has.
+        final commit = _commit;
         _cancellation?.cancel();
         _emit(FoldersModel(grants: _model.grants, failures: _model.failures));
-        if (_committing == 0) {
+        if (commit == null) {
           _revision++;
           return;
         }
         _effect((revision, _) async {
-          await Future.wait(running);
+          await commit;
           return _FoldersLoaded(
             revision,
             await _folders.list(),
@@ -349,15 +357,14 @@ final class FoldersController extends ChangeNotifier {
       case FoldersQueued():
         _queued = message.message;
       case FoldersCleanupRetried():
-        final grant = _cleanup;
-        if (_model.busy || grant == null) return;
+        if (!canRetryCleanup) return;
         _effect((revision, _) async {
-          await _discard(grant);
-          if (identical(_cleanup, grant)) _cleanup = null;
+          await _folders.releasePending();
           return _FoldersLoaded(
             revision,
             await _folders.list(),
             failures: _folders.failures,
+            selected: _model.selected,
           );
         });
       case FoldersStatusChanged():
@@ -392,33 +399,42 @@ final class FoldersController extends ChangeNotifier {
               ? _setupDropbox!
               : _setupGoogleDrive!;
           final authorization = await setup(previous.id);
-          if (authorization != null) {
+          if (authorization == null) {
+            cancellation.throwIfCancelled();
+            return _FoldersLoaded(
+              revision,
+              await _folders.list(),
+              failures: _folders.failures,
+              selected: previous.id,
+            );
+          }
+          try {
+            cancellation.throwIfCancelled();
+          } catch (_) {
+            await _discard(authorization);
+            rethrow;
+          }
+          return _committing(() async {
             try {
-              cancellation.throwIfCancelled();
-              _committing++;
-              try {
-                await _folders.reconnect(
-                  previous,
-                  authorization,
-                  cancellation: cancellation,
-                );
-              } finally {
-                _committing--;
-              }
+              await _folders.reconnect(
+                previous,
+                authorization,
+                cancellation: cancellation,
+              );
               _changed = true;
             } finally {
               // Adopted credentials are retained; every other completion,
               // including authorization returning after close, is released.
               await _discard(authorization);
             }
-          }
-          cancellation.throwIfCancelled();
-          return _FoldersLoaded(
-            revision,
-            await _folders.list(),
-            failures: _folders.failures,
-            selected: previous.id,
-          );
+            cancellation.throwIfCancelled();
+            return _FoldersLoaded(
+              revision,
+              await _folders.list(),
+              failures: _folders.failures,
+              selected: previous.id,
+            );
+          });
         });
       case FoldersCheckBooksRequested():
         if (_model.busy ||
@@ -554,28 +570,36 @@ final class FoldersController extends ChangeNotifier {
           (entry) => entry.id == message.id,
         );
         _effect((revision, cancellation) async {
-          Object? failure;
-          if (await _confirmRemoval(grant)) {
-            cancellation.throwIfCancelled();
-            _committing++;
+          if (!await _confirmRemoval(grant)) {
+            return _FoldersLoaded(
+              revision,
+              await _folders.list(),
+              failures: _folders.failures,
+            );
+          }
+          cancellation.throwIfCancelled();
+          return _committing(() async {
+            Object? failure;
             try {
+              // A sign-in that cannot be deleted yet is kept by the library
+              // as [cleanupPending]; the source is gone either way.
               await _folders.remove(grant.id);
             } catch (error) {
               failure = error;
-            } finally {
-              _committing--;
             }
             _changed = true;
-          }
-          final grants = await _folders.list();
-          if (failure != null) {
-            // A removal that was not saved reports as it is. One that was
-            // saved and then could not delete the sign-in shows the source
-            // gone and keeps the sign-in to delete again.
-            if (grants.any((entry) => entry.id == grant.id)) throw failure;
-            _cleanup = grant;
-          }
-          return _FoldersLoaded(revision, grants, failures: _folders.failures);
+            final grants = await _folders.list();
+            // Only a removal that was not saved reports as a failure.
+            if (failure != null &&
+                grants.any((entry) => entry.id == grant.id)) {
+              throw failure;
+            }
+            return _FoldersLoaded(
+              revision,
+              grants,
+              failures: _folders.failures,
+            );
+          });
         });
       case _FoldersLoaded():
         if (message.revision != _revision) return;
@@ -629,6 +653,17 @@ final class FoldersController extends ChangeNotifier {
             error: message.error,
           ),
         );
+    }
+  }
+
+  Future<T> _committing<T>(Future<T> Function() run) async {
+    final commit = Completer<void>();
+    _commit = commit.future;
+    try {
+      return await run();
+    } finally {
+      commit.complete();
+      if (identical(_commit, commit.future)) _commit = null;
     }
   }
 
@@ -702,11 +737,17 @@ final class FoldersController extends ChangeNotifier {
     _closed = true;
     _revision++;
     _cancellation?.cancel();
-    for (final grant in [?_model.pending, ?_cleanup]) {
+    if (_model.pending case final grant?) {
       // Serialized discard skips an already-adopted grant if confirmation was
       // in flight; otherwise it releases only this unused local credential.
       _effect((revision, _) async {
         await _discard(grant);
+        return _FoldersLoaded(revision, const []);
+      });
+    }
+    if (cleanupPending.isNotEmpty) {
+      _effect((revision, _) async {
+        await _folders.releasePending();
         return _FoldersLoaded(revision, const []);
       });
     }

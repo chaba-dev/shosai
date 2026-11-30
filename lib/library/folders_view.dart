@@ -371,12 +371,18 @@ class SourcesSection extends StatelessWidget {
               semanticsLabel: l10n.locationLoading,
             ),
           ),
-        if (folders.cleanupPending case final grant?)
+        if (folders.cleanupPending case final releases when releases.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: ShosaiTokens.space4),
             child: ShadAlert.destructive(
               key: const ValueKey('settings-cleanup-failed'),
-              title: Text(l10n.sourceCleanupFailed(grant.label)),
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final grant in releases)
+                    Text(l10n.sourceCleanupFailed(grant.label)),
+                ],
+              ),
               description: Padding(
                 padding: const EdgeInsets.only(top: ShosaiTokens.space2),
                 child: Align(
@@ -384,10 +390,10 @@ class SourcesSection extends StatelessWidget {
                   child: ShadButton.outline(
                     key: const ValueKey('settings-cleanup-retry'),
                     height: shosaiShadButtonHeight(context),
-                    enabled: !model.busy,
-                    onPressed: model.busy
-                        ? null
-                        : () => folders.dispatch(const FoldersCleanupRetried()),
+                    enabled: folders.canRetryCleanup,
+                    onPressed: folders.canRetryCleanup
+                        ? () => folders.dispatch(const FoldersCleanupRetried())
+                        : null,
                     child: Text(l10n.libraryRetry),
                   ),
                 ),
