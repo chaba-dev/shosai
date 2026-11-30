@@ -475,7 +475,7 @@
   "settingsSourcesIntro": "これらのフォルダにある本が本棚に表示されます。",
   "settingsReadingIntro": "すべての本はこの設定で開きます。リーダーの Aa でも変更できます。",
   "settingsStorageTab": "ストレージ",
-  "settingsStorageIntro": "本の場所から開いた本はこの端末にコピーが保存され、次からはダウンロードせずに開けます。",
+  "settingsStorageIntro": "本の場所から開いた本はこの端末にダウンロードされ、コピーが端末にある間はダウンロードせずに開けます。",
   "storageDownloadLimit": "自動ダウンロードの上限",
   "storageDownloadLimitHint": "{used} 使用中。「この端末に保存」した本と、Shōsai に取り込んだ本はこの上限に含まれません。",
   "storageRemoveUnread": "30日間読んでいないダウンロードを削除",

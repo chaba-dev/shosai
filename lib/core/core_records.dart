@@ -1325,7 +1325,23 @@ final class ApplicationBridge
   CatalogClient get catalog => records._core.catalog;
 
   @override
-  BookFileCache get downloads => records._core.fileCache;
+  Future<DownloadStorage> downloadStorage() => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    return records._core.fileCache.storage();
+  });
+
+  @override
+  Future<void> setDownloadLimit(int limit) => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    await records._core.fileCache.setLimit(limit);
+  });
+
+  @override
+  Future<void> setRemoveUnreadDownloads(bool remove) =>
+      records._guard(() async {
+        if (records._closed) throw const CoreException.cancelled();
+        await records._core.fileCache.setRemoveUnread(remove);
+      });
 
   @override
   Future<List<String>> recentCatalogSearches() => records._guard(() async {

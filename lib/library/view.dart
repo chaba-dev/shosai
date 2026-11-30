@@ -287,8 +287,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       if (settingsShowing) {
         _openSettingsFolders();
         if (_sessionBridge case final DownloadStorageHost host) {
-          _settingsStorage = StorageController(host.downloads)
-            ..dispatch(const StorageStarted());
+          _settingsStorage = StorageController(host)
+            ..dispatch(const StorageRefreshed());
         }
       } else {
         _settingsStorage?.dispose();
@@ -303,6 +303,14 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     if (_settingsFolders != null) return;
     final folders = _createFolders();
     if (folders == null) return;
+    var grants = folders.model.grants;
+    // Disconnecting a source discards its downloads, so Storage reads the
+    // space used again whenever the sources change.
+    folders.addListener(() {
+      if (identical(folders.model.grants, grants)) return;
+      grants = folders.model.grants;
+      _settingsStorage?.dispatch(const StorageRefreshed());
+    });
     _settingsFolders = folders..dispatch(FoldersStarted(then: then));
   }
 

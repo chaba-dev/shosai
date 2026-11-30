@@ -1722,7 +1722,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settingsStorageIntro =>
-      '本の場所から開いた本はこの端末にコピーが保存され、次からはダウンロードせずに開けます。';
+      '本の場所から開いた本はこの端末にダウンロードされ、コピーが端末にある間はダウンロードせずに開けます。';
 
   @override
   String get storageDownloadLimit => '自動ダウンロードの上限';

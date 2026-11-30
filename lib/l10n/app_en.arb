@@ -1427,7 +1427,7 @@
   "settingsSourcesIntro": "Books in these folders appear on your shelf.",
   "settingsReadingIntro": "Every book opens with these. Aa in the reader changes them too.",
   "settingsStorageTab": "Storage",
-  "settingsStorageIntro": "Shōsai saves a copy of each book you open from a source, so it opens again without downloading.",
+  "settingsStorageIntro": "Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.",
   "storageDownloadLimit": "Automatic download limit",
   "storageDownloadLimitHint": "{used} used. Kept books and books copied into Shōsai don’t count toward this limit.",
   "@storageDownloadLimitHint": {"placeholders": {"used": {"type": "String"}}},

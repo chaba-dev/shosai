@@ -712,7 +712,7 @@ class _StorageSettings extends StatelessWidget {
           ShadAlert.destructive(
             title: Text(l10n.storageFailed),
             description: ShadButton.outline(
-              onPressed: () => storage.dispatch(const StorageStarted()),
+              onPressed: () => storage.dispatch(const StorageRetried()),
               child: Text(l10n.libraryRetry),
             ),
           ),

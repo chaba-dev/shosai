@@ -201,7 +201,8 @@ void main() {
           fetchedLongAgo = await book(t, 13),
           fetchedRecently = await book(t, 14),
           keptLongAgo = await book(t, 15),
-          readRecentlyFetchedLongAgo = await book(t, 16);
+          readRecentlyFetchedLongAgo = await book(t, 16),
+          readLongAgoFetchedRecently = await book(t, 17);
       final cache = BookFileCache(t.store, t.path('cache'), now: () => now);
       for (final book in [
         readLongAgo,
@@ -209,6 +210,7 @@ void main() {
         fetchedLongAgo,
         fetchedRecently,
         readRecentlyFetchedLongAgo,
+        readLongAgoFetchedRecently,
       ]) {
         await read(cache, book);
       }
@@ -219,6 +221,7 @@ void main() {
           (readRecently, const Duration(days: 29)),
           (keptLongAgo, const Duration(days: 90)),
           (readRecentlyFetchedLongAgo, const Duration(days: 1)),
+          (readLongAgoFetchedRecently, const Duration(days: 45)),
         ])
           book.id: now.subtract(age).toIso8601String(),
       });
@@ -234,15 +237,17 @@ void main() {
       ]) {
         cached(book).setLastModifiedSync(longAgo);
       }
-      cached(
-        fetchedRecently,
-      ).setLastModifiedSync(now.subtract(const Duration(days: 29)));
+      for (final book in [fetchedRecently, readLongAgoFetchedRecently]) {
+        cached(
+          book,
+        ).setLastModifiedSync(now.subtract(const Duration(days: 29)));
+      }
 
       await cache.setRemoveUnread(false);
       await BookFileCache(t.store, cache.directory, now: () => now).sweep();
       expect(
         (await cache.storage()).used,
-        11 + 12 + 13 + 14 + 16,
+        11 + 12 + 13 + 14 + 16 + 17,
         reason: 'nothing is removed while removal is off',
       );
 
@@ -255,14 +260,47 @@ void main() {
           fetchedRecently,
           keptLongAgo,
           readRecentlyFetchedLongAgo,
+          readLongAgoFetchedRecently,
         ])
           if (cached(book).existsSync()) book.fileSize,
       };
+      // A search fetch of a book read 45 days ago does not keep it.
       expect(remaining, {12, 14, 15, 16});
       expect((await cache.storage()).used, 12 + 14 + 16);
-      expect((await t.library.page()).bookCount, 6);
+      expect((await t.library.page()).bookCount, 7);
     },
   );
+
+  test('a download the system will not delete stays counted and does not '
+      'stop the cache from starting', () async {
+    final t = await TempLibrary.create();
+    final now = DateTime.utc(2026, 12, 1);
+    final a = await book(t, 11), b = await book(t, 12);
+    final cache = BookFileCache(t.store, t.path('cache'), now: () => now);
+    await read(cache, a);
+    await read(cache, b);
+    final longAgo = now.subtract(const Duration(days: 31));
+    for (final book in [a, b]) {
+      File(
+        '${cache.directory}/${book.contentHash}.${book.format.name}',
+      ).setLastModifiedSync(longAgo);
+    }
+    final root = Directory(cache.directory);
+    // Readable and lockable, but nothing in it can be deleted.
+    Process.runSync('chmod', ['a-w', root.path]);
+    addTearDown(() => Process.runSync('chmod', ['u+w', root.path]));
+    final restarted = BookFileCache(t.store, cache.directory, now: () => now);
+    await restarted.sweep();
+    expect((await restarted.storage()).used, 11 + 12);
+
+    Process.runSync('chmod', ['u+w', root.path]);
+    await restarted.sweep();
+    expect(
+      (await restarted.storage()).used,
+      0,
+      reason: 'the next start retries',
+    );
+  });
 }
 
 Future<void> _setLastRead(Store store, Map<int, String> lastRead) =>

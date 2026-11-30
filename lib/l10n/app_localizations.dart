@@ -2961,7 +2961,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsStorageIntro.
   ///
   /// In en, this message translates to:
-  /// **'Shōsai saves a copy of each book you open from a source, so it opens again without downloading.'**
+  /// **'Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.'**
   String get settingsStorageIntro;
 
   /// No description provided for @storageDownloadLimit.

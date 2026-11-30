@@ -35,9 +35,9 @@ typedef DownloadStorage = ({int limit, bool removeUnread, int used});
 /// kept files are outside that budget and are never automatically evicted.
 /// The budget is the device's chosen limit, or [capacity] until one is
 /// chosen. With unread removal on, an automatic file whose book has not been
-/// read for [unreadDownloadAge] is removed when the cache starts; a file never
-/// read counts from when it was fetched, so fetching it for search does not
-/// keep it longer.
+/// read for [unreadDownloadAge] is removed when the cache starts. Only reading
+/// counts: fetching a book for search does not keep it, and a book never read
+/// counts from when its file was fetched.
 /// A consumer owns its file until its callback completes; serial access and a
 /// process lock prevent eviction while a document takes its immutable snapshot.
 final class BookFileCache {
@@ -113,13 +113,19 @@ final class BookFileCache {
     if (!(await _settings()).removeUnread) return;
     final cutoff = _now().toUtc().subtract(unreadDownloadAge);
     for (final row in await _automaticWithLastRead()) {
-      final lastRead = row.lastRead == null
+      final read = row.lastRead == null
           ? null
           : DateTime.tryParse(row.lastRead!);
-      if (lastRead != null && lastRead.isAfter(cutoff)) continue;
-      final fetched = (await File(_path(row.hash, row.format)).stat()).modified;
-      if (fetched.isAfter(cutoff)) continue;
-      await _drop(row.hash, row.format);
+      final since =
+          read ?? (await File(_path(row.hash, row.format)).stat()).modified;
+      if (since.isAfter(cutoff)) continue;
+      try {
+        await _drop(row.hash, row.format);
+      } on FileSystemException {
+        // A file the system will not delete now keeps its row and counts
+        // toward the limit; the next start tries again. A redirected root
+        // still fails, as a CoreException.
+      }
     }
   }
 

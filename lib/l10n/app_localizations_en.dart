@@ -1836,7 +1836,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsStorageIntro =>
-      'Shōsai saves a copy of each book you open from a source, so it opens again without downloading.';
+      'Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.';
 
   @override
   String get storageDownloadLimit => 'Automatic download limit';

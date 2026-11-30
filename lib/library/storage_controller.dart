@@ -4,14 +4,22 @@ library;
 
 import 'package:flutter/foundation.dart';
 import 'package:shosai_core/shosai_core.dart';
+import 'package:shosai_flutter/core/download_storage.dart';
 
 sealed class StorageMessage {
   const StorageMessage();
 }
 
-/// Loads the settings and the space used; also retries after a failure.
-final class StorageStarted extends StorageMessage {
-  const StorageStarted();
+/// Reads the settings and the space used, as when Settings opens or after
+/// something else, such as disconnecting a source, removed downloads.
+final class StorageRefreshed extends StorageMessage {
+  const StorageRefreshed();
+}
+
+/// Tries the change that failed again, then reads back; with no failed
+/// change it only reads.
+final class StorageRetried extends StorageMessage {
+  const StorageRetried();
 }
 
 /// Chooses one of [downloadLimits].
@@ -26,91 +34,123 @@ final class StorageRemoveUnreadChanged extends StorageMessage {
 }
 
 final class _StorageLoaded extends StorageMessage {
-  const _StorageLoaded(this.revision, this.storage);
+  const _StorageLoaded(
+    this.revision,
+    this.storage, {
+    required this.change,
+    required this.changeFailed,
+  });
   final int revision;
 
-  /// Null when reading or saving failed.
+  /// Null when reading back failed.
   final DownloadStorage? storage;
+
+  /// The change this load followed, if any.
+  final _StorageChange? change;
+  final bool changeFailed;
 }
+
+/// A change to save: a limit or the unread removal switch.
+typedef _StorageChange = ({int? limit, bool? removeUnread});
 
 @immutable
 final class StorageModel {
   const StorageModel({this.storage, this.failed = false});
 
-  /// Null until it first loads.
+  /// What was last read back, with a change being saved already applied;
+  /// null until it first loads.
   final DownloadStorage? storage;
 
-  /// Whether the last load or change failed; [storage] then shows what was
-  /// last read, or the change that failed until it is read again.
+  /// Whether a change could not be saved, or the settings could not be read.
   final bool failed;
 }
 
 /// A change shows at once and saves; its completion reads the settings and
-/// space used back, and only the latest change's result is applied.
+/// space used back, so a change that failed shows what is actually saved.
+/// Only the latest operation's result is applied.
 final class StorageController extends ChangeNotifier {
-  StorageController(this._downloads);
+  StorageController(this._host);
 
-  final BookFileCache _downloads;
+  final DownloadStorageHost _host;
   StorageModel _model = const StorageModel();
   int _revision = 0;
+
+  /// The revision of the latest change, whose outcome decides
+  /// [_failedChange] even when a later read overtakes it.
+  int _changeRevision = 0;
+  _StorageChange? _failedChange;
   bool _closed = false;
 
   StorageModel get model => _model;
 
   void dispatch(StorageMessage message) {
     if (_closed) return;
-    final storage = _model.storage;
     switch (message) {
-      case StorageStarted():
-        _run(() async {});
+      case StorageRefreshed():
+        _run(null);
+      case StorageRetried():
+        _run(_failedChange);
       case StorageLimitChanged(:final limit):
-        if (storage != null) {
-          _emit(
-            StorageModel(
-              storage: (
-                limit: limit,
-                removeUnread: storage.removeUnread,
-                used: storage.used,
-              ),
-            ),
-          );
-        }
-        _run(() => _downloads.setLimit(limit));
+        _run((limit: limit, removeUnread: null));
       case StorageRemoveUnreadChanged(:final remove):
-        if (storage != null) {
-          _emit(
-            StorageModel(
-              storage: (
-                limit: storage.limit,
-                removeUnread: remove,
-                used: storage.used,
-              ),
-            ),
-          );
-        }
-        _run(() => _downloads.setRemoveUnread(remove));
+        _run((limit: null, removeUnread: remove));
       case _StorageLoaded():
+        if (message.change != null && message.revision == _changeRevision) {
+          _failedChange = message.changeFailed ? message.change : null;
+        }
         if (message.revision != _revision) return;
         _emit(
           StorageModel(
-            storage: message.storage ?? storage,
-            failed: message.storage == null,
+            storage: message.storage ?? _model.storage,
+            failed: _failedChange != null || message.storage == null,
           ),
         );
     }
   }
 
-  void _run(Future<void> Function() change) {
+  void _run(_StorageChange? change) {
     final revision = ++_revision;
+    if (change != null) _changeRevision = revision;
+    if ((_model.storage, change) case (final storage?, final change?)) {
+      _emit(
+        StorageModel(
+          storage: (
+            limit: change.limit ?? storage.limit,
+            removeUnread: change.removeUnread ?? storage.removeUnread,
+            used: storage.used,
+          ),
+          failed: _model.failed,
+        ),
+      );
+    }
     () async {
+      var changeFailed = false;
+      if (change != null) {
+        try {
+          if (change.limit case final limit?) {
+            await _host.setDownloadLimit(limit);
+          }
+          if (change.removeUnread case final remove?) {
+            await _host.setRemoveUnreadDownloads(remove);
+          }
+        } on Object {
+          changeFailed = true;
+        }
+      }
       DownloadStorage? storage;
       try {
-        await change();
-        storage = await _downloads.storage();
+        storage = await _host.downloadStorage();
       } on Object {
         storage = null;
       }
-      dispatch(_StorageLoaded(revision, storage));
+      dispatch(
+        _StorageLoaded(
+          revision,
+          storage,
+          change: change,
+          changeFailed: changeFailed,
+        ),
+      );
     }();
   }
 
