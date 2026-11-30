@@ -4,6 +4,8 @@ class _EditionCard extends StatelessWidget {
   const _EditionCard({
     super.key,
     required this.edition,
+    required this.book,
+    required this.source,
     required this.model,
     required this.shelf,
     required this.open,
@@ -13,6 +15,8 @@ class _EditionCard extends StatelessWidget {
     this.onChoose,
   });
   final BookEdition edition;
+  final FlutterLibraryBook? book;
+  final LibrarySourceFile? source;
   final LibraryModel model;
   final LibraryShelf shelf;
   final bool open;
@@ -24,13 +28,8 @@ class _EditionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final file = edition.displayFile;
-    final coverFile = edition.coverFile;
-    final book = model.books
-        .where((b) => b.bookId == coverFile.book?.id)
-        .firstOrNull;
-    final source = model.sourceFiles
-        .where((s) => s.locator == coverFile.locator)
-        .firstOrNull;
+    final book = this.book;
+    final source = this.source;
     final readingFile = edition.readingFile;
     final progress = readingFile.book?.progress ?? 0.0;
     final palette = ShellPalette.of(context);

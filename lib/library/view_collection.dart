@@ -677,11 +677,63 @@ class _LibraryGrid extends StatefulWidget {
 
 class _LibraryGridState extends State<_LibraryGrid> {
   final ScrollController _scroll = ScrollController();
+  final _editionCoverFiles = <BookEdition, EditionFile>{};
+  final _editionBooks = <int, FlutterLibraryBook>{};
+  final _editionSources = <BookLocator, LibrarySourceFile>{};
+
+  // Source previews replace backing records without changing the editions.
+  // Select once per edition snapshot, including for coverless grouped files.
+  void _selectEditionCovers() {
+    _editionCoverFiles.clear();
+    for (final edition in widget.model.editions ?? const <BookEdition>[]) {
+      _editionCoverFiles[edition] = edition.coverFile;
+    }
+  }
+
+  // Retain only cover records referenced by loaded editions. Scan each input
+  // once per changed list, rather than once per card and scrolling rebuild.
+  void _indexEditionCovers() {
+    _editionBooks.clear();
+    _editionSources.clear();
+    final books = <int>{
+      for (final file in _editionCoverFiles.values) ?file.book?.id,
+    };
+    final sources = <BookLocator>{
+      for (final file in _editionCoverFiles.values) ?file.locator,
+    };
+    for (final book in widget.model.books) {
+      if (books.isEmpty) break;
+      if (books.remove(book.bookId)) _editionBooks[book.bookId] = book;
+    }
+    for (final source in widget.model.sourceFiles) {
+      if (sources.isEmpty) break;
+      if (sources.remove(source.locator)) {
+        _editionSources[source.locator] = source;
+      }
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _selectEditionCovers();
+    _indexEditionCovers();
     _scroll.addListener(_maybeRequestNextPage);
+  }
+
+  @override
+  void didUpdateWidget(_LibraryGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final editionsChanged = !identical(
+      oldWidget.model.editions,
+      widget.model.editions,
+    );
+    if (editionsChanged) _selectEditionCovers();
+    if (editionsChanged ||
+        !identical(oldWidget.model.books, widget.model.books) ||
+        !identical(oldWidget.model.sourceFiles, widget.model.sourceFiles)) {
+      _indexEditionCovers();
+    }
   }
 
   @override
@@ -727,13 +779,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
       style: shosaiInterfaceStyleForText(_cardMetaStyle(context), text),
     );
     if (item is BookEdition) {
-      final coverFile = item.coverFile;
-      final book = model.books
-          .where((b) => b.bookId == coverFile.book?.id)
-          .firstOrNull;
-      final source = model.sourceFiles
-          .where((s) => s.locator == coverFile.locator)
-          .firstOrNull;
+      final coverFile = _editionCoverFiles[item]!;
+      final book = _editionBooks[coverFile.book?.id];
+      final source = _editionSources[coverFile.locator];
       final reading = item.readingFile;
       final progress = reading.book?.progress ?? 0.0;
       return _LibraryListRow(
@@ -1026,9 +1074,12 @@ class _LibraryGridState extends State<_LibraryGrid> {
                       itemBuilder: (context, index) {
                         final item = items[index];
                         if (item is BookEdition) {
+                          final coverFile = _editionCoverFiles[item]!;
                           return _EditionCard(
                             key: ValueKey('edition-${item.id}'),
                             edition: item,
+                            book: _editionBooks[coverFile.book?.id],
+                            source: _editionSources[coverFile.locator],
                             model: widget.model,
                             shelf: shelf,
                             open: item.files.any(
