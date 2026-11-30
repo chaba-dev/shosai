@@ -212,6 +212,7 @@ All notable changes to this project will be documented in this file.
 - *(core)* Cache edition sort keys per page (#403)
 - *(core)* Reuse edition suggestion candidates (#405)
 - *(cbz)* Measure ZIP page headers off the UI isolate (#406)
+- *(core)* Accelerate book fingerprints with native SHA-256 (#407)
 
 ### 🎨 Styling
 
