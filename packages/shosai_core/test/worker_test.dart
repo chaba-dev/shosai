@@ -5,6 +5,43 @@ import 'package:shosai_core/shosai_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('cooperative cancellation waits for resource cleanup', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'shosai-cooperative-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final started = '${directory.path}/started';
+    final released = '${directory.path}/released';
+    final cancellation = CancellationToken();
+    final running = runCooperatively<void>((token) async {
+      try {
+        File(started).writeAsStringSync('ready');
+        while (true) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+          token.throwIfCancelled();
+        }
+      } finally {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        File(released).writeAsStringSync('released');
+      }
+    }, cancellation: cancellation);
+    while (!File(started).existsSync()) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    cancellation.cancel();
+    await expectLater(
+      running,
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.cancelled,
+        ),
+      ),
+    );
+    expect(File(released).readAsStringSync(), 'released');
+  });
+
   test('a worker returns its value and rethrows its error', () async {
     final cancellation = CancellationToken();
     expect(await runCancellable(() => 6 * 7, cancellation: cancellation), 42);
@@ -75,11 +112,21 @@ void main() {
       destination,
       cancellation: cancellation,
     );
-    while ((File(destination).statSync().size) == 0) {
+    while ((File(destination).statSync().size) <= 0) {
       await Future<void>.delayed(const Duration(milliseconds: 1));
     }
+    expect(File(destination).lengthSync(), lessThan(source.lengthSync()));
     cancellation.cancel();
-    await expectLater(copying, throwsA(isA<CoreException>()));
+    await expectLater(
+      copying,
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.cancelled,
+        ),
+      ),
+    );
     expect(File(destination).existsSync(), isFalse);
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(File(destination).existsSync(), isFalse);

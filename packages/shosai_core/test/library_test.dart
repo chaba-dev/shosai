@@ -1521,6 +1521,80 @@ void main() {
   });
 
   group('file admission', () {
+    test(
+      'fingerprints preserve SHA-256 across hash and I/O boundaries',
+      () async {
+        final t = await TempLibrary.create();
+        for (final length in [
+          0,
+          1,
+          55,
+          56,
+          63,
+          64,
+          65,
+          65535,
+          65536,
+          65537,
+          131101,
+          262143,
+          262144,
+          262145,
+        ]) {
+          final bytes = Uint8List.fromList([
+            for (var i = 0; i < length; i++) (i * 19 + i ~/ 257) & 255,
+          ]);
+          // An independent implementation, not either file-hashing path.
+          final expected = sha256.convert(bytes).toString();
+          final source = File(t.path('source-$length'))
+            ..writeAsBytesSync(bytes);
+          final destination = t.path('copy-$length');
+          final copied = await copyAndFingerprint(
+            source.path,
+            destination,
+            maxBytes: length,
+          );
+          final original = await fingerprintFile(source.path, maxBytes: length);
+
+          expect(copied.hash, expected, reason: 'copy of $length bytes');
+          expect(
+            original.hash,
+            expected,
+            reason: 'fingerprint of $length bytes',
+          );
+          expect((copied.size, original.size), (length, length));
+          expect(copied.modified, source.statSync().modified);
+          expect(File(destination).readAsBytesSync(), bytes);
+          expect(await fileHasFingerprint(destination, original), isTrue);
+          if (length > 0) {
+            bytes[length - 1] ^= 1;
+            File(destination).writeAsBytesSync(bytes);
+            expect(await fileHasFingerprint(destination, original), isFalse);
+          }
+        }
+      },
+    );
+
+    test('oversized and missing sources leave no partial snapshot', () async {
+      final t = await TempLibrary.create();
+      final source = File(t.path('source'))..writeAsBytesSync([1, 2, 3]);
+      for (final path in [source.path, t.path('missing')]) {
+        final kind = path == source.path
+            ? CoreErrorKind.limitExceeded
+            : CoreErrorKind.notFound;
+        await expectLater(
+          fingerprintFile(path, maxBytes: 2),
+          throwsCoreError(kind),
+        );
+        await expectLater(
+          copyAndFingerprint(path, t.path('snapshot'), maxBytes: 2),
+          throwsCoreError(kind),
+        );
+        expect(File(t.path('snapshot')).existsSync(), isFalse);
+      }
+      expect(source.readAsBytesSync(), [1, 2, 3]);
+    });
+
     test('a failed copy never deletes an existing destination', () async {
       final t = await TempLibrary.create();
       final source = t.copyFixture('sample.epub', 'source.epub');

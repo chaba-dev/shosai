@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Verify that an Android APK carries the host's native libraries for every ABI.
 
-The host filters no ABI, and SQLite and PDFium come from their packages' build
-hooks, so a universal APK must carry Flutter's engine, the AOT snapshot,
-`libpdfium.so` and `libsqlite3.so` under every ABI Flutter builds for release.
+The host filters no ABI, and SQLite, PDFium and OpenSSL come from their packages'
+build hooks, so a universal APK must carry Flutter's engine, the AOT snapshot,
+`libpdfium.so`, `libsqlite3.so` and `libopenssl3_crypto.so` under every release ABI.
 A device run exercises only its own ABI, so this checks the archive itself.
 
 Usage:
@@ -22,7 +22,9 @@ import zipfile
 # Flutter's release ABIs (it builds no 32-bit x86 in release mode).
 ABIS = ("armeabi-v7a", "arm64-v8a", "x86_64")
 
-LIBRARIES = ("libflutter.so", "libapp.so", "libpdfium.so", "libsqlite3.so")
+LIBRARIES = (
+    "libflutter.so", "libapp.so", "libpdfium.so", "libsqlite3.so", "libopenssl3_crypto.so",
+)
 
 
 def check(apk: str) -> list[str]:

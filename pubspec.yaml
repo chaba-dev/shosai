@@ -108,6 +108,7 @@ flutter:
     - fonts/LICENSE-ShipporiMincho.txt
     - fonts/LICENSE-NotoSerifJP.txt
     - assets/catalog/LICENSE-GUTENBERG.txt
+    - assets/licenses/OpenSSL.txt
 
 dependency_overrides:
   # Same 3.5.2 bindings and non-iOS binaries. iOS compiles SQLite 3.53.4

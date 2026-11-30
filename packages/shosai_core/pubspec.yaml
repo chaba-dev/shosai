@@ -15,6 +15,8 @@ dependencies:
   crypto: ^3.0.6
   ffi: ^2.2.0
   image: ^4.12.0
+  # Native streaming SHA-256; the build hook verifies and bundles libcrypto.
+  openssl3: 3.5.8+4
   path: ^1.9.1
   shosai_cbz:
     path: ../shosai_cbz
