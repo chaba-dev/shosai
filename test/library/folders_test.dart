@@ -1554,6 +1554,13 @@ void main() {
     await settle();
     expect((await tester.runAsync(core.folders.list))!.length, 2);
     expect(find.text('Books two'), findsOneWidget);
+    // A source opened with the pointer closes with Escape.
+    await tester.tap(find.byKey(const ValueKey('settings-source-one')));
+    await settle();
+    expect(find.byKey(const ValueKey('settings-source-panel')), findsOne);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    expect(find.byKey(const ValueKey('settings-source-panel')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('settings-source-one')));
     await settle();
     expect(find.byKey(const ValueKey('settings-source-panel')), findsOne);

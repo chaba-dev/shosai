@@ -471,20 +471,45 @@ class SourcesSection extends StatelessWidget {
   }
 }
 
-/// A source's details docked beside the page on desktop.
-class SourcePanel extends StatelessWidget {
+/// A source's details docked beside the page on desktop; Escape closes it.
+class SourcePanel extends StatefulWidget {
   const SourcePanel({super.key, required this.folders, required this.layout});
 
   final FoldersController folders;
   final ShellLayout layout;
 
   @override
+  State<SourcePanel> createState() => _SourcePanelState();
+}
+
+class _SourcePanelState extends State<SourcePanel> {
+  /// The panel takes focus for each source it opens on: a source chosen with
+  /// the pointer leaves focus on the page, where Escape would not reach it.
+  final _scope = FocusScopeNode(debugLabel: 'Source panel');
+  String? _focused;
+
+  @override
+  void dispose() {
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final folders = widget.folders;
     final palette = ShellPalette.of(context);
     void close() => folders.dispatch(const FoldersClosed());
+    final selected = folders.model.selected;
+    if (selected != _focused) {
+      _focused = selected;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_scope.hasFocus) _scope.requestFocus();
+      });
+    }
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
       child: FocusScope(
+        node: _scope,
         child: Container(
           key: const ValueKey('settings-source-panel'),
           width: ShosaiTokens.sizePanelWidth,
@@ -498,7 +523,7 @@ class SourcePanel extends StatelessWidget {
               padding: const EdgeInsets.all(20),
               child: _SourceDetails(
                 folders: folders,
-                layout: layout,
+                layout: widget.layout,
                 onClose: close,
               ),
             ),
