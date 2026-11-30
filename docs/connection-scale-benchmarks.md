@@ -20,6 +20,9 @@ mkdir -p .amp/in/orb-backup/connection-bench
 The final argument must be a **new, disposable directory**. Existing directories
 are refused. Each phase emits JSONL immediately, with elapsed milliseconds,
 current/peak process RSS and the largest delay of a 10 ms caller-isolate timer.
+Elapsed time and timer delay use a monotonic stopwatch. UTC start and wall
+elapsed are reported separately: a suspended orb can advance wall time without
+doing work. Flag such trials instead of calling the suspension a UI freeze.
 `disk` checkpoints the WAL and reports file bytes; `objects` reports SQLite
 `dbstat` bytes per table/index. Database sizes include indexes and free pages.
 The timer is a responsiveness diagnostic, not frame timing or CPU utilization.
@@ -105,6 +108,36 @@ single shared-orb trials are diagnostic scaling evidence, not latency guarantees
 For devices, use a separate synthetic test sandbox and the lab's backup and
 schema-compatibility rules. Never point these tools at a personal library or
 uninstall a user's app to make a test run.
+
+## Keep a comparable performance record
+
+Recheck this matrix when changing connection discovery, edition grouping,
+collection rendering, preview scheduling or catalog import/query code. These
+are opt-in checks, not an automatically scheduled task or a new CI requirement.
+
+| Area | Compare across revisions | Important control |
+|---|---|---|
+| Source shelf | 10k, 17,978, 100k, 1M; first, warm, deep and negative-search pages | Record connection limits separately; split totals do not prove a single large connection works |
+| Grouping | Distinct files, confirmed duplicate metadata and ambiguous names | Check edition/member counts and suggestions, not just returned page length |
+| Presentation | Grid/List, first/tail pages, mount and scroll separately | Keep backend and viewport fixed; software raster is not device GPU evidence |
+| Previews | Serial versus bounded concurrency; bytes, peak RSS and stored covers | Separate synthetic image compression from realistic cover assumptions |
+| Providers | Full and unchanged scans; page/request counts; interrupted listing | Use loopback fixtures; never use a personal account to benchmark rate limits |
+| Catalog | Browse, trigram and short queries; export, install and replacement | SQL seeding bypasses JSON caps; measure publication and refresh too |
+
+For a comparison, keep the baseline executable and its revision, build the
+candidate before timing, then run one process at a time. Use at least three
+fresh-process trials for a release decision; report medians and ranges, and
+retain slower results. A new process is not a flushed filesystem cache. Warm
+page repetitions within one process are a separate measurement. Do not pool
+interrupted, suspended or overlapping runs into uninterrupted timing results.
+
+Preserve the commands, executable hash, fixture description and raw JSONL beside
+CPU-time/RSS samples and simultaneous database/WAL/staging sizes. State whether
+a peak is a kernel/process high-water or a sampled lower bound. Report absolute
+latency and bytes alongside speedup ratios, plus unmeasured device/network costs.
+An indexed read-model probe that omits grouping is not an end-to-end shelf result.
+Keep the current findings and remaining gaps in the same investigation record
+so later revisions can be compared without reconstructing a work diary.
 
 The tools deliberately leave their owned databases for inspection. After saving
 JSONL evidence, remove only those synthetic directories and build bundles.
