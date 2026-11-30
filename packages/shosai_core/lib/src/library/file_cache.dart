@@ -82,15 +82,16 @@ final class BookFileCache {
   });
 
   /// Choose one of [downloadLimits]; a smaller one removes the files used
-  /// longest ago at once.
+  /// longest ago at once. The limit is saved only once the files fit it, so a
+  /// file the system will not delete leaves the previous limit in place.
   Future<void> setLimit(int limit) {
     if (!downloadLimits.contains(limit)) {
       throw ArgumentError.value(limit, 'limit');
     }
     return _serial(() async {
-      await _preferences.set(_limitKey, '$limit');
       _limit = limit;
       await _trim();
+      await _preferences.set(_limitKey, '$limit');
     });
   }
 

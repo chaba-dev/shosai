@@ -301,6 +301,45 @@ void main() {
       reason: 'the next start retries',
     );
   });
+
+  test('a lower limit the files cannot be trimmed to is not saved, and the '
+      'cache still starts and changes limit', () async {
+    final t = await TempLibrary.create();
+    final a = await book(t, 11);
+    final cache = BookFileCache(t.store, t.path('cache'));
+    await cache.setLimit(downloadLimits[1]);
+    await read(cache, a);
+    // Stands in for a download over the lowest limit without writing one.
+    final over = downloadLimits[0] + 1;
+    await t.store.transaction(
+      (db) => db.execute('UPDATE book_file_cache SET size = ?', [over]),
+    );
+    final root = Directory(cache.directory);
+    Process.runSync('chmod', ['a-w', root.path]);
+    addTearDown(() => Process.runSync('chmod', ['u+w', root.path]));
+
+    await expectLater(
+      cache.setLimit(downloadLimits[0]),
+      throwsA(isA<FileSystemException>()),
+    );
+    final restarted = BookFileCache(t.store, cache.directory);
+    await restarted.sweep();
+    expect(await restarted.storage(), (
+      limit: downloadLimits[1],
+      removeUnread: true,
+      used: over,
+    ));
+    await restarted.setLimit(downloadLimits[2]);
+    await restarted.setLimit(downloadLimits[1]);
+
+    Process.runSync('chmod', ['u+w', root.path]);
+    await restarted.setLimit(downloadLimits[0]);
+    expect(await restarted.storage(), (
+      limit: downloadLimits[0],
+      removeUnread: true,
+      used: 0,
+    ));
+  });
 }
 
 Future<void> _setLastRead(Store store, Map<int, String> lastRead) =>

@@ -33,25 +33,27 @@ final class StorageRemoveUnreadChanged extends StorageMessage {
   final bool remove;
 }
 
-final class _StorageLoaded extends StorageMessage {
-  const _StorageLoaded(
-    this.revision,
-    this.storage, {
-    required this.change,
-    required this.changeFailed,
-  });
+/// A read of the settings and space used finished; [storage] is null when it
+/// failed.
+final class _StorageRead extends StorageMessage {
+  const _StorageRead(this.revision, this.storage);
   final int revision;
-
-  /// Null when reading back failed.
   final DownloadStorage? storage;
-
-  /// The change this load followed, if any.
-  final _StorageChange? change;
-  final bool changeFailed;
 }
 
-/// A change to save: a limit or the unread removal switch.
-typedef _StorageChange = ({int? limit, bool? removeUnread});
+/// Saving the limit finished.
+final class _LimitSaved extends StorageMessage {
+  const _LimitSaved(this.revision, {required this.saved});
+  final int revision;
+  final bool saved;
+}
+
+/// Saving the unread removal switch finished.
+final class _RemoveUnreadSaved extends StorageMessage {
+  const _RemoveUnreadSaved(this.revision, {required this.saved});
+  final int revision;
+  final bool saved;
+}
 
 @immutable
 final class StorageModel {
@@ -65,21 +67,31 @@ final class StorageModel {
   final bool failed;
 }
 
-/// A change shows at once and saves; its completion reads the settings and
-/// space used back, so a change that failed shows what is actually saved.
-/// Only the latest operation's result is applied.
+/// A change shows at once and saves; each setting keeps the outcome of its
+/// own latest change, so a read or a change to the other setting never hides
+/// a failure. A failed change shows what is actually saved until Retry saves
+/// it again or a newer change to that setting replaces it. Each completed
+/// change reads the settings and space used back; only the latest read is
+/// applied.
 final class StorageController extends ChangeNotifier {
   StorageController(this._host);
 
   final DownloadStorageHost _host;
   StorageModel _model = const StorageModel();
-  int _revision = 0;
-
-  /// The revision of the latest change, whose outcome decides
-  /// [_failedChange] even when a later read overtakes it.
-  int _changeRevision = 0;
-  _StorageChange? _failedChange;
   bool _closed = false;
+
+  /// What was last read back, with completed changes applied.
+  DownloadStorage? _saved;
+  int _readRevision = 0;
+  bool _readFailed = false;
+
+  int _limitRevision = 0;
+  int? _limitPending;
+  int? _limitFailed;
+
+  int _removeRevision = 0;
+  bool? _removePending;
+  bool? _removeFailed;
 
   StorageModel get model => _model;
 
@@ -87,75 +99,115 @@ final class StorageController extends ChangeNotifier {
     if (_closed) return;
     switch (message) {
       case StorageRefreshed():
-        _run(null);
+        _read();
       case StorageRetried():
-        _run(_failedChange);
+        final limit = _limitFailed, remove = _removeFailed;
+        if (limit != null) _saveLimit(limit);
+        if (remove != null) _saveRemoveUnread(remove);
+        if (limit == null && remove == null) _read();
       case StorageLimitChanged(:final limit):
-        _run((limit: limit, removeUnread: null));
+        _saveLimit(limit);
       case StorageRemoveUnreadChanged(:final remove):
-        _run((limit: null, removeUnread: remove));
-      case _StorageLoaded():
-        if (message.change != null && message.revision == _changeRevision) {
-          _failedChange = message.changeFailed ? message.change : null;
+        _saveRemoveUnread(remove);
+      case _StorageRead(:final revision, :final storage):
+        if (revision != _readRevision) return;
+        _readFailed = storage == null;
+        _saved = storage ?? _saved;
+        _emit();
+      case _LimitSaved(:final revision, :final saved):
+        if (revision != _limitRevision) return;
+        final limit = _limitPending!;
+        _limitPending = null;
+        if (saved) {
+          if (_saved case final storage?) {
+            _saved = (
+              limit: limit,
+              removeUnread: storage.removeUnread,
+              used: storage.used,
+            );
+          }
+        } else {
+          _limitFailed = limit;
         }
-        if (message.revision != _revision) return;
-        _emit(
-          StorageModel(
-            storage: message.storage ?? _model.storage,
-            failed: _failedChange != null || message.storage == null,
-          ),
-        );
+        _emit();
+        _read();
+      case _RemoveUnreadSaved(:final revision, :final saved):
+        if (revision != _removeRevision) return;
+        final remove = _removePending!;
+        _removePending = null;
+        if (saved) {
+          if (_saved case final storage?) {
+            _saved = (
+              limit: storage.limit,
+              removeUnread: remove,
+              used: storage.used,
+            );
+          }
+        } else {
+          _removeFailed = remove;
+        }
+        _emit();
+        _read();
     }
   }
 
-  void _run(_StorageChange? change) {
-    final revision = ++_revision;
-    if (change != null) _changeRevision = revision;
-    if ((_model.storage, change) case (final storage?, final change?)) {
-      _emit(
-        StorageModel(
-          storage: (
-            limit: change.limit ?? storage.limit,
-            removeUnread: change.removeUnread ?? storage.removeUnread,
-            used: storage.used,
-          ),
-          failed: _model.failed,
-        ),
-      );
-    }
+  void _saveLimit(int limit) {
+    final revision = ++_limitRevision;
+    _limitPending = limit;
+    _limitFailed = null;
+    _emit();
     () async {
-      var changeFailed = false;
-      if (change != null) {
-        try {
-          if (change.limit case final limit?) {
-            await _host.setDownloadLimit(limit);
-          }
-          if (change.removeUnread case final remove?) {
-            await _host.setRemoveUnreadDownloads(remove);
-          }
-        } on Object {
-          changeFailed = true;
-        }
+      var saved = true;
+      try {
+        await _host.setDownloadLimit(limit);
+      } on Object {
+        saved = false;
       }
+      dispatch(_LimitSaved(revision, saved: saved));
+    }();
+  }
+
+  void _saveRemoveUnread(bool remove) {
+    final revision = ++_removeRevision;
+    _removePending = remove;
+    _removeFailed = null;
+    _emit();
+    () async {
+      var saved = true;
+      try {
+        await _host.setRemoveUnreadDownloads(remove);
+      } on Object {
+        saved = false;
+      }
+      dispatch(_RemoveUnreadSaved(revision, saved: saved));
+    }();
+  }
+
+  void _read() {
+    final revision = ++_readRevision;
+    () async {
       DownloadStorage? storage;
       try {
         storage = await _host.downloadStorage();
       } on Object {
         storage = null;
       }
-      dispatch(
-        _StorageLoaded(
-          revision,
-          storage,
-          change: change,
-          changeFailed: changeFailed,
-        ),
-      );
+      dispatch(_StorageRead(revision, storage));
     }();
   }
 
-  void _emit(StorageModel model) {
-    _model = model;
+  void _emit() {
+    final saved = _saved;
+    _model = StorageModel(
+      storage: saved == null
+          ? null
+          : (
+              limit: _limitPending ?? saved.limit,
+              removeUnread: _removePending ?? saved.removeUnread,
+              used: saved.used,
+            ),
+      failed: _readFailed || _limitFailed != null || _removeFailed != null,
+    );
     notifyListeners();
   }
 

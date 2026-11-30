@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -40,6 +41,12 @@ final class _Host implements DownloadStorageHost {
     used: 0,
   );
   bool refuseWrites = false;
+
+  /// Refuses only the switch, as when its row would be the one too many.
+  bool refuseRemoveUnread = false;
+
+  /// While set, writes wait for it, so other operations overlap them.
+  Completer<void>? hold;
   int writes = 0;
 
   @override
@@ -48,6 +55,7 @@ final class _Host implements DownloadStorageHost {
   @override
   Future<void> setDownloadLimit(int limit) async {
     writes++;
+    await hold?.future;
     if (refuseWrites) throw StateError('full');
     saved = (limit: limit, removeUnread: saved.removeUnread, used: saved.used);
   }
@@ -55,7 +63,8 @@ final class _Host implements DownloadStorageHost {
   @override
   Future<void> setRemoveUnreadDownloads(bool remove) async {
     writes++;
-    if (refuseWrites) throw StateError('full');
+    await hold?.future;
+    if (refuseWrites || refuseRemoveUnread) throw StateError('full');
     saved = (limit: saved.limit, removeUnread: remove, used: saved.used);
   }
 }
@@ -137,6 +146,45 @@ void main() {
     expect(host.saved.removeUnread, isFalse);
     expect(controller.model.failed, isFalse);
     expect(controller.model.storage?.removeUnread, isFalse);
+  });
+
+  test('a failed switch keeps its error and Retry through a refresh and a '
+      'limit change made while it was saving', () async {
+    final host = _Host()..refuseRemoveUnread = true;
+    final controller = StorageController(host);
+    addTearDown(controller.dispose);
+    Future<void> idle() => Future<void>.delayed(Duration.zero);
+    controller.dispatch(const StorageRefreshed());
+    await idle();
+
+    final hold = host.hold = Completer<void>();
+    controller.dispatch(const StorageRemoveUnreadChanged(false));
+    controller.dispatch(const StorageRefreshed());
+    await idle();
+    controller.dispatch(StorageLimitChanged(downloadLimits[1]));
+    await idle();
+    host.hold = null;
+    hold.complete();
+    await idle();
+    await idle();
+    expect(controller.model.failed, isTrue);
+    expect(controller.model.storage, (
+      limit: downloadLimits[1],
+      removeUnread: true,
+      used: 0,
+    ));
+
+    host.refuseRemoveUnread = false;
+    controller.dispatch(const StorageRetried());
+    await idle();
+    await idle();
+    expect(host.saved, (
+      limit: downloadLimits[1],
+      removeUnread: false,
+      used: 0,
+    ));
+    expect(controller.model.failed, isFalse);
+    expect(controller.model.storage, host.saved);
   });
 
   test(
