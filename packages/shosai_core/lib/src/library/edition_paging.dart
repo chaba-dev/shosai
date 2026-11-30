@@ -370,7 +370,16 @@ String _encodeEdition(BookEdition edition) => jsonEncode([
         f.source,
         f.size,
         f.hasCover,
-        f.publication.encode(),
+        // These are already-admitted facts. Legacy records can synthesize
+        // publication metadata larger than the new-metadata admission limit.
+        jsonEncode({
+          'title': f.publication.title,
+          'contributors': f.publication.contributors,
+          'identifiers': f.publication.identifiers,
+          'language': f.publication.language,
+          'edition': f.publication.edition,
+          'volume': f.publication.volume,
+        }),
         f.locator == null ? null : [f.locator!.locationId, f.locator!.key],
         f.unavailable,
         [

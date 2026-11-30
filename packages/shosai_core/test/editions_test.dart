@@ -344,6 +344,22 @@ void main() {
     },
   );
 
+  test('legacy publication facts stay readable at record byte limits', () async {
+    final legacy = await book();
+    final title = '"' * 4096;
+    final author = '\\' * 4096;
+    await t.execute(
+      'UPDATE books SET title = ?, author = ?, publication_metadata = NULL WHERE id = ?',
+      [title, author, legacy.id],
+    );
+    for (var repeat = 0; repeat < 2; repeat++) {
+      final file = (await shelf.page(sources: [])).editions.single.displayFile;
+      expect(file.title, title);
+      expect(file.publication.title, title);
+      expect(file.publication.contributors, [author]);
+    }
+  });
+
   test(
     'unknown edition, authors, languages, volumes and named editions do not bridge',
     () async {

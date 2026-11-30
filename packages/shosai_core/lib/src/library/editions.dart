@@ -201,9 +201,10 @@ final class EditionPage {
   final int bookCount;
 }
 
-/// Queries all candidates before filtering/paging. Decisions and the selected
-/// file live in normalized tables, not a bounded preferences blob. Originals,
-/// content hashes, positions and annotation documents are never merged.
+/// Builds membership from all candidates, then serves indexed pages. Decisions
+/// and the selected file live in normalized tables, not a bounded preferences
+/// blob. Originals, content hashes, positions and annotation documents are
+/// never merged.
 final class LibraryEditions {
   const LibraryEditions(this._store);
   final Store _store;
@@ -335,8 +336,7 @@ final class LibraryEditions {
   });
 }
 
-// Each key lives for one page calculation. Keep them lazy so a sort never
-// normalizes a field that its comparisons do not use.
+// Normalize sort fields once while materializing an edition's read-model row.
 final class _EditionSortKeys {
   _EditionSortKeys(this.edition);
   final BookEdition edition;
