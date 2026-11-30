@@ -103,6 +103,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Import Aozora Bunko works (#395)
 - *(catalog)* Add Aozora Bunko works as EPUB (#397)
 - *(cbr)* Read RAR comics with the in-tree Dart decoder (#399)
+- *(settings)* Redesign settings and book source connections (#408)
 
 ### 🐛 Bug Fixes
 
