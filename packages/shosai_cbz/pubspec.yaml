@@ -1,8 +1,8 @@
 name: shosai_cbz
 description: >-
-  Dart-owned CBZ (comic book ZIP) reading for the Shōsai reader: a bounded
-  archive index read in parts, natural page order, ComicInfo.xml metadata and
-  image sizes from their headers. Pixels are decoded by the host.
+  Dart-owned CBZ and CBR reading for Shōsai: bounded indexing, natural page
+  order, ComicInfo.xml metadata and image sizes. CBR uses the in-tree RAR
+  decoder off-isolate; pixels are decoded by the host.
 publish_to: none
 version: 0.1.0
 
@@ -11,6 +11,8 @@ environment:
 
 dependencies:
   archive: ^4.5.2
+  shosai_rar:
+    path: ../shosai_rar
   xml: ^7.0.1
 
 dev_dependencies:

@@ -47,6 +47,89 @@ Future<CbzArchive> open(Uint8List bytes, {CbzLimits? limits}) =>
     CbzArchive.open(CbzBytesSource(bytes), limits: limits ?? const CbzLimits());
 
 void main() {
+  for (final version in [4, 5]) {
+    for (final inMemory in [false, true]) {
+      test(
+        'RAR$version comics preserve pages and metadata (memory: $inMemory)',
+        () async {
+          final fixture = File('../../fixtures/cbr/sample-rar$version.cbr');
+          final file = await fixture.open();
+          final archive = await CbzArchive.open(
+            inMemory
+                ? CbzBytesSource(await fixture.readAsBytes())
+                : CbzFileSource(file, await file.length()),
+          );
+          addTearDown(() async {
+            await archive.close();
+            await file.close();
+          });
+          final reference = ZipDecoder().decodeBytes(
+            File('../../fixtures/cbz/sample-manga.cbz').readAsBytesSync(),
+          );
+          expect(archive.pages.map((page) => page.path), [
+            for (var page = 1; page <= 10; page++) 'page$page.png',
+          ]);
+          for (final page in [9, 0, 4, 2, 9]) {
+            expect(
+              await archive.pageBytes(page),
+              reference.findFile('page${page + 1}.png')!.content,
+            );
+            expect(
+              await archive.pageSize(page),
+              CbzImageSize(page == 4 ? 600 : 300, 450),
+            );
+          }
+          final info = await archive.comicInfo();
+          expect(info.displayTitle, 'Sample Manga');
+          expect(info.writers, ['Test Author', 'Second Author']);
+          expect(info.language, 'ja');
+          expect(info.manga.rightToLeft, isTrue);
+          expect(archive.decodable(const CbzImageSize(20000, 1)), isFalse);
+          final reading = archive.pageBytes(9);
+          final rejected = expectLater(reading, throwsA(isA<CbzFormatError>()));
+          await archive.close();
+          await rejected;
+          await archive.close();
+          await expectLater(
+            archive.pageBytes(0),
+            throwsA(isA<CbzFormatError>()),
+          );
+        },
+      );
+    }
+  }
+
+  test(
+    'RAR comics apply limits before extraction and reject locked or truncated inputs',
+    () async {
+      final bytes = File(
+        '../../fixtures/cbr/sample-rar5.cbr',
+      ).readAsBytesSync();
+      for (final limits in [
+        const CbzLimits(maxArchiveBytes: 8),
+        const CbzLimits(maxEntries: 1),
+        const CbzLimits(maxDirectoryBytes: 16),
+        const CbzLimits(maxDirectoryBytes: 128),
+        const CbzLimits(maxEntryBytes: 100),
+        const CbzLimits(maxTotalUncompressedBytes: 1000),
+        const CbzLimits(maxCompressionRatio: 1),
+      ]) {
+        await expectLater(
+          open(bytes, limits: limits),
+          throwsA(isA<CbzLimitError>()),
+        );
+      }
+      await expectLater(
+        open(File('../../fixtures/cbr/locked.cbr').readAsBytesSync()),
+        throwsA(isA<CbzProtectedError>()),
+      );
+      await expectLater(
+        open(Uint8List.sublistView(bytes, 0, bytes.length - 16)),
+        throwsA(isA<CbzFormatError>()),
+      );
+    },
+  );
+
   test(
     'pages are the images in natural order, without metadata files',
     () async {

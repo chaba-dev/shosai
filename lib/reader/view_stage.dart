@@ -61,7 +61,7 @@ bool _readerShowsSpread(
   BoxConstraints area,
 ) {
   final typography = model.typography;
-  final comic = model.document?.format == FlutterBookFormat.cbz;
+  final comic = model.document?.format.isComic == true;
   if ((!comic &&
           (layout == ShellLayout.phone ||
               area.maxWidth < ShosaiTokens.sizeSpreadMinWidth)) ||

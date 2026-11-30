@@ -42,6 +42,7 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>dev.shosai.cbz</string>
+				<string>dev.shosai.cbr</string>
 			</array>
 		</dict>
 	</array>
@@ -66,6 +67,24 @@
 				<array>
 					<string>application/vnd.comicbook+zip</string>
 					<string>application/x-cbz</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>dev.shosai.cbr</string>
+			<key>UTTypeDescription</key>
+			<string>RAR comic book archive</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>cbr</string></array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.comicbook-rar</string>
+					<string>application/x-cbr</string>
 				</array>
 			</dict>
 		</dict>

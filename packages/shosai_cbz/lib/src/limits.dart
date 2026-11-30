@@ -1,10 +1,11 @@
-/// Bounded admission limits for the CBZ engine, and its typed failures.
+/// Bounded admission limits for the comic engine, and its typed failures.
 library;
 
 /// Byte, entry and image ceilings applied before anything is decompressed.
 ///
-/// The archive itself is never read whole: its central directory is read
-/// once, and each page's bytes only when that page is needed.
+/// File-backed archives read their index and pages in parts. RAR extraction
+/// runs off-isolate and may decode preceding entries in a solid archive;
+/// non-file RAR sources are buffered within [maxArchiveBytes].
 final class CbzLimits {
   const CbzLimits({
     this.maxArchiveBytes = 512 * 1024 * 1024,
@@ -42,7 +43,7 @@ final class CbzLimitError implements Exception {
   String toString() => message;
 }
 
-/// The input is not a readable CBZ.
+/// The input is not a readable comic archive.
 final class CbzFormatError implements Exception {
   const CbzFormatError(this.message);
 

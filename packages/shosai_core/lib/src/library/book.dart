@@ -11,7 +11,8 @@ enum BookProtection { none, drm, password }
 enum BookFormat {
   pdf,
   epub,
-  cbz;
+  cbz,
+  cbr;
 
   /// The format for a file extension (without the dot), ignoring case.
   static BookFormat? fromExtension(String extension) =>
@@ -19,6 +20,7 @@ enum BookFormat {
         'pdf' => BookFormat.pdf,
         'epub' => BookFormat.epub,
         'cbz' => BookFormat.cbz,
+        'cbr' => BookFormat.cbr,
         _ => null,
       };
 
@@ -26,6 +28,7 @@ enum BookFormat {
     'pdf' => BookFormat.pdf,
     'epub' => BookFormat.epub,
     'cbz' => BookFormat.cbz,
+    'cbr' => BookFormat.cbr,
     _ => throw CoreException.malformed('Unknown stored book format "$value".'),
   };
 
@@ -33,6 +36,7 @@ enum BookFormat {
     BookFormat.pdf => 'PDF',
     BookFormat.epub => 'EPUB',
     BookFormat.cbz => 'CBZ',
+    BookFormat.cbr => 'CBR',
   };
 }
 

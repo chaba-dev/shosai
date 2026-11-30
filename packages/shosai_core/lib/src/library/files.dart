@@ -105,6 +105,12 @@ Future<BookFormat?> detectBookFormat(String path) async {
     throw _inaccessible('inspect', path, error);
   }
   if (_startsWith(header, '%PDF-')) return BookFormat.pdf;
+  // RAR signatures identify CBR candidates, including encrypted headers.
+  // The comic inspector subsequently validates the index and page entries.
+  if (_startsWith(header, 'Rar!\x1a\x07\x00') ||
+      _startsWith(header, 'Rar!\x1a\x07\x01\x00')) {
+    return BookFormat.cbr;
+  }
   if (header.length == 58 &&
       _startsWith(header, 'PK\x03\x04') &&
       latin1.decode(header.sublist(30, 38)) == 'mimetype' &&
@@ -117,7 +123,10 @@ Future<BookFormat?> detectBookFormat(String path) async {
     try {
       final file = await File(path).open();
       try {
-        await CbzArchive.open(CbzFileSource(file, await file.length()));
+        final archive = await CbzArchive.open(
+          CbzFileSource(file, await file.length()),
+        );
+        await archive.close();
         return BookFormat.cbz;
       } finally {
         await file.close();

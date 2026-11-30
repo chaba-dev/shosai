@@ -1,9 +1,9 @@
-/// A comic archive read in parts: its central directory once, then each
-/// page's bytes when that page is needed.
+/// ZIP and RAR comic archives with bounded indexing and page extraction.
 library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show getCrc32;
@@ -12,6 +12,7 @@ import 'comic_info.dart';
 import 'image_size.dart';
 import 'limits.dart';
 import 'natural_order.dart';
+import 'rar.dart';
 
 /// Random access to an archive's bytes.
 abstract interface class CbzSource {
@@ -80,19 +81,27 @@ final class CbzPage {
 
 /// An opened comic archive: its pages in reading order and its metadata.
 final class CbzArchive {
-  CbzArchive._(this._source, this.pages, this._comicInfo, this.limits);
+  CbzArchive._(
+    this._source,
+    this.pages,
+    this._comicInfo,
+    this.limits,
+    this._rar,
+  );
 
   final CbzSource _source;
   final _Entry? _comicInfo;
   final CbzLimits limits;
+  final RarComicReader? _rar;
 
   /// The archive's image pages, in natural path order.
   final List<CbzPage> pages;
 
   final Map<int, CbzImageSize> _sizes = {};
 
-  /// Index [source]'s central directory, checking every limit that can be
-  /// checked without decompressing. Reads nothing but the directory.
+  /// Index [source], checking limits before page extraction. File sources
+  /// read ZIP directories or RAR headers in parts; other RAR sources are
+  /// buffered within [CbzLimits.maxArchiveBytes]. Close the archive after use.
   static Future<CbzArchive> open(
     CbzSource source, {
     CbzLimits limits = const CbzLimits(),
@@ -102,7 +111,54 @@ final class CbzArchive {
         'The comic archive is larger than ${limits.maxArchiveBytes} bytes.',
       );
     }
-    final directory = await _readDirectory(source, limits);
+    final signature = await _readExact(
+      source,
+      0,
+      source.size < 8 ? source.size : 8,
+    );
+    RarComicReader? rar;
+    try {
+      if (signature.length >= 7 &&
+          latin1.decode(signature.sublist(0, 6)) == 'Rar!\x1a\x07' &&
+          (signature[6] == 0 ||
+              (signature.length == 8 &&
+                  signature[6] == 1 &&
+                  signature[7] == 0))) {
+        final Object input = source is CbzFileSource
+            ? source._file.path
+            : await _bufferRar(source);
+        rar = await RarComicReader.open(input, source.size, limits);
+      }
+      return await _index(source, limits, rar);
+    } catch (_) {
+      await rar?.close();
+      rethrow;
+    }
+  }
+
+  static Future<CbzArchive> _index(
+    CbzSource source,
+    CbzLimits limits,
+    RarComicReader? rar,
+  ) async {
+    final directory = rar == null
+        ? await _readDirectory(source, limits)
+        : [
+            for (final (index, entry) in rar.entries.indexed)
+              _Entry(
+                name: entry.directory && !entry.name.endsWith('/')
+                    ? '${entry.name}/'
+                    : entry.name,
+                nameBytes: Uint8List(0),
+                flags: entry.encrypted ? 1 : 0,
+                method: 0,
+                crc: 0,
+                compressedSize: entry.packedSize,
+                uncompressedSize: entry.size,
+                localOffset: 0,
+                rarIndex: index,
+              ),
+          ];
     final names = <String>{};
     final images = <(String, _Entry)>[];
     _Entry? comicInfo;
@@ -168,8 +224,13 @@ final class CbzArchive {
       ]),
       comicInfo,
       limits,
+      rar,
     );
   }
+
+  /// Release the RAR worker and its decoder state. ZIP sources remain owned
+  /// by the caller, as before. Safe to call more than once.
+  Future<void> close() async => _rar?.close();
 
   /// The archive's ComicInfo.xml, or empty metadata when it has none or it
   /// is too large or unreadable.
@@ -212,6 +273,12 @@ final class CbzArchive {
       size.width * size.height <= limits.maxImagePixels;
 
   Future<Uint8List> _readEntry(_Entry entry, {int? prefix}) async {
+    if (entry.rarIndex case final index?) {
+      final bytes = await _rar!.read(index);
+      return prefix != null && prefix < bytes.length
+          ? Uint8List.sublistView(bytes, 0, prefix)
+          : bytes;
+    }
     final nameLength = entry.nameBytes.length;
     final header = await _readExact(
       _source,
@@ -347,6 +414,7 @@ final class _Entry {
     required this.compressedSize,
     required this.uncompressedSize,
     required this.localOffset,
+    this.rarIndex,
   });
 
   final String name;
@@ -357,6 +425,7 @@ final class _Entry {
   final int compressedSize;
   final int uncompressedSize;
   final int localOffset;
+  final int? rarIndex;
 
   /// Where the next local record, or the central directory, starts: this
   /// entry's record and data must end by then.
@@ -364,6 +433,9 @@ final class _Entry {
 }
 
 void _admitEntry(_Entry entry, CbzLimits limits) {
+  // RAR admission (including entries needed to replay a solid stream) is
+  // performed by the decoder worker before the index is returned.
+  if (entry.rarIndex != null) return;
   if (entry.method != 0 && entry.method != 8) {
     throw CbzFormatError(
       'The archive entry ${entry.name} uses an unsupported compression '
@@ -395,6 +467,23 @@ void _checkCrc(_Entry entry, Uint8List bytes) {
   if (getCrc32(bytes) != entry.crc) {
     throw CbzFormatError('The archive entry ${entry.name} is damaged.');
   }
+}
+
+Future<TransferableTypedData> _bufferRar(CbzSource source) async {
+  // Ranged previews enforce their own read budget. Buffer incrementally so
+  // hitting that budget never allocates the entire remote archive first.
+  final chunks = <Uint8List>[];
+  for (var position = 0; position < source.size; position += _chunkBytes) {
+    final remaining = source.size - position;
+    chunks.add(
+      await _readExact(
+        source,
+        position,
+        remaining < _chunkBytes ? remaining : _chunkBytes,
+      ),
+    );
+  }
+  return TransferableTypedData.fromList(chunks);
 }
 
 Future<Uint8List> _readExact(CbzSource source, int position, int length) async {

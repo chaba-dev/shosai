@@ -823,7 +823,7 @@ class _ReaderDisplayPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final typography = model.typography;
-    final comic = typography.format == FlutterBookFormat.cbz;
+    final comic = typography.format.isComic;
     final enabled =
         model.document != null && !model.busy && !model.relayoutBusy;
     final percent =
@@ -937,7 +937,7 @@ class _ReaderDisplayPanel extends StatelessWidget {
                   _ReaderSegmented(
                     segments: [
                       // Columns follow a PDF's text; a comic page has none.
-                      if (typography.format != FlutterBookFormat.cbz)
+                      if (!typography.format.isComic)
                         (
                           key: const ValueKey('reader-typography-columns'),
                           icon: null,

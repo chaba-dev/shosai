@@ -27,6 +27,8 @@ class FlutterAndroidIntegrationTest(unittest.TestCase):
                     "application/pdf",
                     "application/vnd.comicbook+zip",
                     "application/x-cbz",
+                    "application/vnd.comicbook-rar",
+                    "application/x-cbr",
                 },
             )
             self.assertEqual(

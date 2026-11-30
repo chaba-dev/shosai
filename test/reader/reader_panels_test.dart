@@ -1504,8 +1504,10 @@ void main() {
               tester.platformDispatcher.clearTextScaleFactorTestValue,
             );
             final changes = <ReaderDisplayChange>[];
-            final path = format == FlutterBookFormat.cbz
-                ? 'fixtures/cbz/sample-comic.cbz'
+            final path = format.isComic
+                ? format == FlutterBookFormat.cbr
+                      ? 'fixtures/cbr/sample-rar5.cbr'
+                      : 'fixtures/cbz/sample-comic.cbz'
                 : '/books/slow-rivers.${format.name}';
             final bridge = _PanelBridge(
               unitCount: 3,
@@ -1567,7 +1569,7 @@ void main() {
                 for (final progress in ['percent', 'off', 'page'])
                   'reader-progress-$progress',
                 'reader-typography-animations',
-                if (format == FlutterBookFormat.cbz) ...[
+                if (format.isComic) ...[
                   'reader-comic-left-to-right',
                   'reader-comic-right-to-left',
                   'reader-comic-scroll',
@@ -1621,6 +1623,8 @@ void main() {
                 'phone-aa-${format.name}-${compact ? 'compact' : 'regular'}-${expanded ? 'full' : 'half'}',
               );
             }
+            // RAR disposal joins a real decoder isolate, not fake test time.
+            await tester.runAsync(() => tester.pumpWidget(const SizedBox()));
             semantics.dispose();
             expect(tester.takeException(), isNull);
           },
