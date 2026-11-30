@@ -29,7 +29,7 @@ final class DropboxConnectionProvider implements ConnectionProvider {
   }) : tokenEndpoint =
            tokenEndpoint ?? Uri.https('api.dropboxapi.com', '/oauth2/token');
 
-  /// Public identifier of Shōsai's registered App folder app, not a secret.
+  /// Public Dropbox app key; the registration must use App folder access.
   /// Production supplies its own app key or leaves Dropbox disabled.
   static const defaultClientId = String.fromEnvironment(
     'SHOSAI_DROPBOX_APP_KEY',
