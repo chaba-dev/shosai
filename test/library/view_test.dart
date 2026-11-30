@@ -66,7 +66,7 @@ void main() {
           preview: core.SourcePreview(title: title),
         );
     core.BookEdition edition(LibrarySourceFile source) =>
-        core.BookEdition(source.locationId, [
+        core.BookEdition('same-edition', [
           core.EditionFile(
             key: source.locationId,
             title: 'Shelf title',
