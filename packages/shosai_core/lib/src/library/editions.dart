@@ -596,6 +596,15 @@ List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
       }
     }
   }
+  // Reuse the indexed buckets instead of normalizing every filename again.
+  // A bucket with one edition cannot suggest a different edition.
+  final candidateBuckets = <String, List<Set<String>>>{};
+  for (final bucket in candidateIndex.values) {
+    if (bucket.length < 2) continue;
+    for (final id in bucket) {
+      (candidateBuckets[id] ??= []).add(bucket);
+    }
+  }
   return [
     for (final edition in visible)
       BookEdition(
@@ -604,8 +613,9 @@ List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
         preferredKey: edition.preferredKey,
         possibleMatches: Map.unmodifiable({
           for (final id in {
-            for (final file in edition.files)
-              for (final key in _candidateKeys(file)) ...?candidateIndex[key],
+            for (final bucket
+                in candidateBuckets.remove(edition.id) ?? const <Set<String>>[])
+              ...bucket,
           })
             if (!incomplete.contains(edition.id) &&
                 !incomplete.contains(id) &&
