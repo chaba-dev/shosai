@@ -2033,7 +2033,7 @@ final class ReaderController implements Listenable {
       // snapshot the bridge opened rather than the path, whose file may
       // have been replaced since.
       final PdfEngineDocument? pdf;
-      if (document.format == FlutterBookFormat.cbz) {
+      if (document.format.isComic) {
         pdf = await CbzPageDocument.open(document.contentPath ?? path);
         ownedPdf = pdf;
       } else if (document.format.fixedPages) {
@@ -3762,8 +3762,7 @@ final class ReaderController implements Listenable {
     // of its own.
     // A comic's Pages, continuous and direction choices are its own, saved
     // with its position; a Settings change still reaches the Settings values.
-    final comic =
-        document?.format == FlutterBookFormat.cbz && !message.fromSettings;
+    final comic = document?.format.isComic == true && !message.fromSettings;
     final comicBefore = _comicChoices;
     if (message.twoPages case final twoPages?) {
       _typographyTwoPages = twoPages;
@@ -3799,7 +3798,7 @@ final class ReaderController implements Listenable {
       // fit, which the strip does not change. The fit follows the mode the
       // comic shows, its own choice or an inherited Settings change.
       final scrolls = _typographyContinuous;
-      if (document?.format == FlutterBookFormat.cbz &&
+      if (document?.format.isComic == true &&
           scrolls != (_rasterFit == ReaderRasterFit.columns)) {
         _rasterFit = scrolls
             ? ReaderRasterFit.columns
@@ -5748,8 +5747,7 @@ final class ReaderController implements Listenable {
     // Every save of a comic's position carries its own choices, so no save
     // forgets them.
     final document = _model.document;
-    if (document?.format == FlutterBookFormat.cbz &&
-        document?.bookId == bookId) {
+    if (document?.format.isComic == true && document?.bookId == bookId) {
       value = value.withComicChoices(
         rightToLeft: _comicChoices.rightToLeft,
         twoPages: _comicChoices.twoPages,

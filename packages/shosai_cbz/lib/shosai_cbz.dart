@@ -1,6 +1,6 @@
-/// Dart-owned CBZ reading for the Shōsai reader: a bounded archive index
-/// read in parts, natural page order, ComicInfo.xml metadata and image sizes
-/// from their headers. The host decodes pixels.
+/// Dart-owned CBZ and CBR reading for Shōsai: bounded indexing, natural page
+/// order, ComicInfo.xml and image sizes. CBR uses the in-tree RAR decoder
+/// off-isolate; the host decodes pixels. Close opened archives after use.
 library;
 
 export 'src/archive.dart';

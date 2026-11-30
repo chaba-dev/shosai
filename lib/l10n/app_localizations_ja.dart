@@ -46,6 +46,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get filterFormatCbz => 'CBZ';
 
   @override
+  String get filterFormatCbr => 'CBR';
+
+  @override
   String get addBooksAction => '本を追加';
 
   @override

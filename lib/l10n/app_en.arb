@@ -43,6 +43,7 @@
     "description": "Format names stay Latin in both locales, as in the Iced reference; the value is identical in every catalog on purpose."
   },
   "filterFormatCbz": "CBZ",
+  "filterFormatCbr": "CBR",
   "@filterFormatCbz": {
     "description": "Format names stay Latin in both locales; the value is identical in every catalog on purpose. CBZ is a comic book archive."
   },

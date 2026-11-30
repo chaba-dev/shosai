@@ -164,6 +164,12 @@ abstract class AppLocalizations {
   /// **'CBZ'**
   String get filterFormatCbz;
 
+  /// No description provided for @filterFormatCbr.
+  ///
+  /// In en, this message translates to:
+  /// **'CBR'**
+  String get filterFormatCbr;
+
   /// Iced reference key: add-books. The Flutter action draws the plus as an icon, so the label carries no plus sign.
   ///
   /// In en, this message translates to:

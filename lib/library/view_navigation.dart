@@ -432,7 +432,7 @@ class _LibraryActivityBar extends StatelessWidget {
 
 /// The filter row under the header.
 ///
-/// All/EPUB/PDF stay directly reachable; the entries size to
+/// All formats stay directly reachable; the entries size to
 /// their labels so every one of them stays readable, and the row wraps onto a
 /// second line at large text instead of clipping or dropping an entry.
 class LibraryFilterRow extends StatelessWidget {
@@ -477,6 +477,7 @@ List<Widget> _libraryFormatEntries({
     (FlutterBookFormat.epub, l10n.filterFormatEpub),
     (FlutterBookFormat.pdf, l10n.filterFormatPdf),
     (FlutterBookFormat.cbz, l10n.filterFormatCbz),
+    (FlutterBookFormat.cbr, l10n.filterFormatCbr),
   ])
     LibraryNavigationButton(
       label: label,

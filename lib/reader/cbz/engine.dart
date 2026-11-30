@@ -56,10 +56,9 @@ final class CbzPageDocument implements PdfEngineDocument {
         'The comic cannot be read: ${error.osError?.message ?? error.message}',
       );
     }
+    CbzArchive? archive;
     try {
-      final archive = await CbzArchive.open(
-        CbzFileSource(file, await file.length()),
-      );
+      archive = await CbzArchive.open(CbzFileSource(file, await file.length()));
       final sizes = <CbzImageSize?>[];
       for (var page = 0; page < archive.pages.length; page++) {
         try {
@@ -82,15 +81,19 @@ final class CbzPageDocument implements PdfEngineDocument {
         await archive.comicInfo(),
       );
     } on CbzProtectedError {
+      await archive?.close();
       await file.close();
       throw const PdfEngineProtectedException();
     } on CbzLimitError catch (error) {
+      await archive?.close();
       await file.close();
       throw PdfEngineLimitException(error.message);
     } on CbzFormatError catch (error) {
+      await archive?.close();
       await file.close();
       throw PdfEngineException(error.message);
     } catch (_) {
+      await archive?.close();
       await file.close();
       rethrow;
     }
@@ -324,6 +327,7 @@ final class CbzPageDocument implements PdfEngineDocument {
     if (_disposed) return;
     _disposed = true;
     _last = null;
+    await _archive.close();
     await _file.close();
   }
 }

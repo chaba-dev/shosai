@@ -282,7 +282,8 @@ final class OpenDocuments {
     final OpenDocument document = switch (kind) {
       BookFormat.epub => await _openEpub(path, expected, cancellation),
       BookFormat.pdf => await _openPdf(path, expected, cancellation),
-      BookFormat.cbz => await _openCbz(path, expected, cancellation),
+      BookFormat.cbz ||
+      BookFormat.cbr => await _openCbz(path, kind, expected, cancellation),
     };
     try {
       _checkAdmission(cancellation);
@@ -386,6 +387,7 @@ final class OpenDocuments {
   /// content hash; the reader opens its pages from that snapshot.
   Future<OpenDocument> _openCbz(
     String path,
+    BookFormat format,
     ExpectedBook? expected,
     CancellationToken? cancellation,
   ) async {
@@ -407,13 +409,15 @@ final class OpenDocuments {
       _verify(fingerprint.hash, expected, path);
       _checkAdmission(cancellation);
       final file = await File(snapshot).open();
-      final CbzArchive archive;
+      CbzArchive? archive;
       final CbzComicInfo info;
+      final int pageCount;
       try {
         archive = await CbzArchive.open(
           CbzFileSource(file, await file.length()),
         );
         info = await archive.comicInfo();
+        pageCount = archive.pages.length;
       } on CbzProtectedError {
         throw const CoreException(
           CoreErrorKind.protected,
@@ -426,15 +430,19 @@ final class OpenDocuments {
           'The comic cannot be read: ${error.message}',
         );
       } finally {
+        await archive?.close();
         await file.close();
       }
+      _checkAdmission(cancellation);
       return OpenDocument._(
         FlutterDocumentSummary(
           handle: _nextHandle(),
           bookId: expected?.bookId,
-          format: FlutterBookFormat.cbz,
+          format: format == BookFormat.cbr
+              ? FlutterBookFormat.cbr
+              : FlutterBookFormat.cbz,
           title: expected?.title ?? info.displayTitle,
-          logicalUnitCount: BigInt.from(archive.pages.length),
+          logicalUnitCount: BigInt.from(pageCount),
           contentPath: snapshot,
         ),
         path,

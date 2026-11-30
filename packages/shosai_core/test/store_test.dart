@@ -198,6 +198,101 @@ void main() {
     );
   });
 
+  test('RAR migration preserves existing comics, cache and reading choices', () async {
+    final directory = tempDataDirectory();
+    final path = '${directory.path}/library.sqlite3';
+    final old = await Store.open(
+      path,
+      migrations: schemaMigrations.where((m) => m.version <= 22).toList(),
+    );
+    final hash = 'd' * 64;
+    await old.transaction((db) {
+      db.execute(
+        '''INSERT INTO books (id, title, format, file_path, storage_kind, original_path, content_hash, file_size, progress)
+        VALUES (17, 'Kept comic', 'cbz', '/kept.cbz', 'referenced', '/kept.cbz', ?, 99, 0.4)''',
+        [hash],
+      );
+      db.execute(
+        '''INSERT INTO book_file_cache (content_hash, format, size, kept, accessed)
+        VALUES (?, 'cbz', 99, 1, 8)''',
+        [hash],
+      );
+      db.execute(
+        '''INSERT INTO reading_state (content_hash, unit, zoom, right_to_left, two_pages, continuous)
+        VALUES (?, 3, 1.2, 1, 0, 1)''',
+        [hash],
+      );
+      db.execute(
+        "INSERT INTO library_locations (id, label) VALUES ('shelf', 'Shelf')",
+      );
+      db.execute(
+        "INSERT INTO book_locators (content_hash, location_id, locator_key) VALUES (?, 'shelf', 'kept.cbz')",
+        [hash],
+      );
+    });
+    await old.close();
+    final store = await Store.open(path);
+    addTearDown(store.close);
+    expect(
+      await store.read(
+        (db) => db
+            .select('SELECT id, title, format, progress FROM books')
+            .single
+            .values,
+      ),
+      [17, 'Kept comic', 'cbz', 0.4],
+    );
+    expect(
+      await store.read(
+        (db) => db
+            .select('SELECT format, size, kept, accessed FROM book_file_cache')
+            .single
+            .values,
+      ),
+      ['cbz', 99, 1, 8],
+    );
+    expect(
+      await store.read(
+        (db) => db
+            .select(
+              'SELECT unit, zoom, right_to_left, two_pages, continuous FROM reading_state',
+            )
+            .single
+            .values,
+      ),
+      [3, 1.2, 1, 0, 1],
+    );
+    expect(
+      await store.read((db) => db.select('PRAGMA foreign_key_check').length),
+      0,
+    );
+    await store.transaction((db) {
+      db.execute(
+        '''INSERT INTO books (title, format, file_path, storage_kind, original_path, content_hash, file_size)
+        VALUES ('RAR comic', 'cbr', '/new.cbr', 'managed', '/new.cbr', ?, 12)''',
+        ['e' * 64],
+      );
+      db.execute(
+        "INSERT INTO book_file_cache (content_hash, format, size, kept, accessed) VALUES (?, 'cbr', 12, 0, 9)",
+        ['e' * 64],
+      );
+      db.execute('DELETE FROM books WHERE id = 17');
+    });
+    expect(
+      await store.read(
+        (db) => db.select('SELECT locator_key FROM book_locators'),
+      ),
+      isEmpty,
+    );
+    expect(
+      await store.read(
+        (db) =>
+            db.select('SELECT format FROM book_file_cache').single.columnAt(0),
+      ),
+      'cbr',
+    );
+  });
+
   test('later migrations apply in order on an older database', () async {
     final directory = tempDataDirectory();
     final path = '${directory.path}/library.sqlite3';

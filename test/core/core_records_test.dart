@@ -193,6 +193,92 @@ void main() {
   }
 
   test(
+    'CBR imports, filters, snapshots and reading state survive reopening',
+    () async {
+      final books = [
+        for (final version in [4, 5])
+          await import('fixtures/cbr/sample-rar$version.cbr'),
+      ];
+      for (final book in books) {
+        expect(book.format, FlutterBookFormat.cbr);
+        expect(book.title, 'Sample Manga');
+        expect(book.author, 'Test Author, Second Author');
+        expect(
+          await bridge.libraryCover(
+            bookId: book.bookId,
+            cancellationId: bridge.createCancellation(),
+          ),
+          isNotEmpty,
+        );
+        final document = await bridge.openLibraryBook(
+          bookId: book.bookId,
+          cancellationId: bridge.createCancellation(),
+        );
+        expect(document.format, FlutterBookFormat.cbr);
+        expect(document.logicalUnitCount, BigInt.from(10));
+        expect(document.contentPath, isNot(book.pathKey));
+        expect(
+          await File(document.contentPath!).readAsBytes(),
+          await File(book.pathKey).readAsBytes(),
+        );
+        await bridge.saveReadingState(
+          bookId: book.bookId,
+          value: FlutterReadingState(
+            unit: BigInt.from(4),
+            zoom: 1.5,
+            rightToLeft: true,
+            twoPages: true,
+            continuous: false,
+          ),
+          unitCount: BigInt.from(10),
+        );
+        bridge.releaseDocument(handle: document.handle);
+      }
+      expect(
+        (await bridge.libraryPage(
+          format: FlutterBookFormat.cbr,
+          limit: 100,
+          offset: 0,
+          cancellationId: bridge.createCancellation(),
+        )).books.length,
+        2,
+      );
+      bridge.dispose();
+      await bridge.drain();
+      await core.close();
+      core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
+      bridge = ApplicationBridge(core);
+      for (final book in books) {
+        final state = await bridge.loadReadingState(
+          bookId: book.bookId,
+          cancellationId: bridge.createCancellation(),
+        );
+        expect(state?.unit, BigInt.from(4));
+        expect(state?.rightToLeft, isTrue);
+        expect(state?.twoPages, isTrue);
+        expect(state?.continuous, isFalse);
+      }
+      final locked = await import('fixtures/cbr/locked.cbr');
+      expect(locked.protection, FlutterBookProtection.drm);
+      await expectLater(
+        bridge.openLibraryBook(
+          bookId: locked.bookId,
+          cancellationId: bridge.createCancellation(),
+        ),
+        throwsA(
+          isA<FlutterBridgeError>().having(
+            (error) => error.kind,
+            'kind',
+            FlutterBridgeErrorKind.protected,
+          ),
+        ),
+      );
+      bridge.dispose();
+      await bridge.drain();
+    },
+  );
+
+  test(
     'bridges share one lazy catalog separate from the personal store',
     () async {
       final second = ApplicationBridge(core);

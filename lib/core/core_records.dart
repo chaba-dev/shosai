@@ -67,6 +67,7 @@ final class ShosaiCore {
         BookFormat.epub: const EpubInspector(),
         BookFormat.pdf: PdfEngineInspector(pdfEngine),
         BookFormat.cbz: const CbzInspector(),
+        BookFormat.cbr: const CbzInspector(),
       },
     );
     final core = ShosaiCore._(store, library, pdfEngine, dataDirectory);
@@ -99,6 +100,7 @@ final class ShosaiCore {
       BookFormat.epub: const EpubPreviewer(),
       BookFormat.pdf: PdfEnginePreviewer(pdfEngine),
       BookFormat.cbz: const CbzPreviewer(),
+      BookFormat.cbr: const CbzPreviewer(),
     },
     providers: [
       const FolderConnectionProvider(),
@@ -937,7 +939,8 @@ final class CoreRecords implements ShosaiRecords {
         end.toInt(),
         displayScale,
       ),
-      FlutterBookFormat.cbz => throw const CoreException(
+      FlutterBookFormat.cbz ||
+      FlutterBookFormat.cbr => throw const CoreException(
         CoreErrorKind.unsupported,
         'Comic pages have no text to highlight.',
       ),
@@ -2215,12 +2218,14 @@ BookFormat _bookFormat(FlutterBookFormat format) => switch (format) {
   FlutterBookFormat.epub => BookFormat.epub,
   FlutterBookFormat.pdf => BookFormat.pdf,
   FlutterBookFormat.cbz => BookFormat.cbz,
+  FlutterBookFormat.cbr => BookFormat.cbr,
 };
 
 FlutterBookFormat _flutterFormat(BookFormat format) => switch (format) {
   BookFormat.epub => FlutterBookFormat.epub,
   BookFormat.pdf => FlutterBookFormat.pdf,
   BookFormat.cbz => FlutterBookFormat.cbz,
+  BookFormat.cbr => FlutterBookFormat.cbr,
 };
 
 FlutterLibraryBook _libraryBook(Book book) => FlutterLibraryBook(
