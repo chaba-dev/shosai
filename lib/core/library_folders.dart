@@ -869,6 +869,50 @@ final class LibraryFolders {
     );
   });
 
+  /// The longest name a reader can give a connection, in characters.
+  static const maxNameLength = 80;
+
+  /// Names a connection as the reader chose; its kind, account, folder and
+  /// books stay as they are.
+  Future<void> rename(String id, String label) => _serial(() async {
+    await _load();
+    final name = label.trim();
+    if (name.isEmpty || name.runes.length > maxNameLength) {
+      throw const CoreException.invalidRequest(
+        'A source name has 1 to $maxNameLength characters.',
+      );
+    }
+    final grant = _grant(id);
+    if (grant.label == name) return;
+    final next = LibraryConnection(
+      grant.id,
+      name,
+      grant.provider,
+      grant.configuration,
+      directory: grant.directory,
+      directoryLabel: grant.directoryLabel,
+    );
+    final grants = [for (final item in _grants) item.id == id ? next : item];
+    // The library's own record of the source carries its name too, saved in
+    // the same transaction as the connection.
+    _generations[id] = await _locations.connect(
+      id,
+      name,
+      preferences: {
+        'device.library.folders': jsonEncode([
+          for (final grant in grants) grant.toJson(),
+        ]),
+      },
+    );
+    _grants = List.unmodifiable(grants);
+    _catalog = List.unmodifiable([
+      for (final file in _catalog)
+        file.locationId == id
+            ? LibrarySourceFile(file.locationId, name, file.entry)
+            : file,
+    ]);
+  });
+
   Future<void> configure(String id, {String? directory, String? label}) =>
       _serial(() async {
         await _load();

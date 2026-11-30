@@ -1367,7 +1367,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               description: Text(
                 grant.provider == FolderConnectionProvider.providerId
                     ? l10n.sourceDisconnectFolderHint
-                    : l10n.sourceDisconnectAccountHint(grant.label),
+                    : l10n.sourceDisconnectAccountHint(
+                        sourceTypeName(l10n, grant.provider),
+                      ),
               ),
               actions: [
                 ShadButton.outline(

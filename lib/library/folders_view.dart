@@ -12,6 +12,7 @@ import 'package:shosai_core/shosai_core.dart'
 import 'package:shosai_flutter/app_theme.dart';
 import 'package:shosai_flutter/core/google_drive_authorization.dart';
 import 'package:shosai_flutter/core/library_connection.dart';
+import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/platform_folder_location.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
 import 'package:shosai_flutter/library/folders_controller.dart';
@@ -135,6 +136,15 @@ String _foldersErrorText(
   LocationException(failure: LocationFailure.missing) => l10n.locationMissing,
   _ => l10n.locationFailed,
 };
+
+/// What kind of source [provider] is, shown beside the name the reader gave
+/// it.
+String sourceTypeName(AppLocalizations l10n, String provider) =>
+    switch (provider) {
+      'dropbox' => l10n.sourceTypeDropbox,
+      'google-drive' => l10n.sourceTypeGoogleDrive,
+      _ => l10n.sourceTypeFolder,
+    };
 
 /// A source's status: an icon and words, never colour alone.
 class _SourceStatusLabel extends StatelessWidget {
@@ -421,6 +431,7 @@ class SourcesSection extends StatelessWidget {
                   selected: grant.id == model.selected,
                   lines: [
                     Text(
+                      '${sourceTypeName(l10n, grant.provider)} · '
                       '${l10n.locationSourceFolder}: '
                       '${grant.directoryLabel ?? grant.label}',
                       maxLines: 2,
@@ -656,6 +667,88 @@ class _SourceSheetState extends State<SourceSheet> {
   }
 }
 
+/// A source's name, edited in place and saved explicitly.
+class _SourceName extends StatefulWidget {
+  const _SourceName({
+    super.key,
+    required this.name,
+    required this.enabled,
+    required this.onSave,
+  });
+
+  final String name;
+  final bool enabled;
+  final ValueChanged<String> onSave;
+
+  @override
+  State<_SourceName> createState() => _SourceNameState();
+}
+
+class _SourceNameState extends State<_SourceName> {
+  late final _name = TextEditingController(text: widget.name)
+    ..addListener(() => setState(() {}));
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  bool get _canSave {
+    final name = _name.text.trim();
+    return widget.enabled &&
+        name.isNotEmpty &&
+        name != widget.name &&
+        name.runes.length <= LibraryFolders.maxNameLength;
+  }
+
+  void _save() {
+    if (_canSave) widget.onSave(_name.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final height = shosaiShadButtonHeight(context);
+    return Row(
+      spacing: ShosaiTokens.space2,
+      children: [
+        Expanded(
+          child: MergeSemantics(
+            child: Semantics(
+              textField: true,
+              label: l10n.sourceName,
+              child: ShadInput(
+                key: const ValueKey('settings-source-name'),
+                controller: _name,
+                enabled: widget.enabled,
+                maxLength: LibraryFolders.maxNameLength,
+                style: ShadTheme.of(
+                  context,
+                ).textTheme.small.copyWith(fontSize: 14, height: 20 / 14),
+                // As tall as the Save button beside it.
+                padding: EdgeInsets.symmetric(
+                  horizontal: ShosaiTokens.space3,
+                  vertical: (height - 20) / 2,
+                ),
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _save(),
+              ),
+            ),
+          ),
+        ),
+        ShadButton.outline(
+          key: const ValueKey('settings-source-name-save'),
+          height: height,
+          enabled: _canSave,
+          onPressed: _canSave ? _save : null,
+          child: Text(l10n.sourceNameSave),
+        ),
+      ],
+    );
+  }
+}
+
 /// A labelled part of a source's details.
 class _SourceField extends StatelessWidget {
   const _SourceField({required this.label, required this.child, this.hint});
@@ -746,6 +839,7 @@ class _SourceDetails extends StatelessWidget {
                   ).copyWith(color: palette.ink),
                 ),
               ),
+              Text(sourceTypeName(l10n, grant.provider), style: muted),
               if (status != null) _SourceStatusLabel(status),
             ],
           ),
@@ -933,6 +1027,17 @@ class _SourceDetails extends StatelessWidget {
       final folder = grant.directoryLabel ?? grant.label;
       children.addAll([
         _SourceField(
+          label: l10n.sourceName,
+          hint: l10n.sourceNameHint,
+          child: _SourceName(
+            // A new name or another source starts the field afresh.
+            key: ValueKey('settings-source-name-${grant.id}-${grant.label}'),
+            name: grant.label,
+            enabled: enabled,
+            onSave: (name) => folders.dispatch(FoldersRenameRequested(name)),
+          ),
+        ),
+        _SourceField(
           label: l10n.locationSourceFolder,
           hint: l10n.locationSourceDescription,
           child: Row(
@@ -1043,7 +1148,9 @@ class _SourceDetails extends StatelessWidget {
             ),
             Text(
               account
-                  ? l10n.sourceDisconnectAccountHint(grant.label)
+                  ? l10n.sourceDisconnectAccountHint(
+                      sourceTypeName(l10n, grant.provider),
+                    )
                   : l10n.sourceDisconnectFolderHint,
               style: shellInterfaceStyle(
                 12,

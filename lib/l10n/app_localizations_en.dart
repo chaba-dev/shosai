@@ -1927,4 +1927,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String sourceCleanupFailed(String source) {
     return '$source is disconnected, but its sign-in couldn’t be removed from this device.';
   }
+
+  @override
+  String get sourceName => 'Name';
+
+  @override
+  String get sourceNameHint =>
+      'Helps you tell sources apart. Kept on this device.';
+
+  @override
+  String get sourceNameSave => 'Save';
+
+  @override
+  String get sourceTypeDropbox => 'Dropbox';
+
+  @override
+  String get sourceTypeGoogleDrive => 'Google Drive';
+
+  @override
+  String get sourceTypeFolder => 'Folder';
 }

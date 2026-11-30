@@ -3119,6 +3119,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{source} is disconnected, but its sign-in couldn’t be removed from this device.'**
   String sourceCleanupFailed(String source);
+
+  /// No description provided for @sourceName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get sourceName;
+
+  /// No description provided for @sourceNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Helps you tell sources apart. Kept on this device.'**
+  String get sourceNameHint;
+
+  /// No description provided for @sourceNameSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get sourceNameSave;
+
+  /// No description provided for @sourceTypeDropbox.
+  ///
+  /// In en, this message translates to:
+  /// **'Dropbox'**
+  String get sourceTypeDropbox;
+
+  /// No description provided for @sourceTypeGoogleDrive.
+  ///
+  /// In en, this message translates to:
+  /// **'Google Drive'**
+  String get sourceTypeGoogleDrive;
+
+  /// No description provided for @sourceTypeFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder'**
+  String get sourceTypeFolder;
 }
 
 class _AppLocalizationsDelegate

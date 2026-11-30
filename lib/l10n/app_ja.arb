@@ -477,7 +477,7 @@
   "settingsTextSizeHint": "EPUB の本はこのサイズで開きます。",
   "settingsComicsRead": "コミックを読む方向",
   "settingsAddSource": "本の場所を追加",
-  "settingsAddDropboxHint": "「アプリ」内のこのアプリ専用フォルダにある本",
+  "settingsAddDropboxHint": "「アプリ」内の専用フォルダにある本",
   "settingsAddGoogleDriveHint": "マイドライブのフォルダを選びます",
   "settingsAddFolder": "このコンピュータのフォルダ",
   "settingsAddFolderHint": "本は元の場所のまま読み込みます。同期フォルダも使えます。",
@@ -501,5 +501,11 @@
   "readerDecreaseLineSpacing": "行間を狭くする",
   "readerIncreaseLineSpacing": "行間を広くする",
   "sourceReconnectFolderHint": "このフォルダを読み込めなくなりました。切断してから「本の場所を追加」でフォルダをもう一度追加してください。ノートとブックマークはライブラリに残ります。",
-  "sourceCleanupFailed": "{source} は切断されましたが、この端末からログイン情報を削除できませんでした。"
+  "sourceCleanupFailed": "{source} は切断されましたが、この端末からログイン情報を削除できませんでした。",
+  "sourceName": "名前",
+  "sourceNameHint": "本の場所を見分けるための名前です。この端末に保存されます。",
+  "sourceNameSave": "保存",
+  "sourceTypeDropbox": "Dropbox",
+  "sourceTypeGoogleDrive": "Google Drive",
+  "sourceTypeFolder": "フォルダ"
 }

@@ -1727,7 +1727,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsAddSource => '本の場所を追加';
 
   @override
-  String get settingsAddDropboxHint => '「アプリ」内のこのアプリ専用フォルダにある本';
+  String get settingsAddDropboxHint => '「アプリ」内の専用フォルダにある本';
 
   @override
   String get settingsAddGoogleDriveHint => 'マイドライブのフォルダを選びます';
@@ -1812,4 +1812,22 @@ class AppLocalizationsJa extends AppLocalizations {
   String sourceCleanupFailed(String source) {
     return '$source は切断されましたが、この端末からログイン情報を削除できませんでした。';
   }
+
+  @override
+  String get sourceName => '名前';
+
+  @override
+  String get sourceNameHint => '本の場所を見分けるための名前です。この端末に保存されます。';
+
+  @override
+  String get sourceNameSave => '保存';
+
+  @override
+  String get sourceTypeDropbox => 'Dropbox';
+
+  @override
+  String get sourceTypeGoogleDrive => 'Google Drive';
+
+  @override
+  String get sourceTypeFolder => 'フォルダ';
 }

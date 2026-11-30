@@ -101,6 +101,12 @@ final class FoldersNextRequested extends FoldersMessage {
   const FoldersNextRequested();
 }
 
+/// Names the selected connection; its kind and books stay as they are.
+final class FoldersRenameRequested extends FoldersMessage {
+  const FoldersRenameRequested(this.name);
+  final String name;
+}
+
 final class FoldersRemoveRequested extends FoldersMessage {
   const FoldersRemoveRequested(this.id);
   final String id;
@@ -452,6 +458,26 @@ final class FoldersController extends ChangeNotifier {
             );
           });
         });
+      case FoldersRenameRequested():
+        if (_model.busy ||
+            _model.selected == null ||
+            _model.pending != null ||
+            _model.choosingDirectory) {
+          return;
+        }
+        final id = _model.selected!;
+        _effect(
+          (revision, _) => _committing(() async {
+            await _folders.rename(id, message.name);
+            _changed = true;
+            return _FoldersLoaded(
+              revision,
+              await _folders.list(),
+              failures: _folders.failures,
+              selected: id,
+            );
+          }),
+        );
       case FoldersCheckBooksRequested():
         if (_model.busy ||
             _model.selected == null ||

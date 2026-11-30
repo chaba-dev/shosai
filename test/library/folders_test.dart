@@ -1564,12 +1564,41 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings-source-one')));
     await settle();
     expect(find.byKey(const ValueKey('settings-source-panel')), findsOne);
-    await tester.tap(find.byKey(const ValueKey('settings-source-disconnect')));
-    await settle();
-    expect(find.text('Disconnect Books one?'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('settings-disconnect-confirm')));
+    // The reader names the source; its kind still shows beside the name.
+    final save = find.byKey(const ValueKey('settings-source-name-save'));
+    expect(tester.widget<ShadButton>(save).enabled, isFalse);
+    await tester.enterText(
+      find.byKey(const ValueKey('settings-source-name')),
+      'Old shelf',
+    );
+    await tester.pump();
+    await tester.tap(save);
     await settle();
     expect(find.text('Books one'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('settings-source-one')),
+        matching: find.text('Old shelf'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('settings-source-one')),
+        matching: find.textContaining('Folder · Source folder'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      (await tester.runAsync(core.folders.list))!.first.label,
+      'Old shelf',
+    );
+    await tester.tap(find.byKey(const ValueKey('settings-source-disconnect')));
+    await settle();
+    expect(find.text('Disconnect Old shelf?'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('settings-disconnect-confirm')));
+    await settle();
+    expect(find.text('Old shelf'), findsNothing);
     expect(find.text('Books two'), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-source-panel')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('settings-tab-reading')));
@@ -2319,6 +2348,72 @@ void main() {
       expect(again.cleanupPending, isEmpty);
       expect(provider.releasedCredentials, ['old']);
       expect(await preferences.get('device.library.releases'), isNull);
+    });
+
+    test('a source keeps its kind, sign-in and books under the name the '
+        'reader gives it, across a restart', () async {
+      File(
+        'packages/shosai_core/test/fixtures/sample.epub',
+      ).copySync('${directory.path}/book.epub');
+      await addConnections([
+        ('work', 'dropbox', 'one'),
+        ('home', 'dropbox', 'two'),
+      ]);
+      final controller = controllerFor('unused');
+      addTearDown(controller.dispose);
+      controller.dispatch(const FoldersStarted());
+      await controller.drain();
+      controller.dispatch(const FoldersSelected('work'));
+      controller.dispatch(const FoldersRenameRequested('  Work Dropbox  '));
+      await controller.drain();
+      final renamed = controller.model.grants.firstWhere(
+        (grant) => grant.id == 'work',
+      );
+      expect(renamed.label, 'Work Dropbox');
+      expect(renamed.provider, 'dropbox');
+      expect(renamed.configuration['credential'], 'one');
+      expect(controller.model.selected, 'work');
+      expect(
+        controller.model.grants.firstWhere((grant) => grant.id == 'home').label,
+        'home',
+      );
+      expect(controller.changed, isTrue, reason: 'the library rescans');
+      expect(
+        (await folders.discover())
+            .where((file) => file.locationId == 'work')
+            .map((file) => file.source),
+        everyElement('Work Dropbox'),
+      );
+
+      // An empty name is refused and the source keeps its name.
+      controller.dispatch(const FoldersRenameRequested('   '));
+      await controller.drain();
+      expect(controller.model.error, isNotNull);
+      expect(
+        (await folders.list()).firstWhere((grant) => grant.id == 'work').label,
+        'Work Dropbox',
+      );
+
+      await folders.close();
+      folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [provider, folderProvider],
+      );
+      final reopened = (await folders.list()).firstWhere(
+        (grant) => grant.id == 'work',
+      );
+      expect(reopened.label, 'Work Dropbox');
+      expect(reopened.configuration['credential'], 'one');
+      expect(
+        (await folders.discover())
+            .where((file) => file.locationId == 'work')
+            .map((file) => file.source),
+        allOf(isNotEmpty, everyElement('Work Dropbox')),
+      );
     });
 
     test('retrying a sign-in cleanup waits while a new connection chooses '
