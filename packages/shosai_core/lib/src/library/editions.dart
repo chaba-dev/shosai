@@ -243,31 +243,27 @@ final class LibraryEditions {
                       ).contains(needle),
                     )),
           )
+          .map(_EditionSortKeys.new)
           .toList();
       found.sort((a, b) {
         final left = a.displayFile;
         final right = b.displayFile;
         if (sort == LibrarySort.recent) {
-          String recent(BookEdition e) => e.files
-              .map((f) => f.book?.lastRead ?? f.book?.dateAdded ?? '')
-              .fold('', (a, b) => a.compareTo(b) > 0 ? a : b);
-          final order = recent(b).compareTo(recent(a));
+          final order = b.recent.compareTo(a.recent);
           if (order != 0) return order;
         }
         if (sort == LibrarySort.author) {
-          final a = left.author ?? '';
-          final b = right.author ?? '';
-          if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
-          final order = _normalized(a).compareTo(_normalized(b));
+          final leftMissing = (left.author ?? '').isEmpty;
+          final rightMissing = (right.author ?? '').isEmpty;
+          if (leftMissing != rightMissing) return leftMissing ? 1 : -1;
+          final order = a.author.compareTo(b.author);
           if (order != 0) return order;
         }
-        final order = _normalized(
-          left.title,
-        ).compareTo(_normalized(right.title));
-        return order == 0 ? a.id.compareTo(b.id) : order;
+        final order = a.title.compareTo(b.title);
+        return order == 0 ? a.edition.id.compareTo(b.edition.id) : order;
       });
       return EditionPage(
-        List.unmodifiable(found.skip(offset).take(limit)),
+        List.unmodifiable(found.skip(offset).take(limit).map((e) => e.edition)),
         hasMore: found.length > offset + limit,
         bookCount: all.length,
       );
@@ -370,6 +366,19 @@ final class LibraryEditions {
       [editionId, fileKey],
     );
   });
+}
+
+// Each key lives for one page calculation. Keep them lazy so a sort never
+// normalizes a field that its comparisons do not use.
+final class _EditionSortKeys {
+  _EditionSortKeys(this.edition);
+  final BookEdition edition;
+  late final EditionFile displayFile = edition.displayFile;
+  late final String title = _normalized(displayFile.title);
+  late final String author = _normalized(displayFile.author ?? '');
+  late final String recent = edition.files
+      .map((f) => f.book?.lastRead ?? f.book?.dateAdded ?? '')
+      .fold('', (a, b) => a.compareTo(b) > 0 ? a : b);
 }
 
 List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
