@@ -498,6 +498,7 @@ extension on ReaderController {
     // strip screen when it finishes. The same effect drain retains the PDF.
     _layoutRevision++;
     _activeRelayoutIntent = null;
+    _navigationError = null;
     for (final cancellation in _relayoutCancellations) {
       _bridge.cancel(id: cancellation);
     }

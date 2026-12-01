@@ -3255,6 +3255,47 @@ void main() {
       controller.dispose();
       await bridge.disposed.future;
     });
+
+    test(
+      'a recovered selection surface marks the requested facing page',
+      () async {
+        final bridge = _ControlledBridge(
+          logicalUnitCount: 4,
+          immediateLists: true,
+        );
+        final controller = _epubController(bridge, renderPdfAhead: false);
+        void report(double height) => controller.dispatch(
+          ReaderViewportChanged(
+            const ReaderLayout(width: 5000, spread: true),
+            height: height,
+            devicePixelRatio: 1,
+          ),
+        );
+        report(396);
+        await _openControlled(controller, bridge, '/tmp/book.pdf');
+        await drain();
+        final held = Completer<FlutterRenderedBuffer>();
+        bridge.renderCompleters.add(held);
+        controller.dispatch(const ReaderUnitRequested(2, offset: 2, length: 3));
+        await drain();
+        report(594);
+        bridge.selectionFailure = true;
+        held.complete(_buffer(BigInt.from(60)));
+        await drain();
+        expect(controller.model.selectionSurface, isNull);
+
+        bridge.selectionFailure = false;
+        report(792);
+        await drain();
+        final model = controller.model;
+        expect(model.readingLocation.unit, 2);
+        expect(model.pdfSpread!.unitOf(model.anchor!, model.unit), 2);
+        // The first page contains the fixture's 24 Unicode scalars.
+        expect((model.anchor, model.focus), (26, 29));
+        controller.dispose();
+        await bridge.disposed.future;
+      },
+    );
   });
 
   group('fitted PDF rasters', () {
@@ -3494,6 +3535,109 @@ void main() {
       );
       await drain();
       expect(bridge.renderScales.last, closeTo(2, 1e-9));
+      controller.dispose();
+      await bridge.disposed.future;
+    });
+
+    test(
+      'viewport animation keeps a page jump and fits its final box',
+      () async {
+        final bridge = _ControlledBridge(
+          logicalUnitCount: 3,
+          immediateLists: true,
+        );
+        final announced = <String>[];
+        final controller = ReaderController(
+          bridge: bridge,
+          decoder: (pixels, {required width, required height}) => _testImage(),
+          renderPdfAhead: false,
+          selectionAnnouncer: (text) async => announced.add(text),
+        );
+        report(controller, 396);
+        await _openControlled(controller, bridge, '/tmp/book.pdf');
+        await drain();
+        final held = Completer<FlutterRenderedBuffer>();
+        bridge.renderCompleters.add(held);
+        final renders = bridge.renderScales.length;
+        controller.dispatch(const ReaderUnitRequested(2, offset: 2, length: 3));
+        await drain();
+        expect(bridge.renderScales.last, closeTo(.5, 1e-9));
+
+        // Dismissing the keyboard reports several heights while the same
+        // target is decoding. A display change also updates its pixel ratio.
+        for (final height in [420.0, 450.0, 500.0, 550.0, 594.0]) {
+          report(controller, height, devicePixelRatio: 2);
+          await drain();
+        }
+        expect(controller.model.unit, 0, reason: 'the jump is still decoding');
+        expect(bridge.renderScales, hasLength(renders + 1));
+        held.complete(_buffer(BigInt.from(99)));
+        await drain();
+
+        expect(controller.model.unit, 2);
+        expect(controller.model.readingOffset, 2);
+        expect(controller.model.selectionPhase, ReaderSelectionPhase.selected);
+        expect((controller.model.anchor, controller.model.focus), (2, 5));
+        expect(announced, ['Selected text: lec']);
+        expect(controller.model.relayoutBusy, isFalse);
+        expect(controller.model.relayoutError, isNull);
+        // Keep the completed navigation, then sharpen it once at the latest
+        // height and pixel ratio, rather than decoding every intermediate box.
+        expect(bridge.renderScales, hasLength(renders + 2));
+        expect(bridge.renderScales.last, closeTo(1.5, 1e-9));
+        expect(bridge.renderUnits.skip(renders), [2, 2]);
+        controller.dispose();
+        await bridge.disposed.future;
+      },
+    );
+
+    test('a refit cannot hide a failed page jump', () async {
+      final bridge = _ControlledBridge(
+        logicalUnitCount: 3,
+        immediateLists: true,
+      );
+      final controller = _epubController(bridge, renderPdfAhead: false);
+      report(controller, 396);
+      await _openControlled(controller, bridge, '/tmp/book.pdf');
+      await drain();
+      final held = Completer<FlutterRenderedBuffer>();
+      final refit = Completer<FlutterRenderedBuffer>();
+      bridge.renderCompleters.addAll([held, refit]);
+      controller.dispatch(const ReaderUnitRequested(2, offset: 2, length: 3));
+      await drain();
+      report(controller, 594, devicePixelRatio: 2);
+      held.completeError(
+        const FlutterBridgeError(
+          kind: FlutterBridgeErrorKind.malformed,
+          message: 'target page',
+        ),
+      );
+      await drain();
+      final navigationError = controller.model.relayoutError;
+      expect(navigationError, contains('Try another copy of the file'));
+      refit.completeError(
+        const FlutterBridgeError(
+          kind: FlutterBridgeErrorKind.limitExceeded,
+          message: 'old page',
+        ),
+      );
+      await drain();
+
+      expect(controller.model.unit, 0);
+      expect(controller.model.relayoutBusy, isFalse);
+      expect(controller.model.relayoutError, navigationError);
+      // Another passive fit still concerns the old page, not the failed jump.
+      report(controller, 792, devicePixelRatio: 2);
+      await drain();
+      expect(controller.model.unit, 0);
+      expect(controller.model.relayoutError, navigationError);
+
+      // An explicit retry replaces the failure and can reach the target.
+      controller.dispatch(const ReaderUnitRequested(2, offset: 2, length: 3));
+      await drain();
+      expect(controller.model.unit, 2);
+      expect(controller.model.relayoutError, isNull);
+      expect((controller.model.anchor, controller.model.focus), (2, 5));
       controller.dispose();
       await bridge.disposed.future;
     });
@@ -7839,6 +7983,9 @@ void main() {
     controller.dispatch(const ReaderAnnotationNavigated('later'));
     await bridge.waitForOp(2);
     expect(scheduled, hasLength(1));
+    controller.dispatch(const ReaderSelectionActionsRequested());
+    scheduled.single();
+    expect(focusTargets, [ReaderFocusTarget.actions]);
     focusTargets.clear();
 
     controller.dispatch(const ReaderOpenRequested('/tmp/replacement.epub'));
