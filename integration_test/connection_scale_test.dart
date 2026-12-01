@@ -324,6 +324,7 @@ void main() {
       expect((await data.folders.list()).length, 1);
       expect(model().sourceFiles.length, paged ? 50 : count);
       await captureState('first');
+      final listings = listRequests;
       await measure('append_and_previews', () async {
         final scrolling = find.descendant(
           of: find.byType(LibraryCollection),
@@ -332,12 +333,21 @@ void main() {
         final position = tester
             .state<ScrollableState>(scrolling.first)
             .position;
-        position.jumpTo(position.maxScrollExtent);
+        final offset = position.maxScrollExtent;
+        expect(offset, greaterThan(0));
+        position.jumpTo(offset);
         await ready(100);
+        if (paged) {
+          expect(
+            tester.state<ScrollableState>(scrolling.first).position.pixels,
+            closeTo(offset, 0.1),
+            reason: 'Preview regrouping must preserve the scrolled shelf',
+          );
+        }
       });
       expect(model().sourceFiles.length, paged ? 100 : count);
+      expect(listRequests, listings, reason: 'Appending must not rescan');
       await captureState('appended');
-      final listings = listRequests;
       await measure('search', () async {
         tester
             .widget<LibraryHeader>(find.byType(LibraryHeader))
