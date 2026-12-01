@@ -107,6 +107,7 @@ All notable changes to this project will be documented in this file.
 - *(settings)* Add a Storage section for automatic downloads (#409)
 - *(catalog)* Classify catalog genres with stored Jev answers (#410)
 - *(browse)* Show catalog genres on the free-book page (#411)
+- *(search)* Filter search by genre, audience and form (#417)
 
 ### 🐛 Bug Fixes
 
@@ -194,6 +195,7 @@ All notable changes to this project will be documented in this file.
 - *(dropbox)* Reconnect a source to the Dropbox app it was connected with (#414)
 - *(dropbox)* Treat Cancel on Dropbox's sign-in page as a cancelled sign-in (#415)
 - *(dropbox)* Say only what this build knows when it can't reconnect a source (#418)
+- *(pdfium)* Acquire pinned build archives through Nix (#416)
 
 ### 🚜 Refactor
 
