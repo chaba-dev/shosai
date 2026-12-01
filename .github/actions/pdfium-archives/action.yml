@@ -22,5 +22,6 @@ runs:
           for archive in "$archives"/*; do
             nix copy --to "file://$cache" "$(readlink "$archive")"
           done
-          echo "NIX_SHOSAI_${name^^}_ARCHIVES=$archives" >> "$GITHUB_ENV"
+          # tr, not ${name^^}: macOS runners' /bin/bash is 3.2.
+          echo "NIX_SHOSAI_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_ARCHIVES=$archives" >> "$GITHUB_ENV"
         done
