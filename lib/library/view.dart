@@ -552,10 +552,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       _shell.dispatch(ShellBookOpened(book));
       return;
     }
-    _openAt = place == null ? null : (book.bookId, place);
-    controller.dispatch(LibraryBookOpened(book));
-    // A library that is busy refuses the open; the place goes with it.
-    if (!_shell.model.reading) _openAt = null;
+    // Book and destination are one intent, including while close saves defer
+    // it. A later ordinary Read supersedes both, not just the book.
+    controller.dispatch(LibraryBookOpened(book, place: place));
   }
 
   /// [place] in [to], opened from [from], the book being read, with the way
@@ -720,11 +719,16 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// effect lasts until the reader has gone, so the library refreshes after it
   /// as it did when each book was a route of its own.
   Future<void> _openBook(FlutterLibraryBook book) async {
+    final place = controller.model.readerPlace;
+    _openAt = place == null ? null : (book.bookId, place);
     _shell.dispatch(ShellBookOpened(book));
     await _shell.readerDismissed;
-    // The library drains [book]'s saves itself; the other books the reader
-    // showed are drained here, so the reload reads their final progress.
-    final shown = _shownBooks.where((id) => id != book.bookId).toList();
+  }
+
+  Future<void> _drainReaderSaves(int bookId) async {
+    // Dismissal must report before any save waits, including books switched
+    // through the shell, so the visible shelf can retain the next Read.
+    final shown = {bookId, ..._shownBooks};
     _shownBooks.clear();
     Object? failure;
     for (final id in shown) {
@@ -735,12 +739,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       }
     }
     if (failure != null) throw failure;
-  }
-
-  Future<void> _drainReaderSaves(int bookId) async {
-    await ReaderController.drainBookWrites(bookId);
-    // The other shown books have drained in _openBook. Read every open book's
-    // current record, not just the filtered/paged collection reloaded next.
+    // Read every open book's current record, not just the filtered/paged
+    // collection reloaded next.
     // Finish saving the tab list first so a just-opened tab is included too.
     await _shell.openBooksSaved;
     if (!mounted) return;

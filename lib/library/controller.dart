@@ -24,6 +24,7 @@ import 'package:shosai_flutter/notices/library_notice_text.dart';
 import 'package:shosai_flutter/notices/notices.dart';
 import 'package:shosai_flutter/opened_documents.dart';
 import 'package:shosai_flutter/core/bridge.dart';
+import 'package:shosai_flutter/reader/controller.dart' show ReaderPlace;
 
 part 'message.dart';
 part 'model.dart';
@@ -126,6 +127,9 @@ class LibraryController implements Listenable {
   /// Includes source admission and save draining, not just the reader route.
   /// PDF previews share the reader's PDFium worker and must yield to it.
   bool _readerActive = false;
+  LibraryMessage? _pendingRead;
+  (String, FlutterLibraryBook)? _admittedEdition;
+  bool _editionsStale = false;
   Timer? _searchTimer;
   int _loadRevision = 0;
   int _queryRevision = 0;
@@ -199,6 +203,13 @@ class LibraryController implements Listenable {
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
         message is! _LibraryCleanupStatusChanged) {
+      return;
+    }
+    if (_model.savingReader &&
+        (message is LibraryBookOpened ||
+            message is LibraryEditionOpened && !message.choose ||
+            message is LibrarySourceFileOpened)) {
+      _pendingRead = message;
       return;
     }
     switch (message) {
@@ -416,7 +427,7 @@ class LibraryController implements Listenable {
         }
         _emit(_model.copyWith(discoveryProgress: null));
       case LibraryBookOpened():
-        _open(message.book);
+        _open(message.book, place: message.place);
       case LibraryEditionOpened():
         _openEdition(message.edition, choose: message.choose);
       case LibrarySourceFileOpened():
@@ -426,6 +437,9 @@ class LibraryController implements Listenable {
           // Transfer to the reader before admission releases its busy effect,
           // so queued platform intake cannot steal the handoff.
           _openReader(message.book);
+          if (message.editionId case final id?) {
+            _admittedEdition = (id, message.book);
+          }
         }
       case LibraryBookRemovalRequested():
         _requestRemoval(message.book);
@@ -467,6 +481,7 @@ class LibraryController implements Listenable {
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
           if (!message.append) {
+            _editionsStale = false;
             _displayedQuery = _model.query;
             _displayedFormat = _model.format;
             _displayedSort = message.sort;
@@ -611,6 +626,10 @@ class LibraryController implements Listenable {
         _publishCovers();
         _emit(_model.copyWith(coverRevision: _model.coverRevision + 1));
         _load();
+      case _LibraryReaderDismissed():
+        if (_ownsAdapter(message.revision)) {
+          _emit(_model.copyWith(savingReader: true));
+        }
       case _LibraryReaderClosed():
         _readerActive = false;
         if (message.finishAdmission) {
@@ -620,6 +639,9 @@ class LibraryController implements Listenable {
           _disposeBridgeIfIdle();
         }
         if (_closing) break;
+        // A cancelled or superseded close refresh can leave the old page on
+        // screen. It must not restore preferences changed by the reader.
+        _editionsStale = true;
         if (message.error case final error?) {
           _emit(_model.copyWith(error: error));
         }
@@ -633,7 +655,12 @@ class LibraryController implements Listenable {
         _activeBusyEffects -= 1;
         if (message.loading) _activeLoadEffects -= 1;
         if (!_closing) {
-          _emit(_model.copyWith(busy: _activeBusyEffects > 0));
+          _emit(
+            _model.copyWith(
+              busy: _activeBusyEffects > 0,
+              savingReader: _model.savingReader && _activeBusyEffects > 0,
+            ),
+          );
         }
         _disposeBridgeIfIdle();
       case _LibraryCoverLoaded():
@@ -702,6 +729,14 @@ class LibraryController implements Listenable {
         if (message.revision == _cleanupRevision) {
           _emit(_model.copyWith(providerCleanupPending: message.pending));
         }
+    }
+    // A visible shelf can receive Read while the dismissed reader still owns
+    // its saves. Keep the last explicit choice, but never overlap readers or
+    // let it bypass a mutation's busy effect.
+    if (_pendingRead case final read?
+        when !_closing && !_readerActive && !_model.busy) {
+      _pendingRead = null;
+      dispatch(read);
     }
     _importOpenedDocuments();
   }
@@ -1307,33 +1342,25 @@ class LibraryController implements Listenable {
     }());
   }
 
-  void _open(FlutterLibraryBook book) {
+  void _open(FlutterLibraryBook book, {ReaderPlace? place}) {
     // A read is independent of a shelf refresh, but not another reader or
     // mutation. In particular Add's refresh must not swallow explicit Read.
     if (_closing || _activeBusyEffects > _activeLoadEffects) return;
-    _openReader(book);
+    _openReader(book, place: place);
   }
 
-  void _openEdition(BookEdition edition, {required bool choose}) {
+  void _openEdition(BookEdition requested, {required bool choose}) {
     final host = _bridge;
     if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    // Only an accepted replacement load makes the pre-close page current.
+    final visible = !_editionsStale && _model.loadError == null
+        ? _model.editions
+              ?.where((edition) => edition.id == requested.id)
+              .firstOrNull
+        : null;
     final editions = (host as LibraryEditionsHost).editions;
     final revision = ++_adapterRevision;
     final filter = _model.format;
-    final candidates = edition.files
-        .where((f) => filter == null || f.format.name == filter.name)
-        .toList();
-    final selected = edition.preferred;
-    final resume =
-        selected != null &&
-            !selected.unavailable &&
-            candidates.any((f) => f.key == selected.key)
-        ? selected
-        : candidates.length == 1 &&
-              !candidates.single.unavailable &&
-              edition.possibleMatches.isEmpty
-        ? candidates.single
-        : null;
     final cancellation = _sourceCancellation = CancellationToken();
     _readerActive = true;
     _previewSources(const []);
@@ -1343,6 +1370,58 @@ class LibraryController implements Listenable {
       String? error;
       LibraryMessage? next;
       try {
+        // Close refresh resets paging. A queued card can be outside that first
+        // page and carry a preference that Read as has since replaced.
+        final catalog = visible == null
+            ? await editions.all(
+                sources: [
+                  for (final source in _model.sourceFiles) source.locator,
+                ],
+              )
+            : const <BookEdition>[];
+        cancellation.throwIfCancelled();
+        if (!_ownsAdapter(revision)) return;
+        final edition =
+            visible ??
+            catalog.where((edition) => edition.id == requested.id).firstOrNull;
+        if (edition == null) {
+          // Only a vanished provisional edition can use the admission mapping.
+          // Resolve its admitted file again rather than reopening stale state.
+          if (_admittedEdition case (
+            final id,
+            final book,
+          ) when !choose && id == requested.id) {
+            final admitted = catalog
+                .expand((edition) => edition.files)
+                .where((file) => file.book?.id == book.bookId)
+                .firstOrNull;
+            if (admitted?.book case final current?
+                when filter == null || admitted!.format.name == filter.name) {
+              opening = true;
+              dispatch(
+                _LibrarySourceFileAdmitted(
+                  (host as LibraryEditionsHost).editionBook(current),
+                  revision,
+                ),
+              );
+            }
+          }
+          return;
+        }
+        final candidates = edition.files
+            .where((f) => filter == null || f.format.name == filter.name)
+            .toList();
+        final selected = edition.preferred;
+        final resume =
+            selected != null &&
+                !selected.unavailable &&
+                candidates.any((f) => f.key == selected.key)
+            ? selected
+            : candidates.length == 1 &&
+                  !candidates.single.unavailable &&
+                  edition.possibleMatches.isEmpty
+            ? candidates.single
+            : null;
         final choice = !choose && resume != null
             ? EditionChoice(EditionAction.read, resume.key)
             : await _pickEdition?.call(edition, filter);
@@ -1372,7 +1451,13 @@ class LibraryController implements Listenable {
             cancellation.throwIfCancelled();
             if (!_ownsAdapter(revision)) return;
             opening = true;
-            dispatch(_LibrarySourceFileAdmitted(book, revision));
+            dispatch(
+              _LibrarySourceFileAdmitted(
+                book,
+                revision,
+                editionId: file.book == null ? edition.id : null,
+              ),
+            );
           case EditionAction.separate:
             if (file != null) await editions.separate(edition.id, file.key);
           case EditionAction.group:
@@ -1429,11 +1514,13 @@ class LibraryController implements Listenable {
     }());
   }
 
-  void _openReader(FlutterLibraryBook book) {
+  void _openReader(FlutterLibraryBook book, {ReaderPlace? place}) {
     final revision = ++_adapterRevision;
+    _admittedEdition = null;
     _readerActive = true;
     _previewSources(const []);
     _beginEffect();
+    _emit(_model.copyWith(readerPlace: place));
     unawaited(() async {
       BigInt? cancellation;
       String? error;
@@ -1476,6 +1563,7 @@ class LibraryController implements Listenable {
         }
         if (!_ownsAdapter(revision)) return;
         await _openBook(book);
+        dispatch(_LibraryReaderDismissed(revision));
         await _drainReaderSaves(book.bookId);
       } catch (failure) {
         if (_ownsAdapter(revision)) {

@@ -677,15 +677,39 @@ class _LibraryGrid extends StatefulWidget {
 
 class _LibraryGridState extends State<_LibraryGrid> {
   final ScrollController _scroll = ScrollController();
+  final Set<int> _shelfPointers = {};
+  List<Object>? _touchedItems;
+  bool _retainedEditionCovers = false;
   final _editionCoverFiles = <BookEdition, EditionFile>{};
   final _editionBooks = <int, FlutterLibraryBook>{};
   final _editionSources = <BookLocator, LibrarySourceFile>{};
+
+  void _releaseShelfTouch(PointerEvent event) {
+    _shelfPointers.remove(event.pointer);
+    // Let the tap recognizer dispatch before a reorder can unmount its card.
+    // A cancelled tap/scroll releases the snapshot too; down never opens it.
+    scheduleMicrotask(() {
+      if (mounted && _shelfPointers.isEmpty && _touchedItems != null) {
+        setState(() {
+          _touchedItems = null;
+          if (_retainedEditionCovers) {
+            _retainedEditionCovers = false;
+            _selectEditionCovers();
+            _indexEditionCovers();
+          }
+        });
+      }
+    });
+  }
 
   // Source previews replace backing records without changing the editions.
   // Select once per edition snapshot, including for coverless grouped files.
   void _selectEditionCovers() {
     _editionCoverFiles.clear();
-    for (final edition in widget.model.editions ?? const <BookEdition>[]) {
+    for (final edition in [
+      ...?widget.model.editions,
+      ...?_touchedItems?.whereType<BookEdition>(),
+    ]) {
       _editionCoverFiles[edition] = edition.coverFile;
     }
   }
@@ -728,7 +752,10 @@ class _LibraryGridState extends State<_LibraryGrid> {
       oldWidget.model.editions,
       widget.model.editions,
     );
-    if (editionsChanged) _selectEditionCovers();
+    if (editionsChanged) {
+      if (_touchedItems != null) _retainedEditionCovers = true;
+      _selectEditionCovers();
+    }
     if (editionsChanged ||
         !identical(oldWidget.model.books, widget.model.books) ||
         !identical(oldWidget.model.sourceFiles, widget.model.sourceFiles)) {
@@ -751,6 +778,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
   /// reads the model the widget was last built with. A mutation error (a
   /// partial import, say) is a different surface and does not stop paging.
   bool get _canRequestNextPage =>
+      // The held page's extent does not describe the refreshed shelf. Release
+      // rebuilds it and the post-frame trigger checks the live extent instead.
+      _touchedItems == null &&
       widget.model.hasMore &&
       !widget.model.loading &&
       widget.model.loadError == null &&
@@ -837,7 +867,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
           (file) =>
               !file.unavailable && widget.openBookIds.contains(file.book?.id),
         ),
-        onPressed: model.busy
+        onPressed: model.busy && !model.savingReader
             ? null
             : () => widget.openEdition?.call(item, false),
         action: ShadTooltip(
@@ -891,7 +921,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     : l10n.libraryBookUnavailable,
               ),
         progress: 0,
-        onPressed: model.busy ? null : () => widget.openSourceFile?.call(item),
+        onPressed: model.busy && !model.savingReader
+            ? null
+            : () => widget.openSourceFile?.call(item),
       );
     }
     final book = item as FlutterLibraryBook;
@@ -966,7 +998,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
     final padding = _collectionPadding(layout);
     final spacing = _sectionSpacing(layout);
     final loadingMore = widget.model.loadingMore;
-    final items = <Object>[
+    var items = <Object>[
       ...?widget.model.editions,
       if (widget.model.editions == null) ...[
         ...widget.model.books,
@@ -996,7 +1028,10 @@ class _LibraryGridState extends State<_LibraryGrid> {
         return title(a).toLowerCase().compareTo(title(b).toLowerCase());
       });
     }
-    return LayoutBuilder(
+    // Even keyed lazy children are disposed when Recent moves them offscreen.
+    // Hold the visible order until all pointers end, not the controller state.
+    items = _touchedItems ?? items;
+    final content = LayoutBuilder(
       builder: (context, constraints) {
         final available = constraints.maxWidth - padding.horizontal;
         final shelf = LibraryShelf.of(
@@ -1089,7 +1124,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             ),
                             loadCover: widget.loadCover,
                             loadSourceCover: widget.loadSourceCover,
-                            onOpen: widget.model.busy
+                            onOpen:
+                                widget.model.busy && !widget.model.savingReader
                                 ? null
                                 : () => widget.openEdition?.call(item, false),
                             onChoose: widget.model.busy
@@ -1105,7 +1141,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             demandRevision: widget.model.coverRevision,
                             loadCover: widget.loadSourceCover,
                             shelf: shelf,
-                            onPressed: widget.model.busy
+                            onPressed:
+                                widget.model.busy && !widget.model.savingReader
                                 ? null
                                 : () => widget.openSourceFile?.call(file),
                           );
@@ -1166,6 +1203,15 @@ class _LibraryGridState extends State<_LibraryGrid> {
           ],
         );
       },
+    );
+    return Listener(
+      onPointerDown: (event) {
+        _shelfPointers.add(event.pointer);
+        _touchedItems ??= items;
+      },
+      onPointerUp: _releaseShelfTouch,
+      onPointerCancel: _releaseShelfTouch,
+      child: content,
     );
   }
 }
