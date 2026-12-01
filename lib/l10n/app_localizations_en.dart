@@ -1687,6 +1687,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catalogAboutBook => 'About this book';
 
   @override
+  String get catalogGenre => 'Genre';
+
+  @override
+  String get catalogForm => 'Form';
+
+  @override
+  String get catalogAudience => 'Audience';
+
+  @override
   String get catalogSeries => 'Series';
 
   @override

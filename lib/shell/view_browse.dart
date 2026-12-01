@@ -1075,7 +1075,13 @@ class _CatalogBookPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (details.book.sources.isNotEmpty) ...[
-                _CatalogEyebrow(details.book.sources.join(' · ')),
+                _CatalogEyebrow(
+                  [
+                    ...details.book.sources,
+                    for (final genre in details.genres)
+                      if (genre.primary) _genreLabel(context, genre),
+                  ].join(' · '),
+                ),
                 const SizedBox(height: ShosaiTokens.space2),
               ],
               Text(details.book.title, style: shellScreenTitleStyle(layout)),
@@ -1529,6 +1535,13 @@ List<(String, String)> _subjectTags(List<String> subjects) {
 }
 
 /// The sources above a book title, in the sidebar's small-caps label style.
+/// A taxonomy value's label in the interface language. The catalog carries
+/// English and Japanese labels; other languages read English.
+String _genreLabel(BuildContext context, CatalogGenre genre) =>
+    Localizations.localeOf(context).languageCode == 'ja'
+    ? genre.labelJa
+    : genre.labelEn;
+
 class _CatalogEyebrow extends StatelessWidget {
   const _CatalogEyebrow(this.label);
   final String label;
@@ -1570,7 +1583,17 @@ class _CatalogAboutBook extends StatelessWidget {
               ? name
               : l10n.catalogSeriesPosition(name, s.position!),
     ];
+    String labels(String kind) => [
+      for (final genre in details.genres)
+        if (genre.kind == kind) _genreLabel(context, genre),
+    ].join(' · ');
     final facts = [
+      for (final (kind, label) in [
+        ('genre', l10n.catalogGenre),
+        ('form', l10n.catalogForm),
+        ('audience', l10n.catalogAudience),
+      ])
+        if (labels(kind) case final text when text.isNotEmpty) (label, text),
       if (series.isNotEmpty) (l10n.catalogSeries, series.join('\n')),
       if (details.wordCount case final words?)
         (l10n.catalogLength, l10n.catalogWordCount(words)),

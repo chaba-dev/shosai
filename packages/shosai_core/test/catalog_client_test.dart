@@ -181,6 +181,30 @@ void main() {
         (name: 'Austen novels', position: 2),
         (name: 'Classics', position: null),
       ]);
+      // The primary genre leads, ahead of a genre earlier in the taxonomy.
+      expect(book.genres, [
+        (
+          id: 'romance',
+          kind: 'genre',
+          labelEn: 'Romance',
+          labelJa: '恋愛',
+          primary: true,
+        ),
+        (
+          id: 'literary',
+          kind: 'genre',
+          labelEn: 'Literary fiction',
+          labelJa: '純文学',
+          primary: false,
+        ),
+        (
+          id: 'novel',
+          kind: 'form',
+          labelEn: 'Novel',
+          labelJa: '長編小説',
+          primary: false,
+        ),
+      ]);
       expect(book.moreByAuthor, isEmpty);
       final cat = (await client.book('cat'))!;
       expect((cat.summary, cat.readingEase), (null, -13));
@@ -499,8 +523,8 @@ void main() {
 
       expect(assignments(), [
         ['cat', 'literary', 'genre', '純文学', 1],
-        ['pride', 'romance', 'genre', '恋愛', 1],
         ['pride', 'literary', 'genre', '純文学', 0],
+        ['pride', 'romance', 'genre', '恋愛', 1],
         ['pride', 'novel', 'form', '長編小説', 0],
       ]);
 
@@ -572,7 +596,9 @@ void main() {
         PRAGMA user_version = 4''');
     db.close();
     expect((await client.search(query: 'Pride')).single.id, 'pride');
-    expect((await client.book('pride'))!.summary, 'Courtship, at length.');
+    final pride = (await client.book('pride'))!;
+    expect(pride.summary, 'Courtship, at length.');
+    expect(pride.genres, isEmpty);
   });
 
   test(
@@ -791,8 +817,8 @@ void _fixture(Directory root, Directory snapshot) {
 Of manners.', 121533, '2022-01-01', 'aozora'),
         ('cat', NULL, -13, NULL, NULL, NULL, NULL);
       INSERT INTO book_series VALUES ('pride', 'Austen novels', 2), ('pride', 'Classics', NULL);
-      INSERT INTO genres VALUES ('romance', 'genre', 'Romance', '恋愛', 0),
-        ('literary', 'genre', 'Literary fiction', '純文学', 1),
+      INSERT INTO genres VALUES ('romance', 'genre', 'Romance', '恋愛', 1),
+        ('literary', 'genre', 'Literary fiction', '純文学', 0),
         ('children', 'audience', 'Children', '児童', 2),
         ('novel', 'form', 'Novel', '長編小説', 3),
         ('short_stories', 'form', 'Short stories', '短編・短編集', 4);

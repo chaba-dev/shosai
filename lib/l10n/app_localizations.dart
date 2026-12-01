@@ -2754,6 +2754,24 @@ abstract class AppLocalizations {
   /// **'About this book'**
   String get catalogAboutBook;
 
+  /// Label for a free book's genres in About this book.
+  ///
+  /// In en, this message translates to:
+  /// **'Genre'**
+  String get catalogGenre;
+
+  /// Label for a free book's form, such as Novel or Short stories.
+  ///
+  /// In en, this message translates to:
+  /// **'Form'**
+  String get catalogForm;
+
+  /// Label for who a free book is written for, such as Children.
+  ///
+  /// In en, this message translates to:
+  /// **'Audience'**
+  String get catalogAudience;
+
   /// No description provided for @catalogSeries.
   ///
   /// In en, this message translates to:
