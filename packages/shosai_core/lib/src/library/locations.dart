@@ -98,12 +98,23 @@ final class LibraryLocations {
   /// Metadata is stored per file, not in a size-limited preference value.
   /// A file that may be removed content stays out until [hideRemovedCopies]
   /// has read it.
-  Future<List<({String locationId, LocationEntry entry})>>
-  catalog() => _store.read(
+  Future<List<({String locationId, LocationEntry entry})>> catalog({
+    List<BookLocator>? locators,
+  }) => _store.read(
     (db) => [
       for (final row in db.select(
         '''SELECT location_id, locator_key, name, size, revision, folder_name
-           FROM library_source_files f WHERE NOT ($_unreadRemovedSuspect)''',
+           FROM library_source_files f WHERE NOT ($_unreadRemovedSuspect)
+           ${locators == null ? '' : '''AND (location_id, locator_key) IN (
+             SELECT json_extract(value, '\$[0]'), json_extract(value, '\$[1]')
+             FROM json_each(?))'''}''',
+        locators == null
+            ? const []
+            : [
+                jsonEncode([
+                  for (final l in locators) [l.locationId, l.key],
+                ]),
+              ],
       ))
         (
           locationId: row.columnAt(0) as String,
@@ -119,14 +130,62 @@ final class LibraryLocations {
     ],
   );
 
+  /// Connections with eligible cached offers, without transferring those files.
+  Future<Set<String>> catalogLocations() => _store.read(
+    (db) => {
+      for (final row in db.select('''SELECT DISTINCT f.location_id
+        FROM library_source_files f
+        JOIN library_locations l ON l.id = f.location_id AND l.removed = 0
+        WHERE NOT ($_unreadRemovedSuspect)'''))
+        row.columnAt(0) as String,
+    },
+  );
+
+  /// Worker-local visibility for edition paging. Uses the same removed-content
+  /// rule as [catalog], without sending the entire listing to the caller.
+  static Iterable<BookLocator> catalogKeysInTransaction(
+    Database db,
+    List<String> locationIds, {
+    BookLocator? locator,
+  }) => db
+      .select(
+        '''SELECT f.location_id, f.locator_key FROM library_source_files f
+       JOIN library_locations l ON l.id = f.location_id AND l.removed = 0
+       WHERE f.location_id IN (SELECT value FROM json_each(?))
+         AND NOT ($_unreadRemovedSuspect)
+         ${locator == null ? '' : 'AND f.location_id = ? AND f.locator_key = ?'}''',
+        [
+          jsonEncode(locationIds),
+          if (locator != null) ...[locator.locationId, locator.key],
+        ],
+      )
+      .map(
+        (row) => (
+          locationId: row.columnAt(0) as String,
+          key: row.columnAt(1) as String,
+        ),
+      );
+
   /// The stored previews of unopened source files, without their covers.
   /// A preview is kept only while its file is listed unchanged, so each
   /// belongs to the file now in the catalog.
-  Future<Map<BookLocator, SourcePreview>> previews() => _store.read(
+  Future<Map<BookLocator, SourcePreview>> previews({
+    List<BookLocator>? locators,
+  }) => _store.read(
     (db) => {
       for (final row in db.select(
         '''SELECT location_id, locator_key, title, author, cover IS NOT NULL, protection
-           FROM library_source_previews''',
+           FROM library_source_previews
+           ${locators == null ? '' : '''WHERE (location_id, locator_key) IN (
+             SELECT json_extract(value, '\$[0]'), json_extract(value, '\$[1]')
+             FROM json_each(?))'''}''',
+        locators == null
+            ? const []
+            : [
+                jsonEncode([
+                  for (final l in locators) [l.locationId, l.key],
+                ]),
+              ],
       ))
         (
           locationId: row.columnAt(0) as String,
@@ -506,36 +565,50 @@ final class LibraryLocations {
     };
     final known = <String>{};
     final present = entries.map((entry) => entry.key).toSet();
-    db.execute('DELETE FROM library_source_files WHERE location_id = ?', [id]);
-    for (final listed in entries) {
-      final entry = listed.withKnownSize();
-      // A digest the provider reports now outranks every earlier record.
-      final provided = _verifiedSha(entry);
-      final admission = admitted[entry.key];
-      final hiddenFile = hidden[entry.key];
-      // A hidden file stays hidden only while its bytes are shown to be the
-      // same: by its digest, or by an unchanged provider revision.
-      final unchanged = admission != null
-          ? admission.size == entry.size &&
-                admission.revision == entry.revision &&
-                (provided ?? admission.hash) == admission.hash
-          : hiddenFile != null &&
-                _identifies(
-                  hiddenFile.hash,
-                  hiddenFile.size,
-                  hiddenFile.revision,
-                  entry,
-                );
-      if (unchanged ||
-          _reconnected(db, id, entry, removedAdmitted, removedHidden)) {
-        known.add(entry.key);
-      } else {
-        final read = digests[entry.key];
-        db.execute(
-          '''INSERT INTO library_source_files
-          (location_id, locator_key, name, size, revision, folder_name, content_hash)
-          VALUES (?, ?, ?, ?, ?, ?, ?)''',
-          [
+    db.execute(
+      '''DELETE FROM library_source_files WHERE location_id = ?
+         AND locator_key NOT IN (SELECT value FROM json_each(?))''',
+      [id, jsonEncode(present.toList())],
+    );
+    final write = db.prepare('''INSERT INTO library_source_files
+      (location_id, locator_key, name, size, revision, folder_name, content_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(location_id, locator_key) DO UPDATE SET
+        name = excluded.name, size = excluded.size, revision = excluded.revision,
+        folder_name = excluded.folder_name, content_hash = excluded.content_hash
+      WHERE name IS NOT excluded.name OR size IS NOT excluded.size
+         OR revision IS NOT excluded.revision OR folder_name IS NOT excluded.folder_name
+         OR content_hash IS NOT excluded.content_hash''');
+    try {
+      for (final listed in entries) {
+        final entry = listed.withKnownSize();
+        // A digest the provider reports now outranks every earlier record.
+        final provided = _verifiedSha(entry);
+        final admission = admitted[entry.key];
+        final hiddenFile = hidden[entry.key];
+        // A hidden file stays hidden only while its bytes are shown to be the
+        // same: by its digest, or by an unchanged provider revision.
+        final unchanged = admission != null
+            ? admission.size == entry.size &&
+                  admission.revision == entry.revision &&
+                  (provided ?? admission.hash) == admission.hash
+            : hiddenFile != null &&
+                  _identifies(
+                    hiddenFile.hash,
+                    hiddenFile.size,
+                    hiddenFile.revision,
+                    entry,
+                  );
+        if (unchanged ||
+            _reconnected(db, id, entry, removedAdmitted, removedHidden)) {
+          known.add(entry.key);
+          db.execute(
+            'DELETE FROM library_source_files WHERE location_id = ? AND locator_key = ?',
+            [id, entry.key],
+          );
+        } else {
+          final read = digests[entry.key];
+          write.execute([
             id,
             entry.key,
             entry.name,
@@ -549,9 +622,11 @@ final class LibraryLocations {
                         read.revision == entry.revision
                     ? read.hash
                     : null),
-          ],
-        );
+          ]);
+        }
       }
+    } finally {
+      write.close();
     }
     // Removed content is hidden at whatever key or revision it is listed.
     known.addAll(hideRemovedSourceFiles(db, locationId: id));
