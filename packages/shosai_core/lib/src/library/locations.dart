@@ -51,6 +51,35 @@ final class LibraryLocations {
 
   final Store _store;
 
+  /// Offer only files needing no identity/removal reconciliation. This
+  /// read-only shortcut is conservative: ambiguous files wait for scan().
+  Future<Set<String>> provisionalKeys(String id, List<LocationEntry> batch) =>
+      _store.read(
+        (db) => {
+          for (final row in db.select(
+            '''
+          WITH candidates AS (SELECT value ->> 0 AS key, value ->> 1 AS size,
+            value ->> 2 AS sha FROM json_each(?))
+          SELECT key FROM candidates c WHERE NOT EXISTS (
+            SELECT 1 FROM library_removed_contents r WHERE r.size IS NULL OR
+            c.size IS NULL OR r.size = c.size OR r.content_hash = c.sha)
+          AND NOT EXISTS (SELECT 1 FROM library_source_admissions a JOIN library_locations l
+            ON l.id = a.location_id WHERE a.locator_key = c.key AND (l.id = ? OR l.removed = 1))
+          AND NOT EXISTS (SELECT 1 FROM library_hidden_source_files h JOIN library_locations l
+            ON l.id = h.location_id WHERE h.locator_key = c.key AND (l.id = ? OR l.removed = 1))
+          ''',
+            [
+              jsonEncode([
+                for (final e in batch) [e.key, e.size, _verifiedSha(e)],
+              ]),
+              id,
+              id,
+            ],
+          ))
+            row.columnAt(0) as String,
+        },
+      );
+
   /// Existing opaque file keys can identify a root-scoped source when fresh
   /// authorization cannot read the old account's identity.
   Future<List<String>> connectionKeys(String id) => _store.read(

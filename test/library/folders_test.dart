@@ -140,13 +140,14 @@ class _RecursiveLocation extends _PagedLocation
 
 class _SourceBridge extends HarnessBridge implements LibraryFoldersHost {
   _SourceBridge(this.folders, {super.books});
+  Future<FlutterLibraryBook> Function(LibrarySourceFile)? onRead;
   @override
   final LibraryFolders folders;
   @override
   Future<FlutterLibraryBook> admitSourceFile(
     LibrarySourceFile file, {
     CancellationToken? cancellation,
-  }) => throw StateError('No content reads');
+  }) => onRead?.call(file) ?? (throw StateError('No content reads'));
 }
 
 final class _EditionInspector implements BookInspector {
@@ -966,6 +967,108 @@ void main() {
     );
   }
 
+  testWidgets('the first discovered book opens before the next listing page', (
+    tester,
+  ) async {
+    const HarnessView(size: Size(960, 720)).apply(tester);
+    final gate = Completer<void>();
+    final location = _RecursiveLocation('shelf')..afterPage = () => gate.future;
+    final provider = _FixtureProvider('shelf')..locations['shelf'] = location;
+    final (directory, store, folders) = (await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('progressive');
+      const name = 'The Secret Garden.epub';
+      File(
+        'packages/shosai_core/test/fixtures/sample.epub',
+      ).copySync('${directory.path}/$name');
+      final disk = await FolderLocation.open('shelf', directory.path);
+      location.tree = [
+        [(entry: await disk.stat(name), depth: 0)],
+      ];
+      final store = await Store.open('${directory.path}/library.sqlite3');
+      final folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [provider],
+      );
+      await folders.add(
+        LibraryConnection('shelf', 'Classics', 'fixture', {
+          'root': directory.path,
+        }),
+      );
+      return (directory, store, folders);
+    }))!;
+    final bridge = _SourceBridge(folders, books: [])
+      ..onRead = (f) async {
+        // Let the cancelled listing unwind and use the real folder for bytes.
+        provider.locations.clear();
+        gate.complete();
+        final admitted = await folders.importEntry(f.locationId, f.entry);
+        return FlutterLibraryBook(
+          bookId: admitted.id,
+          title: f.title,
+          format: FlutterBookFormat.epub,
+          pathKey: f.entry.key,
+          managed: false,
+          progress: 0,
+          dateAdded: '2026-01-01',
+        );
+      };
+    addTearDown(() async {
+      if (!gate.isCompleted) gate.complete();
+      await tester.pumpWidget(const SizedBox());
+      var drained = false;
+      unawaited(folders.close().then((_) => drained = true));
+      for (var i = 0; !drained && i < 100; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      expect(drained, true);
+      await tester.runAsync(() async {
+        await store.close();
+        await directory.delete(recursive: true);
+      });
+    });
+    await tester.pumpWidget(
+      productionShell(
+        home: ProductShell(
+          bridgeFactory: () => bridge,
+          readerBuilder: (_, book, _, _, _, _, _, _, _, _) =>
+              Text('Reading ${book.title}'),
+        ),
+      ),
+    );
+    for (
+      var i = 0;
+      i < 100 && find.text('The Secret Garden').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+    expect(find.textContaining('1 book found'), findsOneWidget);
+    expect((await tester.runAsync(LibraryLocations(store).catalog))!, isEmpty);
+    await captureHarnessArtifact(tester, 'progressive-first-book');
+    await tester.tap(find.text('The Secret Garden').last);
+    for (
+      var i = 0;
+      i < 200 && find.text('Reading The Secret Garden').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+    expect(find.text('Reading The Secret Garden'), findsOneWidget);
+  });
+
   test(
     'replaced, cancelled and disposed discovery cannot restore stale activity',
     () async {
@@ -1001,9 +1104,10 @@ void main() {
         () async => '${directory.path}/unused',
         BookFileCache(store, '${directory.path}/cache'),
         providers: [provider],
+        previewers: const {},
       );
       await folders.add(LibraryConnection('one', 'Books', 'fixture', const {}));
-      final bridge = _SourceBridge(folders);
+      final bridge = _SourceBridge(folders, books: const []);
       final controller = LibraryController(
         bridge: bridge,
         confirmRemoval: (_) async => true,
@@ -1030,23 +1134,92 @@ void main() {
       controller.dispatch(const LibraryStarted());
       await until(() => gates.length == 1);
       expect(controller.model.discoveryProgress?.booksFound, 1);
+      expect(controller.model.provisional.single.title, 'One');
+      expect(await LibraryLocations(store).catalog(), isEmpty);
       controller.dispatch(const LibraryRefreshed());
       expect(controller.model.discoveryProgress, null);
       gates.first.complete();
       await until(() => gates.length == 2);
       expect(controller.model.discoveryProgress?.booksFound, 1);
       expect(controller.model.loadError, null);
+      final held = controller.model.provisional.single;
       controller.dispatch(const LibraryOperationCancelled());
       expect(controller.model.discoveryProgress, null);
       gates[1].complete();
       await until(() => !controller.model.loading);
       expect(controller.model.discoveryProgress, null);
+      expect(controller.model.provisional, isEmpty);
       expect(controller.model.loadError, 'Library check cancelled.');
+      var admissions = 0;
+      bridge.onRead = (_) async {
+        admissions++;
+        return harnessLibraryBooks().first;
+      };
+      controller.dispatch(LibrarySourceFileOpened(held));
+      expect(admissions, 0);
+      location.tree = [
+        for (var page = 0; page < 10; page++)
+          [
+            for (var i = 0; i < 100; i++)
+              (
+                entry: LocationEntry(
+                  key: '$page/$i',
+                  name: 'Book $page-$i.pdf',
+                  isDirectory: false,
+                ),
+                depth: 0,
+              ),
+          ],
+      ];
+      final firstPage = Completer<void>();
+      gates.add(firstPage);
+      location.afterPage = () => firstPage.future;
+      final timer = Stopwatch()..start();
       controller.dispatch(const LibraryRefreshed());
-      await until(() => gates.length == 3);
+      await until(() => controller.model.provisional.length == libraryPageSize);
+      expect(controller.model.scanReadEnabled, isTrue);
+      final provisionalTime = timer.elapsedMilliseconds;
+      firstPage.complete();
+      await until(() => !controller.model.loading);
+      final fullTime = timer.elapsedMilliseconds;
+      expect(controller.model.sourceFiles, hasLength(1000));
+      timer.reset();
+      final openGate = Completer<LibraryModel>();
+      provider.beforeOpen = () async {
+        openGate.complete(controller.model);
+      };
+      final lastGate = Completer<void>();
+      gates.add(lastGate);
+      location.afterPage = () => lastGate.future;
+      controller.dispatch(const LibraryRefreshed());
+      final cached = await openGate.future;
+      final cachedTime = timer.elapsedMilliseconds;
+      expect(cached.sourceFiles, hasLength(1000));
+      expect(cached.scanReadEnabled, isTrue);
+      // Useful for fixture measurements, without making timing a test contract.
+      if (Platform.environment.containsKey('SHOSAI_MEASURE_SCAN')) {
+        debugPrint(
+          'First provisional: ${provisionalTime}ms; full: ${fullTime}ms; cached before provider open: ${cachedTime}ms',
+        );
+      }
+      provider.beforeOpen = null;
+      await until(() => controller.model.discoveryProgress?.booksFound == 100);
+      controller.dispatch(LibrarySourceFileOpened(cached.sourceFiles.first));
+      expect(admissions, 1);
+      final afterClose = Completer<void>();
+      gates.add(afterClose);
+      location.afterPage = () => afterClose.future;
+      lastGate.complete();
+      await until(
+        () => controller.model.scanReadEnabled && controller.model.savingReader,
+      );
+      controller.dispatch(
+        LibrarySourceFileOpened(controller.model.sourceFiles.last),
+      );
+      expect(admissions, 2);
       controller.dispose();
       final disposed = controller.model;
-      gates[2].complete();
+      afterClose.complete();
       await until(() => bridge.isDisposed);
       expect(identical(controller.model, disposed), true);
     },
@@ -1117,9 +1290,31 @@ void main() {
       for (final id in provider.locations.keys) {
         await folders.add(LibraryConnection(id, id, 'fixture', {'root': id}));
       }
+      // The first source commits independently. Cancelling the next source
+      // must leave the first available even if its retry cannot list it.
+      final partial = CancellationToken();
+      await expectLater(
+        folders.discover(
+          cancellation: partial,
+          onProgress: (p) {
+            if (p.sourceIndex == 2) partial.cancel();
+          },
+        ),
+        throwsA(isA<CoreException>()),
+      );
+      recursive.failure = const LocationException(LocationFailure.offline);
+      final retry = await folders.discover();
+      expect(
+        retry
+            .where((f) => f.failure == LocationFailure.offline)
+            .map((f) => f.entry.key),
+        ['book', 'pdf'],
+      );
+      recursive.failure = null;
       final progress = <LibraryDiscoveryProgress>[];
       expect(
         (await folders.discover(
+          refresh: true,
           onProgress: progress.add,
         )).map((f) => '${f.locationId}/${f.entry.key}'),
         ['recursive/book', 'recursive/pdf', 'fallback/pdf'],
@@ -1402,13 +1597,14 @@ void main() {
         inspectors: {BookFormat.epub: const EpubInspector()},
       );
       final locations = LibraryLocations(store);
+      final provider = _FixtureProvider(source.path);
       final folders = LibraryFolders(
         Preferences(store),
         library,
         locations,
         () async => '${directory.path}/staged.epub',
         BookFileCache(store, '${directory.path}/cache'),
-        providers: [_FixtureProvider(source.path)],
+        providers: [provider],
       );
       addTearDown(folders.close);
       await folders.add(
@@ -1431,8 +1627,60 @@ void main() {
       file.setLastModifiedSync(DateTime(2001));
       expect(await folders.discover(refresh: true), isEmpty);
       final moved = file.renameSync('${source.path}/moved.epub');
-      expect(await folders.discover(refresh: true), isEmpty);
+      final provisional = <LibrarySourceFile>[];
+      expect(
+        await folders.discover(
+          refresh: true,
+          onBatch: (_, _, files) => provisional.addAll(files),
+        ),
+        isEmpty,
+      );
+      expect(
+        provisional,
+        isEmpty,
+        reason: 'Do not briefly offer a moved copy of removed content.',
+      );
       expect((await locations.hidden()).single.entry.name, 'moved.epub');
+      final safe = (
+        entry: const LocationEntry(
+          key: 'same',
+          name: 'Safe.pdf',
+          size: 7,
+          isDirectory: false,
+        ),
+        depth: 0,
+      );
+      final hidden = (
+        entry: LocationEntry(
+          key: 'same',
+          name: 'Hidden.pdf',
+          size: moved.lengthSync(),
+          sha256: book.contentHash,
+          isDirectory: false,
+        ),
+        depth: 0,
+      );
+      final revisions = _RecursiveLocation('src')
+        ..tree = [
+          [safe, hidden],
+          [safe],
+          [hidden],
+        ];
+      provider.locations['src'] = revisions;
+      final observations = <List<String>>[];
+      await folders.discover(
+        refresh: true,
+        onBatch: (_, changed, files) {
+          expect(changed, ['same']);
+          observations.add([for (final f in files) f.entry.name]);
+        },
+      );
+      expect(observations, [
+        <String>[],
+        ['Safe.pdf'],
+        <String>[],
+      ]);
+      provider.locations.clear();
       moved.renameSync(file.path);
       expect(await folders.discover(refresh: true), isEmpty);
       expect((await locations.hidden()).single.entry.name, 'book.epub');
