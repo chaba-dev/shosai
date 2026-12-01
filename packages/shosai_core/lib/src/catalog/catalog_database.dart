@@ -195,6 +195,16 @@ void importCatalog(String stage, String manifestText, Uri root) {
         counts.length != manifest.sourceCounts.length ||
         !counts.entries.every((e) => manifest.sourceCounts[e.key] == e.value) ||
         db.select('PRAGMA foreign_key_check').isNotEmpty ||
+        // Only a genre can be primary, and a work has at most one form.
+        db.select(
+          '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+          WHERE bg.is_primary=1 AND g.kind<>'genre' LIMIT 1''',
+        ).isNotEmpty ||
+        db.select(
+          '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+          WHERE g.kind='form' GROUP BY bg.book_id HAVING COUNT(*)>1
+          LIMIT 1''',
+        ).isNotEmpty ||
         db.select(
           '''SELECT 1 FROM books b WHERE NOT EXISTS
           (SELECT 1 FROM editions e WHERE e.book_id=b.id) LIMIT 1''',
@@ -284,11 +294,21 @@ String? _coverUrl(String? url, CatalogManifest manifest, Uri root) {
 T _read<T>(String path, T Function(Database) body) {
   final db = sqlite3.open(path, mode: OpenMode.readOnly);
   try {
-    switch (db.userVersion) {
-      case catalogDatabaseVersion:
+    final version = db.userVersion;
+    if (version >= 1 && version < catalogDatabaseVersion) {
+      // Catalogs installed before the genre tables (versions 1 to 4) read
+      // as having no genres until a refresh replaces them. The temporary
+      // tables are private to this read-only connection.
+      db.execute('''CREATE TEMP TABLE genres(id TEXT, kind TEXT,
+        label_en TEXT, label_ja TEXT, position INTEGER);
+        CREATE TEMP TABLE book_genres(book_id TEXT, genre_id TEXT,
+        is_primary INTEGER)''');
+    }
+    switch (version) {
+      case catalogDatabaseVersion || 4:
         break;
       case 2 || 3:
-        // These have every table; only their search index lacks the
+        // These have every other table; only their search index lacks the
         // contributors credited in edition labels (2) or the titles of
         // editions titled apart from their work (2 and 3). They stay readable
         // until a refresh rebuilds them.

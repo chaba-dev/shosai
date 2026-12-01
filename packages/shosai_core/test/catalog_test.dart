@@ -318,7 +318,7 @@ void main() {
           ),
         ),
       ).files,
-      hasLength(42),
+      hasLength(59),
     );
     final cover = 'thumbnails/${'a' * 40}.jpg';
     final listed = CatalogManifest.parse(

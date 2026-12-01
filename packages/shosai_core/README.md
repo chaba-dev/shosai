@@ -137,7 +137,7 @@ produces byte-identical files, including the manifest. It never edits the
 previous snapshot; CI can review the staged output before replacing it.
 
 The snapshot has `manifest.json` plus 24 fixed `<table>/<part>.json` files
-for `catalogTables`, and 18 more for `optionalCatalogTables`. Thumbnails sit
+for `catalogTables`, and 35 more for `optionalCatalogTables`. Thumbnails sit
 under `thumbnails/` with their own `thumbnails` inventory in the manifest; apps
 verify and download `files` on each update but load a thumbnail only when
 showing it, resolving the edition's relative `cover_url` against the snapshot.
@@ -145,8 +145,10 @@ Tables may gain nullable columns without a format change: apps load the
 columns they know and ignore the rest. A manifest lists
 every partition of a descriptive table or none of it, so snapshots published
 before these tables still load, and earlier app versions verify the extra files
-but ignore them. Each UTF-8 JSON array has one row per line, with rows ordered
-by the table's `orderBy` keys. Editions and book details each occupy 16 partitions chosen by the first hex digit
+but ignore them. `genres` and `book_genres` carry the shared genre, audience
+and form taxonomy of RFD 25: an import rejects a primary that is not a genre
+and a work with more than one form. Each UTF-8 JSON array has one row per line, with rows ordered
+by the table's `orderBy` keys. Editions, book details and book genres each occupy 16 partitions chosen by the first hex digit
 of SHA-256 of their work ID; each other table occupies one file. Adding a book
 does not move existing rows to another file. An export fails if any partition
 exceeds 24 MiB rather than changing file boundaries to meet Pages' 25 MiB limit.
