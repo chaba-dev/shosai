@@ -491,7 +491,7 @@ final class ReaderController implements Listenable {
   _RelayoutIntent? _activeRelayoutIntent;
   ReaderLayout? _failedLayout;
   // Refitting the old page cannot resolve a failed navigation to another place.
-  bool _navigationFailed = false;
+  String? _navigationError;
   String? _recoveryPath;
   int? _recoveryBookId;
   static final Map<int, _ReadingStateSaveQueue> _bookReadingStateSaves = {};
@@ -1433,6 +1433,9 @@ final class ReaderController implements Listenable {
       case _ReaderSurfaceFocusReady():
         if (_isCurrent(message.generation) &&
             message.revision == _layoutRevision &&
+            (message.selectionRevision == null ||
+                message.selectionRevision == _selectionRevision &&
+                    !_model.keyboardActionInvocation) &&
             !_closing &&
             !_suspended &&
             !_recovering) {
@@ -1609,9 +1612,10 @@ final class ReaderController implements Listenable {
       case _ReaderRelayoutFailed():
         if (_isCurrent(message.generation) &&
             message.revision == _layoutRevision) {
+          final error = _l10n.readerLayoutFailed(message.error);
           if ((_model.document?.format.fixedPages ?? false) &&
               (_activeRelayoutIntent?.navigation ?? false)) {
-            _navigationFailed = true;
+            _navigationError = error;
           }
           _activeRelayoutIntent = null;
           _failedLayout = message.layout;
@@ -1630,9 +1634,7 @@ final class ReaderController implements Listenable {
             _model.copyWith(
               relayoutBusy: false,
               relayoutPending: false,
-              relayoutError: refusal != null
-                  ? null
-                  : _l10n.readerLayoutFailed(message.error),
+              relayoutError: refusal != null ? null : _navigationError ?? error,
               layoutRefusal: refusal ?? _unchanged,
               contentState: nothingInstalled
                   ? ReaderContentState.failed
@@ -1825,7 +1827,7 @@ final class ReaderController implements Listenable {
     _activeRelayoutIntent = null;
     final openLayout = _requestedLayout;
     _failedLayout = null;
-    _navigationFailed = false;
+    _navigationError = null;
     _pdfRelayoutDeferred = false;
     _annotationRevision += 1;
     _releaseModelResources(publish: true);
@@ -2837,7 +2839,9 @@ final class ReaderController implements Listenable {
       _emit(
         _model.copyWith(
           relayoutPending: false,
-          relayoutError: _l10n.readerLayoutFailed(_describeError(error)),
+          relayoutError:
+              _navigationError ??
+              _l10n.readerLayoutFailed(_describeError(error)),
         ),
       );
       return;
@@ -2851,7 +2855,7 @@ final class ReaderController implements Listenable {
         length != null ||
         replaceReadingOffset ||
         epubEdge == EpubPositionEdge.end;
-    if (navigation) _navigationFailed = false;
+    if (navigation) _navigationError = null;
     _activeRelayoutIntent = _RelayoutIntent(
       unit: targetUnit,
       offset: offset,
@@ -2878,7 +2882,7 @@ final class ReaderController implements Listenable {
         relayoutBusy: true,
         relayoutPending: false,
         selectionError: null,
-        relayoutError: keepRelayoutError || _navigationFailed
+        relayoutError: keepRelayoutError || _navigationError != null
             ? _unchanged
             : null,
         // A chapter refusal outlives a passive relayout of the page still
@@ -5704,13 +5708,10 @@ final class ReaderController implements Listenable {
           message.pdfSpread,
         ),
         anchor: message.offset ?? _model.anchor,
-        focus: message.offset == null
-            ? _model.focus
-            : message.offset! + (message.length ?? 0),
-        selectionPhase: message.length == null
-            ? _model.selectionPhase
-            : ReaderSelectionPhase.selected,
-        relayoutError: _navigationFailed ? _unchanged : null,
+        // Publish the location now; only the settled-match path selects it,
+        // so a refit cannot announce a selection, cancellation, then selection.
+        focus: message.offset ?? _model.focus,
+        relayoutError: _navigationError,
         annotationsReady: message.annotationError == null,
         annotationError:
             message.annotationError ??
@@ -6964,7 +6965,9 @@ final class ReaderController implements Listenable {
     final location = _model.readingLocation;
     if (location.unit != match.unit) return;
     // The second page of a PDF spread addresses its text after the first's.
-    final shift = (_model.readingOffset ?? 0) - (location.offset ?? 0);
+    // Its reading offset may have been cleared by a failed text extraction.
+    final spread = _model.pdfSpread;
+    final shift = spread?.facingUnit == match.unit ? spread!.textShift : 0;
     final anchor = match.offset + shift;
     _cancelSelectionCreates();
     _selectionRevision += 1;
@@ -6982,8 +6985,15 @@ final class ReaderController implements Listenable {
     );
     final generation = _model.generation;
     final revision = _layoutRevision;
+    final selectionRevision = _selectionRevision;
     _frameScheduler(
-      () => dispatch(_ReaderSurfaceFocusReady(generation, revision)),
+      () => dispatch(
+        _ReaderSurfaceFocusReady(
+          generation,
+          revision,
+          selectionRevision: selectionRevision,
+        ),
+      ),
     );
   }
 
