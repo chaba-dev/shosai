@@ -6,42 +6,32 @@ import 'package:crypto/crypto.dart';
 /// Writes the member [libraryPath] of the PDFium archive whose SHA-256 is
 /// [expectedSha256] to [library].
 ///
-/// The archive is cached at [archive] and hashed again on every call, so a
-/// cached copy that changed or was cut short is fetched again with [download]
-/// instead of being trusted, and a download that does not match fails. The
-/// library is always taken from the verified archive: an existing [library]
-/// is kept only when it already holds the same bytes. Each file is written
-/// beside its final name and renamed into place, so an interrupted write
-/// never leaves a partial file under that name.
+/// [archive] is a read-only Nix input, hashed again on every call. A missing
+/// or corrupt input fails without networking or modifying the archive. The
+/// library is kept only when it holds the verified bytes; replacements are
+/// written beside its final name and renamed atomically.
 Future<void> extractVerifiedPdfium({
   required File archive,
   required File library,
   required String expectedSha256,
   required String libraryPath,
-  required Uri source,
-  required Future<List<int>> Function() download,
 }) async {
-  List<int>? bytes = await archive.exists()
-      ? await archive.readAsBytes()
-      : null;
-  if (bytes == null || sha256.convert(bytes).toString() != expectedSha256) {
-    final downloaded = await download();
-    final digest = sha256.convert(downloaded).toString();
-    if (digest != expectedSha256) {
-      throw Exception(
-        'PDFium archive $source has SHA-256 $digest; '
-        'expected $expectedSha256.',
-      );
-    }
-    await _replace(archive, downloaded);
-    bytes = downloaded;
+  final bytes = await archive.readAsBytes();
+  final digest = sha256.convert(bytes).toString();
+  if (digest != expectedSha256) {
+    throw Exception(
+      'PDFium archive ${archive.path} has SHA-256 $digest; '
+      'expected $expectedSha256.',
+    );
   }
 
   final member = TarDecoder()
       .decodeBytes(GZipDecoder().decodeBytes(bytes))
       .findFile(libraryPath);
   if (member == null) {
-    throw Exception('PDFium archive $source does not contain $libraryPath.');
+    throw Exception(
+      'PDFium archive ${archive.path} does not contain $libraryPath.',
+    );
   }
   final content = member.content as List<int>;
   if (await library.exists() &&
