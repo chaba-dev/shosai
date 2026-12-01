@@ -231,6 +231,7 @@ All notable changes to this project will be documented in this file.
 - *(core)* Accelerate book fingerprints with native SHA-256 (#407)
 - *(core)* Speed up Unicode edition normalization (#413)
 - *(rar5)* Speed up literal-heavy decompression (#412)
+- *(rar)* Read Huffman lookahead a word at a time (#426)
 
 ### 🎨 Styling
 
