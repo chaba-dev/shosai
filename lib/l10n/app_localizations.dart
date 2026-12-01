@@ -3189,7 +3189,7 @@ abstract class AppLocalizations {
   /// No description provided for @sourceReconnectDropboxHint.
   ///
   /// In en, this message translates to:
-  /// **'This source was connected from another version of Shōsai, which this device can’t sign in to. To keep reading its folder, keep this source and sign in again from that version. Adding Dropbox here instead connects a different app folder. Your notes and bookmarks stay in your library.'**
+  /// **'This source was connected from another version of Shōsai, which this device can’t sign in to. To keep reading its folder, keep this source and sign in again from that version. If this version can add Dropbox, adding it here connects a different app folder. Your notes and bookmarks stay in your library.'**
   String get sourceReconnectDropboxHint;
 
   /// No description provided for @sourceCleanupFailed.

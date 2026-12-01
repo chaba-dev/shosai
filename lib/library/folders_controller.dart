@@ -220,7 +220,8 @@ final class FoldersController extends ChangeNotifier {
   /// with the same layout, so a folder is disconnected and added anew. A
   /// Dropbox source signs in to the app it was connected with, since another
   /// app shows another app folder; a device that cannot sign in to that app
-  /// disconnects the source and adds Dropbox anew.
+  /// keeps the source, to be signed in again from the version that connected
+  /// it.
   bool canReconnect(LibraryConnection grant) => switch (grant.provider) {
     'google-drive' => canAddGoogleDrive,
     'dropbox' => switch (grant.configuration['clientId']) {
