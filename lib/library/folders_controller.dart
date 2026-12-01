@@ -180,6 +180,13 @@ final class FoldersModel {
   final ({int verified, int unavailable})? verification;
 }
 
+/// Connects a Dropbox source with the id given, signing in to the Dropbox app
+/// [appKey] names, or to the build's own app when it is null.
+typedef DropboxSetup =
+    Future<LibraryConnection?> Function(String id, {String? appKey});
+
+bool _anyAppKey(String _) => true;
+
 /// Settings-local navigation state. Connections and imported content belong to
 /// the shared application service, so closing this controller cancels work but
 /// never destroys durable books or notes.
@@ -188,27 +195,40 @@ final class FoldersController extends ChangeNotifier {
     required LibraryFolders folders,
     required Future<LibraryConnection?> Function(String id) setup,
     required Future<bool> Function(LibraryConnection connection) confirmRemoval,
-    Future<LibraryConnection?> Function(String id)? setupDropbox,
+    DropboxSetup? setupDropbox,
+    bool Function(String appKey) dropboxSignsIn = _anyAppKey,
     Future<LibraryConnection?> Function(String id)? setupGoogleDrive,
     this.supportsFolders = true,
   }) : _folders = folders,
        _setup = setup,
        _setupDropbox = setupDropbox,
+       _dropboxSignsIn = dropboxSignsIn,
        _setupGoogleDrive = setupGoogleDrive,
        _confirmRemoval = confirmRemoval;
   final LibraryFolders _folders;
   final Future<LibraryConnection?> Function(String id) _setup;
-  final Future<LibraryConnection?> Function(String id)? _setupDropbox;
+  final DropboxSetup? _setupDropbox;
+
+  /// Whether this device can sign in to the Dropbox app [appKey] names.
+  final bool Function(String appKey) _dropboxSignsIn;
   bool get supportsDropbox => _setupDropbox != null;
   final Future<LibraryConnection?> Function(String id)? _setupGoogleDrive;
   bool get canAddGoogleDrive => _setupGoogleDrive != null;
 
   /// Whether [grant] can be authorized again under its own id. Only an
   /// account signs in again: a folder chosen again could be another folder
-  /// with the same layout, so a folder is disconnected and added anew.
+  /// with the same layout, so a folder is disconnected and added anew. A
+  /// Dropbox source signs in to the app it was connected with, since another
+  /// app shows another app folder; a device that cannot sign in to that app
+  /// disconnects the source and adds Dropbox anew.
   bool canReconnect(LibraryConnection grant) => switch (grant.provider) {
     'google-drive' => canAddGoogleDrive,
-    'dropbox' => supportsDropbox,
+    'dropbox' => switch (grant.configuration['clientId']) {
+      // Without its saved app, signing in would pick the build's own app.
+      final appKey? when appKey.isNotEmpty =>
+        supportsDropbox && _dropboxSignsIn(appKey),
+      _ => false,
+    },
     _ => false,
   };
 
@@ -299,7 +319,10 @@ final class FoldersController extends ChangeNotifier {
         if (_model.busy || _model.pending != null) return;
         if (message is FoldersAddRequested && !supportsFolders) return;
         final setup = switch (message) {
-          FoldersAddDropboxRequested() => _setupDropbox,
+          FoldersAddDropboxRequested() => switch (_setupDropbox) {
+            final setup? => (String id) => setup(id),
+            null => null,
+          },
           FoldersAddGoogleDriveRequested() => _setupGoogleDrive,
           _ => _setup,
         };
@@ -417,10 +440,12 @@ final class FoldersController extends ChangeNotifier {
             .firstOrNull;
         if (previous == null || !canReconnect(previous)) return;
         _effect((revision, cancellation) async {
-          final setup = previous.provider == 'dropbox'
-              ? _setupDropbox!
-              : _setupGoogleDrive!;
-          final authorization = await setup(previous.id);
+          final authorization = previous.provider == 'dropbox'
+              ? await _setupDropbox!(
+                  previous.id,
+                  appKey: previous.configuration['clientId'],
+                )
+              : await _setupGoogleDrive!(previous.id);
           if (authorization == null) {
             cancellation.throwIfCancelled();
             return _FoldersLoaded(

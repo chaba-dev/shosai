@@ -17,6 +17,13 @@ final class DropboxAuthorization {
 
   static bool get supported => Platform.isIOS || Platform.isAndroid;
 
+  /// Whether a sign-in to the Dropbox app [appKey] can return to this build.
+  /// Android registers the browser callback for the build's own app only;
+  /// iOS's web authentication session and the desktop's pasted code accept
+  /// any app.
+  static bool returnsTo(String appKey, {required String buildKey}) =>
+      !Platform.isAndroid || appKey == buildKey;
+
   Future<({String code, String verifier, String redirect})?> authorize(
     String clientId,
   ) async {

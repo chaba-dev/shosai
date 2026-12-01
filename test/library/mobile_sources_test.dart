@@ -145,7 +145,7 @@ void main() {
         folderSetups += 1;
         return null;
       },
-      setupDropbox: (_) async {
+      setupDropbox: (_, {appKey}) async {
         dropboxSetups += 1;
         return null;
       },
@@ -186,7 +186,7 @@ void main() {
       folders: folders,
       supportsFolders: false,
       setup: (_) async => null,
-      setupDropbox: (_) async => null,
+      setupDropbox: (_, {appKey}) async => null,
       confirmRemoval: (_) async => false,
     );
     addTearDown(() async {
@@ -249,7 +249,7 @@ void main() {
       folders: folders,
       supportsFolders: false,
       setup: (_) async => null,
-      setupDropbox: (_) async => null,
+      setupDropbox: (_, {appKey}) async => null,
       confirmRemoval: (_) async => false,
     );
     addTearDown(() async {

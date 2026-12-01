@@ -1019,6 +1019,8 @@ class _SourceDetails extends StatelessWidget {
             // same layout could take its books' place.
             body: reconnect
                 ? l10n.locationReconnectDescription
+                : grant.provider == 'dropbox'
+                ? l10n.sourceReconnectDropboxHint
                 : account
                 ? l10n.locationRevoked
                 : l10n.sourceReconnectFolderHint,

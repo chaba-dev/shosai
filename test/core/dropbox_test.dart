@@ -246,20 +246,21 @@ final class _Dropbox {
     });
   }
 
-  DropboxConnectionProvider provider() => DropboxConnectionProvider(
-    credentials: credentials,
-    clientId: 'fixture-app-key',
-    tokenEndpoint: root.resolve('oauth2/token'),
-    api: root,
-    content: root,
-    authorize: (uri) async {
-      expect(uri.host, 'www.dropbox.com');
-      expect(uri.queryParameters['code_challenge_method'], 'S256');
-      expect(uri.queryParameters['token_access_type'], 'offline');
-      challenge = uri.queryParameters['code_challenge'];
-      return 'test-code';
-    },
-  );
+  DropboxConnectionProvider provider({String clientId = 'fixture-app-key'}) =>
+      DropboxConnectionProvider(
+        credentials: credentials,
+        clientId: clientId,
+        tokenEndpoint: root.resolve('oauth2/token'),
+        api: root,
+        content: root,
+        authorize: (uri) async {
+          expect(uri.host, 'www.dropbox.com');
+          expect(uri.queryParameters['code_challenge_method'], 'S256');
+          expect(uri.queryParameters['token_access_type'], 'offline');
+          challenge = uri.queryParameters['code_challenge'];
+          return 'test-code';
+        },
+      );
 
   Future<void> close() async {
     if (wait?.isCompleted == false) wait!.complete();
@@ -917,7 +918,11 @@ void main() {
       final reconnect = FoldersController(
         folders: restored,
         setup: (_) async => null,
-        setupDropbox: (id) async => cancel ? null : restoredProvider.setup(id),
+        // This build has moved on to another Dropbox app; the source signs
+        // in again to the app it was connected with.
+        setupDropbox: (id, {appKey}) async => cancel
+            ? null
+            : fixture.provider(clientId: appKey ?? 'next-build-key').setup(id),
         confirmRemoval: (_) async => false,
       )..dispatch(const FoldersStarted());
       addTearDown(reconnect.dispose);
@@ -937,6 +942,8 @@ void main() {
       expect(adopted.directory, 'id:folder');
       expect(adopted.directoryLabel, 'Books');
       expect(adopted.configuration, isNot(saved.configuration));
+      expect(adopted.configuration['clientId'], 'fixture-app-key');
+      expect(fixture.tokenForms.last['client_id'], 'fixture-app-key');
       expect(await restored.discover(refresh: true), isEmpty);
       expect(restored.scanWarnings, isEmpty);
       expect(await bookmarks.list(book.id), [bookmark]);

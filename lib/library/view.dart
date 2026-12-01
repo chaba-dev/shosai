@@ -1344,8 +1344,10 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       folders: (host as LibraryFoldersHost).folders,
       supportsFolders: (host as LibraryFoldersHost).folders.folderSources,
       setup: (id) => (host as LibraryFoldersHost).folders.setup('folder', id),
-      setupDropbox: (id) async {
-        if (DropboxConnectionProvider.defaultClientId.isEmpty) {
+      setupDropbox: (id, {appKey}) async {
+        // A source reconnects to the Dropbox app it was connected with.
+        final clientId = appKey ?? DropboxConnectionProvider.defaultClientId;
+        if (clientId.isEmpty) {
           await _showOwnedDialog<void>(
             (context) => ShadDialog.alert(
               title: Text(AppLocalizations.of(context).dropboxConnect),
@@ -1364,6 +1366,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         }
         return DropboxConnectionProvider(
           credentials: const PlatformConnectionCredentialStore(),
+          clientId: clientId,
           authorizeRedirect: DropboxAuthorization.supported
               ? const DropboxAuthorization().authorize
               : null,
@@ -1379,6 +1382,10 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
           },
         ).setup(id);
       },
+      dropboxSignsIn: (appKey) => DropboxAuthorization.returnsTo(
+        appKey,
+        buildKey: DropboxConnectionProvider.defaultClientId,
+      ),
       setupGoogleDrive: (id) =>
           (host as LibraryFoldersHost).folders.setup('google-drive', id),
       confirmRemoval: (grant) async =>
