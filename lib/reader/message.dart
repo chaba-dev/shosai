@@ -1293,10 +1293,15 @@ final class _ReaderSelectionActionFocusReady extends ReaderMessage {
 }
 
 final class _ReaderSurfaceFocusReady extends ReaderMessage {
-  const _ReaderSurfaceFocusReady(this.generation, this.revision);
+  const _ReaderSurfaceFocusReady(
+    this.generation,
+    this.revision, {
+    this.selectionRevision,
+  });
 
   final int generation;
   final int revision;
+  final int? selectionRevision;
 }
 
 final class _ReaderNoteEditorFinished extends ReaderMessage {
