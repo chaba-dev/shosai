@@ -25,7 +25,8 @@ class FlutterMakefileTest(unittest.TestCase):
         # toolchain must never run inside the fixture.
         for package in ("shosai_epub", "shosai_cbz", "shosai_core", "shosai_rar"):
             (self.root / "packages" / package).mkdir(parents=True)
-        (self.root / "third_party" / "pdfium_dart").mkdir(parents=True)
+        for package in ("pdfium_dart", "openssl3", "sqlite3"):
+            (self.root / "third_party" / package).mkdir(parents=True)
         scripts = self.root / "scripts"
         scripts.mkdir()
         shutil.copy2(ROOT / "Makefile", self.root / "Makefile")
@@ -79,7 +80,7 @@ class FlutterMakefileTest(unittest.TestCase):
         # The engine and core package legs run in the same target, each from
         # its package directory, after the app leg.
         packages = self.root / "packages"
-        pdfium_dart = self.root / "third_party" / "pdfium_dart"
+        third_party = self.root / "third_party"
         self.assertEqual(
             self.dart_capture.read_text().splitlines(),
             [
@@ -91,8 +92,12 @@ class FlutterMakefileTest(unittest.TestCase):
                 f"{packages / 'shosai_core'}|test",
                 f"{packages / 'shosai_rar'}|pub get",
                 f"{packages / 'shosai_rar'}|test",
-                f"{pdfium_dart}|pub get",
-                f"{pdfium_dart}|test",
+                f"{third_party / 'pdfium_dart'}|pub get",
+                f"{third_party / 'pdfium_dart'}|test",
+                f"{third_party / 'openssl3'}|pub get",
+                f"{third_party / 'openssl3'}|test",
+                f"{third_party / 'sqlite3'}|pub get",
+                f"{third_party / 'sqlite3'}|test",
             ],
         )
 
