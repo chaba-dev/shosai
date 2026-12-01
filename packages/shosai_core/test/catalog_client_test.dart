@@ -475,6 +475,107 @@ void main() {
   );
 
   test(
+    'installs genre assignments and rejects a non-genre primary or a second form',
+    () async {
+      expect(await client.refresh(), CatalogRefresh.installed);
+      List<List<Object?>> assignments() {
+        final db = sqlite3.open(
+          '${client.directory}/catalog.sqlite3',
+          mode: OpenMode.readOnly,
+        );
+        try {
+          return db
+              .select(
+                '''SELECT bg.book_id, g.id, g.kind, g.label_ja, bg.is_primary
+                FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+                ORDER BY bg.book_id, g.position''',
+              )
+              .map((row) => row.values)
+              .toList();
+        } finally {
+          db.close();
+        }
+      }
+
+      expect(assignments(), [
+        ['cat', 'literary', 'genre', '純文学', 1],
+        ['pride', 'romance', 'genre', '恋愛', 1],
+        ['pride', 'literary', 'genre', '純文学', 0],
+        ['pride', 'novel', 'form', '長編小説', 0],
+      ]);
+
+      // Rewrites every book_genres partition with [edit] applied to its rows.
+      void rewrite(
+        List<Map<String, dynamic>> Function(List<Map<String, dynamic>>) edit,
+      ) {
+        for (final part in optionalCatalogTables['book_genres']!.parts.split(
+          '',
+        )) {
+          final path = 'book_genres/$part.json';
+          final file = File('${snapshot.path}/$path');
+          final rows = (jsonDecode(file.readAsStringSync()) as List)
+              .cast<Map<String, dynamic>>();
+          file.writeAsStringSync(jsonEncode(edit(rows)));
+          _reinventory(snapshot, path);
+        }
+      }
+
+      final originals = {
+        for (final part in optionalCatalogTables['book_genres']!.parts.split(
+          '',
+        ))
+          part: File(
+            '${snapshot.path}/book_genres/$part.json',
+          ).readAsBytesSync(),
+      };
+      void restore() {
+        for (final MapEntry(key: part, value: bytes) in originals.entries) {
+          File(
+            '${snapshot.path}/book_genres/$part.json',
+          ).writeAsBytesSync(bytes);
+          _reinventory(snapshot, 'book_genres/$part.json');
+        }
+      }
+
+      // A form cannot be the primary genre.
+      rewrite(
+        (rows) => [
+          for (final row in rows)
+            if (row['book_id'] == 'pride')
+              {...row, 'is_primary': row['genre_id'] == 'novel' ? 1 : 0}
+            else
+              row,
+        ],
+      );
+      now = now.add(const Duration(days: 1));
+      await expectLater(client.refresh(), throwsFormatException);
+      restore();
+      // A work has one form.
+      rewrite(
+        (rows) => [
+          ...rows,
+          if (rows.any((row) => row['book_id'] == 'pride'))
+            {'book_id': 'pride', 'genre_id': 'short_stories', 'is_primary': 0},
+        ],
+      );
+      now = now.add(const Duration(days: 1));
+      await expectLater(client.refresh(), throwsFormatException);
+      // The installed catalog keeps its valid assignments.
+      expect(assignments(), hasLength(4));
+    },
+  );
+
+  test('a version 4 catalog installed before genres stays readable', () async {
+    expect(await client.refresh(), CatalogRefresh.installed);
+    final db = sqlite3.open('${root.path}/device/catalog/catalog.sqlite3');
+    db.execute('''DROP TABLE book_genres; DROP TABLE genres;
+        PRAGMA user_version = 4''');
+    db.close();
+    expect((await client.search(query: 'Pride')).single.id, 'pride');
+    expect((await client.book('pride'))!.summary, 'Courtship, at length.');
+  });
+
+  test(
     'a catalog from an earlier database version is replaced without waiting a day',
     () async {
       await client.refresh();
@@ -690,6 +791,13 @@ void _fixture(Directory root, Directory snapshot) {
 Of manners.', 121533, '2022-01-01', 'aozora'),
         ('cat', NULL, -13, NULL, NULL, NULL, NULL);
       INSERT INTO book_series VALUES ('pride', 'Austen novels', 2), ('pride', 'Classics', NULL);
+      INSERT INTO genres VALUES ('romance', 'genre', 'Romance', '恋愛', 0),
+        ('literary', 'genre', 'Literary fiction', '純文学', 1),
+        ('children', 'audience', 'Children', '児童', 2),
+        ('novel', 'form', 'Novel', '長編小説', 3),
+        ('short_stories', 'form', 'Short stories', '短編・短編集', 4);
+      INSERT INTO book_genres VALUES ('pride', 'romance', 1), ('pride', 'literary', 0),
+        ('pride', 'novel', 0), ('cat', 'literary', 1);
       INSERT INTO subjects VALUES ('love', 'Love stories');
       INSERT INTO book_subjects VALUES ('pride', 'love');
       INSERT INTO categories VALUES ('fiction', 'Fiction');
