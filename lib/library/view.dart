@@ -1383,7 +1383,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         ).setup(id);
       },
       dropboxSignsIn: (appKey) => DropboxAuthorization.returnsTo(
-        appKey ?? DropboxConnectionProvider.defaultClientId,
+        appKey,
         buildKey: DropboxConnectionProvider.defaultClientId,
       ),
       setupGoogleDrive: (id) =>

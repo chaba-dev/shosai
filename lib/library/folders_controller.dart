@@ -185,7 +185,7 @@ final class FoldersModel {
 typedef DropboxSetup =
     Future<LibraryConnection?> Function(String id, {String? appKey});
 
-bool _anyAppKey(String? _) => true;
+bool _anyAppKey(String _) => true;
 
 /// Settings-local navigation state. Connections and imported content belong to
 /// the shared application service, so closing this controller cancels work but
@@ -196,7 +196,7 @@ final class FoldersController extends ChangeNotifier {
     required Future<LibraryConnection?> Function(String id) setup,
     required Future<bool> Function(LibraryConnection connection) confirmRemoval,
     DropboxSetup? setupDropbox,
-    bool Function(String? appKey) dropboxSignsIn = _anyAppKey,
+    bool Function(String appKey) dropboxSignsIn = _anyAppKey,
     Future<LibraryConnection?> Function(String id)? setupGoogleDrive,
     this.supportsFolders = true,
   }) : _folders = folders,
@@ -209,9 +209,8 @@ final class FoldersController extends ChangeNotifier {
   final Future<LibraryConnection?> Function(String id) _setup;
   final DropboxSetup? _setupDropbox;
 
-  /// Whether this device can sign in to the Dropbox app [appKey] names, or
-  /// the build's own app when it is null.
-  final bool Function(String? appKey) _dropboxSignsIn;
+  /// Whether this device can sign in to the Dropbox app [appKey] names.
+  final bool Function(String appKey) _dropboxSignsIn;
   bool get supportsDropbox => _setupDropbox != null;
   final Future<LibraryConnection?> Function(String id)? _setupGoogleDrive;
   bool get canAddGoogleDrive => _setupGoogleDrive != null;
@@ -224,8 +223,12 @@ final class FoldersController extends ChangeNotifier {
   /// disconnects the source and adds Dropbox anew.
   bool canReconnect(LibraryConnection grant) => switch (grant.provider) {
     'google-drive' => canAddGoogleDrive,
-    'dropbox' =>
-      supportsDropbox && _dropboxSignsIn(grant.configuration['clientId']),
+    'dropbox' => switch (grant.configuration['clientId']) {
+      // Without its saved app, signing in would pick the build's own app.
+      final appKey? when appKey.isNotEmpty =>
+        supportsDropbox && _dropboxSignsIn(appKey),
+      _ => false,
+    },
     _ => false,
   };
 

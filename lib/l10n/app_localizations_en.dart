@@ -1960,7 +1960,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceReconnectDropboxHint =>
-      'This source was connected from another version of Shōsai, so this device can’t sign in to it again. Disconnect it, then add Dropbox again under Add a source. Your notes and bookmarks stay in your library.';
+      'This source was connected from another version of Shōsai, which this device can’t sign in to. To keep reading its folder, keep this source and sign in again from that version. Adding Dropbox here instead connects a different app folder. Your notes and bookmarks stay in your library.';
 
   @override
   String sourceCleanupFailed(String source) {

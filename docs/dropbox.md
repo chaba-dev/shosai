@@ -140,8 +140,12 @@ reconnected folder recognizes files still at the size and revision they were
 opened at and locates their books in the new connection. Reconnect signs in to
 the app key saved on the connection, not the build's current key, because
 another app shows another app folder. Android registers the browser callback
-for the build's own key only, so there a connection made with another key is
-disconnected and Dropbox added again instead.
+for the build's own key only, so Android offers no Reconnect for a connection
+made with another key. Keep that connection and reconnect it from a build
+configured with its original key to read the same app folder again. Adding
+Dropbox in this build connects this build's app folder, which is a different
+folder, and a build with no Dropbox key cannot add Dropbox at all.
+Disconnecting never deletes books in Dropbox.
 
 Reads stream with backpressure, validate exclusive-end byte ranges and refuse
 an ignored range. Requests own cancellable sockets with a 60-second deadline;

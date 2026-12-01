@@ -1875,6 +1875,99 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Sign in again on a Dropbox source authorizes the app it was '
+      'connected with, not this build\'s app', (tester) async {
+    final (directory, store, folders) = (await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('saved-key');
+      final store = await Store.open('${directory.path}/library.sqlite3');
+      final folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [_FixtureProvider(directory.path, id: 'dropbox')],
+      );
+      await folders.add(
+        LibraryConnection('saved', 'Dropbox', 'dropbox', {
+          'root': directory.path,
+          'credential': 'old',
+          'clientId': 'saved-app-key',
+        }),
+      );
+      return (directory, store, folders);
+    }))!;
+    expect(DropboxConnectionProvider.defaultClientId, isNot('saved-app-key'));
+    final launched = <Uri>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (call) async {
+        launched.add(Uri.parse((call.arguments as Map)['url'] as String));
+        return true;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        null,
+      ),
+    );
+    final bridge = _SourceBridge(folders, books: const []);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      var closed = false;
+      final closing = () async {
+        await folders.close();
+        await store.close();
+        await directory.delete(recursive: true);
+      }().whenComplete(() => closed = true);
+      for (var frame = 0; frame < 500 && !closed; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      await closing;
+    });
+    await tester.pumpWidget(
+      productionShell(
+        home: ProductShell(
+          bridgeFactory: () => bridge,
+          readerBuilder: (_, _, _, _, _, _, _, _, _, _) => const SizedBox(),
+        ),
+      ),
+    );
+    Future<void> settle() async {
+      for (var attempt = 0; attempt < 30; attempt++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+    }
+
+    await settle();
+    await tester.tap(find.text('Settings'));
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-saved')));
+    await settle();
+    final signIn = find.byKey(const ValueKey('settings-source-sign-in'));
+    await tester.ensureVisible(signIn);
+    await settle();
+    await tester.tap(signIn);
+    await settle();
+    expect(launched.single.queryParameters['client_id'], 'saved-app-key');
+    // Abandoning the sign-in leaves the source as it was.
+    await tester.tap(find.text('Cancel').last);
+    await settle();
+    expect((await tester.runAsync(folders.list))!.single.configuration, {
+      'root': directory.path,
+      'credential': 'old',
+      'clientId': 'saved-app-key',
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   for (final (locale, action, useRoot) in [
     for (final locale in [const Locale('en'), const Locale('ja')])
       for (final action in ['folder', 'dropbox', 'google-drive'])
@@ -2141,6 +2234,7 @@ void main() {
           LibraryConnection(id, id, kind, {
             'root': directory.path,
             'credential': credential,
+            if (kind == 'dropbox') 'clientId': 'fixture-app-key',
           }),
         );
       }
