@@ -10,7 +10,9 @@ The hook never downloads. `flake.nix` fetches the pinned release libraries
 `hook/sqlite3_archives.json` into the directory named by
 `NIX_SHOSAI_SQLITE3_ARCHIVES`; the hook verifies each file against the hashes
 in `lib/src/hook/asset_hashes.dart` and fails when the variable or a file is
-missing. Keep the JSON pins and the Dart hashes in step
+missing, even when an earlier build left a valid copy. The bundled copy is a
+hook dependency, so removing or changing it reruns the hook
+(`test/nix_hook_test.dart`). Keep the JSON pins and the Dart hashes in step
 (`scripts/tests/test_native_pins.py` checks them).
 
 ## iOS keeps POSIX locking, without filesystem-type probes
@@ -70,6 +72,7 @@ the final archive's manifests and native imports after any SQLite, PDFium or
 Flutter upgrade. See `docs/apple-privacy-audit.md` for the audit and limitations.
 
 The pubspec removes upstream's workspace resolution and generator-only dev
-dependencies, and adds `archive` for the verified source archive. Remove
+dependencies, adds `archive` for the verified source archive and `test` for
+the hook test. Remove
 this override when upstream provides a matching iOS build and framework
 manifest support; do not replace it with system SQLite or disable locking.

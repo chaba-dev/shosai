@@ -12,29 +12,20 @@ const _archiveHash =
 
 /// Only called for iOS. Other targets retain the upstream hook verbatim.
 Future<void> buildIos(BuildInput input, BuildOutputBuilder output) async {
-  final archive = File.fromUri(
-    input.outputDirectoryShared.resolve('sqlite-$_archiveHash.zip'),
-  );
-  List<int>? bytes = archive.existsSync() ? archive.readAsBytesSync() : null;
-  if (bytes == null || sha256.convert(bytes).toString() != _archiveHash) {
-    // Nix supplies the pinned amalgamation; the hook never downloads.
-    final from = File('${nixArchives().path}/sqlite-amalgamation-3530400.zip');
-    output.dependencies.add(from.uri);
-    if (!from.existsSync()) {
-      throw FileSystemException(
-        'sqlite3: the Nix archives have no SQLite amalgamation; build iOS in '
-        'the Darwin development shell',
-        from.path,
-      );
-    }
-    bytes = from.readAsBytesSync();
-    if (sha256.convert(bytes).toString() != _archiveHash) {
-      throw StateError('SQLite source archive SHA-256 mismatch');
-    }
-    archive.parent.createSync(recursive: true);
-    final temporary = File('${archive.path}.$pid.partial');
-    temporary.writeAsBytesSync(bytes, flush: true);
-    temporary.renameSync(archive.path);
+  // Nix supplies the pinned amalgamation; the hook never downloads. It is
+  // read and hashed on every run rather than trusted from an earlier one.
+  final archive = File('${nixArchives().path}/sqlite-amalgamation-3530400.zip');
+  output.dependencies.add(archive.uri);
+  if (!archive.existsSync()) {
+    throw FileSystemException(
+      'sqlite3: the Nix archives have no SQLite amalgamation; build iOS in '
+      'the Darwin development shell',
+      archive.path,
+    );
+  }
+  final bytes = archive.readAsBytesSync();
+  if (sha256.convert(bytes).toString() != _archiveHash) {
+    throw StateError('SQLite source archive SHA-256 mismatch');
   }
   final member = ZipDecoder()
       .decodeBytes(bytes)
@@ -93,7 +84,6 @@ Future<void> buildIos(BuildInput input, BuildOutputBuilder output) async {
     ],
   ).run(input: input, output: output);
   output.dependencies
-    ..add(archive.uri)
     ..add(amalgamation)
     ..add(admission);
 }

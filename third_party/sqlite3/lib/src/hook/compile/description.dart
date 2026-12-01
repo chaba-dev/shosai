@@ -243,15 +243,13 @@ Directory nixArchives() {
 /// fetched by Nix. The hook never downloads; [PrecompiledBinary.fetch]
 /// verifies each file against its pinned hash.
 final class PrecompiledFromNix extends PrecompiledBinary {
-  const PrecompiledFromNix(super.type) : super._();
+  /// The supplied files; [nixArchives] unless a test names another.
+  final Directory? directory;
 
-  @override
-  Stream<Uint8List> _fetchFromSource(
-    BuildInput input,
-    BuildOutputBuilder output,
-    String filename,
-  ) {
-    final file = File(p.join(nixArchives().path, filename));
+  const PrecompiledFromNix(super.type, {this.directory}) : super._();
+
+  File _supplied(BuildOutputBuilder output, String filename) {
+    final file = File(p.join((directory ?? nixArchives()).path, filename));
     output.dependencies.add(file.uri);
     if (!file.existsSync()) {
       throw FileSystemException(
@@ -260,10 +258,37 @@ final class PrecompiledFromNix extends PrecompiledBinary {
         file.path,
       );
     }
-    return file.openRead().map(
-      (chunk) => chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
-    );
+    return file;
   }
+
+  @override
+  Future<File> downloadIntoOutputDirectoryShared(
+    BuildInput input,
+    BuildOutputBuilder output,
+    PrebuiltSqliteLibrary library,
+  ) async {
+    // Require the Nix input before a cached copy can be used: a build outside
+    // the development shell fails rather than reusing an earlier one's file.
+    _supplied(output, library.sourceFilename);
+    final file = await super.downloadIntoOutputDirectoryShared(
+      input,
+      output,
+      library,
+    );
+    // The bundler reads this file after the hook; a removed or changed copy
+    // must rerun the hook.
+    output.dependencies.add(file.uri);
+    return file;
+  }
+
+  @override
+  Stream<Uint8List> _fetchFromSource(
+    BuildInput input,
+    BuildOutputBuilder output,
+    String filename,
+  ) => _supplied(output, filename).openRead().map(
+    (chunk) => chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
+  );
 }
 
 /// A variant of [PrecompiledFromNix] that doesn't require a github

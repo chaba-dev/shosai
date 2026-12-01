@@ -122,6 +122,7 @@ Future<File?> obtainBundledLibrary(
       }
       return _cachedOrFetched(
         input,
+        output,
         target,
         expectedSha256: info.sha256,
         expectedSize: info.size,
@@ -154,6 +155,7 @@ Future<File?> obtainBundledLibrary(
           jsonDecode(sidecar.readAsStringSync()) as Map<String, Object?>;
       return _cachedOrFetched(
         input,
+        output,
         target,
         expectedSha256: json['sha256'] as String,
         expectedSize: json['size'] as int?,
@@ -185,6 +187,7 @@ Future<File?> obtainBundledLibrary(
       }
       return _cachedOrFetched(
         input,
+        output,
         target,
         expectedSha256: info.sha256,
         expectedSize: info.size,
@@ -206,8 +209,12 @@ Future<File?> obtainBundledLibrary(
 /// place only after the digest (and, when known, the size) matched, so two
 /// hooks fetching the same asset at once never see each other's partial
 /// bytes, and nothing unverified is ever left under the installed name.
+///
+/// The returned file is registered as a dependency: the bundler reads it
+/// after the hook, so a removed or changed copy must rerun the hook.
 Future<File> _cachedOrFetched(
   BuildInput input,
+  BuildOutputBuilder output,
   SupportedTarget target, {
   required String expectedSha256,
   required int? expectedSize,
@@ -221,6 +228,7 @@ Future<File> _cachedOrFetched(
   );
   dir.createSync(recursive: true);
   final file = File(p.join(dir.path, target.installedFileName));
+  output.dependencies.add(file.uri);
 
   if (file.existsSync()) {
     final actual = await _sha256Of(file.openRead());
