@@ -196,6 +196,7 @@ All notable changes to this project will be documented in this file.
 - *(dropbox)* Treat Cancel on Dropbox's sign-in page as a cancelled sign-in (#415)
 - *(dropbox)* Say only what this build knows when it can't reconnect a source (#418)
 - *(pdfium)* Acquire pinned build archives through Nix (#416)
+- *(build)* Acquire pinned openssl3 and sqlite3 libraries through Nix (#420)
 
 ### 🚜 Refactor
 
