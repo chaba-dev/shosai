@@ -83,9 +83,12 @@ Future<void> buildIos(BuildInput input, BuildOutputBuilder output) async {
       '@rpath/libsqlite3.dylib',
     ],
   ).run(input: input, output: output);
+  // CBuilder lists only its inputs; the emitted dylib must be listed too so
+  // a removed or changed library reruns the hook on a warm build.
   output.dependencies
     ..add(amalgamation)
-    ..add(admission);
+    ..add(admission)
+    ..add(input.outputDirectory.resolve('libsqlite3.dylib'));
 }
 
 String _replaceOnce(String source, String before, String after) {
