@@ -176,6 +176,7 @@ final class _RelayoutIntent {
     required this.replaceReadingOffset,
     required this.epubEdge,
     required this.rasterFit,
+    required this.navigation,
   });
 
   final int unit;
@@ -183,6 +184,7 @@ final class _RelayoutIntent {
   final int? length;
   final bool replaceReadingOffset;
   final EpubPositionEdge epubEdge;
+  final bool navigation;
 
   /// The fit the relayout lays the page out for.
   final ReaderRasterFit rasterFit;
