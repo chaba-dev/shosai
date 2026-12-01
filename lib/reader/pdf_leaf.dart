@@ -131,7 +131,17 @@ extension on ReaderController {
         layout: layout,
         rasterScale: scale,
       );
-      leaf.content = _loadPdfLeaf(pdf, leaf);
+      // A backward CBR read rewinds its solid decoder. Finish the forward
+      // leaf first, including asynchronous cache lookups, before rewinding.
+      // Independent PDF/ZIP pages can still load concurrently.
+      final preceding = document.format == FlutterBookFormat.cbr
+          ? wanted.lastOrNull
+          : null;
+      leaf.content = preceding == null
+          ? _loadPdfLeaf(pdf, leaf)
+          : preceding.content.then(
+              (_) => leaf._discarded ? null : _loadPdfLeaf(pdf, leaf),
+            );
       // Like a turn preview, the render retains the engine document until it
       // drains, even if the reader closes in the meantime.
       final effect = leaf.content.then((_) {});

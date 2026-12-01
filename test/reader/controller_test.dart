@@ -548,6 +548,65 @@ void main() {
     expect(decoded.every((image) => image.debugDisposed), isTrue);
   });
 
+  testWidgets('CBR prefetch finishes forward before rewinding', (tester) async {
+    final path = '${Directory.current.path}/fixtures/cbr/sample-rar5.cbr';
+    final bridge = _ComicBridge(path, FlutterBookFormat.cbr);
+    final forward = Completer<ui.Image>();
+    final decoded = <ui.Image>[];
+    var started = 0;
+    ui.Image image() {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder);
+      final picture = recorder.endRecording();
+      final result = picture.toImageSync(1, 1);
+      picture.dispose();
+      decoded.add(result);
+      return result;
+    }
+
+    final controller = ReaderController(
+      bridge: bridge,
+      decoder: (pixels, {required width, required height}) async {
+        if (++started == 3) return forward.future;
+        return image();
+      },
+    );
+    addTearDown(controller.dispose);
+    Future<void> pumpUntil(bool Function() ready) async {
+      for (var i = 0; i < 200 && !ready(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(ready(), isTrue, reason: '${controller.model.error}');
+    }
+
+    controller.dispatch(ReaderOpenRequested(path, bookId: 7001));
+    await pumpUntil(() => decoded.length == 2);
+    controller.dispatch(const ReaderUnitRequested(1, turn: true));
+    await pumpUntil(() => started >= 3);
+    expect(controller.model.unit, 1);
+    expect(controller.model.pageImage, same(decoded[1]));
+    // Hold the next page's decode long enough for an unsequenced backward
+    // prefetch to complete. The current page stays available throughout.
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    final startsBeforeClose = started;
+    await tester.runAsync(() async {
+      controller.dispose();
+      forward.complete(image());
+    });
+    await pumpUntil(() => bridge.isDisposed);
+    expect(decoded.every((image) => image.debugDisposed), isTrue);
+    expect(startsBeforeClose, 3);
+    expect(started, 3, reason: 'closing discards the queued backward leaf');
+  });
+
   test('panels are mutually exclusive and search is independent', () {
     final controller = _controller();
     addTearDown(controller.dispose);
