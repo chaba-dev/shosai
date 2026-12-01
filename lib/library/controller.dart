@@ -127,6 +127,10 @@ class LibraryController implements Listenable {
   int _previewPass = 0;
   BookLocator? _backgroundPreviewAfter;
   bool _backgroundPreviewsFinished = false;
+  int? _pendingPreviewRefresh;
+  // Retained files get priority without retrying failures on every batch's
+  // page refresh. Off-page attempts are bounded by the keyset cursor instead.
+  final Set<(BookLocator, int?, String?)> _previewAttempts = {};
 
   /// Includes source admission and save draining, not just the reader route.
   /// PDF previews share the reader's PDFium worker and must yield to it.
@@ -720,6 +724,14 @@ class LibraryController implements Listenable {
         _activeEffects -= 1;
         if (!_closing) _emit(_model);
         _disposeBridgeIfIdle();
+      case _LibrarySourcePreviewAttempted(:final file):
+        if (!_closing && message.pass == _previewPass) {
+          _previewAttempts.add((
+            file.locator,
+            file.entry.size,
+            file.entry.revision,
+          ));
+        }
       case _LibrarySourcePreviewed(:final file):
         if (_closing || message.pass != _previewPass) break;
         // A cover asked for before the file was read was not there yet.
@@ -748,14 +760,9 @@ class LibraryController implements Listenable {
         if (!_closing && message.pass == _previewPass) {
           _backgroundPreviewAfter = message.after;
           _backgroundPreviewsFinished = message.catalogFinished;
-        }
-        if (!_closing &&
-            message.pass == _previewPass &&
-            message.changed &&
-            _bridge is LibraryEditionsHost &&
-            !_readerActive &&
-            !_model.busy) {
-          _load(preserveVisible: true);
+          if (message.changed && _bridge is LibraryEditionsHost) {
+            _pendingPreviewRefresh = message.pass;
+          }
         }
         _disposeBridgeIfIdle();
       case _LibraryCleanupStatusChanged():
@@ -775,6 +782,15 @@ class LibraryController implements Listenable {
       dispatch(read);
     }
     _importOpenedDocuments();
+    // A picker or mutation may still own busy when previews finish. Keep the
+    // continuation until idle, unless a newer load/reader cancelled its pass.
+    if (_pendingPreviewRefresh == _previewPass &&
+        !_closing &&
+        !_readerActive &&
+        !_model.busy) {
+      _pendingPreviewRefresh = null;
+      _load(preserveVisible: true);
+    }
   }
 
   /// Intake is controller-owned work, not widget state. A reader or a load
@@ -930,6 +946,7 @@ class LibraryController implements Listenable {
   }) {
     _previewCancellation?.cancel();
     _previewCancellation = null;
+    _pendingPreviewRefresh = null;
     final pass = ++_previewPass;
     final host = _bridge;
     if (_closing ||
@@ -944,9 +961,29 @@ class LibraryController implements Listenable {
     var changed = false;
     var after = _backgroundPreviewAfter;
     var finished = _backgroundPreviewsFinished;
+    final retained = {
+      for (final file in files)
+        (file.locator, file.entry.size, file.entry.revision),
+    };
+    _previewAttempts.retainWhere(retained.contains);
+    final attempted = {..._previewAttempts};
     _activeEffects += 1;
     unawaited(() async {
       try {
+        bool shouldPreview(LibrarySourceFile file) => !attempted.contains((
+          file.locator,
+          file.entry.size,
+          file.entry.revision,
+        ));
+
+        void onAttempted(LibrarySourceFile file) {
+          final key = (file.locator, file.entry.size, file.entry.revision);
+          if (retained.contains(key)) {
+            attempted.add(key);
+            dispatch(_LibrarySourcePreviewAttempted(pass, file));
+          }
+        }
+
         void previewed(LibrarySourceFile file) {
           changed = true;
           dispatch(_LibrarySourcePreviewed(pass, file));
@@ -956,6 +993,8 @@ class LibraryController implements Listenable {
           files,
           cancellation: cancellation,
           onPreviewed: previewed,
+          shouldPreview: shouldPreview,
+          onAttempted: onAttempted,
         );
         // Publish visible changes first. Subsequent passes discover off-page
         // metadata in bounded batches and refresh the active query after each.
@@ -963,6 +1002,8 @@ class LibraryController implements Listenable {
           final last = await folders.previewCatalogBatch(
             after: after,
             onPreviewed: previewed,
+            shouldPreview: shouldPreview,
+            onAttempted: onAttempted,
             cancellation: cancellation,
           );
           if (last == null) {
@@ -1008,6 +1049,7 @@ class LibraryController implements Listenable {
     if (refreshSources) {
       _backgroundPreviewAfter = null;
       _backgroundPreviewsFinished = false;
+      _previewAttempts.clear();
     }
     for (final cancellation in _loadCancellations) {
       _bridge.cancel(id: cancellation);

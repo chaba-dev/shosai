@@ -380,6 +380,12 @@ final class _LibrarySourcePreviewed extends LibraryMessage {
   final LibrarySourceFile file;
 }
 
+final class _LibrarySourcePreviewAttempted extends LibraryMessage {
+  const _LibrarySourcePreviewAttempted(this.pass, this.file);
+  final int pass;
+  final LibrarySourceFile file;
+}
+
 final class _LibrarySourcePreviewsFinished extends LibraryMessage {
   const _LibrarySourcePreviewsFinished(
     this.pass,

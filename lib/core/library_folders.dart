@@ -1156,6 +1156,8 @@ final class LibraryFolders {
   Future<void> previewSourceFiles(
     List<LibrarySourceFile> files, {
     required void Function(LibrarySourceFile file) onPreviewed,
+    bool Function(LibrarySourceFile file)? shouldPreview,
+    void Function(LibrarySourceFile file)? onAttempted,
     CancellationToken? cancellation,
     int concurrency = sourcePreviewConcurrency,
   }) async {
@@ -1181,6 +1183,7 @@ final class LibraryFolders {
       if (generation == null || grant == null || !_scans(grant)) return;
       final token = tokenFor(id);
       if (token.isCancelled) return;
+      if (!(shouldPreview?.call(file) ?? true)) return;
       BookMetadata metadata;
       try {
         final location = await locations.putIfAbsent(
@@ -1198,9 +1201,11 @@ final class LibraryFolders {
       } catch (_) {
         // Unreachable now (offline, revoked) or failing in its adapter: left
         // for a later pass, and the other files still get theirs.
+        if (!token.isCancelled) onAttempted?.call(file);
         return;
       }
       if (token.isCancelled) return;
+      onAttempted?.call(file);
       final saved = await _locations.savePreview(
         id,
         generation,
@@ -1237,6 +1242,8 @@ final class LibraryFolders {
   Future<BookLocator?> previewCatalogBatch({
     BookLocator? after,
     required void Function(LibrarySourceFile file) onPreviewed,
+    bool Function(LibrarySourceFile file)? shouldPreview,
+    void Function(LibrarySourceFile file)? onAttempted,
     required CancellationToken cancellation,
   }) async {
     cancellation.throwIfCancelled();
@@ -1251,6 +1258,8 @@ final class LibraryFolders {
     await previewSourceFiles(
       files,
       onPreviewed: onPreviewed,
+      shouldPreview: shouldPreview,
+      onAttempted: onAttempted,
       cancellation: cancellation,
     );
     cancellation.throwIfCancelled();
