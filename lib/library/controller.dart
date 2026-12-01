@@ -290,7 +290,14 @@ class LibraryController implements Listenable {
       case LibraryCleanupRetryRequested():
         _retryCleanup();
       case LibraryQueryChanged():
-        _emit(_model.copyWith(query: message.query, hasMore: false));
+        _emit(
+          _model.copyWith(
+            query: message.query,
+            hasMore: false,
+            provisional: const [],
+            showingScanShelf: false,
+          ),
+        );
         _loadRevision += 1;
         _searchTimer?.cancel();
         final revision = ++_queryRevision;
@@ -425,7 +432,7 @@ class LibraryController implements Listenable {
         for (final cancellation in _foregroundCancellations) {
           _bridge.cancel(id: cancellation);
         }
-        _emit(_model.copyWith(discoveryProgress: null));
+        _emit(_model.copyWith(discoveryProgress: null, provisional: const []));
       case LibraryBookOpened():
         _open(message.book, place: message.place);
       case LibraryEditionOpened():
@@ -475,8 +482,14 @@ class LibraryController implements Listenable {
             !(_discoveryCancellation?.isCancelled ?? true)) {
           _emit(_model.copyWith(discoveryProgress: message.progress));
         }
+      case _LibraryProvisional():
+        if (!_closing &&
+            message.revision == _loadRevision &&
+            !(_discoveryCancellation?.isCancelled ?? true)) {
+          _emit(_model.copyWith(provisional: message.files));
+        }
       case _LibraryLoaded():
-        _releaseCancellation(message.cancellation);
+        if (!message.cached) _releaseCancellation(message.cancellation);
         // A closed controller drains its effects but owns no model state: a
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
@@ -532,7 +545,9 @@ class LibraryController implements Listenable {
               },
               continueReadingNotes: message.page.continueReadingNotes,
               loaded: true,
-              loading: false,
+              loading: message.cached,
+              showingScanShelf: message.cached,
+              provisional: const [],
               loadingMore: false,
               discoveryProgress: null,
               loadError: message.discoveryError,
@@ -548,7 +563,9 @@ class LibraryController implements Listenable {
               when loaded.librarySort != message.sort) {
             _saveSettings();
           }
-          if (!message.append) _previewSources(message.sourceFiles);
+          if (!message.append && !message.cached) {
+            _previewSources(message.sourceFiles);
+          }
         }
       case _LibraryFailed():
         _releaseCancellation(message.cancellation);
@@ -556,6 +573,8 @@ class LibraryController implements Listenable {
           _emit(
             _model.copyWith(
               loading: false,
+              provisional: const [],
+              showingScanShelf: false,
               loadingMore: false,
               discoveryProgress: null,
               loadError: message.error,
@@ -980,6 +999,8 @@ class LibraryController implements Listenable {
     _emit(
       _model.copyWith(
         loading: true,
+        provisional: const [],
+        showingScanShelf: false,
         loadingMore: append,
         discoveryProgress: null,
       ),
@@ -1006,109 +1027,135 @@ class LibraryController implements Listenable {
         String? discoveryError;
         String? sourceWarning;
         var sourcesRequireReconnect = false;
-        try {
-          sourceFiles = host is LibraryFoldersHost
-              ? (await (host as LibraryFoldersHost).folders.discover(
-                      refresh: refreshSources,
-                      cancellation: discovery,
-                      onProgress: (progress) => dispatch(
-                        _LibraryDiscoveryProgressed(revision, progress),
-                      ),
-                    ))
-                    .where(
-                      (file) =>
-                          host is LibraryEditionsHost ||
-                          (format == null ||
-                                  file.entry.name.toLowerCase().endsWith(
-                                    '.${format.name}',
-                                  )) &&
-                              (query.isEmpty ||
-                                  file.title.toLowerCase().contains(
-                                    query.toLowerCase(),
-                                  ) ||
-                                  (file.author?.toLowerCase().contains(
-                                        query.toLowerCase(),
-                                      ) ??
-                                      false)),
-                    )
-                    .toList()
-              : <LibrarySourceFile>[];
-          if (host is LibraryFoldersHost) {
-            final warnings = (host as LibraryFoldersHost).folders.scanWarnings;
-            if (warnings.isNotEmpty) {
-              sourcesRequireReconnect = warnings.any(
-                (warning) => warning.failure == LocationFailure.revoked,
-              );
-              sourceWarning = warnings
-                  .map(
-                    (warning) => warning.failure == LocationFailure.revoked
-                        ? _localizations().locationReconnectWarning(
-                            warning.source,
-                          )
-                        : _localizations().locationScanWarning(warning.source),
-                  )
-                  .join('\n');
-            }
-          }
-        } catch (error) {
-          discovery.throwIfCancelled();
-          discoveryError = safeError(error, _localizations());
-        }
-        sourceFiles.sort(
-          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        );
-        var page = await _records.libraryPage(
-          query: query,
-          format: format,
-          sort: pageSort,
-          limit: libraryPageSize,
-          offset: offset,
-          cancellationId: cancellation,
-        );
-        List<BookEdition>? editions;
-        if (host is LibraryEditionsHost) {
-          discovery.throwIfCancelled();
-          final grouped = await (host as LibraryEditionsHost).editionPage(
-            sources: [for (final file in sourceFiles) file.locator],
+        bool matches(LibrarySourceFile f) =>
+            (format == null || f.format?.name == format.name) &&
+            (f.title.toLowerCase().contains(query.toLowerCase()) ||
+                (f.author?.toLowerCase().contains(query.toLowerCase()) ??
+                    false));
+        Future<void> publishPage(
+          List<LibrarySourceFile> files, {
+          bool cached = false,
+        }) async {
+          final sourceFiles = files
+              .where((f) => host is LibraryEditionsHost || matches(f))
+              .toList();
+          sourceFiles.sort(
+            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+          );
+          var page = await _records.libraryPage(
             query: query,
-            format: format == null
-                ? null
-                : BookFormat.values.byName(format.name),
-            sort: LibrarySort.values.byName(pageSort.name),
+            format: format,
+            sort: pageSort,
             limit: libraryPageSize,
             offset: offset,
             cancellationId: cancellation,
           );
+          List<BookEdition>? editions;
+          if (host is LibraryEditionsHost) {
+            discovery.throwIfCancelled();
+            final grouped = await (host as LibraryEditionsHost).editionPage(
+              sources: [for (final file in sourceFiles) file.locator],
+              query: query,
+              format: format == null
+                  ? null
+                  : BookFormat.values.byName(format.name),
+              sort: LibrarySort.values.byName(pageSort.name),
+              limit: libraryPageSize,
+              offset: offset,
+              cancellationId: cancellation,
+            );
+            discovery.throwIfCancelled();
+            editions = grouped.editions;
+            page = FlutterLibraryPage(
+              books: [
+                for (final e in editions)
+                  for (final f in e.files)
+                    if (f.book case final book?)
+                      (host as LibraryEditionsHost).editionBook(book),
+              ],
+              hasMore: grouped.hasMore,
+              bookCount: grouped.bookCount,
+              continueReading: page.continueReading,
+              continueReadingNotes: page.continueReadingNotes,
+            );
+          }
           discovery.throwIfCancelled();
-          editions = grouped.editions;
-          page = FlutterLibraryPage(
-            books: [
-              for (final e in editions)
-                for (final f in e.files)
-                  if (f.book case final book?)
-                    (host as LibraryEditionsHost).editionBook(book),
-            ],
-            hasMore: grouped.hasMore,
-            bookCount: grouped.bookCount,
-            continueReading: page.continueReading,
-            continueReadingNotes: page.continueReadingNotes,
+          dispatch(
+            _LibraryLoaded(
+              revision,
+              page,
+              settings,
+              append,
+              cancellation,
+              pageSort,
+              List.unmodifiable(sourceFiles),
+              cached: cached,
+              editions: editions,
+              discoveryError: discoveryError,
+              sourceWarning: sourceWarning,
+              sourcesRequireReconnect: sourcesRequireReconnect,
+            ),
           );
         }
-        dispatch(
-          _LibraryLoaded(
-            revision,
-            page,
-            settings,
-            append,
-            cancellation,
-            pageSort,
-            List.unmodifiable(sourceFiles),
-            editions: editions,
-            discoveryError: discoveryError,
-            sourceWarning: sourceWarning,
-            sourcesRequireReconnect: sourcesRequireReconnect,
-          ),
-        );
+
+        if (host is LibraryFoldersHost) {
+          final folders = (host as LibraryFoldersHost).folders;
+          final provisional = <BookLocator, LibrarySourceFile>{};
+          try {
+            sourceFiles = await folders.discover(
+              refresh: refreshSources,
+              cancellation: discovery,
+              onCached: append
+                  ? null
+                  : (files) async {
+                      sourceFiles = files;
+                      await publishPage(files, cached: true);
+                    },
+              onBatch: append
+                  ? null
+                  : (id, files) {
+                      if (files.isEmpty) {
+                        provisional.removeWhere(
+                          (key, _) => key.locationId == id,
+                        );
+                      } else {
+                        for (final f in files.where(matches)) {
+                          if (provisional.length < libraryPageSize ||
+                              provisional.containsKey(f.locator)) {
+                            provisional[f.locator] = f;
+                          }
+                        }
+                      }
+                      dispatch(
+                        _LibraryProvisional(
+                          revision,
+                          List.unmodifiable(provisional.values),
+                        ),
+                      );
+                    },
+              onProgress: (progress) =>
+                  dispatch(_LibraryDiscoveryProgressed(revision, progress)),
+            );
+            final warnings = folders.scanWarnings;
+            if (warnings.isNotEmpty) {
+              sourcesRequireReconnect = warnings.any(
+                (w) => w.failure == LocationFailure.revoked,
+              );
+              sourceWarning = warnings
+                  .map(
+                    (w) => w.failure == LocationFailure.revoked
+                        ? _localizations().locationReconnectWarning(w.source)
+                        : _localizations().locationScanWarning(w.source),
+                  )
+                  .join('\n');
+            }
+          } catch (error) {
+            discovery.throwIfCancelled();
+            discoveryError = safeError(error, _localizations());
+          }
+        }
+        discovery.throwIfCancelled();
+        await publishPage(sourceFiles);
       } catch (error) {
         dispatch(
           _LibraryFailed(
@@ -1346,12 +1393,18 @@ class LibraryController implements Listenable {
     // A read is independent of a shelf refresh, but not another reader or
     // mutation. In particular Add's refresh must not swallow explicit Read.
     if (_closing || _activeBusyEffects > _activeLoadEffects) return;
+    if (_model.scanReadEnabled) _discoveryCancellation?.cancel();
     _openReader(book, place: place);
   }
 
   void _openEdition(BookEdition requested, {required bool choose}) {
     final host = _bridge;
-    if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    if (_closing ||
+        (_model.busy && !_model.scanReadEnabled) ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    if (_model.scanReadEnabled) _discoveryCancellation?.cancel();
     // Only an accepted replacement load makes the pre-close page current.
     final visible = !_editionsStale && _model.loadError == null
         ? _model.editions
@@ -1581,7 +1634,12 @@ class LibraryController implements Listenable {
 
   void _openSource(LibrarySourceFile file) {
     final host = _bridge;
-    if (_closing || _model.busy || host is! LibraryFoldersHost) return;
+    if (_closing ||
+        (_model.busy && !_model.scanReadEnabled) ||
+        host is! LibraryFoldersHost) {
+      return;
+    }
+    if (_model.scanReadEnabled) _discoveryCancellation?.cancel();
     _readerActive = true;
     _previewSources(const []);
     final revision = ++_adapterRevision;
@@ -1740,7 +1798,12 @@ class LibraryController implements Listenable {
   }
 
   void _emit(LibraryModel model) {
-    _model = model;
+    _model = model.copyWith(
+      scanReadEnabled:
+          model.showingScanShelf &&
+          _activeBusyEffects == _activeLoadEffects &&
+          !(_discoveryCancellation?.isCancelled ?? true),
+    );
     for (final listener in List<VoidCallback>.of(_listeners)) {
       listener();
     }

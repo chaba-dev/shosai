@@ -224,18 +224,33 @@ final class LibraryFolders {
       _loaded = true;
       return;
     }
-    final grants = (jsonDecode(raw) as List)
-        .map(
-          (value) => value is Map
-              ? FolderConnectionProvider.migrate(value.cast<String, dynamic>())
-              : LibraryConnection.fromJson(value as List),
-        )
-        .toList();
+    final grants = _decodeGrants(raw);
     await _refresh(grants, cancellation: cancellation);
     for (final grant in _grants) {
       _generations[grant.id] = await _locations.connect(grant.id, grant.label);
     }
     _loaded = true;
+  }
+
+  List<LibraryConnection> _decodeGrants(String raw) => (jsonDecode(raw) as List)
+      .map(
+        (value) => value is Map
+            ? FolderConnectionProvider.migrate(value.cast<String, dynamic>())
+            : LibraryConnection.fromJson(value as List),
+      )
+      .toList();
+
+  Future<List<LibrarySourceFile>> _savedCatalog(
+    List<LibraryConnection> grants,
+  ) async {
+    final labels = {
+      for (final grant in grants.where(_scans)) grant.id: grant.label,
+    };
+    return _withPreviews([
+      for (final file in await _locations.catalog())
+        if (labels[file.locationId] case final label?)
+          LibrarySourceFile(file.locationId, label, file.entry),
+    ]);
   }
 
   Future<void> _refresh(
@@ -947,28 +962,33 @@ final class LibraryFolders {
   /// content the reader removed, to keep that content hidden wherever it
   /// moves (see [LibraryLocations.hideRemovedCopies]). Publish only complete scans:
   /// an interrupted/offline listing must not mark its unseen files missing.
+  /// Before a provider refresh, [onCached] can read the grouped shelf from
+  /// the store. It runs inside the folder operation and must not await other
+  /// serialized folder methods. [onBatch] offers up to 50 display-only files;
+  /// an empty batch withdraws that source after a listing failure.
   Future<List<LibrarySourceFile>> discover({
     bool refresh = false,
     CancellationToken? cancellation,
     void Function(LibraryDiscoveryProgress progress)? onProgress,
+    Future<void> Function(List<LibrarySourceFile>)? onCached,
+    void Function(String sourceId, List<LibrarySourceFile> files)? onBatch,
   }) => _serial(() async {
     cancellation.throwIfCancelled();
+    if (onCached != null && (!_discovered || refresh)) {
+      final raw = await _preferences.get('device.library.folders');
+      final grants = raw == null ? <LibraryConnection>[] : _decodeGrants(raw);
+      if (grants.any(_scans)) {
+        await onCached(await _savedCatalog(grants));
+        cancellation.throwIfCancelled();
+      }
+    }
     final wasLoaded = _loaded;
     await _load(cancellation: cancellation);
     if (refresh && wasLoaded) {
       await _refresh(_grants, cancellation: cancellation);
     }
     if (!_catalogLoaded) {
-      _catalog = [
-        for (final file in await _locations.catalog())
-          if (_scanned.any((grant) => grant.id == file.locationId))
-            LibrarySourceFile(
-              file.locationId,
-              _grant(file.locationId).label,
-              file.entry,
-            ),
-      ];
-      _catalog = await _withPreviews(_catalog);
+      _catalog = await _savedCatalog(_grants);
       _catalogLoaded = true;
     }
     if (_discovered && !refresh) {
@@ -994,6 +1014,8 @@ final class LibraryFolders {
       report();
       try {
         final location = await _provider(grant.provider).open(grant);
+        final provisional =
+            onBatch != null && !_catalog.any((f) => f.locationId == grant.id);
         var count = 0;
         await for (final page in _discoveryPages(
           location,
@@ -1002,6 +1024,7 @@ final class LibraryFolders {
           grant.directoryLabel,
         )) {
           cancellation.throwIfCancelled();
+          final batch = <LocationEntry>[];
           for (final item in page) {
             final entry = item.entry;
             if (++count > maxDiscoveryEntries ||
@@ -1014,11 +1037,24 @@ final class LibraryFolders {
             if (!entry.isDirectory &&
                 BookFormat.fromExtension(entry.name.split('.').last) != null) {
               entries[entry.key] = entry.withKnownSize();
+              if (provisional) batch.add(entries[entry.key]!);
               if (entries.length > maxDiscoveredBooks) {
                 throw const CoreException.limitExceeded(
                   'The source contains too many books.',
                 );
               }
+            }
+          }
+          for (var start = 0; start < batch.length; start += 50) {
+            final slice = batch.sublist(start, min(start + 50, batch.length));
+            final keys = await _locations.provisionalKeys(grant.id, slice);
+            cancellation.throwIfCancelled();
+            if (keys.isNotEmpty) {
+              onBatch!(grant.id, [
+                for (final e in slice)
+                  if (keys.contains(e.key))
+                    LibrarySourceFile(grant.id, grant.label, e),
+              ]);
             }
           }
           report();
@@ -1042,6 +1078,7 @@ final class LibraryFolders {
               LibrarySourceFile(grant.id, grant.label, entry),
         ]);
       } on LocationException catch (error) {
+        onBatch?.call(grant.id, const []);
         failures[grant.id] = error.failure;
         await _locations.unavailable(grant.id, generation, error.failure);
         next.addAll([
@@ -1056,6 +1093,7 @@ final class LibraryFolders {
         ]);
       } on CoreException catch (error) {
         if (error.kind == CoreErrorKind.cancelled) rethrow;
+        onBatch?.call(grant.id, const []);
         failures[grant.id] = null;
         // An invalid or over-limit source must not hide other connections or
         // local books, nor reconcile unseen files as missing.

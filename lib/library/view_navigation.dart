@@ -359,7 +359,7 @@ class _LibraryHeaderState extends State<LibraryHeader> {
   /// reported its size.
   String? _counts(AppLocalizations l10n, {bool openBooks = true}) {
     final books = widget.model.bookCount;
-    if (books == null) return null;
+    if (books == null || widget.model.provisional.isNotEmpty) return null;
     return [
       l10n.libraryBookCount(books),
       if (openBooks && widget.openCount > 0)
