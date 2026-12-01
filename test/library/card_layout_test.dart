@@ -760,43 +760,51 @@ void main() {
       }
     });
 
-    testWidgets('a missing cover shows the typographic cover in its box', (
-      tester,
-    ) async {
-      // Longer than the reference's twenty-character cut, so restoring that
-      // truncation (finding F8) fails this test.
-      const title = 'A Book With No Cover At All';
-      await pumpLibrary(
+    for (final size in [const Size(1280, 800), const Size(390, 844)]) {
+      testWidgets('a missing cover clears its action at ${size.width}px', (
         tester,
-        books: const [
-          FlutterLibraryBook(
-            bookId: 5,
-            title: title,
-            author: 'Anonymous',
-            format: FlutterBookFormat.pdf,
-            pathKey: '/books/e.pdf',
-            managed: true,
-            progress: 0,
-            dateAdded: '2026-09-10',
-          ),
-        ],
-        covers: const {},
-        ready: () => find.byType(LibraryBookCard).evaluate().isNotEmpty,
-      );
-      final cover = tester.getRect(find.byType(LibraryBookCover));
-      expect(cover.height, closeTo(cover.width * 3 / 2, 0.01));
-      expect(find.byType(Image), findsNothing);
-      // The typographic cover carries the whole title, not a prefix of it.
-      final placeholder = find.descendant(
-        of: find.byType(LibraryBookCover),
-        matching: find.text(title),
-      );
-      expect(placeholder, findsOneWidget);
-      final paragraph = tester.renderObject<RenderParagraph>(placeholder);
-      expect(paragraph.didExceedMaxLines, isFalse);
-      expect(paragraph.text.toPlainText(), title);
-      expect(cover.contains(tester.getRect(placeholder).topLeft), isTrue);
-    });
+      ) async {
+        // Longer than the reference's twenty-character cut, so restoring that
+        // truncation (finding F8) fails this test.
+        const title = 'A Book With No Cover At All';
+        await pumpLibrary(
+          tester,
+          size: size,
+          books: const [
+            FlutterLibraryBook(
+              bookId: 5,
+              title: title,
+              author: 'Anonymous',
+              format: FlutterBookFormat.pdf,
+              pathKey: '/books/e.pdf',
+              managed: true,
+              progress: 0,
+              dateAdded: '2026-09-10',
+            ),
+          ],
+          covers: const {},
+          ready: () => find.byType(LibraryBookCard).evaluate().isNotEmpty,
+        );
+        final cover = tester.getRect(find.byType(LibraryBookCover));
+        expect(cover.height, closeTo(cover.width * 3 / 2, 0.01));
+        expect(find.byType(Image), findsNothing);
+        // The typographic cover carries the whole title, not a prefix of it.
+        final placeholder = find.descendant(
+          of: find.byType(LibraryBookCover),
+          matching: find.text(title),
+        );
+        expect(placeholder, findsOneWidget);
+        final paragraph = tester.renderObject<RenderParagraph>(placeholder);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(paragraph.text.toPlainText(), title);
+        expect(cover.contains(tester.getRect(placeholder).topLeft), isTrue);
+        expect(
+          tester.getRect(placeholder).top,
+          greaterThanOrEqualTo(tester.getRect(cardTrigger(title)).bottom),
+          reason: 'Generated title stays below the cover action target',
+        );
+      });
+    }
 
     testWidgets('a cover paints with the reference semantics label', (
       tester,
