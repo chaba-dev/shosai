@@ -191,6 +191,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Keep phone Aa controls above the toolbar (#394)
 - *(reader)* Keep a pinch's page point under the fingers (#400)
 - *(dropbox)* Use a separate development app registration (#402)
+- *(dropbox)* Reconnect a source to the Dropbox app it was connected with (#414)
 
 ### 🚜 Refactor
 
