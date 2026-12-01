@@ -122,7 +122,7 @@ whole import.
 
 Genres come after the imports (RFD 25): `TYPESAFE_API_KEY=… dart run
 tool/classify_genres.dart NEW.sqlite taxonomy.json answers/ [--limit N]
-[--aozora-cache DIR]`, with
+[--aozora-evidence DIR]`, with
 the catalog repository's `genres/taxonomy.json` and `genres/answers/`. Each
 book's context (title, authors, categories, subjects and the whole summary or
 description; Aozora works also their card and text URLs) is hashed, and stored
@@ -138,7 +138,7 @@ from the valid answers each book has: up to four genres at 0.5 or more, the
 primary only when it is also tagged, audiences at 0.5 or more and the chosen
 form, and nothing for a book whose information is judged insufficient. Without
 a key, or when Jev or Aozora fails, stored answers stand and the book is retried
-next run. Aozora is fetched at one request a second, retries included; `--aozora-cache` keeps each work's card and opening by its card and text URLs, so a later run, such as one asking a new value, does not fetch them again. `--limit` counts Jev calls. A malformed stored answer is dropped on reading: it is neither published nor written back, and is asked again.
+next run. Aozora is fetched at one request a second, retries included; a `Retry-After` holds every worker, and a wait over two minutes or a 429 or 503 after three retries ends Aozora fetching for the run; `--aozora-evidence` keeps each work's card and opening by its card and text URLs, as sixteen sorted JSON-lines files the catalog repository commits beside the answers, so a later run, such as one asking a new value, does not fetch them again. `--limit` counts Jev calls. A malformed stored answer is dropped on reading: it is neither published nor written back, and is asked again.
 
 The app's catalog search also indexes the titles of editions titled apart from
 their work, so the older spelling or a translation's title finds it.

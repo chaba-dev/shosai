@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:shosai_core/catalog.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -529,30 +531,116 @@ void main() {
     }
   });
 
-  test('an overloaded Aozora gets no more fetches this run', () async {
-    final db = _catalog();
-    for (var i = 10; i < 20; i++) {
-      db.execute('INSERT INTO books VALUES (?, ?)', ['aozora:$i', 'Card $i']);
-      db.execute(
-        '''INSERT INTO editions VALUES ('aozora', ?, ?, ?, '新字新仮名', 0,
-        'ja', 'https://www.aozora.gr.jp/cards/1/card.html', 'Public domain in Japan.',
-        'https://www.aozora.gr.jp/cards/1/files/x.html', 'xhtml', NULL, NULL)''',
-        ['$i', 'aozora:$i', 'Card $i'],
-      );
-    }
-    var fetches = 0;
-    await classifyGenres(
-      db,
-      _taxonomy,
-      Directory('${tempDataDirectory().path}/answers'),
-      ask: (state, questions) async => _reply(state, questions),
-      fetchAozora: (card, xhtml) async {
-        fetches++;
-        throw const HttpException('HTTP 503 from https://www.aozora.gr.jp/');
-      },
+  test('Retry-After holds every Aozora worker', () async {
+    final gate = AozoraGate(interval: const Duration(milliseconds: 10));
+    final sent = <(DateTime, Uri)>[];
+    DateTime? limited;
+    final fetch = aozoraFetcher(gate, (uri) async {
+      sent.add((DateTime.now(), uri));
+      if (limited == null) {
+        limited = DateTime.now();
+        throw HttpStatusException(429, uri, const Duration(seconds: 1));
+      }
+      return Uint8List.fromList(utf8.encode('<html></html>'));
+    }, retryBase: const Duration(milliseconds: 10));
+    Uri card(int i) =>
+        Uri.parse('https://www.aozora.gr.jp/cards/1/card$i.html');
+    Uri text(int i) =>
+        Uri.parse('https://www.aozora.gr.jp/cards/1/files/$i.html');
+    await Future.wait([for (var i = 0; i < 3; i++) fetch(card(i), text(i))]);
+    // Nothing, from any worker, until the second Aozora asked for is over.
+    final after = [for (final (at, _) in sent.skip(1)) at.difference(limited!)];
+    expect(after, hasLength(6));
+    expect(
+      after.every((wait) => wait >= const Duration(milliseconds: 990)),
+      isTrue,
+      reason: '$after',
     );
-    // One failure per Aozora lane, then none.
-    expect(fetches, lessThanOrEqualTo(2));
+  });
+
+  test('a long Retry-After stops Aozora, but kept evidence stays', () async {
+    final cache = Directory('${tempDataDirectory().path}/aozora');
+    final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
+    await AozoraEvidence(cache).through((_, _) async => {'opening_text': 'A'})(
+      card,
+      text,
+    );
+    final gate = AozoraGate(interval: Duration.zero);
+    var requests = 0;
+    final fetch = AozoraEvidence(cache).through(
+      aozoraFetcher(gate, (uri) async {
+        requests++;
+        throw HttpStatusException(503, uri, const Duration(minutes: 5));
+      }),
+    );
+    final other = card.replace(path: '/cards/1/card5.html');
+    await expectLater(fetch(other, text), throwsA(isA<HttpStatusException>()));
+    expect(gate.stopped, isNotNull);
+    await expectLater(fetch(other, text), throwsA(isA<AozoraStopped>()));
+    expect(requests, 1);
+    expect(await fetch(card, text), {'opening_text': 'A'});
+  });
+
+  test('a cut inside a character is dropped before the next append', () async {
+    final cache = Directory('${tempDataDirectory().path}/aozora')
+      ..createSync(recursive: true);
+    final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
+    await AozoraEvidence(cache).through((_, _) async => {'opening_text': '春雨'})(
+      card,
+      text,
+    );
+    final shard = cache.listSync().whereType<File>().singleWhere(
+      (file) => file.lengthSync() > 0,
+    );
+    final whole = utf8.encode('{"card":"x","xhtml":"y","context":{"o":"メロス"}}');
+    // Cut in the middle of a three-byte character.
+    shard.writeAsBytesSync(
+      whole.sublist(0, whole.length - 8),
+      mode: FileMode.append,
+    );
+    final evidence = AozoraEvidence(cache);
+    expect(shard.readAsStringSync().endsWith('\n'), isTrue);
+    // Find a second work in the same shard, so the append lands there.
+    var other = card;
+    for (var i = 0; ; i++) {
+      other = card.replace(path: '/cards/1/card9$i.html');
+      final key = sha256.convert(utf8.encode('$other\n$text')).toString();
+      if (shard.path.endsWith('${key[0]}.jsonl')) break;
+    }
+    await evidence.through((_, _) async => {'opening_text': '勇者'})(other, text);
+    final reread = AozoraEvidence(
+      cache,
+    ).through((_, _) async => throw StateError('fetched again'));
+    expect(await reread(card, text), {'opening_text': '春雨'});
+    expect(await reread(other, text), {'opening_text': '勇者'});
+
+    // A complete line that is not valid evidence is refused.
+    shard.writeAsStringSync('not json\n', mode: FileMode.append);
+    expect(() => AozoraEvidence(cache), throwsFormatException);
+  });
+
+  test('workers missing the same work share one fetch', () async {
+    final cache = Directory('${tempDataDirectory().path}/aozora');
+    var fetches = 0;
+    final release = Completer<void>();
+    final fetch = AozoraEvidence(cache).through((_, _) async {
+      fetches++;
+      await release.future;
+      return {'opening_text': 'A'};
+    });
+    final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
+    final both = Future.wait([fetch(card, text), fetch(card, text)]);
+    release.complete();
+    await both;
+    expect(fetches, 1);
+    final lines = [
+      for (final file in cache.listSync().whereType<File>())
+        ...file.readAsLinesSync(),
+    ];
+    expect(lines, hasLength(1));
   });
 
   test('a Jev reply without an answers object is a failed ask', () {

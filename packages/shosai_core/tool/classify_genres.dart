@@ -74,6 +74,8 @@ Future<void> main(List<String> args) async {
     ..connectionTimeout = const Duration(seconds: 30)
     ..idleTimeout = const Duration(seconds: 30);
   final db = sqlite3.open(args[0]);
+  final gate = AozoraGate();
+  final aozora = aozoraFetcher(gate, (uri) => _request(client, 'GET', uri));
   final evidence = switch (options['--aozora-evidence']) {
     final directory? => AozoraEvidence(Directory(directory)),
     null => null,
@@ -84,7 +86,7 @@ Future<void> main(List<String> args) async {
       parseTaxonomy(File(args[1]).readAsStringSync()),
       Directory(args[2]),
       ask: key.isEmpty ? null : _jev(client, key),
-      fetchAozora: evidence?.through(_aozora(client)) ?? _aozora(client),
+      fetchAozora: evidence?.through(aozora) ?? aozora,
       limit: limit,
     );
     if (key.isEmpty) stdout.writeln('TYPESAFE_API_KEY is unset; no new asks.');
@@ -96,6 +98,11 @@ Future<void> main(List<String> args) async {
     );
     for (final id in result.unfitted) {
       stdout.writeln('No genre fits: $id');
+    }
+    // The refresh workflow stops its batches on this line, so a later batch
+    // does not reopen a source that asked to be left alone.
+    if (gate.stopped case final reason?) {
+      stdout.writeln('Aozora stopped for this run: $reason');
     }
   } on Exception catch (error) {
     stderr.writeln('Genre classification failed: $error');
@@ -207,14 +214,15 @@ classifyGenres(
         try {
           state.addAll(await fetchAozora(aozora.card, aozora.xhtml));
           aozoraFailures = 0;
+        } on AozoraStopped {
+          // Aozora asked to be left alone: works it already gave stay
+          // available from the kept evidence, and the rest wait.
+          failed++;
+          continue;
         } on Exception catch (error) {
           stderr.writeln('Skipped $id: Aozora: $error');
           failed++;
           aozoraFailures++;
-          // An overloaded Aozora gets no more fetches this run.
-          if (aozoraOverloaded(error)) {
-            aozoraFailures = _maxConsecutiveFailures;
-          }
           continue;
         }
       }
@@ -630,29 +638,92 @@ Map<String, Object?> jevAnswers(String body) {
   throw const FormatException('Jev returned no answers');
 }
 
-/// Aozora asks for gentle crawling: one request a second across all workers.
-FetchAozoraContext _aozora(HttpClient client) {
-  var turn = Future<void>.value();
-  // Every attempt, retries included, waits for its own slot.
-  Future<void> slot() {
-    final mine = turn.then(
-      (_) => Future<void>.delayed(const Duration(seconds: 1)),
-    );
-    turn = mine;
+/// Aozora's shared request gate (RFD 25): one request every [interval]
+/// across all workers, no request before a time Aozora asked for, and none
+/// at all once it asked to be left alone for this run. Every check is made
+/// immediately before a request is sent, so a request queued earlier cannot
+/// slip past a later `Retry-After`.
+final class AozoraGate {
+  AozoraGate({this.interval = const Duration(seconds: 1)});
+
+  final Duration interval;
+  var _notBefore = DateTime.fromMillisecondsSinceEpoch(0);
+  var _turn = Future<void>.value();
+  Object? _stopped;
+
+  /// Why Aozora is left alone for the rest of this run, or null.
+  Object? get stopped => _stopped;
+
+  /// Completes when one request may be sent now; throws [AozoraStopped] once
+  /// [stop] was called.
+  Future<void> admit() {
+    final mine = _turn.then((_) async {
+      while (true) {
+        if (_stopped case final reason?) throw AozoraStopped(reason);
+        final wait = _notBefore.difference(DateTime.now());
+        if (wait <= Duration.zero) break;
+        await Future<void>.delayed(wait);
+      }
+      _notBefore = DateTime.now().add(interval);
+    });
+    _turn = mine.then((_) {}, onError: (Object _) {});
     return mine;
   }
 
-  // A rate limit or overload pauses every worker, not just the one told.
-  Future<void> pause(Duration wait) {
-    final mine = turn.then((_) => Future<void>.delayed(wait));
-    turn = mine;
-    return mine;
+  /// No request for [wait] from now, for every worker.
+  void defer(Duration wait) {
+    final until = DateTime.now().add(wait);
+    if (until.isAfter(_notBefore)) _notBefore = until;
   }
 
-  Future<Uint8List> get(Uri uri) => _retry(() async {
-    await slot();
-    return _request(client, 'GET', uri);
-  }, pause: pause);
+  void stop(Object reason) => _stopped ??= reason;
+}
+
+/// Aozora asked not to be fetched again in this run.
+final class AozoraStopped implements Exception {
+  const AozoraStopped(this.reason);
+
+  final Object reason;
+
+  @override
+  String toString() => 'Aozora stopped for this run: $reason';
+}
+
+/// Fetches a card and its text through [gate] with [request]. A 429 or 5xx
+/// waits as long as its `Retry-After` asks, or [retryBase] times the
+/// attempt, whichever is longer, and makes every worker wait. A wait over
+/// [_maxRetryAfter], or a 429 or 503 still answered after three retries,
+/// stops Aozora for the run.
+FetchAozoraContext aozoraFetcher(
+  AozoraGate gate,
+  Future<Uint8List> Function(Uri uri) request, {
+  Duration retryBase = const Duration(seconds: 5),
+}) {
+  Future<Uint8List> get(Uri uri) async {
+    for (var tries = 1; ; tries++) {
+      await gate.admit();
+      try {
+        return await request(uri);
+      } on Object catch (error) {
+        final status = error is HttpStatusException ? error.status : null;
+        final transient = status != null
+            ? status == 429 || status >= 500
+            : error is IOException || error is TimeoutException;
+        if (!transient) rethrow;
+        final asked = error is HttpStatusException ? error.retryAfter : null;
+        if (asked != null && asked > _maxRetryAfter) {
+          gate.stop(error);
+          rethrow;
+        }
+        if (tries == 4) {
+          if (status == 429 || status == 503) gate.stop(error);
+          rethrow;
+        }
+        final backoff = retryBase * tries;
+        gate.defer(asked != null && asked > backoff ? asked : backoff);
+      }
+    }
+  }
 
   return (card, xhtml) async {
     final page = utf8.decode(await get(card), allowMalformed: true);
@@ -676,17 +747,22 @@ final class AozoraEvidence {
     for (final part in _parts.split('')) {
       final file = File(p.join(directory.path, '$part.jsonl'));
       if (!file.existsSync()) continue;
-      final lines = file.readAsLinesSync();
-      for (final (index, line) in lines.indexed) {
-        if (line.isEmpty) continue;
-        final Object? row;
+      final bytes = file.readAsBytesSync();
+      // A run stopped mid-append leaves bytes after the last newline, maybe
+      // inside a character. They are cut off before anything is appended,
+      // so they cannot join the next line; every complete line must parse.
+      final complete = bytes.lastIndexOf(0x0A) + 1;
+      if (complete < bytes.length) {
+        final open = file.openSync(mode: FileMode.append);
         try {
-          row = jsonDecode(line);
-        } on FormatException {
-          // Only the last line can be cut short by a stopped run.
-          if (index == lines.length - 1) continue;
-          rethrow;
+          open.truncateSync(complete);
+        } finally {
+          open.closeSync();
         }
+      }
+      final text = utf8.decode(bytes.sublist(0, complete));
+      for (final line in text.split('\n')..removeLast()) {
+        final row = jsonDecode(line);
         if (row case {
           'card': final String card,
           'xhtml': final String xhtml,
@@ -707,6 +783,7 @@ final class AozoraEvidence {
   final Directory directory;
   final _entries =
       <String, ({String card, String xhtml, Map<String, Object?> context})>{};
+  final _fetching = <String, Future<Map<String, Object?>>>{};
 
   static const _parts = '0123456789abcdef';
 
@@ -723,15 +800,22 @@ final class AozoraEvidence {
   FetchAozoraContext through(FetchAozoraContext fetch) => (card, xhtml) async {
     final key = _key('$card', '$xhtml');
     if (_entries[key] case final kept?) return kept.context;
-    final context = await fetch(card, xhtml);
-    _entries[key] = (card: '$card', xhtml: '$xhtml', context: context);
-    directory.createSync(recursive: true);
-    File(p.join(directory.path, '${key[0]}.jsonl')).writeAsStringSync(
-      '${_line('$card', '$xhtml', context)}\n',
-      mode: FileMode.append,
-      flush: true,
-    );
-    return context;
+    // Two workers missing the same work share one fetch.
+    return _fetching[key] ??= () async {
+      try {
+        final context = await fetch(card, xhtml);
+        _entries[key] = (card: '$card', xhtml: '$xhtml', context: context);
+        directory.createSync(recursive: true);
+        File(p.join(directory.path, '${key[0]}.jsonl')).writeAsStringSync(
+          '${_line('$card', '$xhtml', context)}\n',
+          mode: FileMode.append,
+          flush: true,
+        );
+        return context;
+      } finally {
+        _fetching.remove(key);
+      }
+    }();
   };
 
   /// Writes all sixteen files in key order, each replaced only once its new
@@ -886,7 +970,7 @@ Future<Uint8List> _request(
     if (body != null) request.add(body);
     final response = await request.close().timeout(_deadline);
     if (response.statusCode != HttpStatus.ok) {
-      throw _StatusException(
+      throw HttpStatusException(
         response.statusCode,
         uri,
         _retryAfter(response.headers.value(HttpHeaders.retryAfterHeader)),
@@ -905,10 +989,7 @@ Future<Uint8List> _request(
   }
 }
 
-Future<T> _retry<T>(
-  Future<T> Function() attempt, {
-  Future<void> Function(Duration wait) pause = _sleep,
-}) async {
+Future<T> _retry<T>(Future<T> Function() attempt) async {
   for (var tries = 1; ; tries++) {
     Duration? asked;
     try {
@@ -919,7 +1000,7 @@ Future<T> _retry<T>(
       final transient = error is HttpException
           ? RegExp(r'HTTP (429|5\d\d) ').hasMatch(error.message)
           : error is IOException || error is TimeoutException;
-      if (error is _StatusException) asked = error.retryAfter;
+      if (error is HttpStatusException) asked = error.retryAfter;
       // A source asking for a longer wait than [_maxRetryAfter] is left for
       // this run.
       if (!transient ||
@@ -929,17 +1010,17 @@ Future<T> _retry<T>(
       }
     }
     final backoff = Duration(seconds: 5 * tries);
-    await pause(asked != null && asked > backoff ? asked : backoff);
+    await Future<void>.delayed(
+      asked != null && asked > backoff ? asked : backoff,
+    );
   }
 }
-
-Future<void> _sleep(Duration wait) => Future<void>.delayed(wait);
 
 const _maxRetryAfter = Duration(minutes: 2);
 
 /// A response other than 200, with the wait its `Retry-After` asks for.
-final class _StatusException extends HttpException {
-  _StatusException(this.status, Uri uri, this.retryAfter)
+final class HttpStatusException extends HttpException {
+  HttpStatusException(this.status, Uri uri, this.retryAfter)
     : super('HTTP $status from $uri', uri: uri);
 
   final int status;
@@ -960,9 +1041,3 @@ Duration? _retryAfter(String? value) {
     return null;
   }
 }
-
-/// Whether [error] says Aozora is rate limiting or overloaded, after its
-/// retries: every further fetch this run would add to the load.
-bool aozoraOverloaded(Object error) =>
-    error is HttpException &&
-    RegExp(r'HTTP (429|503) ').hasMatch('${error.message} ');
