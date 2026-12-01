@@ -688,9 +688,8 @@ void main() {
   }
 
   testWidgets('a Dropbox source connected to an app this device cannot sign '
-      'in to says to add Dropbox again instead of offering Reconnect', (
-    tester,
-  ) async {
+      'in to says to sign in from the version that connected it instead of '
+      'offering Reconnect', (tester) async {
     final (directory, store, folders) = (await tester.runAsync(() async {
       final directory = await Directory.systemTemp.createTemp('other-app');
       final store = await Store.open('${directory.path}/library.sqlite3');
