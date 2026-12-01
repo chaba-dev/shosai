@@ -9,6 +9,11 @@ import 'package:test/test.dart';
 Object? _read(String name) =>
     jsonDecode(File('../../assets/genres/$name').readAsStringSync());
 
+GenreAliasTable _table() => GenreAliasTable.parse(
+  File('../../assets/genres/aliases.json').readAsStringSync(),
+  File('../../assets/genres/taxonomy.json').readAsStringSync(),
+);
+
 void main() {
   test('normalizes like the catalog validator', () {
     final vectors = (_read('normalization.json') as Map)['vectors'] as List;
@@ -37,8 +42,7 @@ void main() {
   });
 
   test('bundles a table that matches its taxonomy', () {
-    final source = File('../../assets/genres/aliases.json').readAsStringSync();
-    final table = GenreAliasTable.parse(source);
+    final table = _table();
     final taxonomy = _read('taxonomy.json') as Map;
     expect(table.taxonomyVersion, taxonomy['version']);
     for (final key in table.keys) {
@@ -51,9 +55,7 @@ void main() {
   });
 
   test('looks up raw metadata strings', () {
-    final table = GenreAliasTable.parse(
-      File('../../assets/genres/aliases.json').readAsStringSync(),
-    );
+    final table = _table();
     expect(table.lookup('Sci-Fi'), ['scifi']);
     expect(table.lookup('ﾗﾌﾞｺﾒ'), ['humor', 'romance']);
     expect(table.lookup('  SHŌNEN '), ['shonen']);
@@ -64,17 +66,13 @@ void main() {
   });
 
   test('refuses characters newer than the catalog validator knows', () {
-    final table = GenreAliasTable.parse(
-      File('../../assets/genres/aliases.json').readAsStringSync(),
-    );
+    final table = _table();
     // Unicode 16 decomposes U+1CCD6 to A; Go's Unicode 15.0 keeps it.
     expect(table.lookup('\u{1CCD6}dults Only 18+'), isEmpty);
   });
 
   test('keeps lookup results read-only', () {
-    final table = GenreAliasTable.parse(
-      File('../../assets/genres/aliases.json').readAsStringSync(),
-    );
+    final table = _table();
     expect(() => table.lookup('Romance').clear(), throwsUnsupportedError);
     expect(table.lookup('Romance'), ['romance']);
   });

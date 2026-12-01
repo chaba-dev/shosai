@@ -10,8 +10,10 @@ import 'package:path/path.dart' as p;
 
 import '../cancellation.dart';
 import '../errors.dart';
+import '../genres/genre_aliases.dart';
 import '../store/store.dart';
 import 'book.dart';
+import 'editions.dart' show FileGenres, GenreString;
 import 'files.dart';
 import 'inspection.dart';
 import 'records.dart';
@@ -47,8 +49,13 @@ final class Library {
       BookFormat.cbz: CbzInspector(),
       BookFormat.cbr: CbzInspector(),
     },
+    this.genreAliases,
   }) : _records = LibraryRecords(store),
        _inspectors = inspectors;
+
+  /// The bundled alias table that maps a file's genre strings to taxonomy
+  /// values (RFD 25), or null to keep the strings unmapped.
+  final GenreAliasTable? genreAliases;
 
   final LibraryRecords _records;
 
@@ -434,6 +441,70 @@ final class Library {
     );
   }
 
+  /// Bring every EPUB and comic up to [genreAliases]: map the genre strings
+  /// a book keeps when they came through another table or were never
+  /// mapped, and re-read the file of a book imported before genre strings
+  /// were kept, only when that file is on this device without a download.
+  /// Works through the books in id order, one batch at a time, and changes
+  /// nothing but the genre metadata; a book changed meanwhile keeps its
+  /// newer record.
+  Future<void> refreshGenres({CancellationToken? cancellation}) async {
+    final table = genreAliases;
+    if (table == null) return;
+    var after = 0;
+    while (true) {
+      cancellation.throwIfCancelled();
+      final batch = await _records.genrePending(table.hash, after);
+      if (batch.isEmpty) return;
+      for (final pending in batch) {
+        cancellation.throwIfCancelled();
+        after = pending.book.id;
+        final comic = _isComic(pending.book.format);
+        FileGenres assign(List<GenreString> kept) =>
+            table.assign(kept, comic: comic);
+        var strings = pending.publication.genreStrings;
+        if (strings == null) {
+          // Stored facts with no room for even an empty assertion are not
+          // read again.
+          if (pending.publication.withFileGenres(const [], assign).genres ==
+              null) {
+            continue;
+          }
+          // Read only a file that is still this book's and still on this
+          // device, as it is now, not as the batch found it.
+          final current = await get(pending.book.id);
+          if (current == null ||
+              current.contentHash != pending.book.contentHash ||
+              current.located) {
+            continue;
+          }
+          try {
+            final inspected = await _inspectStoredBook(
+              current.id,
+              current.path,
+              cancellation,
+              mapGenres: false,
+            );
+            strings = inspected.metadata.publication.genreStrings ?? const [];
+          } on CoreException catch (error) {
+            if (error.kind == CoreErrorKind.cancelled) rethrow;
+            // A missing or changed file is read again on a later start.
+            continue;
+          }
+        }
+        final mapped = pending.publication.withFileGenres(strings, assign);
+        // Facts with no room for an assertion stay as they are.
+        if (mapped.genres == null) continue;
+        await _records.updateGenres(
+          pending.book.id,
+          pending.book.contentHash,
+          pending.encoded,
+          mapped,
+        );
+      }
+    }
+  }
+
   /// Classify migrated books without changing publication facts or shelf order.
   Future<void> refreshProtection(
     int id,
@@ -452,8 +523,9 @@ final class Library {
   Future<({Book book, BookMetadata metadata})> _inspectStoredBook(
     int id,
     String path,
-    CancellationToken? cancellation,
-  ) async {
+    CancellationToken? cancellation, {
+    bool mapGenres = true,
+  }) async {
     final book = await get(id);
     if (book == null) {
       throw const CoreException.notFound('The book is not in the library.');
@@ -469,6 +541,7 @@ final class Library {
       book.format,
       cancellation,
       titlePath: book.originalPath,
+      mapGenres: mapGenres,
     );
     if (!await fingerprint.unchangedSince(path)) {
       throw const CoreException.conflict(
@@ -480,12 +553,14 @@ final class Library {
   }
 
   /// Validate a staged book before publishing it to the reader's storage,
-  /// without admitting a temporary path as a library book.
+  /// without admitting a temporary path as a library book. Unless
+  /// [mapGenres] is false, genre strings are mapped through [genreAliases].
   Future<BookMetadata> inspectFile(
     String path,
     BookFormat format,
     CancellationToken? cancellation, {
     String? titlePath,
+    bool mapGenres = true,
   }) async {
     final inspector = _inspectors[format];
     final metadata = inspector == null
@@ -504,11 +579,19 @@ final class Library {
       );
     }
     final cover = metadata.cover;
+    final publication = metadata.publication;
+    final strings = publication.genreStrings;
+    final table = genreAliases;
     return BookMetadata(
       title: title,
       author: author,
       protection: metadata.protection,
-      publication: metadata.publication,
+      publication: strings == null || table == null || !mapGenres
+          ? publication
+          : publication.withFileGenres(
+              strings,
+              (kept) => table.assign(kept, comic: _isComic(format)),
+            ),
       cover: cover == null || cover.isEmpty || cover.length > maxCoverBytes
           ? null
           : cover,
@@ -867,3 +950,6 @@ final class _Lock {
     return result;
   }
 }
+
+bool _isComic(BookFormat format) =>
+    format == BookFormat.cbz || format == BookFormat.cbr;

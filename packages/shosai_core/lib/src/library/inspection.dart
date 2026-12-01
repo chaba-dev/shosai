@@ -333,6 +333,7 @@ PublicationMetadata _publication(EpubInspection inspection) =>
       language: inspection.language,
       edition: inspection.edition,
       volume: inspection.volume,
+      genreStrings: genreStrings(subjects: inspection.subjects),
     );
 
 /// A comic's ComicInfo.xml title, writers and language, and its first page
@@ -457,11 +458,20 @@ Future<BookMetadata> _inspectComic(
         contributors: info.writers,
         language: info.language,
         volume: info.volume,
+        genreStrings: genreStrings(
+          genre: info.genre,
+          tags: info.tags,
+          ageRating: info.ageRating,
+        ),
       ),
       cover: cover,
     );
   } on CbzProtectedError {
-    return const BookMetadata(protection: BookProtection.drm);
+    // A protected comic is still a comic.
+    return const BookMetadata(
+      protection: BookProtection.drm,
+      publication: PublicationMetadata(genreStrings: []),
+    );
   } on CbzLimitError catch (error) {
     throw CoreException.limitExceeded(error.message);
   } on CbzFormatError catch (error) {

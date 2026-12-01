@@ -22,6 +22,9 @@ final class PublicationMetadata {
     this.language,
     this.edition,
     this.volume,
+    this.genreStrings,
+    this.genres,
+    this.otherGenres = const [],
   });
 
   final String? title;
@@ -31,16 +34,95 @@ final class PublicationMetadata {
   final String? edition;
   final String? volume;
 
+  /// The file's own genre metadata (RFD 25), as [genreStrings] keeps it, or
+  /// null when the file was read before genre metadata was kept.
+  final List<GenreString>? genreStrings;
+
+  /// The taxonomy values [genreStrings] map to, or null until they are
+  /// mapped.
+  final FileGenres? genres;
+
+  /// Genre assertions from sources other than the file, kept as stored.
+  final List<Object?> otherGenres;
+
+  /// These facts with [strings] and the values [assign] maps them to, as the
+  /// file's genre metadata. When the result would exceed the stored limit,
+  /// strings are dropped from the end and the rest mapped again; when none
+  /// fit, the facts keep an empty list and no file assertion, so the file
+  /// is not read again for them, or, when even that does not fit, no genre
+  /// metadata of the file at all.
+  PublicationMetadata withFileGenres(
+    List<GenreString> strings,
+    FileGenres Function(List<GenreString> strings) assign,
+  ) {
+    for (var length = strings.length; length >= 0; length--) {
+      final kept = strings.sublist(0, length);
+      final candidate = _withGenres(kept, assign(kept));
+      if (candidate._fits) return candidate;
+    }
+    final empty = _withGenres(const [], null);
+    return empty._fits ? empty : _withGenres(null, null);
+  }
+
+  PublicationMetadata _withGenres(
+    List<GenreString>? genreStrings,
+    FileGenres? genres,
+  ) => PublicationMetadata(
+    title: title,
+    contributors: contributors,
+    identifiers: identifiers,
+    language: language,
+    edition: edition,
+    volume: volume,
+    genreStrings: genreStrings,
+    genres: genres,
+    otherGenres: otherGenres,
+  );
+
+  bool get _fits => utf8.encode(_json()).length <= _maxEncodedBytes;
+
+  String _json() => jsonEncode({
+    'title': title,
+    'contributors': contributors,
+    'identifiers': identifiers,
+    'language': language,
+    'edition': edition,
+    'volume': volume,
+    if (genreStrings case final strings?)
+      'genre_strings': [
+        for (final s in strings) {'field': s.field.name, 'value': s.value},
+      ],
+    if (genres != null || otherGenres.isNotEmpty)
+      'genres': [
+        ...otherGenres,
+        if (genres case final genres?)
+          {
+            'source': 'file',
+            'taxonomy_version': genres.taxonomyVersion,
+            'aliases': genres.aliases,
+            'ids': genres.ids,
+          },
+      ],
+  });
+
+  /// The JSON the library stores. Unmapped genre strings, as a source
+  /// preview or an import without a table keeps them, are dropped from the
+  /// end until it fits; only facts too large on their own are refused.
   String encode() {
-    final encoded = jsonEncode({
-      'title': title,
-      'contributors': contributors,
-      'identifiers': identifiers,
-      'language': language,
-      'edition': edition,
-      'volume': volume,
-    });
-    if (utf8.encode(encoded).length > 16384) {
+    var fitted = this;
+    final strings = genreStrings;
+    if (genres == null && strings != null && !_fits) {
+      fitted = _withGenres(null, null);
+      for (var length = strings.length - 1; length >= 0; length--) {
+        final candidate = _withGenres(strings.sublist(0, length), null);
+        if (candidate._fits) {
+          fitted = candidate;
+          break;
+        }
+      }
+    }
+    final encoded = fitted._json();
+    if (utf8.encode(encoded).length > _maxEncodedBytes) {
       throw const CoreException.limitExceeded(
         'Publication metadata is too large.',
       );
@@ -48,9 +130,12 @@ final class PublicationMetadata {
     return encoded;
   }
 
+  static const _maxEncodedBytes = 16384;
+
   static PublicationMetadata decode(String? encoded) {
     if (encoded == null) return const PublicationMetadata();
     final value = jsonDecode(encoded) as Map<String, dynamic>;
+    final assertions = (value['genres'] as List?) ?? const [];
     return PublicationMetadata(
       title: value['title'] as String?,
       contributors: (value['contributors'] as List).cast<String>(),
@@ -58,8 +143,89 @@ final class PublicationMetadata {
       language: value['language'] as String?,
       edition: value['edition'] as String?,
       volume: value['volume'] as String?,
+      genreStrings: switch (value['genre_strings']) {
+        final List strings => [
+          for (final s in strings)
+            if (GenreField.values.asNameMap()[s['field']] case final field?)
+              (field: field, value: s['value'] as String),
+        ],
+        _ => null,
+      },
+      genres: [
+        for (final g in assertions)
+          if (g is Map && g['source'] == 'file')
+            (
+              taxonomyVersion: g['taxonomy_version'] as int,
+              aliases: g['aliases'] as String,
+              ids: (g['ids'] as List).cast<String>(),
+            ),
+      ].firstOrNull,
+      otherGenres: [
+        for (final g in assertions)
+          if (g is! Map || g['source'] != 'file') g,
+      ],
     );
   }
+}
+
+/// A book's stored publication facts; a record from before they were kept
+/// stands for its title and author.
+PublicationMetadata publicationOf(String? encoded, Book book) =>
+    encoded == null && book.author != null
+    ? PublicationMetadata(title: book.title, contributors: [book.author!])
+    : PublicationMetadata.decode(encoded);
+
+/// Where a genre metadata string came from; each field is looked up in the
+/// alias table by its own rule (RFD 25).
+enum GenreField { genre, tags, subject, ageRating }
+
+typedef GenreString = ({GenreField field, String value});
+
+/// Taxonomy IDs mapped from a file's genre strings through the alias table
+/// whose hash is [aliases]: genres first, the primary first, then
+/// audiences, then the form (RFD 25).
+typedef FileGenres = ({int taxonomyVersion, String aliases, List<String> ids});
+
+/// Most genre strings a book keeps.
+const maxGenreStrings = 32;
+
+/// Longest genre string a book keeps, in characters.
+const maxGenreStringLength = 64;
+
+/// The genre strings of a file, in RFD 25's reading order: ComicInfo `Genre`
+/// and `Tags` split on `,` and `、`, then each `dc:subject` and the
+/// `AgeRating` whole. Empty and repeated parts and parts longer than
+/// [maxGenreStringLength] are dropped; at most [maxGenreStrings] are kept.
+List<GenreString> genreStrings({
+  String? genre,
+  String? tags,
+  List<String> subjects = const [],
+  String? ageRating,
+}) {
+  final result = <GenreString>[];
+  final seen = <(GenreField, String)>{};
+  void add(GenreField field, String raw) {
+    final value = raw.trim();
+    if (value.isEmpty ||
+        value.runes.length > maxGenreStringLength ||
+        result.length == maxGenreStrings ||
+        !seen.add((field, value))) {
+      return;
+    }
+    result.add((field: field, value: value));
+  }
+
+  for (final part in (genre ?? '').split(RegExp('[,、]'))) {
+    add(GenreField.genre, part);
+  }
+  for (final part in (tags ?? '').split(RegExp('[,、]'))) {
+    add(GenreField.tags, part);
+  }
+  for (final subject in subjects) {
+    add(GenreField.subject, subject);
+  }
+  if (ageRating != null) add(GenreField.ageRating, ageRating);
+  return List.unmodifiable(result);
 }
 
 /// Canonical publication ISBN-13, including checked ISBN-10 equivalents.
@@ -417,14 +583,10 @@ List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
         hasCover: book.hasCover,
         unavailable: book.locationFailure != null,
         locations: List.unmodifiable(locations),
-        publication: row['publication_metadata'] == null && book.author != null
-            ? PublicationMetadata(
-                title: book.title,
-                contributors: [book.author!],
-              )
-            : PublicationMetadata.decode(
-                row['publication_metadata'] as String?,
-              ),
+        publication: publicationOf(
+          row['publication_metadata'] as String?,
+          book,
+        ),
         folderName: row['source_folder'] as String?,
       ),
     );
