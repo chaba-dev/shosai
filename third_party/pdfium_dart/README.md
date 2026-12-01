@@ -27,7 +27,9 @@ published (`lib/`, `hook/build.dart`, `hook/link.dart`, `pubspec.yaml`,
 
 The downloader makes at most four attempts, with a 60-second timeout per
 attempt including the response body. It retries transport failures, timeouts,
-HTTP 408/429/500/502/503/504, and HTTP 403 only with a rate-limit signal.
+HTTP 408/429/500/502/503/504/618, and HTTP 403 only with a rate-limit signal.
+HTTP 618 from GitHub's release CDN retries the original release URL to obtain
+another signed redirect.
 Peer termination during a TLS handshake is retried; certificate validation
 and other TLS failures remain terminal. Error statuses are classified from
 headers without waiting for an error body.

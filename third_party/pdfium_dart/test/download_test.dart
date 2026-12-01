@@ -23,7 +23,7 @@ void main() {
           return attempts < 3
               ? http.Response(
                   'private response body',
-                  503,
+                  attempts == 1 ? 618 : 503,
                   headers: {
                     'x-github-request-id': 'request-$attempts',
                     'location': 'https://example.invalid/?secret=token',
@@ -37,7 +37,7 @@ void main() {
       expect(bytes, [1, 7, 255]);
       expect(attempts, 3);
       expect(waits, [const Duration(seconds: 2), const Duration(seconds: 4)]);
-      expect(logs.first, contains('HTTP 503 x-github-request-id=request-1'));
+      expect(logs.first, contains('HTTP 618 x-github-request-id=request-1'));
       expect(logs.last, contains('attempt 2/4'));
       expect(logs.join(), isNot(contains('private response body')));
       expect(logs.join(), isNot(contains('secret')));

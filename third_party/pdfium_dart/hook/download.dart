@@ -47,8 +47,18 @@ Future<List<int>> downloadPdfium(
           detail += ' $name=${safe.substring(0, safe.length.clamp(0, 160))}';
         }
       }
+      // GitHub's release CDN uses 618 for expired signed redirects. Retrying
+      // the original release URL lets GitHub issue another redirect.
       retry =
-          const {408, 429, 500, 502, 503, 504}.contains(response.statusCode) ||
+          const {
+            408,
+            429,
+            500,
+            502,
+            503,
+            504,
+            618,
+          }.contains(response.statusCode) ||
           (response.statusCode == 403 &&
               (headers.containsKey('retry-after') ||
                   headers['x-ratelimit-remaining'] == '0'));
