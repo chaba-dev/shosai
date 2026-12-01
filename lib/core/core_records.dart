@@ -1517,7 +1517,8 @@ final class ApplicationBridge
 
   @override
   Future<EditionPage> editionPage({
-    required List<BookLocator> sources,
+    List<BookLocator>? sources,
+    List<String>? sourceLocations,
     required String query,
     required BookFormat? format,
     required LibrarySort sort,
@@ -1528,6 +1529,7 @@ final class ApplicationBridge
     final cancellation = records._token(cancellationId);
     Future<EditionPage> snapshot() => editions.page(
       sources: sources,
+      sourceLocations: sourceLocations,
       query: query,
       format: format,
       sort: sort,
