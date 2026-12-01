@@ -1569,9 +1569,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catalogLanguage => 'Language';
 
   @override
-  String get catalogCategory => 'Category';
-
-  @override
   String get catalogSource => 'Source';
 
   @override
@@ -1694,6 +1691,64 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get catalogAudience => 'Audience';
+
+  @override
+  String get catalogFilters => 'Filters';
+
+  @override
+  String catalogFiltersApplied(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Filters, $count applied',
+      one: 'Filters, 1 applied',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get catalogShow => 'Show';
+
+  @override
+  String get catalogFor => 'For';
+
+  @override
+  String get catalogClearFilters => 'Clear all';
+
+  @override
+  String get catalogFiction => 'Fiction';
+
+  @override
+  String get catalogForms => 'Forms';
+
+  @override
+  String get catalogNonfiction => 'Nonfiction';
+
+  @override
+  String get catalogCloseFilters => 'Close filters';
+
+  @override
+  String catalogShowResults(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Show $countString results',
+      one: 'Show 1 result',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get catalogShowAllResults => 'Show results';
+
+  @override
+  String catalogRemoveFilter(String filter) {
+    return 'Remove $filter';
+  }
 
   @override
   String get catalogSeries => 'Series';

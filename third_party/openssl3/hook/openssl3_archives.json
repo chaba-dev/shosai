@@ -1,0 +1,25 @@
+{
+  "release": "v3.5.8-4",
+  "sha256": {
+    "libopenssl3_crypto.arm.android.so": "55bf950cc3c199537e15cfdd909a71ea0a828d2692000827c1b1e5af1baa01ba",
+    "libopenssl3_crypto.arm.linux.so": "b9c7a21d0bfa13c211a2da987a6f4d3d3198ae494bfebea502808527dff8212e",
+    "libopenssl3_crypto.arm64.android.so": "fbe1d076f89cef48dcf003bd439a1793e1c1c6faf131a3fda56cf0119013f36a",
+    "libopenssl3_crypto.arm64.ios.dylib": "f90579b03007c8407997567d221ba0fd912679e03acd919abb3b92318f7d0269",
+    "libopenssl3_crypto.arm64.ios_sim.dylib": "2a29ac84ed510d67d0952040cc89e981dfb2d419f67975a272657c400b48d785",
+    "libopenssl3_crypto.arm64.linux.so": "cccba51c19e7fd086899d5492fad230cf25534146fdbb0920304cbb86a029881",
+    "libopenssl3_crypto.arm64.linux_musl.so": "de25b03c6892283c29abc39fd144258992a5aff93cde7860084eb2a88945361c",
+    "libopenssl3_crypto.arm64.macos.dylib": "5e7bdd7916b5c10bc964cd3aad5ed0d0c6b89cbdc244e496b3c0ce272ccdec2d",
+    "libopenssl3_crypto.riscv64.linux.so": "1327c420714aadbbec61f728d87f5b798654404b059be66ce4d58a48ddc3d4d9",
+    "libopenssl3_crypto.x64.android.so": "eb1fd40a9349db57b2415f18214b255d4ad76bfa6e434e9ab58ff35bfa759ccf",
+    "libopenssl3_crypto.x64.ios_sim.dylib": "6a26f0c16e57215243a4fffd3cac013601dccadbd4c3b6a8d48416f2bd2c46e5",
+    "libopenssl3_crypto.x64.linux.so": "b99328b408f8b3fc7336703046e90de84ad48673cca24c7b0070a4f9a2017585",
+    "libopenssl3_crypto.x64.linux_musl.so": "e7ad4d0752dd174fed803d4644b863a584bf7c32d0458dd24795b723ca9b194e",
+    "libopenssl3_crypto.x64.macos.dylib": "d0d17ef58765656a521dfc056b273ad36a9908717729adea24ed6fd5c5a620e1",
+    "openssl3_crypto.arm64.windows.dll": "07a4e64036daf7042b79104c99ed3350e81d909fd88d4cc2bd2a7013bec48bef",
+    "openssl3_crypto.x64.windows.dll": "833095580b1f06c6f49a2870b2b30d21ede000c8c56d588148037a0e11af81ec"
+  },
+  "source": {
+    "version": "3.5.8",
+    "sha256": "a8f84a39918ec6415ce765d9b429d313ba97b8143169c172e734b9514464f5b2"
+  }
+}

@@ -1,19 +1,15 @@
-/// Fetching and sha256-verifying prebuilt libraries into the hook's shared
+/// Copying and sha256-verifying prebuilt libraries into the hook's shared
 /// output directory. Fails closed: a digest mismatch is an error, never a
-/// fallback.
+/// fallback. Shōsai's hook never downloads: Nix supplies the pinned files.
 ///
 /// The caching layout follows `package:sqlite3`: a per-digest subdirectory
 /// under [BuildInput.outputDirectoryShared] holding the file under its
 /// *installed* name (identical across architectures, as Apple packaging
 /// requires), re-validated by re-hashing on every run.
 ///
-/// Besides the digest, a fetch is bounded by the size the manifest records
-/// (a mirror cannot fill the disk before the mismatch is noticed), by
-/// connection and idle timeouts (a stalled mirror cannot hang the build), and
-/// an `https` URL is never followed to a plain `http` redirect.
+/// Besides the digest, a copy is bounded by the size the manifest records.
 library;
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -93,34 +89,6 @@ final class NoPrebuiltForReleaseException implements Exception {
             'Please file an issue with your target platform.';
 }
 
-final class CouldNotDownloadException implements Exception {
-  final Uri uri;
-  final Object cause;
-  CouldNotDownloadException(this.uri, this.cause);
-
-  @override
-  String toString() {
-    final b = StringBuffer(
-      'openssl3 downloads a prebuilt OpenSSL libcrypto at build time. '
-      'Downloading $uri failed.',
-    );
-    if (cause is HandshakeException) {
-      b.write(
-        ' This looks like a TLS/certificate problem; HTTP_PROXY/HTTPS_PROXY '
-        'environment variables are honoured.',
-      );
-    } else if (cause is TimeoutException) {
-      b.write(' The server did not respond in time.');
-    }
-    b.write(
-      ' For offline builds set `url_pattern` to a mirror or `local_path` to a '
-      'pre-downloaded file (README, "Offline and air-gapped builds"). '
-      'Cause: $cause',
-    );
-    return b.toString();
-  }
-}
-
 /// Obtains the bundled library for [target] from [source] and returns the
 /// verified file inside `outputDirectoryShared`.
 /// Returns `null` only for [PrecompiledFromDirectory] (the CI/test mode) when
@@ -135,7 +103,7 @@ Future<File?> obtainBundledLibrary(
   SupportedTarget target,
 ) async {
   switch (source) {
-    case PrecompiledFromRelease():
+    case NixArchives():
       final info = source.manifest[target.releaseFileName];
       if (info == null) {
         throw NoPrebuiltForReleaseException(
@@ -143,14 +111,23 @@ Future<File?> obtainBundledLibrary(
           source.manifest.releaseTag,
         );
       }
-      final uri = source.downloadUri(target.releaseFileName);
+      final file = File(p.join(source.directory.path, target.releaseFileName));
+      output.dependencies.add(file.uri);
+      if (!file.existsSync()) {
+        throw FileSystemException(
+          'openssl3: the Nix archives have no ${target.releaseFileName}; add '
+          'its target to flake.nix',
+          file.path,
+        );
+      }
       return _cachedOrFetched(
         input,
+        output,
         target,
         expectedSha256: info.sha256,
         expectedSize: info.size,
-        fetch: () => downloadStream(uri, source.manifest.releaseTag),
-        description: uri.toString(),
+        fetch: () => file.openRead().map(_asUint8List),
+        description: file.path,
       );
 
     case PrecompiledFromDirectory():
@@ -178,6 +155,7 @@ Future<File?> obtainBundledLibrary(
           jsonDecode(sidecar.readAsStringSync()) as Map<String, Object?>;
       return _cachedOrFetched(
         input,
+        output,
         target,
         expectedSha256: json['sha256'] as String,
         expectedSize: json['size'] as int?,
@@ -209,6 +187,7 @@ Future<File?> obtainBundledLibrary(
       }
       return _cachedOrFetched(
         input,
+        output,
         target,
         expectedSha256: info.sha256,
         expectedSize: info.size,
@@ -230,8 +209,12 @@ Future<File?> obtainBundledLibrary(
 /// place only after the digest (and, when known, the size) matched, so two
 /// hooks fetching the same asset at once never see each other's partial
 /// bytes, and nothing unverified is ever left under the installed name.
+///
+/// The returned file is registered as a dependency: the bundler reads it
+/// after the hook, so a removed or changed copy must rerun the hook.
 Future<File> _cachedOrFetched(
   BuildInput input,
+  BuildOutputBuilder output,
   SupportedTarget target, {
   required String expectedSha256,
   required int? expectedSize,
@@ -245,6 +228,7 @@ Future<File> _cachedOrFetched(
   );
   dir.createSync(recursive: true);
   final file = File(p.join(dir.path, target.installedFileName));
+  output.dependencies.add(file.uri);
 
   if (file.existsSync()) {
     final actual = await _sha256Of(file.openRead());
@@ -355,73 +339,6 @@ Future<File> _copyToShared(
   final to = File(p.join(dir.path, target.installedFileName));
   from.copySync(to.path);
   return Future.value(to);
-}
-
-/// How long to wait for a TCP connection / TLS handshake.
-const defaultConnectTimeout = Duration(seconds: 30);
-
-/// How long the response (headers, then each chunk of the body) may stall
-/// before the download is abandoned.
-const defaultIdleTimeout = Duration(seconds: 60);
-
-/// Streams [uri] with proxy support; throws [CouldNotDownloadException].
-///
-/// Follows redirects, but never from `https` to `http`: the digest check would
-/// still catch tampering, yet a mirror that downgrades is misconfigured and the
-/// build should say so instead of quietly fetching in the clear.
-Stream<Uint8List> downloadStream(
-  Uri uri,
-  String? releaseTag, {
-  Duration connectTimeout = defaultConnectTimeout,
-  Duration idleTimeout = defaultIdleTimeout,
-}) async* {
-  final client = HttpClient()
-    ..findProxy = HttpClient.findProxyFromEnvironment
-    ..connectionTimeout = connectTimeout
-    ..userAgent = 'openssl3 hook (release ${releaseTag ?? 'dev'})';
-  HttpClientResponse response;
-  try {
-    final request = await client.getUrl(uri);
-    request.followRedirects = true;
-    request.maxRedirects = 10;
-    response = await request.close().timeout(idleTimeout);
-    final insecure = insecureRedirect(uri, response.redirects);
-    if (insecure != null) {
-      throw HttpException(
-        'redirected from https to an insecure URL: $insecure',
-        uri: uri,
-      );
-    }
-    if (response.statusCode != HttpStatus.ok) {
-      throw HttpException(
-        'HTTP ${response.statusCode} ${response.reasonPhrase}',
-        uri: uri,
-      );
-    }
-  } catch (e, s) {
-    client.close(force: true);
-    Error.throwWithStackTrace(CouldNotDownloadException(uri, e), s);
-  }
-  try {
-    await for (final chunk in response.timeout(idleTimeout)) {
-      yield _asUint8List(chunk);
-    }
-  } on TimeoutException catch (e, s) {
-    Error.throwWithStackTrace(CouldNotDownloadException(uri, e), s);
-  } finally {
-    client.close(force: true);
-  }
-}
-
-/// The first redirect target that leaves `https` for `http`, or `null` when
-/// [original] was not `https` or every hop stayed secure. Relative
-/// `Location` headers have no scheme and inherit the previous hop's.
-Uri? insecureRedirect(Uri original, List<RedirectInfo> redirects) {
-  if (original.scheme != 'https') return null;
-  for (final r in redirects) {
-    if (r.location.scheme == 'http') return r.location;
-  }
-  return null;
 }
 
 Future<String> _sha256Of(Stream<List<int>> bytes) async =>
