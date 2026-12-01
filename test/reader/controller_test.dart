@@ -106,6 +106,75 @@ class _ComicBridge extends _PaperFitBridge {
 }
 
 void main() {
+  testWidgets('Scroll navigation supersedes a failed paged jump', (
+    tester,
+  ) async {
+    final path = '${Directory.current.path}/fixtures/cbz/sample-manga.cbz';
+    var failNext = false;
+    final controller = ReaderController(
+      bridge: _ComicBridge(path),
+      renderPdfAhead: false,
+      decoder: (pixels, {required width, required height}) async {
+        if (failNext) {
+          failNext = false;
+          throw const FlutterBridgeError(
+            kind: FlutterBridgeErrorKind.malformed,
+            message: 'target page',
+          );
+        }
+        final recorder = ui.PictureRecorder();
+        ui.Canvas(recorder);
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(1, 1);
+        picture.dispose();
+        return image;
+      },
+    );
+    addTearDown(() => tester.runAsync(() async => controller.dispose()));
+    Future<void> ready() async {
+      for (var i = 0; i < 200; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+        if (!controller.model.busy &&
+            !controller.model.relayoutBusy &&
+            controller.model.pageImage != null) {
+          return;
+        }
+      }
+      fail('The comic did not become ready: ${controller.model.error}');
+    }
+
+    controller.dispatch(
+      const ReaderViewportChanged(
+        ReaderLayout(width: 360),
+        height: 480,
+        devicePixelRatio: 1,
+      ),
+    );
+    controller.dispatch(ReaderOpenRequested(path, bookId: 7001));
+    await ready();
+    failNext = true;
+    controller.dispatch(const ReaderUnitRequested(2));
+    await ready();
+    expect(controller.model.unit, 0);
+    expect(controller.model.relayoutError, isNotNull);
+
+    controller.dispatch(const ReaderTypographyChanged(continuous: true));
+    await ready();
+    expect(controller.model.pdfColumns, isNotNull);
+    controller.dispatch(const ReaderUnitRequested(2));
+    await ready();
+    expect(controller.model.unit, 2);
+    expect(controller.model.relayoutError, isNull);
+
+    controller.dispatch(const ReaderTypographyChanged(continuous: false));
+    await ready();
+    expect(controller.model.unit, 2);
+    expect(controller.model.relayoutError, isNull);
+  });
+
   for (final format in [FlutterBookFormat.cbz, FlutterBookFormat.cbr]) {
     testWidgets(
       'a ${format.name} comic opens in its manga direction and keeps a chosen direction',
