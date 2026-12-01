@@ -120,6 +120,26 @@ with the licence link. The list's ZIP entry must pass its CRC check, every row
 of a work must repeat the same work fields, and a malformed record fails the
 whole import.
 
+Genres come after the imports (RFD 25): `TYPESAFE_API_KEY=… dart run
+tool/classify_genres.dart NEW.sqlite taxonomy.json answers/ [--limit N]
+[--aozora-cache DIR]`, with
+the catalog repository's `genres/taxonomy.json` and `genres/answers/`. Each
+book's context (title, authors, categories, subjects and the whole summary or
+description; Aozora works also their card and text URLs) is hashed, and stored
+answers for an unchanged hash are reused. Aozora works add their card's NDC
+class as words, 初出, blurb and the first 600 characters of the text when asked;
+a second hash records everything Jev was shown, and answers given on different
+evidence are never combined. Jev is asked only about new or changed books and
+about questions without a valid stored answer, so a new taxonomy value asks one
+question per book and reruns the primary choice. Answers are kept as
+probabilities rounded to 0.01, with the value Jev chose for each choice,
+partitioned like editions. The `genres` and `book_genres` tables are rebuilt
+from the valid answers each book has: up to four genres at 0.5 or more, the
+primary only when it is also tagged, audiences at 0.5 or more and the chosen
+form, and nothing for a book whose information is judged insufficient. Without
+a key, or when Jev or Aozora fails, stored answers stand and the book is retried
+next run. Aozora is fetched at one request a second, retries included; `--aozora-cache` keeps each work's card and opening by its card and text URLs, so a later run, such as one asking a new value, does not fetch them again. `--limit` counts Jev calls. A malformed stored answer is dropped on reading: it is neither published nor written back, and is asked again.
+
 The app's catalog search also indexes the titles of editions titled apart from
 their work, so the older spelling or a translation's title finds it.
 
@@ -137,7 +157,7 @@ produces byte-identical files, including the manifest. It never edits the
 previous snapshot; CI can review the staged output before replacing it.
 
 The snapshot has `manifest.json` plus 24 fixed `<table>/<part>.json` files
-for `catalogTables`, and 18 more for `optionalCatalogTables`. Thumbnails sit
+for `catalogTables`, and 35 more for `optionalCatalogTables`. Thumbnails sit
 under `thumbnails/` with their own `thumbnails` inventory in the manifest; apps
 verify and download `files` on each update but load a thumbnail only when
 showing it, resolving the edition's relative `cover_url` against the snapshot.
@@ -145,8 +165,10 @@ Tables may gain nullable columns without a format change: apps load the
 columns they know and ignore the rest. A manifest lists
 every partition of a descriptive table or none of it, so snapshots published
 before these tables still load, and earlier app versions verify the extra files
-but ignore them. Each UTF-8 JSON array has one row per line, with rows ordered
-by the table's `orderBy` keys. Editions and book details each occupy 16 partitions chosen by the first hex digit
+but ignore them. `genres` and `book_genres` carry the shared genre, audience
+and form taxonomy of RFD 25: an import rejects a primary that is not a genre
+and a work with more than one form. Each UTF-8 JSON array has one row per line, with rows ordered
+by the table's `orderBy` keys. Editions, book details and book genres each occupy 16 partitions chosen by the first hex digit
 of SHA-256 of their work ID; each other table occupies one file. Adding a book
 does not move existing rows to another file. An export fails if any partition
 exceeds 24 MiB rather than changing file boundaries to meet Pages' 25 MiB limit.

@@ -13,7 +13,7 @@ export 'src/catalog/aozora_epub.dart'
         maxAozoraPageBytes;
 export 'src/catalog/catalog_client.dart';
 
-const catalogDatabaseVersion = 4;
+const catalogDatabaseVersion = 5;
 const catalogFormatVersion = 2;
 
 /// Published tables in foreign-key insertion order. Each `<table>/<part>.json`
@@ -35,12 +35,19 @@ const catalogTables = {
 /// Descriptive tables added within format 2. A manifest lists all of a
 /// table's partitions or none of them, so snapshots without them still load
 /// and readers that predate them verify but ignore the files. Imported after
-/// [catalogTables]; `book_details` partitions like editions.
+/// [catalogTables]; `book_details` and `book_genres` partition like editions.
 const optionalCatalogTables = {
   'author_details': (orderBy: 'author_id', parts: '0'),
   'book_details': (orderBy: 'book_id', parts: '0123456789abcdef'),
   'book_series': (orderBy: 'book_id, series', parts: '0'),
+  'genres': (orderBy: 'id', parts: '0'),
+  'book_genres': (orderBy: 'book_id, genre_id', parts: '0123456789abcdef'),
 };
+
+/// The kinds of value in the shared genre taxonomy (RFD 25): a book has
+/// several genres with at most one primary, any number of audiences and one
+/// form.
+const catalogGenreKinds = {'genre', 'audience', 'form'};
 
 /// The phrases that open a contributor credit in an edition's
 /// `variant_label`, by the contributor's role: “Edited by R. W. Chapman ·
@@ -74,6 +81,9 @@ const catalogCreditPhrases = {
 /// with `released_by`, the source that released it.
 /// `book_series` names each series a work belongs to and its position when
 /// known. None of them invents a value the source does not supply.
+/// `genres` lists the taxonomy's values with stable IDs, their kind
+/// ([catalogGenreKinds]), English and Japanese labels and display position;
+/// `book_genres` assigns them to works, marking at most one primary genre.
 ///
 /// Tables may gain nullable columns within a format version: [importCatalog]
 /// loads the columns this version knows, treats a missing nullable column as
@@ -157,6 +167,21 @@ CREATE TABLE book_details (
   released TEXT CHECK (released IS NULL OR (length(released) = 10 AND date(released) IS released)),
   released_by TEXT REFERENCES sources(id) CHECK (released_by IS NULL OR released IS NOT NULL)
 ) STRICT;
+CREATE TABLE genres (
+  id TEXT PRIMARY KEY CHECK (length(id) > 0),
+  kind TEXT NOT NULL CHECK (kind IN ('genre', 'audience', 'form')),
+  label_en TEXT NOT NULL CHECK (length(trim(label_en)) > 0),
+  label_ja TEXT NOT NULL CHECK (length(trim(label_ja)) > 0),
+  position INTEGER NOT NULL CHECK (position >= 0)
+) STRICT;
+CREATE TABLE book_genres (
+  book_id TEXT NOT NULL REFERENCES books(id),
+  genre_id TEXT NOT NULL REFERENCES genres(id),
+  is_primary INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
+  PRIMARY KEY (book_id, genre_id)
+) STRICT;
+CREATE UNIQUE INDEX book_genres_one_primary ON book_genres(book_id)
+  WHERE is_primary = 1;
 CREATE TABLE book_series (
   book_id TEXT NOT NULL REFERENCES books(id),
   series TEXT NOT NULL CHECK (length(trim(series)) > 0),
