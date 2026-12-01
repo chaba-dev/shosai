@@ -101,8 +101,9 @@ void main() {
               !model.loading &&
               !model.busy &&
               model.editions?.length == visible &&
-              model.sourceFiles.every((file) => file.preview != null))
+              model.sourceFiles.every((file) => file.preview != null)) {
             return;
+          }
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
         fail('Page/previews did not settle: ${controller.model.error}');
