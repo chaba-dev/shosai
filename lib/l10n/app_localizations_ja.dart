@@ -1844,6 +1844,10 @@ class AppLocalizationsJa extends AppLocalizations {
       'このフォルダを読み込めなくなりました。接続を解除してから「本の場所を追加」でフォルダをもう一度追加してください。ノートとブックマークはライブラリに残ります。';
 
   @override
+  String get sourceReconnectDropboxHint =>
+      'この本の場所は別のバージョンの Shōsai で接続されたため、この端末では再ログインできません。接続を解除してから「本の場所を追加」で Dropbox をもう一度追加してください。ノートとブックマークはライブラリに残ります。';
+
+  @override
   String sourceCleanupFailed(String source) {
     return '$source との接続は解除されましたが、この端末からログイン情報を削除できませんでした。';
   }

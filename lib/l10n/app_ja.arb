@@ -510,6 +510,7 @@
   "readerDecreaseLineSpacing": "行間を狭くする",
   "readerIncreaseLineSpacing": "行間を広くする",
   "sourceReconnectFolderHint": "このフォルダを読み込めなくなりました。接続を解除してから「本の場所を追加」でフォルダをもう一度追加してください。ノートとブックマークはライブラリに残ります。",
+  "sourceReconnectDropboxHint": "この本の場所は別のバージョンの Shōsai で接続されたため、この端末では再ログインできません。接続を解除してから「本の場所を追加」で Dropbox をもう一度追加してください。ノートとブックマークはライブラリに残ります。",
   "sourceCleanupFailed": "{source} との接続は解除されましたが、この端末からログイン情報を削除できませんでした。",
   "sourceName": "名前",
   "sourceNameHint": "本の場所を見分けるための名前です。この端末に保存されます。",

@@ -1959,6 +1959,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Shōsai can no longer read this folder. Disconnect it, then add the folder again under Add a source. Your notes and bookmarks stay in your library.';
 
   @override
+  String get sourceReconnectDropboxHint =>
+      'This source was connected from another version of Shōsai, so this device can’t sign in to it again. Disconnect it, then add Dropbox again under Add a source. Your notes and bookmarks stay in your library.';
+
+  @override
   String sourceCleanupFailed(String source) {
     return '$source is disconnected, but its sign-in couldn’t be removed from this device.';
   }
