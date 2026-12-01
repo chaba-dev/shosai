@@ -467,7 +467,11 @@ Future<BookMetadata> _inspectComic(
       cover: cover,
     );
   } on CbzProtectedError {
-    return const BookMetadata(protection: BookProtection.drm);
+    // A protected comic is still a comic.
+    return const BookMetadata(
+      protection: BookProtection.drm,
+      publication: PublicationMetadata(genreStrings: []),
+    );
   } on CbzLimitError catch (error) {
     throw CoreException.limitExceeded(error.message);
   } on CbzFormatError catch (error) {

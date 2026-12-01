@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
+import '../library/editions.dart' show FileGenres, GenreString;
 import '../search/case_fold.dart';
 
 part 'non_starters.dart';
@@ -150,19 +151,34 @@ String genreAliasesHash(List<GenreAlias> rows) {
   return sha256.convert(utf8.encode(text.toString())).toString();
 }
 
-/// The bundled alias table.
+/// The bundled alias table, with the kind of each taxonomy value it names.
 final class GenreAliasTable {
-  GenreAliasTable._(this.taxonomyVersion, this.hash, this._ids);
+  GenreAliasTable._(this.taxonomyVersion, this.hash, this._ids, this._kinds);
 
-  /// Parses `genres/aliases.json`.
-  factory GenreAliasTable.parse(String json) {
-    final table = jsonDecode(json) as Map<String, dynamic>;
+  /// Parses `genres/aliases.json` against `genres/taxonomy.json`. Throws a
+  /// [FormatException] when their versions differ or a row names a value the
+  /// taxonomy does not have.
+  factory GenreAliasTable.parse(String aliases, String taxonomy) {
+    final table = jsonDecode(aliases) as Map<String, dynamic>;
+    final values = jsonDecode(taxonomy) as Map<String, dynamic>;
+    if (table['taxonomy_version'] != values['version']) {
+      throw const FormatException(
+        'The genre alias table names another taxonomy version.',
+      );
+    }
+    final kinds = {
+      for (final value in values['values'] as List)
+        value['id'] as String: value['kind'] as String,
+    };
     final rows = [
       for (final row in table['aliases'] as List)
         (match: row['match'] as String, id: row['id'] as String),
     ];
     final ids = <String, List<String>>{};
     for (final row in rows) {
+      if (!kinds.containsKey(row.id)) {
+        throw FormatException('Unknown taxonomy value', row.id);
+      }
       (ids[row.match] ??= []).add(row.id);
     }
     return GenreAliasTable._(
@@ -172,6 +188,7 @@ final class GenreAliasTable {
         for (final entry in ids.entries)
           entry.key: List.unmodifiable(entry.value),
       },
+      kinds,
     );
   }
 
@@ -180,6 +197,7 @@ final class GenreAliasTable {
   /// [genreAliasesHash] of the rows; a derived assertion records it.
   final String hash;
   final Map<String, List<String>> _ids;
+  final Map<String, String> _kinds;
 
   /// Every lookup key, for checking that each is a fixed point.
   Iterable<String> get keys => _ids.keys;
@@ -188,5 +206,32 @@ final class GenreAliasTable {
   List<String> lookup(String text) {
     final key = normalizeGenreAlias(text);
     return key == null ? const [] : _ids[key] ?? const [];
+  }
+
+  /// The values a file's [strings] map to, combined across its fields: every
+  /// genre in reading order, so the first is the primary, then every
+  /// audience, then one form. A [comic] archive is a comic whatever its tags
+  /// say; another file takes the first form its strings name.
+  FileGenres assign(List<GenreString> strings, {required bool comic}) {
+    final genres = <String>{};
+    final audiences = <String>{};
+    String? form = comic ? 'comic' : null;
+    for (final string in strings) {
+      for (final id in lookup(string.value)) {
+        switch (_kinds[id]) {
+          case 'genre':
+            genres.add(id);
+          case 'audience':
+            audiences.add(id);
+          case 'form':
+            form ??= id;
+        }
+      }
+    }
+    return (
+      taxonomyVersion: taxonomyVersion,
+      aliases: hash,
+      ids: List.unmodifiable([...genres, ...audiences, ?form]),
+    );
   }
 }

@@ -55,10 +55,13 @@ final class ShosaiCore {
   /// Open the store `library.sqlite3` and the managed directory `books`
   /// under [dataDirectory], reading PDF metadata through [pdfEngine], and
   /// retry deleting private copies and PDF snapshots (`snapshots`) an
-  /// earlier run could not delete.
+  /// earlier run could not delete. With [genreAliases], imports map genre
+  /// metadata through it and existing books are brought up to it in the
+  /// background.
   static Future<ShosaiCore> open(
     String dataDirectory, {
     required PdfEngine pdfEngine,
+    GenreAliasTable? genreAliases,
   }) async {
     final store = await Store.open('$dataDirectory/library.sqlite3');
     final library = Library(
@@ -70,6 +73,7 @@ final class ShosaiCore {
         BookFormat.cbz: const CbzInspector(),
         BookFormat.cbr: const CbzInspector(),
       },
+      genreAliases: genreAliases,
     );
     final core = ShosaiCore._(store, library, pdfEngine, dataDirectory);
     try {
@@ -79,8 +83,15 @@ final class ShosaiCore {
     }
     await core.snapshots.sweep();
     await core.fileCache.sweep();
+    core._genreRefresh = library
+        .refreshGenres(cancellation: core._genreCancellation)
+        // A failed pass leaves the remaining books for the next start.
+        .catchError((Object _) {});
     return core;
   }
+
+  final _genreCancellation = CancellationToken();
+  Future<void> _genreRefresh = Future.value();
 
   final Store store;
   final Library library;
@@ -135,6 +146,8 @@ final class ShosaiCore {
   /// Close the store and delete the snapshot directory. Call it once no
   /// bridge uses the core: [CoreOwner.close] does, after its bridges drain.
   Future<void> close() async {
+    _genreCancellation.cancel();
+    await _genreRefresh;
     try {
       await catalog.close();
       await folders.close();

@@ -517,7 +517,11 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
     subjects: List.unmodifiable(
       metadata?.descendants
               .whereType<XmlElement>()
-              .where((e) => e.name.local == 'subject')
+              .where(
+                (e) =>
+                    e.name.local == 'subject' &&
+                    e.name.namespaceUri == 'http://purl.org/dc/elements/1.1/',
+              )
               .map((e) => e.innerText.trim())
               .where((e) => e.isNotEmpty) ??
           const <String>[],

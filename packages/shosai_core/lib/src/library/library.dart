@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../cancellation.dart';
 import '../errors.dart';
+import '../genres/genre_aliases.dart';
 import '../store/store.dart';
 import 'book.dart';
 import 'files.dart';
@@ -47,8 +48,13 @@ final class Library {
       BookFormat.cbz: CbzInspector(),
       BookFormat.cbr: CbzInspector(),
     },
+    this.genreAliases,
   }) : _records = LibraryRecords(store),
        _inspectors = inspectors;
+
+  /// The bundled alias table that maps a file's genre strings to taxonomy
+  /// values (RFD 25), or null to keep the strings unmapped.
+  final GenreAliasTable? genreAliases;
 
   final LibraryRecords _records;
 
@@ -434,6 +440,66 @@ final class Library {
     );
   }
 
+  /// Bring every EPUB and comic up to [genreAliases]: map the genre strings
+  /// a book keeps when they came through another table or were never
+  /// mapped, and re-read the file of a book imported before genre strings
+  /// were kept, only when that file is on this device without a download.
+  /// Works through the books in id order, one batch at a time, and changes
+  /// nothing but the genre metadata; a book changed meanwhile keeps its
+  /// newer record.
+  Future<void> refreshGenres({CancellationToken? cancellation}) async {
+    final table = genreAliases;
+    if (table == null) return;
+    var after = 0;
+    while (true) {
+      cancellation.throwIfCancelled();
+      final batch = await _records.genrePending(table.hash, after);
+      if (batch.isEmpty) return;
+      for (final pending in batch) {
+        cancellation.throwIfCancelled();
+        after = pending.book.id;
+        var strings = pending.publication.genreStrings;
+        if (strings == null) {
+          // Read only a file that is still this book's and still on this
+          // device, as it is now, not as the batch found it.
+          final current = await get(pending.book.id);
+          if (current == null ||
+              current.contentHash != pending.book.contentHash ||
+              current.located) {
+            continue;
+          }
+          try {
+            final inspected = await _inspectStoredBook(
+              current.id,
+              current.path,
+              cancellation,
+            );
+            strings = inspected.metadata.publication.genreStrings ?? const [];
+          } on CoreException catch (error) {
+            if (error.kind == CoreErrorKind.cancelled) rethrow;
+            // A missing or changed file is read again on a later start.
+            continue;
+          }
+        }
+        final comic = _isComic(pending.book.format);
+        try {
+          await _records.updateGenres(
+            pending.book.id,
+            pending.book.contentHash,
+            pending.encoded,
+            pending.publication.withFileGenres(
+              strings,
+              (kept) => table.assign(kept, comic: comic),
+            ),
+          );
+        } on CoreException catch (error) {
+          if (error.kind != CoreErrorKind.limitExceeded) rethrow;
+          // Stored facts too large for even an empty list stay as they are.
+        }
+      }
+    }
+  }
+
   /// Classify migrated books without changing publication facts or shelf order.
   Future<void> refreshProtection(
     int id,
@@ -504,11 +570,19 @@ final class Library {
       );
     }
     final cover = metadata.cover;
+    final publication = metadata.publication;
+    final strings = publication.genreStrings;
+    final table = genreAliases;
     return BookMetadata(
       title: title,
       author: author,
       protection: metadata.protection,
-      publication: metadata.publication,
+      publication: strings == null || table == null
+          ? publication
+          : publication.withFileGenres(
+              strings,
+              (kept) => table.assign(kept, comic: _isComic(format)),
+            ),
       cover: cover == null || cover.isEmpty || cover.length > maxCoverBytes
           ? null
           : cover,
@@ -867,3 +941,6 @@ final class _Lock {
     return result;
   }
 }
+
+bool _isComic(BookFormat format) =>
+    format == BookFormat.cbz || format == BookFormat.cbr;

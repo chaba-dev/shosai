@@ -3,9 +3,11 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shosai_core/shosai_core.dart' show GenreAliasTable;
 import 'package:shosai_flutter/app_theme.dart';
 import 'package:shosai_flutter/core/core_records.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
@@ -132,10 +134,7 @@ Future<CoreOwner> applicationCoreOwner({
 }) async {
   final directory =
       await (applicationSupportDirectory ?? getApplicationSupportDirectory)();
-  final pending = _cores[directory.path] ??= ShosaiCore.open(
-    directory.path,
-    pdfEngine: PdfrxPdfEngine(),
-  ).then(CoreOwner.new);
+  final pending = _cores[directory.path] ??= _openCore(directory.path);
   try {
     return await pending;
   } catch (_) {
@@ -145,6 +144,17 @@ Future<CoreOwner> applicationCoreOwner({
     rethrow;
   }
 }
+
+Future<CoreOwner> _openCore(String directory) async => CoreOwner(
+  await ShosaiCore.open(
+    directory,
+    pdfEngine: PdfrxPdfEngine(),
+    genreAliases: GenreAliasTable.parse(
+      await rootBundle.loadString('assets/genres/aliases.json'),
+      await rootBundle.loadString('assets/genres/taxonomy.json'),
+    ),
+  ),
+);
 
 /// An application bridge over the Dart core in the application-support
 /// directory, for tools that build their own bridges.
