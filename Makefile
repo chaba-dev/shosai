@@ -77,11 +77,11 @@ test-app:
 	$(MAKE) test-packages
 
 test-packages:
-	cd packages/shosai_epub && dart pub get && dart test $(DART_TEST_ARGS)
-	cd packages/shosai_cbz && dart pub get && dart test $(DART_TEST_ARGS)
-	cd packages/shosai_core && dart pub get && dart test $(DART_TEST_ARGS)
-	cd packages/shosai_rar && dart pub get && dart test $(DART_TEST_ARGS)
-	cd third_party/pdfium_dart && dart pub get && dart test $(DART_TEST_ARGS)
+	cd packages/shosai_epub && dart pub get && dart test
+	cd packages/shosai_cbz && dart pub get && dart test
+	cd packages/shosai_core && dart pub get && dart test
+	cd packages/shosai_rar && dart pub get && dart test
+	cd third_party/pdfium_dart && dart pub get && dart test
 
 ## Run the differential RAR property suite against the RAR authoring and
 ## extraction binaries. Set RAR and EXTRACTOR if they are not on PATH.

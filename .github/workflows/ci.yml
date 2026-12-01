@@ -101,7 +101,7 @@ jobs:
       - if: matrix.suite != 'packages'
         run: nix develop .#ci --command python3 scripts/run-flutter-shard.py ${{ matrix.suite }} 3
       - if: matrix.suite == 'packages'
-        run: nix develop .#ci --command make test-packages DART_TEST_ARGS=--concurrency=3
+        run: nix develop .#ci --command make test-packages
       - name: Capture failed golden comparisons
         if: failure() && matrix.suite != 'packages'
         uses: actions/upload-artifact@v4
