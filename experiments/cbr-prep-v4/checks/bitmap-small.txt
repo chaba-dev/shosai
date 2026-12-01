@@ -1,0 +1,8 @@
+{"repeat":1,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":9966,"sourceBytes":458030,"outputBytes":478588,"peakRss":9109504}
+RECOVERY 102..111 unknown=50521/1048576 recent=[151, 3644, 198, 252] length=2
+{"repeat":1,"fixture":"unique200","page":2,"physicalIndex":111,"readUs":893049,"sourceBytes":54392223,"outputBytes":476823,"peakRss":42852352}
+RECOVERY 114..123 unknown=50529/1048576 recent=[235398, 225, 138556, 871156] length=4
+{"repeat":1,"fixture":"unique200","page":3,"physicalIndex":123,"readUs":162454,"sourceBytes":9513091,"outputBytes":479917,"peakRss":42852352}
+{"repeat":1,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":10248,"sourceBytes":458030,"outputBytes":478588,"peakRss":42852352}
+RECOVERY 125..134 unknown=50493/1048576 recent=[133, 137, 213, 49] length=2
+{"repeat":1,"fixture":"unique200","page":4,"physicalIndex":134,"readUs":203053,"sourceBytes":12252285,"outputBytes":475497,"peakRss":42852352}

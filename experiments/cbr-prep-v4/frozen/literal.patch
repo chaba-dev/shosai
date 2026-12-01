@@ -1,0 +1,56 @@
+diff --git a/packages/shosai_rar/lib/src/rar5_unpack.dart b/packages/shosai_rar/lib/src/rar5_unpack.dart
+index 72b282c389..e1dd736c3c 100644
+--- a/packages/shosai_rar/lib/src/rar5_unpack.dart
++++ b/packages/shosai_rar/lib/src/rar5_unpack.dart
+@@ -211,7 +211,50 @@
+         throw RarCorruptException('"${entry.name}" has no final chunk header');
+       }
+ 
+-      final symbol = _mainTable(state, entry).decode(input);
++      final table = _mainTable(state, entry);
++      // Literal-heavy streams (including compressed images) need only the
++      // main table's short-code lookup. Keep positions local across a run,
++      // then leave matches, long codes and the chunk tail to the full decoder.
++      // Two untouched tail bytes ensure the fallback is still in this chunk.
++      final literalEnd = chunk!.dataStart + chunk!.size - 2;
++      final quickBits = table.quickBits;
++      final mask = (1 << quickBits) - 1;
++      final window = state.window;
++      final windowSize = state.windowSize;
++      final startWritten = written;
++      final windowEnd = written + windowSize - state.position;
++      final outputEnd = windowEnd < output.length ? windowEnd : output.length;
++      var bytePosition = input.bytePos;
++      var bitPosition = input.bitPos;
++      while (bytePosition < literalEnd && written < outputEnd) {
++        final word = (packed[bytePosition] << 8) | packed[bytePosition + 1];
++        final code = (word >> (16 - quickBits - bitPosition)) & mask;
++        final bits = table.quickLengths[code];
++        if (bits > quickBits) break;
++        final literal = table.quickSymbols[code];
++        if (literal >= 256) break;
++        final nextBit = bitPosition + bits;
++        bytePosition += nextBit >> 3;
++        bitPosition = nextBit & 7;
++        output[written++] = literal;
++      }
++      input.bytePos = bytePosition;
++      input.bitPos = bitPosition;
++      final literalCount = written - startWritten;
++      if (literalCount > 0) {
++        final position = state.position;
++        window.setRange(
++          position,
++          position + literalCount,
++          output,
++          startWritten,
++        );
++        state.position += literalCount;
++        if (state.position == windowSize) state.position = 0;
++        state.produced += literalCount;
++      }
++
++      final symbol = table.decode(input);
+       if (symbol < 256) {
+         _emit(state, output, written, symbol);
+         written++;

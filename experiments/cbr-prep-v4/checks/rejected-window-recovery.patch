@@ -1,0 +1,132 @@
+diff --git a/packages/shosai_rar/lib/src/rar5_unpack.dart b/packages/shosai_rar/lib/src/rar5_unpack.dart
+index e1dd736c3c..b9d25516b6 100644
+--- a/packages/shosai_rar/lib/src/rar5_unpack.dart
++++ b/packages/shosai_rar/lib/src/rar5_unpack.dart
+@@ -66,6 +66,11 @@
+       _group = start;
+       _next = start;
+     }
++    final recovered = _recoverHistory(index);
++    if (recovered != null) {
++      _state = recovered;
++      _next = index;
++    }
+     Uint8List? decoded;
+     while (_next <= index) {
+       decoded = _decode(_entries[_next], _state!);
+@@ -80,6 +85,49 @@
+     return decoded!;
+   }
+ 
++  _SolidState? _recoverHistory(int index) {
++    const budget = 8 * 1024 * 1024;
++    final windowSize = _state!.windowSize;
++    if (windowSize * 4 > budget) return null;
++    var first = index;
++    var bytes = 0;
++    var packed = 0;
++    while (first > _next && bytes < windowSize * 4 && index - first < 32) {
++      final entry = _entries[--first];
++      bytes += entry.size;
++      packed += entry.packedSize;
++    }
++    if (first <= _next ||
++        bytes < windowSize * 4 ||
++        bytes > budget ||
++        packed > budget) {
++      return null;
++    }
++    final state = _SolidState(windowSize)
++      ..known = Uint8List(windowSize)
++      ..unknown = windowSize
++      ..produced = windowSize;
++    try {
++      for (var current = first; current < index; current++) {
++        _decode(_entries[current], state);
++      }
++    } on RarException catch (error) {
++      print('RECOVERY $first..$index failed: $error');
++      return null;
++    }
++    print(
++      'RECOVERY $first..$index unknown=${state.unknown}/$windowSize recent=${state.recent} length=${state.lastLength}',
++    );
++    if (state.unknown != 0 ||
++        state.mainTable == null ||
++        state.lastLength == 0 ||
++        state.recent.any((distance) => distance < 0)) {
++      return null;
++    }
++    state.known = null;
++    return state;
++  }
++
+   Uint8List _decode(EntryData entry, _SolidState state) {
+     if (entry.method == 0) return entry.readStored();
+     final packed = entry.packedBytes();
+@@ -252,6 +300,13 @@
+         state.position += literalCount;
+         if (state.position == windowSize) state.position = 0;
+         state.produced += literalCount;
++        final known = state.known;
++        if (known != null && state.unknown > 0) {
++          for (var p = position; p < position + literalCount; p++) {
++            state.unknown -= 1 - known[p];
++            known[p] = 1;
++          }
++        }
+       }
+ 
+       final symbol = table.decode(input);
+@@ -325,11 +380,19 @@
+         state.lastLength = matchLength;
+       }
+ 
++      final known = state.known;
++      final unknownDistance = known != null && distance < 0;
+       final zeroFill =
++          unknownDistance ||
+           distance > state.windowSize ||
+           (distance > state.produced && state.produced < state.windowSize);
+       if (zeroFill) {
+         for (var copied = 0; copied < length; copied++) {
++          if (known != null) {
++            final valid = unknownDistance ? 0 : 1;
++            state.unknown += known[state.position] - valid;
++            known[state.position] = valid;
++          }
+           state.window[state.position] = 0;
+           state.position++;
+           if (state.position == state.windowSize) state.position = 0;
+@@ -344,6 +407,10 @@
+           var source = (state.position - distance) % state.windowSize;
+           if (source < 0) source += state.windowSize;
+           final value = state.window[source];
++          if (known != null) {
++            state.unknown += known[state.position] - known[source];
++            known[state.position] = known[source];
++          }
+           state.window[state.position] = value;
+           state.position++;
+           if (state.position == state.windowSize) state.position = 0;
+@@ -364,6 +431,11 @@
+   }
+ 
+   void _emit(_SolidState state, Uint8List output, int position, int byte) {
++    final known = state.known;
++    if (known != null) {
++      state.unknown -= 1 - known[state.position];
++      known[state.position] = 1;
++    }
+     state.window[state.position] = byte;
+     state.position++;
+     if (state.position == state.windowSize) state.position = 0;
+@@ -484,6 +556,8 @@
+   final Uint8List window;
+   int position = 0;
+   int produced = 0;
++  Uint8List? known;
++  int unknown = 0;
+ 
+   RarHuffmanTable? mainTable;
+   RarHuffmanTable? distanceTable;

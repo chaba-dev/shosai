@@ -1,0 +1,15 @@
+{"repeat":1,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":15135,"sourceBytes":458030,"outputBytes":478588,"peakRss":9261056}
+{"repeat":1,"fixture":"unique200","page":2,"physicalIndex":111,"readUs":1026930,"sourceBytes":50312844,"outputBytes":476823,"peakRss":42958848}
+{"repeat":1,"fixture":"unique200","page":3,"physicalIndex":123,"readUs":91168,"sourceBytes":5438831,"outputBytes":479917,"peakRss":42958848}
+{"repeat":1,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":10669,"sourceBytes":458030,"outputBytes":478588,"peakRss":42958848}
+{"repeat":1,"fixture":"unique200","page":4,"physicalIndex":134,"readUs":165198,"sourceBytes":8165740,"outputBytes":475497,"peakRss":42958848}
+{"repeat":2,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":12044,"sourceBytes":458030,"outputBytes":478588,"peakRss":42958848}
+{"repeat":2,"fixture":"unique200","page":2,"physicalIndex":111,"readUs":912550,"sourceBytes":50312844,"outputBytes":476823,"peakRss":42958848}
+{"repeat":2,"fixture":"unique200","page":3,"physicalIndex":123,"readUs":88504,"sourceBytes":5438831,"outputBytes":479917,"peakRss":42958848}
+{"repeat":2,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":9867,"sourceBytes":458030,"outputBytes":478588,"peakRss":42958848}
+{"repeat":2,"fixture":"unique200","page":4,"physicalIndex":134,"readUs":131908,"sourceBytes":8165740,"outputBytes":475497,"peakRss":42958848}
+{"repeat":3,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":10272,"sourceBytes":458030,"outputBytes":478588,"peakRss":42958848}
+{"repeat":3,"fixture":"unique200","page":2,"physicalIndex":111,"readUs":822556,"sourceBytes":50312844,"outputBytes":476823,"peakRss":42958848}
+{"repeat":3,"fixture":"unique200","page":3,"physicalIndex":123,"readUs":86379,"sourceBytes":5438831,"outputBytes":479917,"peakRss":42958848}
+{"repeat":3,"fixture":"unique200","page":1,"physicalIndex":0,"readUs":9470,"sourceBytes":458030,"outputBytes":478588,"peakRss":42958848}
+{"repeat":3,"fixture":"unique200","page":4,"physicalIndex":134,"readUs":132097,"sourceBytes":8165740,"outputBytes":475497,"peakRss":42958848}
