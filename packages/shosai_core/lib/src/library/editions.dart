@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../annotations/quote.dart';
 import '../annotations/records.dart' show newUuid, checkAnnotationSnapshot;
@@ -745,11 +746,74 @@ bool _autoMatch(EditionFile a, EditionFile b) {
           _titleKey(a.folderName!) == _titleKey(b.folderName!));
 }
 
-String _words(String value) => _normalized(value)
-    .replaceAll('_', ' ')
-    .replaceAll(RegExp(r'(?<!\d)\.|\.(?!\d)'), ' ')
-    .replaceAll(RegExp(r'[^\p{L}\p{N}.+#]+', unicode: true), ' ')
-    .trim();
+// Two bits per code point: unknown, retained, or separator. The lazy cache
+// stays at 272 KiB per isolate regardless of the number of books. Ask this
+// runtime's Unicode regex once per non-ASCII character, rather than pinning
+// another Unicode table that could disagree with its letter/number classes.
+final _wordCharacterClasses = Uint8List(0x110000 ~/ 4);
+final _unicodeWordCharacter = RegExp(r'^[\p{L}\p{N}]$', unicode: true);
+
+bool _isWordCharacter(int point) {
+  if (point < 128) {
+    return (point >= 65 && point <= 90) ||
+        (point >= 97 && point <= 122) ||
+        (point >= 48 && point <= 57) ||
+        point == 46 ||
+        point == 43 ||
+        point == 35;
+  }
+  final index = point >> 2;
+  final shift = (point & 3) * 2;
+  var kind = (_wordCharacterClasses[index] >> shift) & 3;
+  if (kind == 0) {
+    kind = _unicodeWordCharacter.hasMatch(String.fromCharCode(point)) ? 1 : 2;
+    _wordCharacterClasses[index] |= kind << shift;
+  }
+  return kind == 1;
+}
+
+String _replaceWordSeparators(String value) {
+  StringBuffer? result;
+  var copyFrom = 0;
+  var inSeparator = false;
+  for (var i = 0; i < value.length;) {
+    final start = i;
+    var point = value.codeUnitAt(i++);
+    // Dart's Unicode regex treats NUL differently in one- and two-byte
+    // strings. Preserve the original result for these unusual titles too.
+    if (point == 0) {
+      return value.replaceAll(RegExp(r'[^\p{L}\p{N}.+#]+', unicode: true), ' ');
+    }
+    if (point >= 0xd800 && point <= 0xdbff && i < value.length) {
+      final low = value.codeUnitAt(i);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        point = 0x10000 + ((point - 0xd800) << 10) + low - 0xdc00;
+        i++;
+      }
+    }
+    if (_isWordCharacter(point)) {
+      inSeparator = false;
+      continue;
+    }
+    result ??= StringBuffer();
+    if (!inSeparator) {
+      result.write(value.substring(copyFrom, start));
+      result.write(' ');
+    }
+    copyFrom = i;
+    inSeparator = true;
+  }
+  if (result == null) return value;
+  result.write(value.substring(copyFrom));
+  return result.toString();
+}
+
+String _words(String value) {
+  final normalized = _normalized(
+    value,
+  ).replaceAll('_', ' ').replaceAll(RegExp(r'(?<!\d)\.|\.(?!\d)'), ' ');
+  return _replaceWordSeparators(normalized).trim();
+}
 
 String _titleKey(String value) => _words(
   value

@@ -475,6 +475,40 @@ void main() {
     },
   );
 
+  test('Unicode title tokens survive separator normalization', () async {
+    final pairs = <List<int>>[];
+    for (final token in [
+      '第１巻',
+      '第２巻',
+      '\u{20000}',
+      '\u{20001}',
+      '½',
+      '⅓',
+      'ā',
+      'ă',
+      'C#',
+      'C++',
+      '1.6',
+      '16',
+      'e\u0301',
+    ]) {
+      final a = await book(title: '$token — Guide');
+      final b = await book(title: '$token😀\tGuide', format: 'pdf');
+      pairs.add([a.id, b.id]);
+    }
+    final entries = (await shelf.page(sources: [])).editions;
+    expect(entries.length, pairs.length);
+    for (final pair in pairs) {
+      expect(
+        entries
+            .singleWhere((e) => e.files.any((f) => f.book!.id == pair.first))
+            .files
+            .map((f) => f.book!.id),
+        unorderedEquals(pair),
+      );
+    }
+  });
+
   test(
     'folder evidence persists through catalog, admission and reopening',
     () async {
