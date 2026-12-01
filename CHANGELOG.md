@@ -108,6 +108,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Classify catalog genres with stored Jev answers (#410)
 - *(browse)* Show catalog genres on the free-book page (#411)
 - *(search)* Filter search by genre, audience and form (#417)
+- *(genres)* Look up file metadata in the bundled alias table (#421)
 
 ### 🐛 Bug Fixes
 
