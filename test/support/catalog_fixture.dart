@@ -33,6 +33,12 @@ CatalogClient createCatalogFixture(
     db.execute(
       "INSERT INTO author_details VALUES ('austen', 'Jane Austen', 1775, 1817)",
     );
+    db.execute(
+      "INSERT INTO genres VALUES ('literary', 'genre', 'Literary fiction', "
+      "'純文学', 0), ('human_drama', 'genre', 'Human drama', 'ヒューマンドラマ', 1), "
+      "('romance', 'genre', 'Romance', '恋愛', 6), "
+      "('novel', 'form', 'Novel', '長編小説', 43)",
+    );
     for (var i = 0; i < 37; i++) {
       final id = i.toString();
       final title = i == 0
@@ -86,6 +92,13 @@ CatalogClient createCatalogFixture(
         db.execute("INSERT INTO book_series VALUES (?, 'Austen novels', 2)", [
           id,
         ]);
+        // The primary genre comes first even after a genre earlier in the
+        // taxonomy.
+        db.execute(
+          "INSERT INTO book_genres VALUES (?, 'romance', 1), "
+          "(?, 'literary', 0), (?, 'human_drama', 0), (?, 'novel', 0)",
+          [id, id, id, id],
+        );
       }
       for (var e = 0; e < editionCount; e++) {
         db.execute(

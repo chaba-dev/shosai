@@ -781,6 +781,7 @@ void main() {
                 released: '2014-05-25',
                 releasedBy: 'Standard Ebooks',
                 series: const [],
+                genres: const [],
                 moreByAuthor: const [],
               ),
             ),
@@ -842,6 +843,7 @@ void main() {
                     released: null,
                     releasedBy: null,
                     series: const [],
+                    genres: const [],
                     moreByAuthor: const [],
                   ),
                   subjectsExpanded: expanded,
@@ -917,6 +919,7 @@ void main() {
                 released: null,
                 releasedBy: null,
                 series: const [],
+                genres: const [],
                 moreByAuthor: const [],
               ),
             ),
@@ -967,6 +970,7 @@ void main() {
                       released: null,
                       releasedBy: null,
                       series: const [(name: '\t\n', position: 3)],
+                      genres: const [],
                       moreByAuthor: const [],
                     ),
                   ),
@@ -1267,9 +1271,12 @@ void main() {
       );
       await capture(tester, 'catalog-review-location-changed');
       // Choosing another edition must not bypass the destination confirmation.
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('catalog-edition-picker')),
+      // Centred, clear of the page's top edge, as a reader would tap it.
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const ValueKey('catalog-edition-picker'))),
+        alignment: .5,
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('catalog-edition-picker')));
       await tester.pumpAndSettle();
       await tester.tap(
@@ -1281,7 +1288,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.model.acquisition.locationChanged, true);
       bridge.selectionFailure = StateError('preference write failed');
-      await tester.ensureVisible(find.text('Google Drive · Changed'));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Google Drive · Changed')),
+        alignment: .5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Google Drive · Changed'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Private library on this device').last);
@@ -1303,7 +1314,11 @@ void main() {
         Tristate.isFalse,
       );
       bridge.selectionFailure = null;
-      await tester.ensureVisible(find.text('Google Drive · Changed'));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Google Drive · Changed')),
+        alignment: .5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Google Drive · Changed'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Google Drive · Changed').last);
@@ -2240,6 +2255,15 @@ void main() {
       await tester.tap(find.text('Pride and Prejudice').first);
       await until(tester, () => controller.model.details != null);
       await capture(tester, 'catalog-$name-book');
+      // The primary genre joins the source eyebrow.
+      expect(
+        find.text(
+          locale.languageCode == 'ja'
+              ? 'Project Gutenberg · 恋愛'
+              : 'PROJECT GUTENBERG · ROMANCE',
+        ),
+        findsOneWidget,
+      );
       // Three England headings, one in Standard Ebooks' unspaced form,
       // collapse to one tag; the full heading is kept for screen readers.
       expect(find.text('England'), findsOneWidget);
@@ -2272,8 +2296,15 @@ void main() {
         find.textContaining('Its wit has kept it in print'),
         findsOneWidget,
       );
+      // The primary genre leads the Genre row.
+      if (locale.languageCode == 'ja') {
+        expect(find.text('恋愛 · 純文学 · ヒューマンドラマ'), findsOneWidget);
+        expect(find.text('長編小説'), findsOneWidget);
+      }
       if (locale.languageCode == 'en') {
         for (final text in [
+          'Romance · Literary fiction · Human drama',
+          'Novel',
           'Austen novels, book 2',
           '121,533 words',
           'January 1, 2022 by Project Gutenberg',
