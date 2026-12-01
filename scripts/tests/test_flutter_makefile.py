@@ -96,6 +96,31 @@ class FlutterMakefileTest(unittest.TestCase):
             ],
         )
 
+    def test_package_test_arguments_reach_every_package(self):
+        result = subprocess.run(
+            [self.make, "test-packages", "DART_TEST_ARGS=--concurrency=3"],
+            cwd=self.root,
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.dart_capture.read_text().splitlines(),
+            [
+                f"{self.root / package}|{command}"
+                for package in (
+                    "packages/shosai_epub",
+                    "packages/shosai_cbz",
+                    "packages/shosai_core",
+                    "packages/shosai_rar",
+                    "third_party/pdfium_dart",
+                )
+                for command in ("pub get", "test --concurrency=3")
+            ],
+        )
+
     def _run_packaged_target(self, target, command, **variables):
         """Runs `target` with `command` (a fixture path) stubbed to record its
         directory, the variables the packaged run depends on, and arguments."""
