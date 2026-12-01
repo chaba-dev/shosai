@@ -54,7 +54,10 @@ final class DropboxAuthorization {
       return (code: code, verifier: verifier, redirect: redirect);
     } on FlutterAppAuthUserCancelledException {
       return null;
-    } on FlutterAppAuthPlatformException {
+    } on FlutterAppAuthPlatformException catch (error) {
+      // Cancel or Deny on Dropbox's own page returns access_denied: the user
+      // stopped signing in, and the access the source had is untouched.
+      if (error.platformErrorDetails.error == 'access_denied') return null;
       // Raw platform errors may contain callback URLs and authorization codes.
       throw const LocationException(LocationFailure.revoked);
     }

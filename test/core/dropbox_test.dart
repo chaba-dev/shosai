@@ -390,6 +390,12 @@ void main() {
         authorizeRedirect: browserAuthorization.authorize,
       );
       expect(await provider.setup('cancelled'), null);
+      // Cancel or Deny on Dropbox's page comes back as an OAuth error.
+      response = PlatformException(
+        code: 'authorize_failed',
+        details: {'error': 'access_denied', 'error_description': 'denied'},
+      );
+      expect(await provider.setup('denied'), null);
       for (final invalid in [
         {'authorizationCode': 'test-code'},
         {'authorizationCode': '', 'codeVerifier': 'verifier'},
@@ -404,7 +410,10 @@ void main() {
       response = PlatformException(
         code: 'authorize_failed',
         message: 'private callback',
-        details: {'error_description': 'private callback'},
+        details: {
+          'error': 'server_error',
+          'error_description': 'private callback',
+        },
       );
       await expectLater(
         provider.setup('failed'),
