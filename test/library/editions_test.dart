@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/shosai_core.dart' as core;
+import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/core_records.dart';
 import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
@@ -18,6 +19,31 @@ final class _UnusedPdf implements PdfEngine {
   @override
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
+
+Future<void> _until(bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(done(), isTrue);
+}
+
+// Keep the worker callback separate from the controller test's async context.
+Future<void> _addPrecedingEditions(core.Store store, int count) =>
+    store.transaction((db) {
+      for (var i = 0; i < count; i++) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind,
+          original_path, content_hash, file_size, protection_checked)
+          VALUES (?, 'pdf', ?, 'referenced', ?, ?, 20, 1)''',
+          [
+            'A $i',
+            '/books/preceding-$i.pdf',
+            '/books/preceding-$i.pdf',
+            (100 + i).toRadixString(16).padLeft(64, '0'),
+          ],
+        );
+      }
+    });
 
 void main() {
   late Directory directory;
@@ -140,6 +166,473 @@ void main() {
       );
     },
   );
+
+  for (final (layout, spanningRefresh) in [
+    for (final layout in FlutterLibraryLayout.values)
+      for (final spanningRefresh in [false, true]) (layout, spanningRefresh),
+  ]) {
+    testWidgets(
+      'Read during close save: $layout spans refresh=$spanningRefresh',
+      (tester) async {
+        final dismissed = Completer<void>();
+        final saved = Completer<void>();
+        final reopened = Completer<void>();
+        final opened = <int>[];
+        var draining = false;
+        final controller = LibraryController(
+          bridge: ApplicationBridge(data),
+          confirmRemoval: (_) async => true,
+          pickImport: () async => null,
+          openBook: (book) {
+            opened.add(book.bookId);
+            return opened.length == 1 ? dismissed.future : reopened.future;
+          },
+          drainReaderSaves: (_) {
+            draining = true;
+            return saved.future;
+          },
+        );
+        addTearDown(
+          () => tester.runAsync(() async {
+            controller.dispose();
+            if (!dismissed.isCompleted) dismissed.complete();
+            if (!saved.isCompleted) saved.complete();
+            if (!reopened.isCompleted) reopened.complete();
+            await Future<void>.delayed(Duration.zero);
+          }),
+        );
+        final widget = productionShell(
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => LibraryCollection(
+                model: controller.model,
+                openBook: (book) =>
+                    controller.dispatch(LibraryBookOpened(book)),
+                openEdition: (edition, choose) => controller.dispatch(
+                  LibraryEditionOpened(edition, choose: choose),
+                ),
+                openNotes: () {},
+                removeBook: (_) {},
+                loadMore: () {},
+                retryPaging: () {},
+                loadCover: (_) => false,
+                retry: () {},
+                addFirstBooks: () {},
+                cancelImport: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(() async {
+          await data.store.transaction((db) {
+            db.execute("UPDATE books SET last_read = '2026-11-09T11:00:00Z'");
+            db.execute(
+              "UPDATE books SET last_read = '2026-11-08T11:00:00Z' WHERE id = 4",
+            );
+          });
+          controller.dispatch(const LibraryStarted());
+          controller.dispatch(const LibraryQueryChanged('AI Agents'));
+          // Complete the real query debounce before exercising close/reopen.
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        });
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => controller.model.loaded && !controller.model.busy,
+        );
+        controller.dispatch(LibraryLayoutChanged(layout));
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => !controller.model.busy,
+        );
+        expect(controller.model.layout, layout);
+        final edition = controller.model.editions!.singleWhere(
+          (edition) => edition.files.length == 1,
+        );
+        final card = find.byKey(ValueKey('edition-${edition.id}'));
+        await tester.ensureVisible(card);
+        await tester.runAsync(() => tester.tap(card));
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => opened.length == 1,
+        );
+        await tester.runAsync(
+          () => data.store.transaction((db) {
+            db.execute(
+              "UPDATE books SET last_read = '2026-11-10T11:00:00Z' WHERE id = 4",
+            );
+          }),
+        );
+        dismissed.complete();
+        await renderHarnessState(tester, widget, ready: () => draining);
+        // Saving only is held: no worker or reader operation is paused.
+        if (spanningRefresh) {
+          await captureHarnessArtifact(
+            tester,
+            'edition-${layout.name}-before-refresh',
+          );
+          final before = tester.getCenter(card);
+          final touch = await tester.startGesture(before);
+          saved.complete();
+          await renderHarnessState(
+            tester,
+            widget,
+            ready: () => !controller.model.busy,
+          );
+          expect(
+            tester.getCenter(card),
+            before,
+            reason: 'refresh must not move a card under an active touch',
+          );
+          await touch.up();
+          await renderHarnessState(
+            tester,
+            widget,
+            ready: () => opened.length == 2,
+          );
+          expect(
+            layout == FlutterLibraryLayout.grid
+                ? tester.getCenter(card).dx
+                : tester.getCenter(card).dy,
+            isNot(layout == FlutterLibraryLayout.grid ? before.dx : before.dy),
+            reason: 'Recent order must actually move the touched card or row',
+          );
+          await captureHarnessArtifact(
+            tester,
+            'edition-${layout.name}-after-refresh',
+          );
+        } else {
+          await tester.tap(card);
+          await tester.tap(card);
+          await pumpHarnessFrames(tester, frames: 4);
+          expect(opened, [
+            4,
+          ], reason: 'writes must finish before another reader');
+          saved.complete();
+        }
+        await renderHarnessState(
+          tester,
+          widget,
+          ready: () => opened.length == 2,
+        );
+        expect(opened, [
+          4,
+          4,
+        ], reason: 'one pending Read survives the close save');
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final layout in FlutterLibraryLayout.values) {
+    for (final scroll in [false, true]) {
+      testWidgets('scrolled close refresh with paging: $layout drag=$scroll', (
+        tester,
+      ) async {
+        const HarnessView(size: Size(390, 844)).apply(tester);
+        final rows = [
+          for (var i = 0; i < 75; i++)
+            core.BookEdition('$i', [
+              core.EditionFile(
+                key: '$i',
+                title: 'Title $i',
+                author: null,
+                format: core.BookFormat.epub,
+                name: '$i.epub',
+                source: 'Shelf',
+                size: 100,
+                hasCover: false,
+                publication: const core.PublicationMetadata(),
+              ),
+            ]),
+        ];
+        final model = ValueNotifier(
+          LibraryModel(
+            loaded: true,
+            layout: layout,
+            editions: rows,
+            busy: true,
+            savingReader: true,
+          ),
+        );
+        addTearDown(model.dispose);
+        final opened = <String>[];
+        await tester.pumpWidget(
+          productionShell(
+            home: Scaffold(
+              body: ValueListenableBuilder(
+                valueListenable: model,
+                builder: (_, current, _) => LibraryCollection(
+                  model: current,
+                  openBook: (_) {},
+                  openEdition: (edition, _) => opened.add(edition.id),
+                  openNotes: () {},
+                  removeBook: (_) {},
+                  loadMore: () {
+                    if (!model.value.hasMore || model.value.loading) return;
+                    // A real append disables Read until the next page arrives.
+                    // It must not start using the held page's scroll extent.
+                    model.value = model.value.copyWith(
+                      busy: true,
+                      loading: true,
+                      loadingMore: true,
+                    );
+                  },
+                  retryPaging: () {},
+                  loadCover: (_) => false,
+                  retry: () {},
+                  addFirstBooks: () {},
+                  cancelImport: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final target = find.byKey(const ValueKey('edition-74'));
+        await tester.scrollUntilVisible(
+          target,
+          360,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        final touch = await tester.startGesture(tester.getCenter(target));
+        final refreshed = [rows.last, ...rows.take(49)];
+        model.value = model.value.copyWith(loading: true);
+        await tester.pump();
+        model.value = model.value.copyWith(
+          editions: refreshed,
+          busy: false,
+          savingReader: false,
+          loading: false,
+          hasMore: true,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          target,
+          findsOneWidget,
+          reason: 'the pressed item must survive a move outside the viewport',
+        );
+        if (scroll) await touch.moveBy(const Offset(0, -120));
+        await touch.up();
+        await tester.pumpAndSettle();
+        expect(opened, scroll ? isEmpty : ['74']);
+        expect(
+          target,
+          findsNothing,
+          reason: 'after touch ends, the deferred move to index 0 applies',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
+  test(
+    'a first source Read queued during close reopens its admitted book',
+    () async {
+      final source = Directory('${directory.path}/source')..createSync();
+      File(
+        'packages/shosai_core/test/fixtures/sample.epub',
+      ).copySync('${source.path}/first.epub');
+      await data.folders.add(
+        LibraryConnection('source', 'Books', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      final dismissed = Completer<void>();
+      final saved = Completer<void>();
+      final reopened = Completer<void>();
+      final opened = <int>[];
+      final controller = LibraryController(
+        bridge: ApplicationBridge(data),
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (book) {
+          opened.add(book.bookId);
+          return opened.length == 1 ? dismissed.future : reopened.future;
+        },
+        drainReaderSaves: (_) => saved.future,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        if (!dismissed.isCompleted) dismissed.complete();
+        if (!saved.isCompleted) saved.complete();
+        reopened.complete();
+        await Future<void>.delayed(Duration.zero);
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final before = controller.model.editions!.singleWhere(
+        (edition) =>
+            edition.files.length == 1 && edition.files.single.book == null,
+      );
+      controller.dispatch(LibraryEditionOpened(before));
+      await _until(() => opened.isNotEmpty);
+      dismissed.complete();
+      await _until(() => controller.model.savingReader);
+      controller.dispatch(LibraryEditionOpened(before));
+      saved.complete();
+      await _until(() => !controller.model.busy || opened.length == 2);
+      expect(opened, [opened.first, opened.first]);
+      expect(controller.model.error, isNull);
+      final after = controller.model.editions!.singleWhere(
+        (edition) => edition.files.any((file) => file.book?.id == opened.first),
+      );
+      expect(after.id, isNot(before.id));
+      expect(after.files.single.key, isNot(before.files.single.key));
+    },
+  );
+
+  for (final (firstSource, preceding, cancelRefresh, editQuery) in [
+    (false, 0, false, false),
+    (false, 49, false, false),
+    (false, 50, false, false),
+    (true, 0, false, false),
+    (false, 0, true, false),
+    (false, 0, false, true),
+  ]) {
+    test(
+      'grouped Read respects refreshed selection: source=$firstSource before=$preceding cancel=$cancelRefresh query=$editQuery',
+      () async {
+        await _addPrecedingEditions(data.store, preceding);
+        if (firstSource) {
+          final source = Directory('${directory.path}/source')..createSync();
+          File(
+            'packages/shosai_core/test/fixtures/sample.epub',
+          ).copySync('${source.path}/first.epub');
+          await data.folders.add(
+            LibraryConnection('source', 'Books', 'folder', {
+              'kind': 'path',
+              'grant': source.path,
+            }),
+          );
+        }
+        final sources = [
+          for (final file in await data.folders.discover()) file.locator,
+        ];
+        final editions = await shelf.all(sources: sources);
+        final pdf = editions.singleWhere(
+          (edition) => edition.files.any((file) => file.book?.id == 2),
+        );
+        final pdfFile = pdf.files.singleWhere((file) => file.book?.id == 2);
+        if (firstSource) {
+          final source = editions.singleWhere(
+            (edition) => edition.files.any((file) => file.book == null),
+          );
+          await shelf.group(source.id, pdf.id, sources: sources);
+        }
+        await shelf.prefer(pdf.id, pdfFile.key);
+        final dismissed = Completer<void>();
+        final saved = Completer<void>();
+        final reopened = Completer<void>();
+        final opened = <FlutterBookFormat>[];
+        final controller = LibraryController(
+          bridge: ApplicationBridge(data),
+          confirmRemoval: (_) async => false,
+          pickImport: () async => null,
+          pickEdition: (edition, filter) async => EditionChoice(
+            EditionAction.read,
+            edition.files
+                .firstWhere(
+                  (file) => filter == FlutterBookFormat.pdf
+                      ? file.book?.id == 2
+                      : firstSource
+                      ? file.book == null
+                      : file.format == core.BookFormat.epub,
+                )
+                .key,
+          ),
+          openBook: (book) {
+            opened.add(book.format);
+            return opened.length == 1 ? dismissed.future : reopened.future;
+          },
+          drainReaderSaves: (_) => saved.future,
+        );
+        addTearDown(() async {
+          controller.dispose();
+          if (!dismissed.isCompleted) dismissed.complete();
+          if (!saved.isCompleted) saved.complete();
+          reopened.complete();
+          await Future<void>.delayed(Duration.zero);
+        });
+        controller.dispatch(const LibraryStarted());
+        await _until(() => controller.model.loaded && !controller.model.busy);
+        controller.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+        await _until(() => !controller.model.busy);
+        if (controller.model.hasMore) {
+          controller.dispatch(const LibraryMoreRequested());
+          await _until(() => !controller.model.busy);
+        }
+        final before = controller.model.editions!.singleWhere(
+          (edition) => edition.id == pdf.id,
+        );
+        expect(before.preferred?.format, core.BookFormat.pdf);
+        controller.dispatch(LibraryEditionOpened(before, choose: true));
+        await _until(() => opened.isNotEmpty);
+        expect(opened, [FlutterBookFormat.epub]);
+        dismissed.complete();
+        await _until(() => controller.model.savingReader);
+        if (!firstSource && !editQuery) {
+          controller.dispatch(LibraryEditionOpened(before));
+        }
+        var cancelled = false;
+        var editedQuery = false;
+        controller.addListener(() {
+          if (cancelRefresh &&
+              !cancelled &&
+              controller.model.loading &&
+              controller.canCancel) {
+            cancelled = true;
+            scheduleMicrotask(
+              () => controller.dispatch(const LibraryOperationCancelled()),
+            );
+          }
+          if (editQuery &&
+              !editedQuery &&
+              controller.model.loading &&
+              controller.model.savingReader) {
+            editedQuery = true;
+            scheduleMicrotask(() {
+              controller.dispatch(const LibraryQueryChanged('AI Agents'));
+              controller.dispatch(LibraryEditionOpened(before));
+            });
+          }
+        });
+        saved.complete();
+        if (firstSource) {
+          await _until(() => !controller.model.busy);
+          controller.dispatch(
+            const LibraryFormatChanged(FlutterBookFormat.pdf),
+          );
+          await _until(() => !controller.model.busy);
+          final refreshed = controller.model.editions!.singleWhere(
+            (edition) => edition.id == pdf.id,
+          );
+          controller.dispatch(LibraryEditionOpened(refreshed));
+        }
+        await _until(() => opened.length == 2);
+        expect(cancelled, cancelRefresh);
+        expect(editedQuery, editQuery);
+        expect(opened, [
+          FlutterBookFormat.epub,
+          firstSource ? FlutterBookFormat.pdf : FlutterBookFormat.epub,
+        ]);
+        final stored = (await shelf.all(
+          sources: sources,
+        )).singleWhere((edition) => edition.id == pdf.id);
+        expect(
+          stored.preferred?.format,
+          firstSource ? core.BookFormat.pdf : core.BookFormat.epub,
+        );
+        expect(controller.model.error, isNull);
+      },
+    );
+  }
 
   test(
     'cancelled edition opening reloads committed changes without navigation',

@@ -118,6 +118,8 @@ final class LibraryModel {
     this.continueReadingNotes,
     this.settings,
     this.busy = false,
+    this.savingReader = false,
+    this.readerPlace,
     this.importing = false,
     this.loading = false,
     this.loadingMore = false,
@@ -166,6 +168,13 @@ final class LibraryModel {
 
   final FlutterReaderSettings? settings;
   final bool busy;
+
+  /// The reader has gone, but its writes and shelf refresh still own the
+  /// shelf. Read can queue; mutations must still wait for [busy] to clear.
+  final bool savingReader;
+
+  /// The destination owned by the admitted Read, not a later queued choice.
+  final ReaderPlace? readerPlace;
 
   /// True while the add-books import is the foreground operation.
   ///
@@ -227,7 +236,11 @@ final class LibraryModel {
 
   /// Which composition the collection column shows.
   LibraryCollectionState get collectionState {
-    if (loading && !loadingMore) return LibraryCollectionState.loading;
+    // Closing refreshes progress behind the existing cards: replacing them
+    // with a skeleton would cancel a Read gesture that has already started.
+    if (loading && !loadingMore && !savingReader) {
+      return LibraryCollectionState.loading;
+    }
     if (editions?.isNotEmpty ?? (books.isNotEmpty || sourceFiles.isNotEmpty)) {
       return LibraryCollectionState.ready;
     }
@@ -262,6 +275,8 @@ final class LibraryModel {
     Object? continueReadingNotes = _same,
     Object? settings = _same,
     bool? busy,
+    bool? savingReader,
+    Object? readerPlace = _same,
     bool? importing,
     bool? loading,
     bool? loadingMore,
@@ -303,6 +318,10 @@ final class LibraryModel {
         ? this.settings
         : settings as FlutterReaderSettings?,
     busy: busy ?? this.busy,
+    savingReader: savingReader ?? this.savingReader,
+    readerPlace: identical(readerPlace, _same)
+        ? this.readerPlace
+        : readerPlace as ReaderPlace?,
     importing: importing ?? this.importing,
     loading: loading ?? this.loading,
     loadingMore: loadingMore ?? this.loadingMore,
