@@ -265,6 +265,7 @@ class EpubInspection {
     required this.cover,
     this.contributors = const [],
     this.identifiers = const [],
+    this.subjects = const [],
     this.language,
     this.edition,
     this.volume,
@@ -274,6 +275,9 @@ class EpubInspection {
   final bool isProtected;
   final List<String> contributors;
   final List<String> identifiers;
+
+  /// Each `dc:subject`, in document order.
+  final List<String> subjects;
   final String? language;
   final String? edition;
   final String? volume;
@@ -378,6 +382,7 @@ EpubInspection _inspectEntries(
     author: package.author,
     contributors: package.contributors,
     identifiers: package.identifiers,
+    subjects: package.subjects,
     language: package.language,
     edition: package.edition,
     volume: package.volume,
@@ -398,6 +403,7 @@ class EpubPackageInspection {
     required this.coverMediaType,
     this.contributors = const [],
     this.identifiers = const [],
+    this.subjects = const [],
     this.language,
     this.edition,
     this.volume,
@@ -405,6 +411,9 @@ class EpubPackageInspection {
 
   final List<String> contributors;
   final List<String> identifiers;
+
+  /// Each `dc:subject`, in document order.
+  final List<String> subjects;
   final String? language;
   final String? edition;
   final String? volume;
@@ -501,6 +510,18 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
       metadata?.descendants
               .whereType<XmlElement>()
               .where((e) => e.name.local == 'identifier')
+              .map((e) => e.innerText.trim())
+              .where((e) => e.isNotEmpty) ??
+          const <String>[],
+    ),
+    subjects: List.unmodifiable(
+      metadata?.descendants
+              .whereType<XmlElement>()
+              .where(
+                (e) =>
+                    e.name.local == 'subject' &&
+                    e.name.namespaceUri == 'http://purl.org/dc/elements/1.1/',
+              )
               .map((e) => e.innerText.trim())
               .where((e) => e.isNotEmpty) ??
           const <String>[],

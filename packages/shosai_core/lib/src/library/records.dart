@@ -12,6 +12,7 @@ import '../annotations/records.dart';
 import '../errors.dart';
 import '../store/store.dart';
 import 'book.dart';
+import 'editions.dart' show PublicationMetadata, publicationOf;
 import 'files.dart';
 import 'inspection.dart';
 import 'location.dart';
@@ -60,6 +61,51 @@ final class LibraryRecords {
           ],
         ),
       );
+
+  /// Up to 50 EPUBs and comics after book [after], in id order, whose genres
+  /// were not mapped through the table with hash [aliases], leaving out books
+  /// that keep no genre strings and whose file is not on this device.
+  Future<List<({Book book, String? encoded, PublicationMetadata publication})>>
+  genrePending(String aliases, int after) => _store.read(
+    (db) => [
+      for (final row in db.select(
+        '''SELECT $bookColumns, publication_metadata FROM books
+           WHERE id > ? AND format IN ('epub', 'cbz', 'cbr')
+             AND NOT EXISTS (SELECT 1 FROM json_each(publication_metadata, '\$.genres')
+               WHERE value ->> 'source' = 'file' AND value ->> 'aliases' = ?)
+             AND (publication_metadata ->> '\$.genre_strings' IS NOT NULL
+               OR NOT EXISTS (SELECT 1 FROM book_locators
+                 WHERE content_hash = books.content_hash))
+           ORDER BY id LIMIT 50''',
+        [after, aliases],
+      ))
+        if (bookFromRow(row) case final book)
+          (
+            book: book,
+            encoded: row['publication_metadata'] as String?,
+            publication: publicationOf(
+              row['publication_metadata'] as String?,
+              book,
+            ),
+          ),
+    ],
+  );
+
+  /// Store [publication] for book [id] unless it no longer holds content
+  /// [hash] or its publication metadata is no longer [encoded]; a deleted
+  /// book's id can come back for another file.
+  Future<void> updateGenres(
+    int id,
+    String hash,
+    String? encoded,
+    PublicationMetadata publication,
+  ) => _store.transaction(
+    (db) => db.execute(
+      '''UPDATE books SET publication_metadata = ?
+         WHERE id = ? AND content_hash = ? AND publication_metadata IS ?''',
+      [publication.encode(), id, hash, encoded],
+    ),
+  );
 
   Future<Uint8List?> cover(int id) => _store.read(
     (db) =>

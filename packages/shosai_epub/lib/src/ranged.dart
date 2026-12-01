@@ -195,6 +195,7 @@ Future<EpubInspection> inspectEpubRanges(
     author: package.author,
     contributors: package.contributors,
     identifiers: package.identifiers,
+    subjects: package.subjects,
     language: package.language,
     edition: package.edition,
     volume: package.volume,

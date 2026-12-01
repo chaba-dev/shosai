@@ -1,0 +1,304 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:path/path.dart' as p;
+import 'package:shosai_cbz/shosai_cbz.dart';
+import 'package:shosai_core/shosai_core.dart';
+import 'package:shosai_epub/shosai_epub.dart';
+import 'package:test/test.dart';
+
+import 'support/library_fixtures.dart';
+
+GenreAliasTable _table() => GenreAliasTable.parse(
+  File('../../assets/genres/aliases.json').readAsStringSync(),
+  File('../../assets/genres/taxonomy.json').readAsStringSync(),
+);
+
+void main() {
+  test('reads ComicInfo genre fields in RFD 25 order', () {
+    final info = parseComicInfo(
+      Uint8List.fromList(
+        utf8.encode(
+          '''<?xml version="1.0"?>
+<ComicInfo><Title>T</Title><Genre>Sci-Fi, Romance、恋愛</Genre>
+<Tags>School Life,,Romance</Tags><AgeRating>Adults Only 18+</AgeRating></ComicInfo>''',
+        ),
+      ),
+    );
+    final strings = genreStrings(
+      genre: info.genre,
+      tags: info.tags,
+      ageRating: info.ageRating,
+    );
+    expect(strings, [
+      (field: GenreField.genre, value: 'Sci-Fi'),
+      (field: GenreField.genre, value: 'Romance'),
+      (field: GenreField.genre, value: '恋愛'),
+      (field: GenreField.tags, value: 'School Life'),
+      (field: GenreField.tags, value: 'Romance'),
+      (field: GenreField.ageRating, value: 'Adults Only 18+'),
+    ]);
+  });
+
+  test('reads each dc:subject whole', () {
+    final package = inspectEpubPackage(
+      utf8.encode(
+        '''<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title>
+<dc:subject>FICTION / Mystery &amp; Detective / General</dc:subject>
+<dc:subject> Fantasy </dc:subject></metadata><manifest/></package>''',
+      ),
+      'OEBPS/content.opf',
+    );
+    expect(genreStrings(subjects: package.subjects), [
+      (
+        field: GenreField.subject,
+        value: 'FICTION / Mystery & Detective / General',
+      ),
+      (field: GenreField.subject, value: 'Fantasy'),
+    ]);
+  });
+
+  test('keeps at most 32 strings of at most 64 characters', () {
+    final strings = genreStrings(
+      tags: [
+        'x' * 65,
+        'y' * 64,
+        for (var i = 0; i < 40; i++) 'tag $i',
+      ].join(','),
+    );
+    expect(strings, hasLength(maxGenreStrings));
+    expect(strings.first.value, 'y' * 64);
+    expect(strings.last.value, 'tag 30');
+  });
+
+  test('round-trips genre strings and reads older metadata', () {
+    final metadata = PublicationMetadata(
+      title: 'T',
+      genreStrings: genreStrings(genre: 'Horror', ageRating: 'R18+'),
+    );
+    expect(
+      PublicationMetadata.decode(metadata.encode()).genreStrings,
+      metadata.genreStrings,
+    );
+    final older = jsonEncode({
+      'title': 'T',
+      'contributors': <String>[],
+      'identifiers': <String>[],
+      'language': null,
+      'edition': null,
+      'volume': null,
+    });
+    expect(PublicationMetadata.decode(older).genreStrings, isNull);
+    expect(const PublicationMetadata(title: 'T').encode(), older);
+  });
+
+  test('maps genres in reading order; a comic archive is a comic', () {
+    final genres = _table().assign(
+      genreStrings(
+        genre: 'Unknown, 恋愛',
+        tags: 'Novel, Sci-Fi, School Life, 少年, Romance',
+        ageRating: 'Adults Only 18+',
+      ),
+      comic: true,
+    );
+    expect(genres.ids, [
+      'romance',
+      'scifi',
+      'school',
+      'shonen',
+      'adult',
+      'comic',
+    ]);
+    expect(
+      _table()
+          .assign(
+            genreStrings(subjects: ['Novel', 'Short stories']),
+            comic: false,
+          )
+          .ids,
+      ['novel'],
+    );
+  });
+
+  test('maps imports and backfills existing books', () async {
+    final t = await TempLibrary.create(
+      inspectors: const {BookFormat.cbz: CbzInspector()},
+    );
+    final pages = ZipDecoder().decodeBytes(
+      File(
+        p.join('..', '..', 'fixtures', 'cbz', 'sample-manga.cbz'),
+      ).readAsBytesSync(),
+    );
+    final archive = Archive();
+    for (final file in pages.files) {
+      if (file.name != 'ComicInfo.xml') archive.addFile(file);
+    }
+    archive.addFile(
+      ArchiveFile.string(
+        'ComicInfo.xml',
+        '<ComicInfo><Title>G</Title><Genre>Sci-Fi</Genre>'
+            '<AgeRating>Adults Only 18+</AgeRating></ComicInfo>',
+      ),
+    );
+    final path = t.path('g.cbz');
+    File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    final table = _table();
+    final mapping = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      inspectors: const {BookFormat.cbz: CbzInspector()},
+      genreAliases: table,
+    );
+    Future<PublicationMetadata> stored(int id) async =>
+        PublicationMetadata.decode(
+          await t.store.read(
+            (db) =>
+                db
+                        .select(
+                          'SELECT publication_metadata FROM books WHERE id = ?',
+                          [id],
+                        )
+                        .first
+                        .columnAt(0)
+                    as String?,
+          ),
+        );
+    const expected = ['scifi', 'adult', 'comic'];
+
+    final imported = (await mapping.importFile(path, managed: false)).book!;
+    expect((await stored(imported.id)).genres?.ids, expected);
+    expect((await stored(imported.id)).genres?.aliases, table.hash);
+
+    // Kept strings are mapped again without the file.
+    await t.store.transaction(
+      (db) => db.execute(
+        "UPDATE books SET publication_metadata = json_remove(publication_metadata, '\$.genres')",
+      ),
+    );
+    final moved = '$path.moved';
+    File(path).renameSync(moved);
+    await mapping.refreshGenres();
+    expect((await stored(imported.id)).genres?.ids, expected);
+
+    // A book read before strings were kept is read again from its file,
+    // keeping its other publication facts.
+    await t.store.transaction(
+      (db) => db.execute(
+        '''UPDATE books SET publication_metadata = json_remove(publication_metadata,
+             '\$.genres', '\$.genre_strings', '\$.title')''',
+      ),
+    );
+    await mapping.refreshGenres();
+    expect((await stored(imported.id)).genres, isNull, reason: 'file missing');
+    File(moved).renameSync(path);
+    await mapping.refreshGenres();
+    var backfilled = await stored(imported.id);
+    expect(backfilled.genres?.ids, expected);
+
+    // A record from before publication facts were kept is read again too.
+    await t.store.transaction(
+      (db) => db.execute('UPDATE books SET publication_metadata = NULL'),
+    );
+    await mapping.refreshGenres();
+    expect((await stored(imported.id)).genres?.ids, expected);
+    await t.store.transaction(
+      (db) => db.execute(
+        '''UPDATE books SET publication_metadata = json_remove(publication_metadata,
+             '\$.genres', '\$.genre_strings')''',
+      ),
+    );
+    await mapping.refreshGenres();
+    backfilled = await stored(imported.id);
+    expect(backfilled.genres?.ids, expected);
+    expect(backfilled.genreStrings, hasLength(2));
+    expect(backfilled.title, isNull);
+  });
+  test('fits genre metadata under the limit, mapping only what it keeps', () {
+    final table = _table();
+    FileGenres assign(List<GenreString> kept) =>
+        table.assign(kept, comic: false);
+    final strings = genreStrings(genre: 'Fantasy', tags: 'Horror');
+    // Leaves room for the base facts and one string with its genre only.
+    final room = PublicationMetadata(
+      title: 'T',
+    ).withFileGenres(strings.sublist(0, 1), assign).encode().length;
+    final base = PublicationMetadata(title: 'T' * (16384 - room + 1));
+    final fitted = base.withFileGenres(strings, assign);
+    expect(fitted.genreStrings, strings.sublist(0, 1));
+    expect(fitted.genres?.ids, ['fantasy']);
+
+    // Facts that fit only without genre metadata are kept as they are.
+    final full = PublicationMetadata(
+      title:
+          'T' * (16384 - const PublicationMetadata(title: '').encode().length),
+    );
+    expect(full.encode().length, 16384);
+    expect(full.withFileGenres(strings, assign).encode(), full.encode());
+  });
+
+  test('keeps genre assertions from other sources', () {
+    final stored = jsonEncode({
+      'title': 'T',
+      'contributors': <String>[],
+      'identifiers': <String>[],
+      'language': null,
+      'edition': null,
+      'volume': null,
+      'genres': [
+        {
+          'source': 'catalog',
+          'ids': ['mystery'],
+        },
+        {
+          'source': 'file',
+          'taxonomy_version': 1,
+          'aliases': 'old',
+          'ids': <String>[],
+        },
+      ],
+    });
+    final remapped = PublicationMetadata.decode(stored).withFileGenres(
+      genreStrings(genre: 'Fantasy'),
+      (kept) => _table().assign(kept, comic: false),
+    );
+    final genres = jsonDecode(remapped.encode())['genres'] as List;
+    expect(genres, hasLength(2));
+    expect(genres.first, {
+      'source': 'catalog',
+      'ids': ['mystery'],
+    });
+    expect(genres.last['ids'], ['fantasy']);
+  });
+
+  test('reads only Dublin Core subjects', () {
+    final package = inspectEpubPackage(
+      utf8.encode(
+        '''<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:x="urn:x">
+<dc:title>T</dc:title><x:subject>Horror</x:subject>
+<dc:subject>Fantasy</dc:subject></metadata><manifest/></package>''',
+      ),
+      'OEBPS/content.opf',
+    );
+    expect(package.subjects, ['Fantasy']);
+  });
+  test('fits unmapped genre strings when stored', () {
+    final empty = const PublicationMetadata(
+      title: '',
+      genreStrings: [],
+    ).encode().length;
+    // Room for an empty list but not for one subject.
+    final preview = PublicationMetadata(
+      title: 'T' * (16384 - empty),
+      genreStrings: genreStrings(subjects: ['Fantasy']),
+    );
+    expect(PublicationMetadata.decode(preview.encode()).genreStrings, isEmpty);
+    expect(
+      () => PublicationMetadata(title: 'T' * 16384).encode(),
+      throwsA(isA<CoreException>()),
+    );
+  });
+}
