@@ -22,6 +22,7 @@ final class PublicationMetadata {
     this.language,
     this.edition,
     this.volume,
+    this.genreStrings = const [],
   });
 
   final String? title;
@@ -31,6 +32,9 @@ final class PublicationMetadata {
   final String? edition;
   final String? volume;
 
+  /// The file's own genre metadata (RFD 25), as [genreStrings] keeps it.
+  final List<GenreString> genreStrings;
+
   String encode() {
     final encoded = jsonEncode({
       'title': title,
@@ -39,6 +43,11 @@ final class PublicationMetadata {
       'language': language,
       'edition': edition,
       'volume': volume,
+      if (genreStrings.isNotEmpty)
+        'genre_strings': [
+          for (final s in genreStrings)
+            {'field': s.field.name, 'value': s.value},
+        ],
     });
     if (utf8.encode(encoded).length > 16384) {
       throw const CoreException.limitExceeded(
@@ -58,8 +67,61 @@ final class PublicationMetadata {
       language: value['language'] as String?,
       edition: value['edition'] as String?,
       volume: value['volume'] as String?,
+      genreStrings: [
+        for (final s in (value['genre_strings'] as List?) ?? const [])
+          if (GenreField.values.asNameMap()[s['field']] case final field?)
+            (field: field, value: s['value'] as String),
+      ],
     );
   }
+}
+
+/// Where a genre metadata string came from; each field is looked up in the
+/// alias table by its own rule (RFD 25).
+enum GenreField { genre, tags, subject, ageRating }
+
+typedef GenreString = ({GenreField field, String value});
+
+/// Most genre strings a book keeps.
+const maxGenreStrings = 32;
+
+/// Longest genre string a book keeps, in characters.
+const maxGenreStringLength = 64;
+
+/// The genre strings of a file, in RFD 25's reading order: ComicInfo `Genre`
+/// and `Tags` split on `,` and `、`, then each `dc:subject` and the
+/// `AgeRating` whole. Empty and repeated parts and parts longer than
+/// [maxGenreStringLength] are dropped; at most [maxGenreStrings] are kept.
+List<GenreString> genreStrings({
+  String? genre,
+  String? tags,
+  List<String> subjects = const [],
+  String? ageRating,
+}) {
+  final result = <GenreString>[];
+  final seen = <(GenreField, String)>{};
+  void add(GenreField field, String raw) {
+    final value = raw.trim();
+    if (value.isEmpty ||
+        value.runes.length > maxGenreStringLength ||
+        result.length == maxGenreStrings ||
+        !seen.add((field, value))) {
+      return;
+    }
+    result.add((field: field, value: value));
+  }
+
+  for (final part in (genre ?? '').split(RegExp('[,、]'))) {
+    add(GenreField.genre, part);
+  }
+  for (final part in (tags ?? '').split(RegExp('[,、]'))) {
+    add(GenreField.tags, part);
+  }
+  for (final subject in subjects) {
+    add(GenreField.subject, subject);
+  }
+  if (ageRating != null) add(GenreField.ageRating, ageRating);
+  return List.unmodifiable(result);
 }
 
 /// Canonical publication ISBN-13, including checked ISBN-10 equivalents.

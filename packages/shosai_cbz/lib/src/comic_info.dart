@@ -30,6 +30,9 @@ final class CbzComicInfo {
     this.writers = const [],
     this.language,
     this.manga = CbzManga.unknown,
+    this.genre,
+    this.tags,
+    this.ageRating,
   });
 
   final String? title;
@@ -41,6 +44,12 @@ final class CbzComicInfo {
   /// The `LanguageISO` field, such as `ja`.
   final String? language;
   final CbzManga manga;
+
+  /// The `Genre`, `Tags` and `AgeRating` fields as written: `Genre` and `Tags`
+  /// are comma-separated lists in the producer's own words.
+  final String? genre;
+  final String? tags;
+  final String? ageRating;
 
   /// The book's display title: its own title, else its series and number.
   String? get displayTitle {
@@ -89,5 +98,8 @@ CbzComicInfo parseComicInfo(Uint8List bytes) {
     ],
     language: field('LanguageISO'),
     manga: manga,
+    genre: field('Genre'),
+    tags: field('Tags'),
+    ageRating: field('AgeRating'),
   );
 }
