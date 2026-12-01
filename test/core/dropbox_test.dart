@@ -409,7 +409,10 @@ void main() {
       response = PlatformException(
         code: 'authorize_failed',
         message: 'private callback',
-        details: {'error_description': 'private callback'},
+        details: {
+          'error': 'server_error',
+          'error_description': 'private callback',
+        },
       );
       await expectLater(
         provider.setup('failed'),
