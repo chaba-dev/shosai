@@ -1,0 +1,136 @@
+{
+  "vectors": [
+    {
+      "input": "Sci-Fi",
+      "key": "sci fi"
+    },
+    {
+      "input": "  Slice_of   Life ",
+      "key": "slice of life"
+    },
+    {
+      "input": "ＳＦ",
+      "key": "sf"
+    },
+    {
+      "input": "ﾐｽﾃﾘｰ",
+      "key": "ミステリー"
+    },
+    {
+      "input": "推理･ミステリー",
+      "key": "推理 ミステリー"
+    },
+    {
+      "input": "推理・ミステリー",
+      "key": "推理 ミステリー"
+    },
+    {
+      "input": "Children’s Books",
+      "key": "children's books"
+    },
+    {
+      "input": "Adults Only 18+",
+      "key": "adults only 18+"
+    },
+    {
+      "input": "SHŌNEN",
+      "key": "shōnen"
+    },
+    {
+      "input": "Rom—Com",
+      "key": "rom com"
+    },
+    {
+      "input": "fiction / mystery",
+      "key": "fiction / mystery"
+    },
+    {
+      "input": "Shōjo, Romance",
+      "key": "shōjo, romance"
+    },
+    {
+      "input": "ラブコメ",
+      "key": "ラブコメ"
+    },
+    {
+      "input": "Ｍａｎｇａ　Ｓｃｈｏｏｌ",
+      "key": "manga school"
+    },
+    {
+      "input": "ﬁction",
+      "key": "fiction"
+    },
+    {
+      "input": "Straße",
+      "key": "strasse"
+    },
+    {
+      "input": "ß́",
+      "key": "sś"
+    },
+    {
+      "input": "İ",
+      "key": "i̇"
+    },
+    {
+      "input": "ı",
+      "key": "ı"
+    },
+    {
+      "input": "ϐ",
+      "key": "β"
+    },
+    {
+      "input": "a̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴",
+      "key": "a̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴"
+    },
+    {
+      "input": "a̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴̴",
+      "key": null
+    },
+    {
+      "input": "a͏b",
+      "key": null
+    },
+    {
+      "input": "á́́́́́́́́́́́́́́́́́́́́́́́́́́́́́",
+      "key": "á́́́́́́́́́́́́́́́́́́́́́́́́́́́́́"
+    },
+    {
+      "input": "á́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́",
+      "key": null
+    },
+    {
+      "input": "ᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡ",
+      "key": "ᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡ"
+    },
+    {
+      "input": "ᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡᅡ",
+      "key": null
+    },
+    {
+      "input": "𜳖dults Only 18+",
+      "key": null
+    },
+    {
+      "input": "꟱",
+      "key": null
+    },
+    {
+      "input": "힤",
+      "key": null
+    },
+    {
+      "input": "ᎠᏯ",
+      "key": "ᎠᏯ"
+    },
+    {
+      "input": "ꭰꮿ",
+      "key": "ᎠᏯ"
+    },
+    {
+      "input": "Ᏸᏸ",
+      "key": "ᏰᏰ"
+    }
+  ]
+}
