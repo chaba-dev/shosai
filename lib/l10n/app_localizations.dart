@@ -2952,6 +2952,60 @@ abstract class AppLocalizations {
   /// **'Every book opens with these. Aa in the reader changes them too.'**
   String get settingsReadingIntro;
 
+  /// No description provided for @settingsStorageTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage'**
+  String get settingsStorageTab;
+
+  /// No description provided for @settingsStorageIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.'**
+  String get settingsStorageIntro;
+
+  /// No description provided for @storageDownloadLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic download limit'**
+  String get storageDownloadLimit;
+
+  /// No description provided for @storageDownloadLimitHint.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} used. Kept books and books copied into Shōsai don’t count toward this limit.'**
+  String storageDownloadLimitHint(String used);
+
+  /// No description provided for @storageRemoveUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove downloads unread for 30 days'**
+  String get storageRemoveUnread;
+
+  /// No description provided for @storageRemoveUnreadHint.
+  ///
+  /// In en, this message translates to:
+  /// **'A removed book downloads again the next time you open it, which needs a connection. Its notes and your place stay. Kept books are never removed.'**
+  String get storageRemoveUnreadHint;
+
+  /// No description provided for @storageFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t read or save the storage settings.'**
+  String get storageFailed;
+
+  /// No description provided for @storageMegabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} MB'**
+  String storageMegabytes(String size);
+
+  /// No description provided for @storageGigabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} GB'**
+  String storageGigabytes(String size);
+
   /// No description provided for @settingsTextSizeHint.
   ///
   /// In en, this message translates to:

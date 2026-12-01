@@ -2,7 +2,7 @@ part of 'view.dart';
 
 /// A part of Settings: its own tab on tablets and desktop, a section of the
 /// one page on phones.
-enum _SettingsSection { sources, reading, pdfComics }
+enum _SettingsSection { sources, reading, pdfComics, storage }
 
 /// The Settings place (`docs/design-system.md`, Settings): the book sources,
 /// then the settings every book opens with. Changes apply and save as they
@@ -12,6 +12,7 @@ class _SettingsPage extends StatelessWidget {
     required this.layout,
     required this.model,
     required this.folders,
+    required this.storage,
     required this.section,
     required this.onSection,
     required this.onChanged,
@@ -23,6 +24,9 @@ class _SettingsPage extends StatelessWidget {
 
   /// The connections while Settings shows; null where this build has none.
   final FoldersController? folders;
+
+  /// The device's download storage; null where this build has none.
+  final StorageController? storage;
   final _SettingsSection section;
   final ValueChanged<_SettingsSection> onSection;
   final ValueChanged<FlutterReaderSettings> onChanged;
@@ -31,9 +35,8 @@ class _SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final folders = this.folders;
-    if (folders == null) return _build(context, null);
     return ListenableBuilder(
-      listenable: folders,
+      listenable: Listenable.merge([folders, storage]),
       builder: (context, _) => _build(context, folders),
     );
   }
@@ -51,6 +54,7 @@ class _SettingsPage extends StatelessWidget {
       if (folders != null) _SettingsSection.sources,
       _SettingsSection.reading,
       _SettingsSection.pdfComics,
+      if (storage != null) _SettingsSection.storage,
     ];
     final current = sections.contains(section) ? section : sections.first;
     final settings = model.settings;
@@ -58,6 +62,10 @@ class _SettingsPage extends StatelessWidget {
       _SettingsSection.sources => SourcesSection(
         layout: layout,
         folders: folders!,
+      ),
+      _SettingsSection.storage => _StorageSettings(
+        layout: layout,
+        storage: storage!,
       ),
       _ when settings == null => const Center(
         child: CircularProgressIndicator(),
@@ -77,6 +85,7 @@ class _SettingsPage extends StatelessWidget {
       _SettingsSection.sources => l10n.settingsSourcesIntro,
       _SettingsSection.reading => l10n.settingsReadingIntro,
       _SettingsSection.pdfComics => null,
+      _SettingsSection.storage => l10n.settingsStorageIntro,
     };
     final attention = folders?.model.grants.any(
       (grant) => sourceNeedsReconnect(folders, grant),
@@ -175,6 +184,7 @@ String _sectionLabel(AppLocalizations l10n, _SettingsSection section) =>
       _SettingsSection.sources => l10n.settingsSourcesTab,
       _SettingsSection.reading => l10n.settingsReadingTab,
       _SettingsSection.pdfComics => l10n.settingsPdfComicsTab,
+      _SettingsSection.storage => l10n.settingsStorageTab,
     };
 
 /// The section tabs on tablets and desktop: Search's scope chips, with a
@@ -681,3 +691,96 @@ String _pdfZoomLabel(Object pdfZoom, AppLocalizations l10n) =>
       2 => '200%',
       _ => l10n.settingsCustomZoom(((pdfZoom as double) * 100).round()),
     };
+
+/// The Storage section: the automatic download limit with the space those
+/// downloads take now, and the removal of downloads left unread.
+class _StorageSettings extends StatelessWidget {
+  const _StorageSettings({required this.layout, required this.storage});
+
+  final ShellLayout layout;
+  final StorageController storage;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final model = storage.model;
+    final value = model.storage;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (model.failed) ...[
+          ShadAlert.destructive(
+            title: Text(l10n.storageFailed),
+            description: ShadButton.outline(
+              onPressed: () => storage.dispatch(const StorageRetried()),
+              child: Text(l10n.libraryRetry),
+            ),
+          ),
+          const SizedBox(height: ShosaiTokens.space5),
+        ],
+        if (value == null)
+          if (!model.failed)
+            const Center(child: CircularProgressIndicator())
+          else
+            const SizedBox.shrink()
+        else
+          SettingsCard(
+            children: [
+              _SettingRow(
+                layout: layout,
+                label: l10n.storageDownloadLimit,
+                hint: l10n.storageDownloadLimitHint(
+                  _storageSize(l10n, value.used),
+                ),
+                control: SizedBox(
+                  width: 160,
+                  child: ShadSelect<int>(
+                    key: const ValueKey('settings-storage-limit'),
+                    initialValue: value.limit,
+                    minWidth: 160,
+                    options: [
+                      for (final limit in downloadLimits)
+                        ShadOption<int>(
+                          value: limit,
+                          child: Text(_storageSize(l10n, limit)),
+                        ),
+                    ],
+                    selectedOptionBuilder: (context, limit) =>
+                        Text(_storageSize(l10n, limit)),
+                    onChanged: (limit) {
+                      if (limit != null && limit != value.limit) {
+                        storage.dispatch(StorageLimitChanged(limit));
+                      }
+                    },
+                  ),
+                ),
+              ),
+              _SettingToggle(
+                layout: layout,
+                label: l10n.storageRemoveUnread,
+                hint: l10n.storageRemoveUnreadHint,
+                value: value.removeUnread,
+                onChanged: (remove) =>
+                    storage.dispatch(StorageRemoveUnreadChanged(remove)),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// [bytes] in binary megabytes under a gigabyte, else gigabytes, so the
+/// limits read 256 MB … 4 GB.
+String _storageSize(AppLocalizations l10n, int bytes) {
+  const mebibyte = 1024 * 1024, gibibyte = 1024 * mebibyte;
+  if (bytes < gibibyte) {
+    return l10n.storageMegabytes((bytes / mebibyte).round().toString());
+  }
+  final size = bytes / gibibyte;
+  return l10n.storageGigabytes(
+    size == size.roundToDouble()
+        ? size.round().toString()
+        : size.toStringAsFixed(1),
+  );
+}
