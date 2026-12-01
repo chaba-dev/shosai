@@ -1,0 +1,4 @@
+{"repeat":1,"backwardsFirst":false,"reads":[{"pageIndex":0,"readUs":82356},{"pageIndex":1,"readUs":5812796},{"pageIndex":2,"readUs":645460},{"pageIndex":0,"readUs":69161}]}
+{"repeat":1,"backwardsFirst":true,"reads":[{"pageIndex":0,"readUs":73874},{"pageIndex":1,"readUs":5737114},{"pageIndex":0,"readUs":70213},{"pageIndex":2,"readUs":1015313}]}
+{"repeat":2,"backwardsFirst":false,"reads":[{"pageIndex":0,"readUs":70882},{"pageIndex":1,"readUs":5588673},{"pageIndex":2,"readUs":620429},{"pageIndex":0,"readUs":69696}]}
+{"repeat":2,"backwardsFirst":true,"reads":[{"pageIndex":0,"readUs":71830},{"pageIndex":1,"readUs":5632067},{"pageIndex":0,"readUs":73624},{"pageIndex":2,"readUs":1057631}]}

@@ -1,0 +1,288 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 8daca233cb..24d85abb7a 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -45,17 +45,17 @@
+     }
+ 
+     defaultConfig {
+-        applicationId = if (production) "dev.shosai.reader" else "dev.shosai.shosai"
++        applicationId = "dev.shosai.cbrpreplab"
+         // You can update the following values to match your application needs.
+         // For more information, see: https://flutter.dev/to/review-gradle-config.
+         minSdk = flutter.minSdkVersion
+         targetSdk = flutter.targetSdkVersion
+         versionCode = flutter.versionCode
+         versionName = flutter.versionName
+-        manifestPlaceholders["appLabel"] = if (production) "Shōsai" else "Shōsai Dev"
++        manifestPlaceholders["appLabel"] = "Shosai CBR Prep Lab"
+         // Dropbox uses AppAuth's browser callback. Google still uses GIS.
+         manifestPlaceholders["appAuthRedirectScheme"] =
+-            if (production && dropboxKey.isEmpty()) "dev.shosai.reader.dropbox-disabled" else "db-$dropboxKey"
++            "dev.shosai.cbrpreplab.disabled"
+     }
+ 
+     signingConfigs {
+diff --git a/lib/reader/cbz/engine.dart b/lib/reader/cbz/engine.dart
+index 20a1e120c5..9e83218649 100644
+--- a/lib/reader/cbz/engine.dart
++++ b/lib/reader/cbz/engine.dart
+@@ -16,6 +16,7 @@
+ import 'package:shosai_cbz/shosai_cbz.dart';
+ import 'package:shosai_flutter/core/bridge.dart';
+ 
++import 'prep_lab_hooks.dart' as prepLab;
+ import '../pdf/engine.dart';
+ import '../pdf/page_geometry.dart';
+ 
+@@ -65,9 +66,11 @@
+       // completions on Flutter's UI isolate. RAR retains its existing worker
+       // and solid-stream state; this extra scan is only for ZIP comics, from
+       // the application's immutable document snapshot.
+-      final sizes = signature == 'Rar!'
+-          ? await _measurePages(archive)
+-          : await Isolate.run(() => _measureComic(path));
++      final List<CbzImageSize?> sizes =
++          prepLab.fixtureSizes(archive) ??
++          (signature == 'Rar!'
++              ? await _measurePages(archive)
++              : await Isolate.run(() => _measureComic(path)));
+       final known = sizes.whereType<CbzImageSize>().firstOrNull;
+       if (known == null) {
+         throw const PdfEngineException('The comic has no readable pages.');
+@@ -185,7 +188,13 @@
+     double scale, {
+     PdfRect? clip,
+   }) async {
+-    final whole = await _renderWhole(page, scale);
++    final PdfRenderedPage whole;
++    if (prepLab.beforeRender case final enter?) await enter(page);
++    try {
++      whole = await _renderWhole(page, scale);
++    } finally {
++      prepLab.afterRender?.call(page);
++    }
+     if (clip == null) return whole;
+     final size = pageSize(page);
+     if (clip.left < 0 ||
+@@ -250,7 +259,12 @@
+     }
+     final Uint8List bytes;
+     try {
+-      bytes = await _archive.pageBytes(page);
++      prepLab.event?.call('encoded-read-start', {'page': page});
++      bytes = await prepLab.cachedPage(page) ?? await _archive.pageBytes(page);
++      prepLab.event?.call('encoded-read-end', {
++        'page': page,
++        'bytes': bytes.length,
++      });
+     } on CbzFormatError catch (error) {
+       throw PdfEngineException(error.message);
+     } on CbzLimitError catch (error) {
+diff --git a/lib/reader/cbz/prep_lab_hooks.dart b/lib/reader/cbz/prep_lab_hooks.dart
+new file mode 100644
+index 0000000000..16e463f1c3
+--- /dev/null
++++ b/lib/reader/cbz/prep_lab_hooks.dart
+@@ -0,0 +1,50 @@
++// Temporary instrumentation for the isolated Pixel preparation experiment;
++// included only in the lab's frozen source packet, not for publication.
++import 'dart:io';
++import 'dart:typed_data';
++import 'package:shosai_cbz/shosai_cbz.dart';
++
++void Function(Object)? readerCreated;
++void Function(Object)? pagePainted;
++void Function(String, Map<String, Object?>)? event;
++Future<void> Function(int)? beforeRender;
++void Function(int)? afterRender;
++String? cachePath;
++int fixturePages = 0;
++int fixtureWidth = 0;
++int fixtureHeight = 0;
++bool readCache = false;
++
++// Exact generator-known geometry is supplied equally to all conditions.
++// This bypasses all-page opening, not page decoding or reader layout.
++List<CbzImageSize?>? fixtureSizes(CbzArchive archive) {
++  if (fixturePages == 0) return null;
++  if (archive.pages.length != fixturePages) throw StateError('fixture count');
++  return [
++    for (var i = 0; i < fixturePages; i++)
++      if (archive.pages[i].path == 'page${i + 1}.jpg')
++        CbzImageSize(
++          i % 17 == 0 ? fixtureHeight : fixtureWidth,
++          i % 17 == 0 ? fixtureWidth : fixtureHeight,
++        )
++      else
++        throw StateError('fixture order at $i'),
++  ];
++}
++
++Future<Uint8List?> cachedPage(int page) async {
++  if (!readCache || cachePath == null) return null;
++  final file = File('$cachePath/$page.jpg');
++  if (!await file.exists()) return null;
++  final bytes = await file.readAsBytes();
++  final size = imageSizeFromHeader(bytes);
++  if (size !=
++      CbzImageSize(
++        page % 17 == 0 ? fixtureHeight : fixtureWidth,
++        page % 17 == 0 ? fixtureWidth : fixtureHeight,
++      )) {
++    throw StateError('cache geometry at $page');
++  }
++  event?.call('cache-hit', {'page': page, 'bytes': bytes.length});
++  return bytes;
++}
+diff --git a/lib/reader/painting.dart b/lib/reader/painting.dart
+index 8550886c0e..48bbf68fd0 100644
+--- a/lib/reader/painting.dart
++++ b/lib/reader/painting.dart
+@@ -300,6 +300,7 @@
+ ) {
+   canvas.drawRect(source, Paint()..color = backgroundColor);
+   if (image case final page?) {
++    prepLab.pagePainted?.call(page);
+     canvas.drawImageRect(
+       page,
+       pageImageSource(page),
+diff --git a/lib/reader/pdf_leaf.dart b/lib/reader/pdf_leaf.dart
+index f8b8678250..c97ad706f9 100644
+--- a/lib/reader/pdf_leaf.dart
++++ b/lib/reader/pdf_leaf.dart
+@@ -131,7 +131,17 @@
+         layout: layout,
+         rasterScale: scale,
+       );
+-      leaf.content = _loadPdfLeaf(pdf, leaf);
++      // A backward CBR read rewinds its solid decoder. Finish the forward
++      // leaf first, including asynchronous cache lookups, before rewinding.
++      // Independent PDF/ZIP pages can still load concurrently.
++      final preceding = document.format == FlutterBookFormat.cbr
++          ? wanted.lastOrNull
++          : null;
++      leaf.content = preceding == null
++          ? _loadPdfLeaf(pdf, leaf)
++          : preceding.content.then(
++              (_) => leaf._discarded ? null : _loadPdfLeaf(pdf, leaf),
++            );
+       // Like a turn preview, the render retains the engine document until it
+       // drains, even if the reader closes in the meantime.
+       final effect = leaf.content.then((_) {});
+diff --git a/lib/reader/view.dart b/lib/reader/view.dart
+index ddde472f13..e2945314fb 100644
+--- a/lib/reader/view.dart
++++ b/lib/reader/view.dart
+@@ -40,6 +40,7 @@
+ import 'package:shosai_flutter/core/bridge.dart';
+ import 'package:shosai_flutter/core/document_access.dart';
+ import 'package:shosai_flutter/shared/pdf_password_dialog.dart';
++import 'cbz/prep_lab_hooks.dart' as prepLab;
+ import 'package:shosai_flutter/theme_tokens.dart';
+ 
+ part 'geometry.dart';
+@@ -540,6 +541,7 @@
+               )
+             : null,
+       )..addListener(_modelChanged);
++      prepLab.readerCreated?.call(_controller);
+       _stageModel = _controller.model;
+     }
+     _stageChanged();
+diff --git a/packages/shosai_rar/lib/src/rar5_unpack.dart b/packages/shosai_rar/lib/src/rar5_unpack.dart
+index 6cd6113c38..72b282c389 100644
+--- a/packages/shosai_rar/lib/src/rar5_unpack.dart
++++ b/packages/shosai_rar/lib/src/rar5_unpack.dart
+@@ -24,6 +24,8 @@
+   _SolidState? _state;
+   int _group = -1;
+   int _next = 0;
++  final _checkpoints = <int, _SolidState>{};
++  int _stride = 0;
+ 
+   /// Decodes the entry at [index].
+   Uint8List read(int index) {
+@@ -31,6 +33,34 @@
+     while (start > 0 && _entries[start].isSolid) {
+       start--;
+     }
++    if (_group != start) {
++      _checkpoints.clear();
++      _stride = 0;
++      if (start + 1 < _entries.length && _entries[start + 1].isSolid) {
++        final slots =
++            (16 * 1024 * 1024 ~/ (_entries[start].dictionarySize + 32768))
++                .clamp(0, 16);
++        if (slots > 0) {
++          var end = start + 1;
++          while (end < _entries.length && _entries[end].isSolid) {
++            end++;
++          }
++          _stride = (end - start + slots) ~/ (slots + 1);
++        }
++      }
++      _state = null;
++    }
++    // A forward seek may cross a checkpoint we have not reached yet. After
++    // a rewind, reuse the nearest saved state rather than replaying the group.
++    var checkpoint = start;
++    for (final saved in _checkpoints.keys) {
++      if (saved <= index && saved > checkpoint) checkpoint = saved;
++    }
++    if (_checkpoints[checkpoint] case final saved?
++        when _next > index || _next < checkpoint) {
++      _state = saved.copy();
++      _next = checkpoint;
++    }
+     if (_state == null || _group != start || _next > index) {
+       _state = _SolidState(_entries[start].dictionarySize);
+       _group = start;
+@@ -40,6 +70,12 @@
+     while (_next <= index) {
+       decoded = _decode(_entries[_next], _state!);
+       _next++;
++      if (_stride > 0 &&
++          (_next - start) % _stride == 0 &&
++          _next < _entries.length &&
++          _entries[_next].isSolid) {
++        _checkpoints.putIfAbsent(_next, () => _state!.copy());
++      }
+     }
+     return decoded!;
+   }
+@@ -389,6 +425,18 @@
+ class _SolidState {
+   _SolidState(this.windowSize) : window = Uint8List(windowSize);
+ 
++  // Alphabet changes install new tables; the installed tables are read-only.
++  _SolidState copy() => _SolidState(windowSize)
++    ..window.setAll(0, window)
++    ..position = position
++    ..produced = produced
++    ..mainTable = mainTable
++    ..distanceTable = distanceTable
++    ..lowDistanceTable = lowDistanceTable
++    ..repeatLengthTable = repeatLengthTable
++    ..recent.setAll(0, recent)
++    ..lastLength = lastLength;
++
+   final int windowSize;
+   final Uint8List window;
+   int position = 0;
+@@ -436,6 +484,15 @@
+ 
+   @override
+   int peek(int count) {
++    // Every Huffman symbol looks ahead 16 bits. Three bytes cover the
++    // unaligned case; retain the zero-padded reader at the end of input.
++    if (count == 16 && bytePos + 2 < _bytes.length) {
++      final word =
++          (_bytes[bytePos] << 16) |
++          (_bytes[bytePos + 1] << 8) |
++          _bytes[bytePos + 2];
++      return (word >> (8 - bitPos)) & 0xffff;
++    }
+     RangeError.checkValueInInterval(count, 0, 64, 'count');
+     final savedByte = bytePos;
+     final savedBit = bitPos;

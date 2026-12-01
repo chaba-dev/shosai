@@ -1,0 +1,20 @@
+diff --git a/packages/shosai_rar/lib/src/rar5_unpack.dart b/packages/shosai_rar/lib/src/rar5_unpack.dart
+index c88785059b..72b282c389 100644
+--- a/packages/shosai_rar/lib/src/rar5_unpack.dart
++++ b/packages/shosai_rar/lib/src/rar5_unpack.dart
+@@ -50,9 +50,12 @@
+       }
+       _state = null;
+     }
+-    final checkpoint = _stride == 0
+-        ? start
+-        : start + (index - start) ~/ _stride * _stride;
++    // A forward seek may cross a checkpoint we have not reached yet. After
++    // a rewind, reuse the nearest saved state rather than replaying the group.
++    var checkpoint = start;
++    for (final saved in _checkpoints.keys) {
++      if (saved <= index && saved > checkpoint) checkpoint = saved;
++    }
+     if (_checkpoints[checkpoint] case final saved?
+         when _next > index || _next < checkpoint) {
+       _state = saved.copy();
