@@ -84,8 +84,16 @@ final class LibraryShelf {
   bool get phone => layout == ShellLayout.phone;
 
   /// How the generated covers set their text at this shelf's size.
-  ShellCoverType get coverType =>
-      phone ? ShellCoverType.phoneShelf : ShellCoverType.shelf;
+  ShellCoverType get coverType {
+    final type = phone ? ShellCoverType.phoneShelf : ShellCoverType.shelf;
+    return ShellCoverType(
+      titleSize: type.titleSize,
+      titleLineHeight: type.titleLineHeight,
+      // Shelf actions occupy the cover's top-right corner. Keep the title
+      // below that target without changing image covers or other surfaces.
+      padding: type.padding.copyWith(top: ShosaiTokens.sizeTouchTarget),
+    );
+  }
 
   SliverGridDelegate gridDelegate(BuildContext context) =>
       SliverGridDelegateWithFixedCrossAxisCount(
@@ -1794,7 +1802,10 @@ class _SourceFileCard extends StatelessWidget {
               cover: cover,
               demandRevision: demandRevision,
               loadCover: loadCover,
-              type: shelf.coverType,
+              // This discovery-only card has no cover action to reserve.
+              type: shelf.phone
+                  ? ShellCoverType.phoneShelf
+                  : ShellCoverType.shelf,
             ),
           ),
           const SizedBox(height: _cardSpacing),
