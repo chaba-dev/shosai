@@ -85,28 +85,31 @@ jobs:
       - run: nix develop .#ci --command make check-theme-tokens
 
   flutter-test:
-    name: Flutter tests (${{ matrix.os }}, ${{ matrix.suite }})
+    name: Flutter tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        suite: [0, 1, 2, packages]
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
       # Cache Nix outputs, not Flutter hook state. The hook remains offline
       # and verifies the archive against the shared manifest after a restore.
       - uses: ./.github/actions/pdfium-archives
-      - if: matrix.suite != 'packages'
-        run: nix develop .#ci --command python3 scripts/run-flutter-shard.py ${{ matrix.suite }} 3
-      - if: matrix.suite == 'packages'
+      - name: Run all Flutter tests using the available CPUs
+        run: |
+          nix develop .#ci --command bash -c \
+            'flutter test --concurrency="$(python3 -c "import os; print(os.process_cpu_count())")"'
+      - name: Run all Dart package suites
+        # Keep running these independent suites when the Flutter tests fail.
+        if: ${{ !cancelled() }}
         run: nix develop .#ci --command make test-packages
       - name: Capture failed golden comparisons
-        if: failure() && matrix.suite != 'packages'
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: flutter-golden-failures-${{ matrix.os }}-${{ matrix.suite }}
+          name: flutter-golden-failures-${{ matrix.os }}
           path: test/visual/failures/
           if-no-files-found: ignore
 
