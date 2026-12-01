@@ -56,6 +56,11 @@ flutter:
   generate: true
   assets:
     - assets/catalog/categories/
+    # RFD 25's genre taxonomy and alias table, copied from the catalog's
+    # genres/ directory; packages/shosai_core/test/genre_aliases_test.dart
+    # checks them against the shared vectors.
+    - assets/genres/aliases.json
+    - assets/genres/taxonomy.json
   fonts:
     # The app faces' source of truth is this repository's `assets/fonts/`, also
     # used by the packaging licenses. The website owns a separate copy. The `fonts/`
