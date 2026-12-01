@@ -951,13 +951,12 @@ class LibraryController implements Listenable {
     _foregroundCancellations.add(cancellation);
     _loadCancellations.add(cancellation);
     _beginEffect(loading: true);
-    // The load effect owns the collection's loading state: the skeleton shows
-    // for a first-page load and the grid stays for an appended page, exactly as
-    // the reference's `library_loading && library_offset == 0` branch does.
+    // Keep the grid mounted while appending or regrouping loaded previews.
+    // Replacing it with a skeleton would discard the reader's scroll position.
     _emit(
       _model.copyWith(
         loading: true,
-        loadingMore: append,
+        loadingMore: append || preserveVisible,
         discoveryProgress: null,
       ),
     );
@@ -1076,8 +1075,7 @@ class LibraryController implements Listenable {
             sourceFiles = await (host as LibraryFoldersHost).folders
                 .sourceFiles([
                   for (final edition in editions)
-                    for (final file in edition.files)
-                      ?file.locator,
+                    for (final file in edition.files) ?file.locator,
                 ]);
             discovery.throwIfCancelled();
           }

@@ -115,8 +115,15 @@ void main() {
       expect(controller.model.sourceFiles, hasLength(libraryPageSize));
       expect((await data.locations.previews()), hasLength(libraryPageSize));
       final first = controller.model.editions!.first.id;
+      final appendStates = <LibraryCollectionState>[];
+      void observeAppend() =>
+          appendStates.add(controller.model.collectionState);
+      controller.addListener(observeAppend);
       controller.dispatch(const LibraryMoreRequested());
       await ready(libraryPageSize * 2);
+      controller.removeListener(observeAppend);
+      expect(appendStates, isNotEmpty);
+      expect(appendStates, everyElement(LibraryCollectionState.ready));
       expect(controller.model.editions!.first.id, first);
       expect(controller.model.sourceFiles, hasLength(libraryPageSize * 2));
       expect((await data.locations.previews()), hasLength(libraryPageSize * 2));
