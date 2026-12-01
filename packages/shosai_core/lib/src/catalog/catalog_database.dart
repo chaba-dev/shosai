@@ -60,6 +60,14 @@ typedef CatalogGenre = ({
   bool primary,
 });
 
+/// One value of the catalog's genre taxonomy, with its labels.
+typedef CatalogTaxonomyValue = ({
+  String id,
+  String kind,
+  String labelEn,
+  String labelJa,
+});
+
 /// A taxonomy value with the number of books a search finds with it chosen.
 typedef CatalogFacet = ({
   String id,
@@ -407,7 +415,7 @@ List<CatalogBook> searchCatalog(
 ) {
   if (!File(path).existsSync()) return const [];
   return _read(path, (db) {
-    final (where, values) = _scope(
+    final (from, values) = _scope(
       db,
       query,
       category,
@@ -417,21 +425,38 @@ List<CatalogBook> searchCatalog(
       genres,
     );
     final rows = db.select(
-      '''SELECT b.id, b.title FROM books b
-      JOIN catalog_search ON catalog_search.rowid=b.rowid
-      ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
-      ORDER BY b.title COLLATE NOCASE, b.id LIMIT ? OFFSET ?''',
+      'SELECT b.id, b.title $from '
+      'ORDER BY b.title COLLATE NOCASE, b.id LIMIT ? OFFSET ?',
       [...values, limit, offset],
     );
     return List.unmodifiable(rows.map((row) => _book(db, row)));
   });
 }
 
+List<CatalogTaxonomyValue> catalogTaxonomyOf(Database db) => [
+  for (final row in db.select(
+    'SELECT id, kind, label_en, label_ja FROM genres ORDER BY position, id',
+  ))
+    (
+      id: row['id'] as String,
+      kind: row['kind'] as String,
+      labelEn: row['label_en'] as String,
+      labelJa: row['label_ja'] as String,
+    ),
+];
+
+/// The catalog's taxonomy values (RFD 25) in taxonomy order: the labels of
+/// chosen filters, and which chosen IDs a catalog update retired.
+List<CatalogTaxonomyValue> catalogTaxonomy(String path) {
+  if (!File(path).existsSync()) return const [];
+  return _read(path, (db) => List.unmodifiable(catalogTaxonomyOf(db)));
+}
+
 /// How many books a search finds, and for each taxonomy value how many of
 /// them it would find with that value chosen too (RFD 25, Search filters).
 /// Values of one kind are counted with the other kinds' choices applied and
 /// without their own kind's, since chosen values of a kind add books. Values
-/// with no books are left out unless chosen; all are in taxonomy order.
+/// with no books are left out; the rest are in taxonomy order.
 CatalogFacets catalogFacets(
   String path,
   String query,
@@ -443,7 +468,7 @@ CatalogFacets catalogFacets(
 ) {
   if (!File(path).existsSync()) return (books: 0, values: const []);
   return _read(path, (db) {
-    final (where, values) = _scope(
+    final (from, values) = _scope(
       db,
       query,
       category,
@@ -453,16 +478,10 @@ CatalogFacets catalogFacets(
       genres,
     );
     final books =
-        db.select(
-              '''SELECT COUNT(*) AS n FROM books b
-          JOIN catalog_search ON catalog_search.rowid=b.rowid
-          ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}''',
-              values,
-            ).single['n']
-            as int;
+        db.select('SELECT COUNT(*) AS n $from', values).single['n'] as int;
     final counted = <CatalogFacet>[];
     for (final kind in const ['genre', 'audience', 'form']) {
-      final (where, values) = _scope(
+      final (from, values) = _scope(
         db,
         query,
         category,
@@ -475,13 +494,10 @@ CatalogFacets catalogFacets(
       counted.addAll(
         db
             .select(
-              '''SELECT g.id, g.kind, g.label_en, g.label_ja, g.position,
-              COUNT(*) AS n FROM books b
-              JOIN catalog_search ON catalog_search.rowid=b.rowid
-              JOIN book_genres bg ON bg.book_id=b.id
-              JOIN genres g ON g.id=bg.genre_id
-              WHERE g.kind=? ${where.isEmpty ? '' : 'AND ${where.join(' AND ')}'}
-              GROUP BY g.id ORDER BY g.position, g.id''',
+              '''SELECT g.id, g.kind, g.label_en, g.label_ja, COUNT(*) AS n
+              FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+              WHERE g.kind=? AND bg.book_id IN (SELECT b.id $from)
+              GROUP BY g.id''',
               [kind, ...values],
             )
             .map(
@@ -495,34 +511,20 @@ CatalogFacets catalogFacets(
             ),
       );
     }
-    // A chosen value stays listed, so it can be seen and removed.
-    final listed = {for (final value in counted) value.id};
-    final order = <String, int>{};
-    for (final row in db.select(
-      'SELECT id, kind, label_en, label_ja, position FROM genres',
-    )) {
-      final id = row['id'] as String;
-      order[id] = row['position'] as int;
-      if (genres.contains(id) && !listed.contains(id)) {
-        counted.add((
-          id: id,
-          kind: row['kind'] as String,
-          labelEn: row['label_en'] as String,
-          labelJa: row['label_ja'] as String,
-          books: 0,
-        ));
-      }
-    }
+    final order = {
+      for (final (position, value) in catalogTaxonomyOf(db).indexed)
+        value.id: position,
+    };
     counted.sort((a, b) => order[a.id]!.compareTo(order[b.id]!));
     return (books: books, values: List.unmodifiable(counted));
   });
 }
 
-/// The WHERE terms and their values for a search over `books b` joined to
-/// `catalog_search`. Chosen [genres] match any value of their kind and every
-/// kind chosen, except [exceptKind]; an ID the catalog does not know matches
-/// nothing.
-(List<String>, List<Object?>) _scope(
+/// The FROM and WHERE clauses, over `books b`, and their values for a
+/// search. Chosen [genres] match any value of their kind and every kind
+/// chosen, except [exceptKind]; an ID the catalog does not know matches
+/// nothing. The search index is joined only for a query.
+(String, List<Object?>) _scope(
   Database db,
   String query,
   String? category,
@@ -585,7 +587,12 @@ CatalogFacets catalogFacets(
       values.addAll(ids);
     }
   }
-  return (where, values);
+  return (
+    'FROM books b '
+        '${folded.isEmpty ? '' : 'JOIN catalog_search ON catalog_search.rowid=b.rowid '}'
+        '${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}',
+    values,
+  );
 }
 
 List<CatalogCategory> catalogCategories(String path) {

@@ -1078,6 +1078,34 @@ void main() {
       expect(find.byKey(const ValueKey('shell-search-book-4')), findsOneWidget);
     });
 
+    testWidgets('a screen reader works the phone filter sheet', (tester) async {
+      final bridge = withHits(await _pump(tester, const Size(390, 844)));
+      final semantics = tester.ensureSemantics();
+      await commandK(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('browse-search-field')),
+        'lead',
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      final textSearches = bridge.libraryTextSearches.length;
+      tester.semantics.tap(find.semantics.byLabel('Filters'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('browse-filter-sheet')), findsOneWidget);
+      // The sheet is modal: the bottom bar behind it is out of reach.
+      expect(find.semantics.byLabel('Library'), findsNothing);
+      tester.semantics.tap(find.semantics.byLabel('Notes'));
+      await tester.pumpAndSettle();
+      tester.semantics.tap(find.semantics.byLabel('Show results'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('browse-filter-sheet')), findsNothing);
+      expect(find.semantics.byLabel('Library'), findsWidgets);
+      // Notes alone are searched now; book text is not searched again.
+      expect(bridge.libraryTextSearches, hasLength(textSearches));
+      expect(find.text('NOTES · 1'), findsOneWidget);
+      semantics.dispose();
+    });
+
     testWidgets('a query that finds nothing says so', (tester) async {
       await _pump(tester, const Size(1440, 900));
       await commandK(tester);

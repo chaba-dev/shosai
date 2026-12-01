@@ -166,6 +166,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   Route<ShellSearchChoice>? _searchRoute;
 
   final _browseSearchFocus = FocusNode();
+  final _browseFilterFocus = FocusNode(debugLabel: 'Search filters');
   late final BrowseController _browse = BrowseController(
     bridge: widget.bridgeFactory(),
     openBook: (book) => controller.dispatch(LibraryBookOpened(book)),
@@ -710,6 +711,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     _search.dispose();
     _browse.dispose();
     _browseSearchFocus.dispose();
+    _browseFilterFocus.dispose();
     _session.dispose();
     super.dispose();
   }
@@ -1505,6 +1507,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                         local: _browse.local.model,
                         dispatch: _browse.dispatch,
                         searchFocus: _browseSearchFocus,
+                        filterFocus: _browseFilterFocus,
+                        hostsFilterSheet: false,
                         onChosen: (choice) {
                           final (book, place) = choice;
                           _openBookAt(
@@ -1541,6 +1545,34 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             );
             // Phones and tablets raise a source's details over the whole
             // screen, bottom bar included.
+            if (layout == ShellLayout.phone &&
+                shell.place == ShellPlace.search) {
+              // Search's filter sheet likewise covers the whole frame, which
+              // it hides from focus and assistive technology while open.
+              return ListenableBuilder(
+                listenable: _browse,
+                child: frame,
+                builder: (context, frame) {
+                  final open = _browse.model.filtersOpen;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ExcludeFocus(
+                        excluding: open,
+                        child: ExcludeSemantics(excluding: open, child: frame!),
+                      ),
+                      if (open)
+                        ShellBrowseFilterSheet(
+                          layout: layout,
+                          model: _browse.model,
+                          dispatch: _browse.dispatch,
+                          opener: _browseFilterFocus,
+                        ),
+                    ],
+                  );
+                },
+              );
+            }
             final folders = _settingsFolders;
             if (folders == null ||
                 layout == ShellLayout.desktop ||

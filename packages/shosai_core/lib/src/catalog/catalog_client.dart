@@ -21,6 +21,7 @@ export 'catalog_database.dart'
         CatalogGenre,
         CatalogFacet,
         CatalogFacets,
+        CatalogTaxonomyValue,
         CatalogAuthor,
         catalogMoreByAuthorLimit,
         CatalogFilters;
@@ -185,6 +186,18 @@ final class CatalogClient {
         limit,
         offset,
       ),
+      cancellation: cancellation,
+    );
+  }
+
+  /// The taxonomy values the installed catalog knows, in taxonomy order.
+  Future<List<CatalogTaxonomyValue>> taxonomy({
+    CancellationToken? cancellation,
+  }) {
+    _checkOpen();
+    final database = _database;
+    return runCancellable(
+      () => catalogTaxonomy(database),
       cancellation: cancellation,
     );
   }

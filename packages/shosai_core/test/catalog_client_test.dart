@@ -602,6 +602,7 @@ void main() {
     final facets = await client.facets();
     expect(facets.books, 3);
     expect(facets.values, isEmpty);
+    expect(await client.taxonomy(), isEmpty);
     expect(await client.search(genres: ['literary']), isEmpty);
   });
 
@@ -634,10 +635,11 @@ void main() {
       '1 literary:1 romance:1 novel:1',
     );
     expect(counts(await client.facets(query: '吾輩')), '1 literary:1');
-    // A chosen value without books stays listed, so it can be removed.
+    // A chosen value without books in scope is not offered.
+    expect(counts(await client.facets(query: '吾輩', genres: ['novel'])), '0');
     expect(
-      counts(await client.facets(query: '吾輩', genres: ['novel'])),
-      '0 novel:0',
+      [for (final value in await client.taxonomy()) value.id],
+      ['literary', 'romance', 'children', 'novel', 'short_stories'],
     );
     expect((await client.facets()).values.first, (
       id: 'literary',

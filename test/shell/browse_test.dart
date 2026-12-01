@@ -2196,6 +2196,70 @@ void main() {
     );
   }
 
+  testWidgets(
+    'a retired genre leaves the open book alone; free-book filters drop authors',
+    (tester) async {
+      final controller = BrowseController(
+        bridge: CatalogHarnessBridge(catalog),
+        openLink: (_) async {},
+      );
+      addTearDown(controller.dispose);
+      controller.dispatch(const BrowseOpened());
+      await until(
+        tester,
+        () => !controller.model.busy && !controller.model.refreshing,
+      );
+      // With the panel open, its counts follow the pruned search.
+      controller.dispatch(const BrowseFiltersOpened());
+      // A genre a catalog update retired, still chosen when a book opens.
+      controller.dispatch(
+        const BrowseChanged((
+          query: '',
+          filter: BrowseFilter.all,
+          category: null,
+          language: null,
+          source: null,
+          author: null,
+          genres: ['romance', 'retired'],
+        )),
+      );
+      controller.dispatch(const BrowseBookRequested('0'));
+      await until(
+        tester,
+        () =>
+            !controller.model.busy &&
+            !controller.model.detailBusy &&
+            controller.model.criteria.genres.length == 1,
+      );
+      expect(controller.model.criteria.genres, ['romance']);
+      expect(controller.model.details?.book.id, '0');
+      await until(tester, () => !controller.model.facetsBusy);
+      expect(controller.model.facets.books, 1);
+      expect([
+        for (final value in controller.model.facets.values) value.id,
+      ], contains('romance'));
+      controller.dispatch(const BrowseFiltersClosed());
+
+      // Jane Austen wrote no Japanese book here, so a Japanese-only search
+      // for her suggests no author.
+      controller.dispatch(const BrowseBackRequested());
+      controller.dispatch(
+        const BrowseChanged((
+          query: 'Austen',
+          filter: BrowseFilter.all,
+          category: null,
+          language: 'ja',
+          source: null,
+          author: null,
+          genres: [],
+        )),
+      );
+      await until(tester, () => !controller.model.busy);
+      expect(controller.model.books, isEmpty);
+      expect(controller.model.authors, isEmpty);
+    },
+  );
+
   for (final (name, size, locale) in [
     ('desktop', const Size(1280, 900), const Locale('en')),
     ('phone', const Size(430, 932), const Locale('en')),
@@ -2234,8 +2298,22 @@ void main() {
         tester,
         () => !controller.model.busy && !controller.model.refreshing,
       );
-      await tester.tap(find.byKey(const ValueKey('browse-filter-button')));
-      await until(tester, () => controller.model.filtersOpen);
+      // The button is one labelled control that opens the panel for
+      // assistive technology too.
+      final semantics = tester.ensureSemantics();
+      final button = find.byKey(const ValueKey('browse-filter-button'));
+      final node = tester.getSemantics(button);
+      expect(node.label, ja ? '絞り込み' : 'Filters');
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      tester.semantics.tap(find.semantics.byLabel(ja ? '絞り込み' : 'Filters'));
+      await until(
+        tester,
+        () =>
+            controller.model.filtersOpen &&
+            !controller.model.facetsBusy &&
+            controller.model.facets.values.isNotEmpty,
+      );
+      await tester.pump();
       final panel = find.byKey(
         ValueKey(
           layout == ShellLayout.phone
@@ -2244,6 +2322,16 @@ void main() {
         ),
       );
       expect(panel, findsOneWidget);
+      if (layout == ShellLayout.phone) {
+        // The sheet is modal: the search field behind it is hidden from
+        // assistive technology until it closes.
+        expect(
+          find.semantics.byLabel(
+            ja ? 'あなたの本、メモ、無料の本を検索' : 'Search your books, notes and free books',
+          ),
+          findsNothing,
+        );
+      }
       // Only values with books are listed: the fixture's taxonomy has four,
       // and only Pride and Prejudice carries them.
       expect(
@@ -2272,6 +2360,8 @@ void main() {
         expect(find.text(ja ? '1件を表示' : 'Show 1 result'), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('browse-filter-show')));
         await until(tester, () => !controller.model.filtersOpen);
+        await tester.pump();
+        expect(panel, findsNothing);
       } else {
         // Desktop applies at once and keeps the results beside the panel.
         expect(
@@ -2280,7 +2370,17 @@ void main() {
             tester.getRect(find.text('Pride and Prejudice').first).right,
           ),
         );
+        // Escape closes it and returns focus to the button.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await until(tester, () => !controller.model.filtersOpen);
+        await tester.pump();
+        expect(panel, findsNothing);
+        expect(
+          tester.getSemantics(button).flagsCollection.isFocused,
+          Tristate.isTrue,
+        );
       }
+      semantics.dispose();
       final applied = find.byKey(const ValueKey('browse-applied-filters'));
       expect(
         find.descendant(
