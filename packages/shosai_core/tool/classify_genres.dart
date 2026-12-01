@@ -192,7 +192,7 @@ classifyGenres(
 
   // Jev and Aozora fail independently: Aozora being down stops only the
   // Aozora asks, and Jev being down stops every ask.
-  var asked = 0, failed = 0, consecutiveFailures = 0, aozoraFailures = 0;
+  var asked = 0, failed = 0, consecutiveFailures = 0;
   // [limit] counts Jev calls, reserved just before each one, so a book
   // skipped for want of its source never uses up the budget.
   var reserved = 0;
@@ -210,10 +210,10 @@ classifyGenres(
       final context = contexts[id]!;
       final state = {...context.state};
       if (context.aozora case final aozora? when fetchAozora != null) {
-        if (aozoraFailures >= _maxConsecutiveFailures) continue;
+        // Kept evidence is always served; a failing live source is cut off
+        // by its fetcher, never ahead of the cache.
         try {
           state.addAll(await fetchAozora(aozora.card, aozora.xhtml));
-          aozoraFailures = 0;
         } on AozoraStopped {
           // Aozora asked to be left alone: works it already gave stay
           // available from the kept evidence, and the rest wait.
@@ -222,7 +222,6 @@ classifyGenres(
         } on Exception catch (error) {
           stderr.writeln('Skipped $id: Aozora: $error');
           failed++;
-          aozoraFailures++;
           continue;
         }
       }
@@ -715,19 +714,36 @@ FetchAozoraContext aozoraFetcher(
           gate.stop(error);
           rethrow;
         }
+        // Every worker waits out the cooldown, even after this URI's last try.
+        final backoff = retryBase * tries;
+        gate.defer(asked != null && asked > backoff ? asked : backoff);
         if (tries == 4) {
           if (status == 429 || status == 503) gate.stop(error);
           rethrow;
         }
-        final backoff = retryBase * tries;
-        gate.defer(asked != null && asked > backoff ? asked : backoff);
       }
     }
   }
 
+  // Works failing one after another mean Aozora is down or refusing us:
+  // after [_maxConsecutiveFailures], no more requests this run.
+  var failures = 0;
   return (card, xhtml) async {
-    final page = utf8.decode(await get(card), allowMalformed: true);
-    final text = aozoraOpening(decodeCp932(await get(xhtml)));
+    final Uint8List cardBytes, textBytes;
+    try {
+      cardBytes = await get(card);
+      textBytes = await get(xhtml);
+      failures = 0;
+    } on AozoraStopped {
+      rethrow;
+    } on Object {
+      if (++failures >= _maxConsecutiveFailures) {
+        gate.stop('$failures Aozora works failed in a row');
+      }
+      rethrow;
+    }
+    final page = utf8.decode(cardBytes, allowMalformed: true);
+    final text = aozoraOpening(decodeCp932(textBytes));
     return aozoraCardContext(page, opening: text);
   };
 }
@@ -763,11 +779,17 @@ final class AozoraEvidence {
       final text = utf8.decode(bytes.sublist(0, complete));
       for (final line in text.split('\n')..removeLast()) {
         final row = jsonDecode(line);
-        if (row case {
-          'card': final String card,
-          'xhtml': final String xhtml,
-          'context': final Map<String, Object?> context,
-        } when _key(card, xhtml)[0] == part) {
+        // The same rule as the catalog's Go validator.
+        if (row
+            case {
+              'card': final String card,
+              'xhtml': final String xhtml,
+              'context': final Map<String, Object?> context,
+            }
+            when row.length == 3 &&
+                card.isNotEmpty &&
+                xhtml.isNotEmpty &&
+                _key(card, xhtml)[0] == part) {
           _entries[_key(card, xhtml)] = (
             card: card,
             xhtml: xhtml,
