@@ -49,6 +49,15 @@ It was generated with RAR 6.24, whose update session writes an all-zero salt
 for the headers and appended file. That salt is authoring-tool output, not a
 synthetic replacement.
 
+`rar5-checkpoint-replay` contains 40 files named `page00.txt` through
+`page39.txt`. File i is `generateContent(ContentKind.smallAlphabet, 4096,
+200 + i)` from `tool/property/content.dart`, with modification time
+2020-01-02 03:04:06 UTC. RAR 6.24 authored the filenames in that order using
+`a -cfg- -ma5 -m3 -mmt1 -md1m -s -ds -idq`. Its JSON manifest contains
+SHA-256 hashes of the source bytes. The test partially traverses the solid
+group, rewinds, then requests pages beyond the saved frontier. It checks
+bytes and bounds source I/O against a cold read, without timing assertions.
+
 ## Allocator fixtures enforce byte-level behavior
 
 The six allocator archives use the shared recipes in

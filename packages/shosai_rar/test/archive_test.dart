@@ -166,6 +166,43 @@ void main() {
     }
   });
 
+  test('a solid rewind reuses earlier work beyond the saved frontier', () {
+    final bytes = File(
+      '${fixtures.path}/rar5-checkpoint-replay.rar',
+    ).readAsBytesSync();
+    final hashes =
+        (jsonDecode(
+                  File(
+                    '${fixtures.path}/rar5-checkpoint-replay.json',
+                  ).readAsStringSync(),
+                )
+                as List)
+            .cast<Map<String, dynamic>>();
+    final coldSource = _CountingSource(bytes);
+    final cold = RarArchive.open([coldSource]);
+    coldSource.bytesRead = 0;
+    expect(
+      sha256.convert(cold.entries[21].read()).toString(),
+      hashes[21]['sha256'],
+    );
+    final coldBytes = coldSource.bytesRead;
+
+    final source = _CountingSource(bytes);
+    final archive = RarArchive.open([source]);
+    expect(archive.entries, hasLength(40));
+    for (final page in [19, 0, 21, 5, 22, 0, 39, 21]) {
+      source.bytesRead = 0;
+      expect(
+        sha256.convert(archive.entries[page].read()).toString(),
+        hashes[page]['sha256'],
+        reason: 'page $page after rewind',
+      );
+      if (page == 21 || page == 22) {
+        expect(source.bytesRead, lessThan(coldBytes ~/ 2));
+      }
+    }
+  });
+
   test('RAR4 encrypted headers require the right password', () {
     final volumes = _volumes(fixtures, 'rar4-encrypted-headers');
     expect(
@@ -504,6 +541,18 @@ List<RarByteSource> _volumes(Directory fixtures, String name) => [
   for (final file in _volumeFiles(fixtures, name))
     RarBytes(file.readAsBytesSync()),
 ];
+
+class _CountingSource extends RarBytes {
+  _CountingSource(super.bytes);
+
+  var bytesRead = 0;
+
+  @override
+  Uint8List read(int offset, int length) {
+    bytesRead += length;
+    return super.read(offset, length);
+  }
+}
 
 /// Rewrites the first file header's unpacked size in a split volume and
 /// repairs the header CRC. Used to exercise admission limits on later parts.

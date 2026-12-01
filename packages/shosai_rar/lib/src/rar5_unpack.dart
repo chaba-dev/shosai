@@ -24,12 +24,42 @@ class Rar5Unpacker {
   _SolidState? _state;
   int _group = -1;
   int _next = 0;
+  final _checkpoints = <int, _SolidState>{};
+  int _stride = 0;
 
   /// Decodes the entry at [index].
   Uint8List read(int index) {
     var start = index;
     while (start > 0 && _entries[start].isSolid) {
       start--;
+    }
+    if (_group != start) {
+      _checkpoints.clear();
+      _stride = 0;
+      if (start + 1 < _entries.length && _entries[start + 1].isSolid) {
+        final slots =
+            (16 * 1024 * 1024 ~/ (_entries[start].dictionarySize + 32768))
+                .clamp(0, 16);
+        if (slots > 0) {
+          var end = start + 1;
+          while (end < _entries.length && _entries[end].isSolid) {
+            end++;
+          }
+          _stride = (end - start + slots) ~/ (slots + 1);
+        }
+      }
+      _state = null;
+    }
+    // A forward seek may cross a checkpoint we have not reached yet. After
+    // a rewind, reuse the nearest saved state rather than replaying the group.
+    var checkpoint = start;
+    for (final saved in _checkpoints.keys) {
+      if (saved <= index && saved > checkpoint) checkpoint = saved;
+    }
+    if (_checkpoints[checkpoint] case final saved?
+        when _next > index || _next < checkpoint) {
+      _state = saved.copy();
+      _next = checkpoint;
     }
     if (_state == null || _group != start || _next > index) {
       _state = _SolidState(_entries[start].dictionarySize);
@@ -40,6 +70,12 @@ class Rar5Unpacker {
     while (_next <= index) {
       decoded = _decode(_entries[_next], _state!);
       _next++;
+      if (_stride > 0 &&
+          (_next - start) % _stride == 0 &&
+          _next < _entries.length &&
+          _entries[_next].isSolid) {
+        _checkpoints.putIfAbsent(_next, () => _state!.copy());
+      }
     }
     return decoded!;
   }
@@ -388,6 +424,18 @@ class Rar5Unpacker {
 /// Decoder state that survives across the files of a solid stream.
 class _SolidState {
   _SolidState(this.windowSize) : window = Uint8List(windowSize);
+
+  // Alphabet changes install new tables; the installed tables are read-only.
+  _SolidState copy() => _SolidState(windowSize)
+    ..window.setAll(0, window)
+    ..position = position
+    ..produced = produced
+    ..mainTable = mainTable
+    ..distanceTable = distanceTable
+    ..lowDistanceTable = lowDistanceTable
+    ..repeatLengthTable = repeatLengthTable
+    ..recent.setAll(0, recent)
+    ..lastLength = lastLength;
 
   final int windowSize;
   final Uint8List window;
