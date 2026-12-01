@@ -105,6 +105,7 @@ All notable changes to this project will be documented in this file.
 - *(cbr)* Read RAR comics with the in-tree Dart decoder (#399)
 - *(settings)* Redesign settings and book source connections (#408)
 - *(settings)* Add a Storage section for automatic downloads (#409)
+- *(catalog)* Classify catalog genres with stored Jev answers (#410)
 
 ### 🐛 Bug Fixes
 
