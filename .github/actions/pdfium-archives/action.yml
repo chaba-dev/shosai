@@ -11,7 +11,9 @@ runs:
       shell: bash
       run: |
         cache="$RUNNER_TEMP/shosai-pdfium-cache"
-        mkdir -p "$cache"
+        # The root Nix daemon initializes a missing substituter directory.
+        # Create nar as the runner first so the later nix copy can write it.
+        mkdir -p "$cache/nar"
         archives=$(nix build .#pdfium-archives --no-link --print-out-paths \
           --option extra-substituters "file://$cache")
         # Only copy fixed-output archives, not the shell/toolchain closure or
