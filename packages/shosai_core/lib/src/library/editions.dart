@@ -362,10 +362,15 @@ final class EditionPage {
     this.editions, {
     required this.hasMore,
     required this.bookCount,
+    this.snapshot,
   });
   final List<BookEdition> editions;
   final bool hasMore;
   final int bookCount;
+
+  /// Opaque identity for pages read from the same open Store. Changed local or
+  /// external writes invalidate it; callers must not combine different snapshots.
+  final String? snapshot;
 }
 
 /// Builds membership from all candidates, then serves indexed pages. Decisions

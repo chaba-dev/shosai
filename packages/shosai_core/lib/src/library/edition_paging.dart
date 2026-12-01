@@ -106,6 +106,12 @@ EditionPage _indexedPage(
       rows.take(limit).map((r) => _decodeEdition(r['payload'] as String)),
     ),
     hasMore: rows.length > limit,
+    // data_version observes other connections; total_changes observes this
+    // connection, including writes already queued when a preview is cancelled.
+    snapshot: jsonEncode([
+      db.select('PRAGMA data_version').single.columnAt(0),
+      db.select('SELECT total_changes()').single.columnAt(0),
+    ]),
     bookCount:
         db
                 .select('SELECT book_count FROM edition_page_state')

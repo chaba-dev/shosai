@@ -648,7 +648,8 @@ final class LibraryLocations {
       final key = row.columnAt(0) as String;
       if (!present.contains(key)) {
         db.execute(
-          "UPDATE book_locators SET failure = 'missing' WHERE location_id = ? AND locator_key = ?",
+          """UPDATE book_locators SET failure = 'missing'
+             WHERE location_id = ? AND locator_key = ? AND failure IS NOT 'missing'""",
           [id, key],
         );
       }

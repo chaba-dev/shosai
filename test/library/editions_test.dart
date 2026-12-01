@@ -10,6 +10,8 @@ import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/core_records.dart';
 import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
+import 'package:shosai_flutter/core/library_folders.dart';
+import 'package:shosai_flutter/core/records.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/reader/pdf/engine.dart';
 
@@ -25,6 +27,69 @@ Future<void> _until(bool Function() done) async {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
   expect(done(), isTrue);
+}
+
+/// A real controller bridge with a writer interposed after one page read.
+final class _InterleavingBridge extends Fake
+    implements
+        FlutterBridge,
+        RecordsHost,
+        LibraryEditionsHost,
+        LibraryFoldersHost {
+  _InterleavingBridge(this.bridge, this.between);
+  final ApplicationBridge bridge;
+  final Future<void> Function() between;
+  bool armed = true;
+
+  @override
+  LibraryFolders get folders => bridge.folders;
+  @override
+  ShosaiRecords get records => bridge.records;
+  @override
+  core.LibraryEditions get editions => bridge.editions;
+  @override
+  FlutterLibraryBook editionBook(core.Book book) => bridge.editionBook(book);
+  @override
+  Future<FlutterLibraryBook> admitSourceFile(
+    LibrarySourceFile file, {
+    core.CancellationToken? cancellation,
+  }) => bridge.admitSourceFile(file, cancellation: cancellation);
+  @override
+  BigInt createCancellation() => bridge.createCancellation();
+  @override
+  bool releaseCancellation({required BigInt id}) =>
+      bridge.releaseCancellation(id: id);
+  @override
+  bool cancel({required BigInt id}) => bridge.cancel(id: id);
+  @override
+  void dispose() => bridge.dispose();
+  @override
+  Future<core.EditionPage> editionPage({
+    List<core.BookLocator>? sources,
+    List<String>? sourceLocations,
+    required String query,
+    required core.BookFormat? format,
+    required core.LibrarySort sort,
+    required int limit,
+    required int offset,
+    required BigInt cancellationId,
+  }) async {
+    final page = await bridge.editionPage(
+      sources: sources,
+      sourceLocations: sourceLocations,
+      query: query,
+      format: format,
+      sort: sort,
+      limit: limit,
+      offset: offset,
+      cancellationId: cancellationId,
+    );
+    if (armed) {
+      armed = false;
+      await between();
+    }
+    return page;
+  }
 }
 
 // Keep the worker callback separate from the controller test's async context.
@@ -176,6 +241,255 @@ void main() {
       expect(controller.model.sourceFiles, hasLength(10));
     },
   );
+
+  test('Read refuses a source replaced between paging and hydration', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    final source = Directory('${directory.path}/source')..createSync();
+    final path = '${source.path}/reading.epub';
+    File('packages/shosai_core/test/fixtures/sample.epub').copySync(path);
+    await data.folders.add(
+      LibraryConnection('test', 'Test', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    final first = (await data.folders.discover()).single;
+    await data.locations.savePreview(
+      'test',
+      1,
+      first.entry,
+      const core.BookMetadata(title: 'Sample Book'),
+    );
+    final real = ApplicationBridge(data);
+    final bridge = _InterleavingBridge(real, () async {
+      File('fixtures/epub-layout/rich-chapter.epub').copySync(path);
+      final changed = (await data.folders.discover(refresh: true)).single;
+      expect(changed.entry.size, isNot(first.entry.size));
+      await data.locations.savePreview(
+        'test',
+        1,
+        changed.entry,
+        const core.BookMetadata(title: 'Replacement'),
+      );
+    });
+    final opened = <int>[];
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (book) async => opened.add(book.bookId),
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await real.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    final card = controller.model.editions!.single;
+    expect(card.displayFile.title, 'Sample Book');
+    controller.dispatch(LibraryEditionOpened(card));
+    await _until(() => !controller.model.busy);
+    expect(opened, isEmpty);
+    expect(controller.model.error, isNotNull);
+    expect((await data.library.page()).books, isEmpty);
+    expect(
+      (await shelf.page(
+        sourceLocations: ['test'],
+      )).editions.single.preferredKey,
+      isNull,
+    );
+  });
+
+  test(
+    'append reconciles preview reordering and finishes all loaded previews',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final source = Directory('${directory.path}/source')..createSync();
+      for (var i = 0; i <= 100; i++) {
+        final path = '${source.path}/Item ${i.toString().padLeft(3, '0')}';
+        if (i >= 50 && i < 100) {
+          File(
+            'packages/shosai_core/test/fixtures/sample.epub',
+          ).copySync('$path.epub');
+        } else {
+          File('$path.cbz').writeAsBytesSync([]);
+        }
+      }
+      await data.folders.add(
+        LibraryConnection('test', 'Test', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      for (final file in await data.folders.discover()) {
+        if (file.entry.name.endsWith('.cbz')) {
+          await data.locations.savePreview(
+            'test',
+            1,
+            file.entry,
+            const core.BookMetadata(),
+          );
+        }
+      }
+      final bridge = ApplicationBridge(data);
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(
+        () => !controller.model.busy && controller.model.editions?.length == 50,
+      );
+      var advanced = false;
+      controller.addListener(() {
+        final model = controller.model;
+        if (!advanced &&
+            !model.busy &&
+            model.editions?.length == 100 &&
+            model.sourceFiles.any(
+              (file) => file.preview?.title == 'Sample Book',
+            )) {
+          advanced = true;
+          scheduleMicrotask(
+            () => controller.dispatch(const LibraryMoreRequested()),
+          );
+        }
+      });
+      controller.dispatch(const LibraryMoreRequested());
+      await _until(
+        () =>
+            advanced &&
+            !controller.model.loading &&
+            !controller.model.hasMore &&
+            controller.model.sourceFiles.every((file) => file.preview != null),
+      );
+      final shown = controller.model.editions!;
+      final complete = await shelf.all(sourceLocations: ['test']);
+      expect(
+        shown.map((edition) => edition.id).toSet(),
+        complete.map((edition) => edition.id).toSet(),
+      );
+      expect(shown, hasLength(101));
+      expect(
+        shown.map((edition) => edition.displayFile.name),
+        contains('Item 100.cbz'),
+      );
+    },
+  );
+
+  for (final action in ['group', 'read']) {
+    test('off-page sources remain available to $action after paging', () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final source = Directory('${directory.path}/source')..createSync();
+      for (var i = 0; i < 58; i++) {
+        File('${source.path}/Item $i.cbz').writeAsBytesSync([]);
+      }
+      File(
+        'fixtures/cbz/sample-comic.cbz',
+      ).copySync('${source.path}/ZZ offpage.cbz');
+      await data.library.importFile(
+        'packages/shosai_core/test/fixtures/sample.epub',
+        managed: false,
+      );
+      await data.folders.add(
+        LibraryConnection('test', 'Test', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      for (final file in await data.folders.discover()) {
+        await data.locations.savePreview(
+          'test',
+          1,
+          file.entry,
+          const core.BookMetadata(),
+        );
+      }
+      final bridge = ApplicationBridge(data);
+      final dismissed = Completer<void>();
+      final saved = Completer<void>();
+      final choices = Completer<List<String>>();
+      final opened = <String>[];
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (book) async {
+          opened.add(book.title);
+          if (opened.length == 1) await dismissed.future;
+        },
+        drainReaderSaves: (_) => saved.future,
+        pickEdition: (edition, _) async => action == 'group'
+            ? const EditionChoice(EditionAction.group)
+            : EditionChoice(EditionAction.read, edition.files.first.key),
+        groupEdition: (_, targets) async {
+          choices.complete([
+            for (final edition in targets) edition.displayFile.title,
+          ]);
+          return targets
+              .singleWhere(
+                (edition) => edition.displayFile.title == 'ZZ offpage',
+              )
+              .id;
+        },
+      );
+      addTearDown(() async {
+        if (!dismissed.isCompleted) dismissed.complete();
+        if (!saved.isCompleted) saved.complete();
+        controller.dispose();
+        await bridge.drain();
+      });
+      bool ready(int length) =>
+          controller.model.loaded &&
+          !controller.model.loading &&
+          !controller.model.busy &&
+          controller.model.editions!.length == length;
+      controller.dispatch(const LibraryStarted());
+      await _until(() => ready(50));
+      final local = controller.model.editions!.singleWhere(
+        (edition) => edition.files.single.book != null,
+      );
+      if (action == 'group') {
+        controller.dispatch(LibraryEditionOpened(local, choose: true));
+        final targets = await choices.future.timeout(
+          const Duration(seconds: 5),
+        );
+        expect(targets, hasLength(59));
+        expect(targets, contains('ZZ offpage'));
+        await _until(() => !controller.model.busy);
+        expect(controller.model.error, isNull);
+        final grouped = (await shelf.all(sourceLocations: ['test']))
+            .singleWhere(
+              (edition) =>
+                  edition.files.any((file) => file.name == 'ZZ offpage.cbz'),
+            );
+        expect(grouped.files, hasLength(2));
+        expect(grouped.files.any((file) => file.book != null), isTrue);
+      } else {
+        controller.dispatch(const LibraryMoreRequested());
+        await _until(() => ready(60));
+        final later = controller.model.editions!.singleWhere(
+          (edition) => edition.displayFile.title == 'ZZ offpage',
+        );
+        controller.dispatch(LibraryEditionOpened(local));
+        await _until(() => opened.length == 1);
+        dismissed.complete();
+        await _until(() => controller.model.savingReader);
+        controller.dispatch(LibraryEditionOpened(later));
+        saved.complete();
+        await _until(() => opened.length == 2);
+        expect(opened, ['Sample Book', 'ZZ offpage']);
+      }
+    });
+  }
 
   test(
     'controller resumes chosen file and removes only that copy without getting stuck',

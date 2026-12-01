@@ -8,6 +8,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookLocator,
         BookEdition,
         EditionPage,
+        sourceEditionKey,
         BookFormat,
         LibrarySort,
         CancellationToken,
@@ -131,6 +132,7 @@ class LibraryController implements Listenable {
   LibraryMessage? _pendingRead;
   (String, FlutterLibraryBook)? _admittedEdition;
   bool _editionsStale = false;
+  String? _editionSnapshot;
   Timer? _searchTimer;
   int _loadRevision = 0;
   int _queryRevision = 0;
@@ -495,6 +497,7 @@ class LibraryController implements Listenable {
         // A closed controller drains its effects but owns no model state: a
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
+          _editionSnapshot = message.editionSnapshot;
           if (!message.append) {
             _editionsStale = false;
             _displayedQuery = _model.query;
@@ -570,7 +573,7 @@ class LibraryController implements Listenable {
             _saveSettings();
           }
           if (!message.cached) {
-            _previewSources(message.sourceFiles);
+            _previewSources(_model.sourceFiles);
           }
         }
       case _LibraryFailed():
@@ -1020,7 +1023,7 @@ class LibraryController implements Listenable {
     );
     _discoveryCancellation?.cancel();
     // A rescan can change the files; the next load starts a new pass.
-    _previewCancellation?.cancel();
+    _previewSources(const []);
     final discovery = _discoveryCancellation = CancellationToken();
     unawaited(() async {
       try {
@@ -1065,33 +1068,70 @@ class LibraryController implements Listenable {
             cancellationId: cancellation,
           );
           List<BookEdition>? editions;
+          String? editionSnapshot;
+          var appendPage = append;
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
-            editions = <BookEdition>[];
             late EditionPage grouped;
-            do {
-              grouped = await (host as LibraryEditionsHost).editionPage(
-                sourceLocations: sourceLocations,
-                query: query,
-                format: format == null
-                    ? null
-                    : BookFormat.values.byName(format.name),
-                sort: LibrarySort.values.byName(pageSort.name),
-                limit: libraryPageSize,
-                offset: offset + editions.length,
-                cancellationId: cancellation,
-              );
-              discovery.throwIfCancelled();
-              editions.addAll(grouped.editions);
-            } while (grouped.hasMore &&
-                grouped.editions.isNotEmpty &&
-                editions.length < visibleCount);
+            var pageOffset = offset;
+            var wanted = visibleCount;
+            for (var attempt = 0; ; attempt++) {
+              editions = <BookEdition>[];
+              editionSnapshot = null;
+              var changed = false;
+              do {
+                grouped = await (host as LibraryEditionsHost).editionPage(
+                  sourceLocations: sourceLocations,
+                  query: query,
+                  format: format == null
+                      ? null
+                      : BookFormat.values.byName(format.name),
+                  sort: LibrarySort.values.byName(pageSort.name),
+                  limit: libraryPageSize,
+                  offset: pageOffset + editions.length,
+                  cancellationId: cancellation,
+                );
+                discovery.throwIfCancelled();
+                changed =
+                    (appendPage && grouped.snapshot != _editionSnapshot) ||
+                    (editions.isNotEmpty &&
+                        grouped.snapshot != editionSnapshot);
+                if (changed) break;
+                editionSnapshot = grouped.snapshot;
+                editions.addAll(grouped.editions);
+              } while (grouped.hasMore &&
+                  grouped.editions.isNotEmpty &&
+                  editions.length < wanted);
+              if (!changed) break;
+              if (attempt == 2) {
+                throw EditionAdmissionConflict.sourceChanged;
+              }
+              // OFFSET is meaningful only within one snapshot. Replace the
+              // loaded prefix and next page together after previews reorder it.
+              appendPage = false;
+              pageOffset = 0;
+              wanted = append ? offset + libraryPageSize : visibleCount;
+            }
             if (host is LibraryFoldersHost) {
-              sourceFiles = await (host as LibraryFoldersHost).folders
-                  .sourceFiles([
-                    for (final edition in editions)
-                      for (final file in edition.files) ?file.locator,
-                  ]);
+              final keys = {
+                for (final edition in editions)
+                  for (final file in edition.files) file.key,
+              };
+              sourceFiles =
+                  (await (host as LibraryFoldersHost).folders.sourceFiles([
+                        for (final edition in editions)
+                          for (final file in edition.files) ?file.locator,
+                      ]))
+                      .where(
+                        (file) => keys.contains(
+                          sourceEditionKey(
+                            file.locator,
+                            file.entry.size,
+                            file.entry.revision,
+                          ),
+                        ),
+                      )
+                      .toList();
               discovery.throwIfCancelled();
             }
             page = FlutterLibraryPage(
@@ -1113,12 +1153,13 @@ class LibraryController implements Listenable {
               revision,
               page,
               settings,
-              append,
+              appendPage,
               cancellation,
               pageSort,
               List.unmodifiable(sourceFiles),
               cached: cached,
               editions: editions,
+              editionSnapshot: editionSnapshot,
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,
               sourcesRequireReconnect: sourcesRequireReconnect,
@@ -1475,9 +1516,10 @@ class LibraryController implements Listenable {
         // page and carry a preference that Read as has since replaced.
         final catalog = visible == null
             ? await editions.all(
-                sources: [
-                  for (final source in _model.sourceFiles) source.locator,
-                ],
+                sourceLocations: host is LibraryFoldersHost
+                    ? await (host as LibraryFoldersHost).folders
+                          .sourceLocations()
+                    : <String>[],
               )
             : const <BookEdition>[];
         cancellation.throwIfCancelled();
@@ -1534,18 +1576,35 @@ class LibraryController implements Listenable {
         switch (choice.action) {
           case EditionAction.read:
             if (file == null) return;
+            LibrarySourceFile? source;
+            if (file.book == null) {
+              if (host is! LibraryFoldersHost || file.locator == null) return;
+              source =
+                  (await (host as LibraryFoldersHost).folders.sourceFiles([
+                        file.locator!,
+                      ]))
+                      .where(
+                        (source) =>
+                            sourceEditionKey(
+                              source.locator,
+                              source.entry.size,
+                              source.entry.revision,
+                            ) ==
+                            file.key,
+                      )
+                      .firstOrNull;
+              cancellation.throwIfCancelled();
+              if (!_ownsAdapter(revision)) return;
+              if (source == null) throw EditionAdmissionConflict.sourceChanged;
+            }
             await editions.prefer(edition.id, file.key);
             cancellation.throwIfCancelled();
             FlutterLibraryBook book;
             if (file.book case final admitted?) {
               book = (host as LibraryEditionsHost).editionBook(admitted);
             } else {
-              final source = _model.sourceFiles
-                  .where((f) => f.locator == file.locator)
-                  .firstOrNull;
-              if (source == null || host is! LibraryFoldersHost) return;
               book = await (host as LibraryFoldersHost).admitSourceFile(
-                source,
+                source!,
                 cancellation: cancellation,
               );
             }
@@ -1562,10 +1621,11 @@ class LibraryController implements Listenable {
           case EditionAction.separate:
             if (file != null) await editions.separate(edition.id, file.key);
           case EditionAction.group:
-            final sources = [
-              for (final source in _model.sourceFiles) source.locator,
-            ];
-            final choices = await editions.all(sources: sources);
+            final choices = await editions.all(
+              sourceLocations: host is LibraryFoldersHost
+                  ? await (host as LibraryFoldersHost).folders.sourceLocations()
+                  : <String>[],
+            );
             if (!_ownsAdapter(revision)) return;
             final target = await _groupEdition?.call(
               edition,
@@ -1573,7 +1633,14 @@ class LibraryController implements Listenable {
             );
             if (!_ownsAdapter(revision) || target == null) return;
             cancellation.throwIfCancelled();
-            await editions.group(edition.id, target, sources: sources);
+            await editions.group(
+              edition.id,
+              target,
+              sources: [
+                for (final choice in choices)
+                  for (final file in choice.files) ?file.locator,
+              ],
+            );
           case EditionAction.remove:
             if (file?.book case final admitted?) {
               next = LibraryBookRemovalRequested(
