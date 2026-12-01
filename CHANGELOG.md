@@ -110,6 +110,7 @@ All notable changes to this project will be documented in this file.
 - *(search)* Filter search by genre, audience and form (#417)
 - *(genres)* Look up file metadata in the bundled alias table (#421)
 - *(library)* Show books while connections are scanned (#422)
+- *(genres)* Read and map genre metadata for personal books (#423)
 
 ### 🐛 Bug Fixes
 
