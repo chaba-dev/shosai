@@ -195,7 +195,23 @@ void main() {
     expect((await stored(imported.id)).genres, isNull, reason: 'file missing');
     File(moved).renameSync(path);
     await mapping.refreshGenres();
-    final backfilled = await stored(imported.id);
+    var backfilled = await stored(imported.id);
+    expect(backfilled.genres?.ids, expected);
+
+    // A record from before publication facts were kept is read again too.
+    await t.store.transaction(
+      (db) => db.execute('UPDATE books SET publication_metadata = NULL'),
+    );
+    await mapping.refreshGenres();
+    expect((await stored(imported.id)).genres?.ids, expected);
+    await t.store.transaction(
+      (db) => db.execute(
+        '''UPDATE books SET publication_metadata = json_remove(publication_metadata,
+             '\$.genres', '\$.genre_strings')''',
+      ),
+    );
+    await mapping.refreshGenres();
+    backfilled = await stored(imported.id);
     expect(backfilled.genres?.ids, expected);
     expect(backfilled.genreStrings, hasLength(2));
     expect(backfilled.title, isNull);
@@ -268,5 +284,21 @@ void main() {
       'OEBPS/content.opf',
     );
     expect(package.subjects, ['Fantasy']);
+  });
+  test('fits unmapped genre strings when stored', () {
+    final empty = const PublicationMetadata(
+      title: '',
+      genreStrings: [],
+    ).encode().length;
+    // Room for an empty list but not for one subject.
+    final preview = PublicationMetadata(
+      title: 'T' * (16384 - empty),
+      genreStrings: genreStrings(subjects: ['Fantasy']),
+    );
+    expect(PublicationMetadata.decode(preview.encode()).genreStrings, isEmpty);
+    expect(
+      () => PublicationMetadata(title: 'T' * 16384).encode(),
+      throwsA(isA<CoreException>()),
+    );
   });
 }

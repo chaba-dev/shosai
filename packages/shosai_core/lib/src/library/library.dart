@@ -13,6 +13,7 @@ import '../errors.dart';
 import '../genres/genre_aliases.dart';
 import '../store/store.dart';
 import 'book.dart';
+import 'editions.dart' show FileGenres, GenreString;
 import 'files.dart';
 import 'inspection.dart';
 import 'records.dart';
@@ -458,8 +459,17 @@ final class Library {
       for (final pending in batch) {
         cancellation.throwIfCancelled();
         after = pending.book.id;
+        final comic = _isComic(pending.book.format);
+        FileGenres assign(List<GenreString> kept) =>
+            table.assign(kept, comic: comic);
         var strings = pending.publication.genreStrings;
         if (strings == null) {
+          // Stored facts with no room for even an empty assertion are not
+          // read again.
+          if (pending.publication.withFileGenres(const [], assign).genres ==
+              null) {
+            continue;
+          }
           // Read only a file that is still this book's and still on this
           // device, as it is now, not as the batch found it.
           final current = await get(pending.book.id);
@@ -473,6 +483,7 @@ final class Library {
               current.id,
               current.path,
               cancellation,
+              mapGenres: false,
             );
             strings = inspected.metadata.publication.genreStrings ?? const [];
           } on CoreException catch (error) {
@@ -481,21 +492,15 @@ final class Library {
             continue;
           }
         }
-        final comic = _isComic(pending.book.format);
-        try {
-          await _records.updateGenres(
-            pending.book.id,
-            pending.book.contentHash,
-            pending.encoded,
-            pending.publication.withFileGenres(
-              strings,
-              (kept) => table.assign(kept, comic: comic),
-            ),
-          );
-        } on CoreException catch (error) {
-          if (error.kind != CoreErrorKind.limitExceeded) rethrow;
-          // Stored facts too large for even an empty list stay as they are.
-        }
+        final mapped = pending.publication.withFileGenres(strings, assign);
+        // Facts with no room for an assertion stay as they are.
+        if (mapped.genres == null) continue;
+        await _records.updateGenres(
+          pending.book.id,
+          pending.book.contentHash,
+          pending.encoded,
+          mapped,
+        );
       }
     }
   }
@@ -518,8 +523,9 @@ final class Library {
   Future<({Book book, BookMetadata metadata})> _inspectStoredBook(
     int id,
     String path,
-    CancellationToken? cancellation,
-  ) async {
+    CancellationToken? cancellation, {
+    bool mapGenres = true,
+  }) async {
     final book = await get(id);
     if (book == null) {
       throw const CoreException.notFound('The book is not in the library.');
@@ -535,6 +541,7 @@ final class Library {
       book.format,
       cancellation,
       titlePath: book.originalPath,
+      mapGenres: mapGenres,
     );
     if (!await fingerprint.unchangedSince(path)) {
       throw const CoreException.conflict(
@@ -546,12 +553,14 @@ final class Library {
   }
 
   /// Validate a staged book before publishing it to the reader's storage,
-  /// without admitting a temporary path as a library book.
+  /// without admitting a temporary path as a library book. Unless
+  /// [mapGenres] is false, genre strings are mapped through [genreAliases].
   Future<BookMetadata> inspectFile(
     String path,
     BookFormat format,
     CancellationToken? cancellation, {
     String? titlePath,
+    bool mapGenres = true,
   }) async {
     final inspector = _inspectors[format];
     final metadata = inspector == null
@@ -577,7 +586,7 @@ final class Library {
       title: title,
       author: author,
       protection: metadata.protection,
-      publication: strings == null || table == null
+      publication: strings == null || table == null || !mapGenres
           ? publication
           : publication.withFileGenres(
               strings,

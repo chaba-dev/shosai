@@ -105,8 +105,23 @@ final class PublicationMetadata {
       ],
   });
 
+  /// The JSON the library stores. Unmapped genre strings, as a source
+  /// preview or an import without a table keeps them, are dropped from the
+  /// end until it fits; only facts too large on their own are refused.
   String encode() {
-    final encoded = _json();
+    var fitted = this;
+    final strings = genreStrings;
+    if (genres == null && strings != null && !_fits) {
+      fitted = _withGenres(null, null);
+      for (var length = strings.length - 1; length >= 0; length--) {
+        final candidate = _withGenres(strings.sublist(0, length), null);
+        if (candidate._fits) {
+          fitted = candidate;
+          break;
+        }
+      }
+    }
+    final encoded = fitted._json();
     if (utf8.encode(encoded).length > _maxEncodedBytes) {
       throw const CoreException.limitExceeded(
         'Publication metadata is too large.',
