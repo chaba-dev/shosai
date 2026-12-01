@@ -2578,6 +2578,11 @@ final class ReaderController implements Listenable {
       return;
     }
     if (document != null && _model.relayoutBusy && intent != null) {
+      // Height and pixel-ratio reports do not change a fixed page's target
+      // or layout. Keep its in-flight render (and navigation intent) rather
+      // than queueing another decode for every keyboard animation frame.
+      // Completion refits the installed page to the latest observed box.
+      if (document.format.fixedPages && layout == _requestedLayout) return;
       _startRelayout(
         document,
         layout,

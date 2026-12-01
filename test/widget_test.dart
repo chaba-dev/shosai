@@ -3498,6 +3498,49 @@ void main() {
       await bridge.disposed.future;
     });
 
+    test(
+      'viewport animation keeps a page jump and fits its final box',
+      () async {
+        final bridge = _ControlledBridge(
+          logicalUnitCount: 3,
+          immediateLists: true,
+        );
+        final controller = _epubController(bridge, renderPdfAhead: false);
+        report(controller, 396);
+        await _openControlled(controller, bridge, '/tmp/book.pdf');
+        await drain();
+        final held = Completer<FlutterRenderedBuffer>();
+        bridge.renderCompleters.add(held);
+        final renders = bridge.renderScales.length;
+        controller.dispatch(const ReaderUnitRequested(2, offset: 5));
+        await drain();
+        expect(bridge.renderScales.last, closeTo(.5, 1e-9));
+
+        // Dismissing the keyboard reports several heights while the same
+        // target is decoding. A display change also updates its pixel ratio.
+        for (final height in [420.0, 450.0, 500.0, 550.0, 594.0]) {
+          report(controller, height, devicePixelRatio: 2);
+          await drain();
+        }
+        expect(controller.model.unit, 0, reason: 'the jump is still decoding');
+        expect(bridge.renderScales, hasLength(renders + 1));
+        held.complete(_buffer(BigInt.from(99)));
+        await drain();
+
+        expect(controller.model.unit, 2);
+        expect(controller.model.readingOffset, 5);
+        expect(controller.model.relayoutBusy, isFalse);
+        expect(controller.model.relayoutError, isNull);
+        // Keep the completed navigation, then sharpen it once at the latest
+        // height and pixel ratio, rather than decoding every intermediate box.
+        expect(bridge.renderScales, hasLength(renders + 2));
+        expect(bridge.renderScales.last, closeTo(1.5, 1e-9));
+        expect(bridge.renderUnits.skip(renders), [2, 2]);
+        controller.dispose();
+        await bridge.disposed.future;
+      },
+    );
+
     test('a small fitted scale is not rounded away', () async {
       final (controller, bridge) = await open();
       // 11.6 / 792 is 0.0146…: rounded to hundredths it would be 0.01, a
