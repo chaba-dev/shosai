@@ -1,0 +1,706 @@
+{
+  "version": 1,
+  "taxonomy_version": 1,
+  "aliases": [
+    {
+      "match": "18+",
+      "id": "adult"
+    },
+    {
+      "match": "18禁",
+      "id": "adult"
+    },
+    {
+      "match": "action",
+      "id": "adventure"
+    },
+    {
+      "match": "adults only 18+",
+      "id": "adult"
+    },
+    {
+      "match": "adventure",
+      "id": "adventure"
+    },
+    {
+      "match": "adventure & action",
+      "id": "adventure"
+    },
+    {
+      "match": "arts & music",
+      "id": "arts"
+    },
+    {
+      "match": "autobiography",
+      "id": "biography"
+    },
+    {
+      "match": "biography",
+      "id": "biography"
+    },
+    {
+      "match": "biography & memoir",
+      "id": "biography"
+    },
+    {
+      "match": "business & economics",
+      "id": "business"
+    },
+    {
+      "match": "children",
+      "id": "children"
+    },
+    {
+      "match": "children's books",
+      "id": "children"
+    },
+    {
+      "match": "comedy",
+      "id": "humor"
+    },
+    {
+      "match": "comic",
+      "id": "comic"
+    },
+    {
+      "match": "cooking",
+      "id": "food"
+    },
+    {
+      "match": "detective",
+      "id": "mystery"
+    },
+    {
+      "match": "essays & letters",
+      "id": "essays"
+    },
+    {
+      "match": "fairy tale",
+      "id": "folklore"
+    },
+    {
+      "match": "fairy tales",
+      "id": "folklore"
+    },
+    {
+      "match": "fantasy",
+      "id": "fantasy"
+    },
+    {
+      "match": "folklore",
+      "id": "folklore"
+    },
+    {
+      "match": "food",
+      "id": "food"
+    },
+    {
+      "match": "food & cooking",
+      "id": "food"
+    },
+    {
+      "match": "gag",
+      "id": "humor"
+    },
+    {
+      "match": "gourmet",
+      "id": "food"
+    },
+    {
+      "match": "hentai",
+      "id": "adult"
+    },
+    {
+      "match": "historical fiction",
+      "id": "historical_fiction"
+    },
+    {
+      "match": "history",
+      "id": "history"
+    },
+    {
+      "match": "horror",
+      "id": "horror"
+    },
+    {
+      "match": "horror & the supernatural",
+      "id": "horror"
+    },
+    {
+      "match": "human drama",
+      "id": "human_drama"
+    },
+    {
+      "match": "humor",
+      "id": "humor"
+    },
+    {
+      "match": "humor & comedy",
+      "id": "humor"
+    },
+    {
+      "match": "humour",
+      "id": "humor"
+    },
+    {
+      "match": "isekai",
+      "id": "fantasy"
+    },
+    {
+      "match": "josei",
+      "id": "josei"
+    },
+    {
+      "match": "juvenile fiction",
+      "id": "children"
+    },
+    {
+      "match": "kids",
+      "id": "children"
+    },
+    {
+      "match": "language & literary criticism",
+      "id": "language"
+    },
+    {
+      "match": "literary fiction",
+      "id": "literary"
+    },
+    {
+      "match": "mecha",
+      "id": "scifi"
+    },
+    {
+      "match": "medicine & health",
+      "id": "medicine"
+    },
+    {
+      "match": "memoir",
+      "id": "biography"
+    },
+    {
+      "match": "mystery",
+      "id": "mystery"
+    },
+    {
+      "match": "mystery & detective",
+      "id": "mystery"
+    },
+    {
+      "match": "myth, fairy tales & folklore",
+      "id": "folklore"
+    },
+    {
+      "match": "mythology",
+      "id": "folklore"
+    },
+    {
+      "match": "nature & animals",
+      "id": "nature"
+    },
+    {
+      "match": "novel",
+      "id": "novel"
+    },
+    {
+      "match": "philosophy & psychology",
+      "id": "philosophy"
+    },
+    {
+      "match": "plays",
+      "id": "plays"
+    },
+    {
+      "match": "poetry",
+      "id": "poetry"
+    },
+    {
+      "match": "r 18",
+      "id": "adult"
+    },
+    {
+      "match": "r18",
+      "id": "adult"
+    },
+    {
+      "match": "r18+",
+      "id": "adult"
+    },
+    {
+      "match": "reference & how to",
+      "id": "reference"
+    },
+    {
+      "match": "religion & spirituality",
+      "id": "religion"
+    },
+    {
+      "match": "rom com",
+      "id": "humor"
+    },
+    {
+      "match": "rom com",
+      "id": "romance"
+    },
+    {
+      "match": "romance",
+      "id": "romance"
+    },
+    {
+      "match": "romantic comedy",
+      "id": "humor"
+    },
+    {
+      "match": "romantic comedy",
+      "id": "romance"
+    },
+    {
+      "match": "romcom",
+      "id": "humor"
+    },
+    {
+      "match": "romcom",
+      "id": "romance"
+    },
+    {
+      "match": "school",
+      "id": "school"
+    },
+    {
+      "match": "school life",
+      "id": "school"
+    },
+    {
+      "match": "sci fi",
+      "id": "scifi"
+    },
+    {
+      "match": "science & mathematics",
+      "id": "science"
+    },
+    {
+      "match": "science fiction",
+      "id": "scifi"
+    },
+    {
+      "match": "scifi",
+      "id": "scifi"
+    },
+    {
+      "match": "seinen",
+      "id": "seinen"
+    },
+    {
+      "match": "sf",
+      "id": "scifi"
+    },
+    {
+      "match": "shojo",
+      "id": "shojo"
+    },
+    {
+      "match": "shonen",
+      "id": "shonen"
+    },
+    {
+      "match": "short stories",
+      "id": "short_stories"
+    },
+    {
+      "match": "shoujo",
+      "id": "shojo"
+    },
+    {
+      "match": "shounen",
+      "id": "shonen"
+    },
+    {
+      "match": "shōjo",
+      "id": "shojo"
+    },
+    {
+      "match": "shōnen",
+      "id": "shonen"
+    },
+    {
+      "match": "slice of life",
+      "id": "slice_of_life"
+    },
+    {
+      "match": "society, politics & law",
+      "id": "society"
+    },
+    {
+      "match": "sport",
+      "id": "sports"
+    },
+    {
+      "match": "sports",
+      "id": "sports"
+    },
+    {
+      "match": "suspense",
+      "id": "thriller"
+    },
+    {
+      "match": "technology & engineering",
+      "id": "technology"
+    },
+    {
+      "match": "thriller",
+      "id": "thriller"
+    },
+    {
+      "match": "thriller & suspense",
+      "id": "thriller"
+    },
+    {
+      "match": "travel & outdoors",
+      "id": "travel"
+    },
+    {
+      "match": "war",
+      "id": "war"
+    },
+    {
+      "match": "western",
+      "id": "western"
+    },
+    {
+      "match": "work & professions",
+      "id": "work"
+    },
+    {
+      "match": "x18+",
+      "id": "adult"
+    },
+    {
+      "match": "young adult",
+      "id": "young_adult"
+    },
+    {
+      "match": "young adult fiction",
+      "id": "young_adult"
+    },
+    {
+      "match": "アクション",
+      "id": "adventure"
+    },
+    {
+      "match": "ギャグ",
+      "id": "humor"
+    },
+    {
+      "match": "グルメ",
+      "id": "food"
+    },
+    {
+      "match": "コメディ",
+      "id": "humor"
+    },
+    {
+      "match": "コメディー",
+      "id": "humor"
+    },
+    {
+      "match": "サスペンス",
+      "id": "thriller"
+    },
+    {
+      "match": "サスペンス スリラー",
+      "id": "thriller"
+    },
+    {
+      "match": "スポーツ",
+      "id": "sports"
+    },
+    {
+      "match": "スリラー",
+      "id": "thriller"
+    },
+    {
+      "match": "ヒューマンドラマ",
+      "id": "human_drama"
+    },
+    {
+      "match": "ファンタジー",
+      "id": "fantasy"
+    },
+    {
+      "match": "ホラー",
+      "id": "horror"
+    },
+    {
+      "match": "ホラー 怪奇",
+      "id": "horror"
+    },
+    {
+      "match": "マンガ",
+      "id": "comic"
+    },
+    {
+      "match": "ミステリ",
+      "id": "mystery"
+    },
+    {
+      "match": "ミステリー",
+      "id": "mystery"
+    },
+    {
+      "match": "メカ",
+      "id": "scifi"
+    },
+    {
+      "match": "ヤングアダルト",
+      "id": "young_adult"
+    },
+    {
+      "match": "ユーモア ギャグ",
+      "id": "humor"
+    },
+    {
+      "match": "ラブコメ",
+      "id": "humor"
+    },
+    {
+      "match": "ラブコメ",
+      "id": "romance"
+    },
+    {
+      "match": "伝記",
+      "id": "biography"
+    },
+    {
+      "match": "伝記 回想",
+      "id": "biography"
+    },
+    {
+      "match": "児童",
+      "id": "children"
+    },
+    {
+      "match": "児童書",
+      "id": "children"
+    },
+    {
+      "match": "冒険",
+      "id": "adventure"
+    },
+    {
+      "match": "冒険 アクション",
+      "id": "adventure"
+    },
+    {
+      "match": "医学 健康",
+      "id": "medicine"
+    },
+    {
+      "match": "哲学 思想 心理",
+      "id": "philosophy"
+    },
+    {
+      "match": "女性",
+      "id": "josei"
+    },
+    {
+      "match": "女性マンガ",
+      "id": "josei"
+    },
+    {
+      "match": "女性漫画",
+      "id": "josei"
+    },
+    {
+      "match": "学園",
+      "id": "school"
+    },
+    {
+      "match": "宗教",
+      "id": "religion"
+    },
+    {
+      "match": "実用 参考",
+      "id": "reference"
+    },
+    {
+      "match": "少女",
+      "id": "shojo"
+    },
+    {
+      "match": "少女マンガ",
+      "id": "shojo"
+    },
+    {
+      "match": "少女漫画",
+      "id": "shojo"
+    },
+    {
+      "match": "少年",
+      "id": "shonen"
+    },
+    {
+      "match": "少年マンガ",
+      "id": "shonen"
+    },
+    {
+      "match": "少年漫画",
+      "id": "shonen"
+    },
+    {
+      "match": "怪奇",
+      "id": "horror"
+    },
+    {
+      "match": "恋愛",
+      "id": "romance"
+    },
+    {
+      "match": "成人向け",
+      "id": "adult"
+    },
+    {
+      "match": "成年向け",
+      "id": "adult"
+    },
+    {
+      "match": "戦争",
+      "id": "war"
+    },
+    {
+      "match": "戯曲",
+      "id": "plays"
+    },
+    {
+      "match": "技術 工学",
+      "id": "technology"
+    },
+    {
+      "match": "推理",
+      "id": "mystery"
+    },
+    {
+      "match": "推理 ミステリー",
+      "id": "mystery"
+    },
+    {
+      "match": "料理",
+      "id": "food"
+    },
+    {
+      "match": "料理 グルメ",
+      "id": "food"
+    },
+    {
+      "match": "日常",
+      "id": "slice_of_life"
+    },
+    {
+      "match": "日常 ほのぼの",
+      "id": "slice_of_life"
+    },
+    {
+      "match": "昔話",
+      "id": "folklore"
+    },
+    {
+      "match": "時代劇",
+      "id": "historical_fiction"
+    },
+    {
+      "match": "時代小説",
+      "id": "historical_fiction"
+    },
+    {
+      "match": "歴史 時代小説",
+      "id": "historical_fiction"
+    },
+    {
+      "match": "異世界",
+      "id": "fantasy"
+    },
+    {
+      "match": "短編 短編集",
+      "id": "short_stories"
+    },
+    {
+      "match": "短編集",
+      "id": "short_stories"
+    },
+    {
+      "match": "社会 政治 法律",
+      "id": "society"
+    },
+    {
+      "match": "神話",
+      "id": "folklore"
+    },
+    {
+      "match": "神話 昔話 童話",
+      "id": "folklore"
+    },
+    {
+      "match": "科学 数学",
+      "id": "science"
+    },
+    {
+      "match": "童話",
+      "id": "folklore"
+    },
+    {
+      "match": "紀行 山岳",
+      "id": "travel"
+    },
+    {
+      "match": "純文学",
+      "id": "literary"
+    },
+    {
+      "match": "経済 ビジネス",
+      "id": "business"
+    },
+    {
+      "match": "職業 お仕事",
+      "id": "work"
+    },
+    {
+      "match": "自然 動植物",
+      "id": "nature"
+    },
+    {
+      "match": "芸術 音楽",
+      "id": "arts"
+    },
+    {
+      "match": "西部劇",
+      "id": "western"
+    },
+    {
+      "match": "言語 文学評論",
+      "id": "language"
+    },
+    {
+      "match": "詩歌",
+      "id": "poetry"
+    },
+    {
+      "match": "長編小説",
+      "id": "novel"
+    },
+    {
+      "match": "随筆 書簡",
+      "id": "essays"
+    },
+    {
+      "match": "青年",
+      "id": "seinen"
+    },
+    {
+      "match": "青年マンガ",
+      "id": "seinen"
+    },
+    {
+      "match": "青年漫画",
+      "id": "seinen"
+    }
+  ]
+}

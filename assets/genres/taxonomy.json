@@ -1,0 +1,334 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "id": "literary",
+      "kind": "genre",
+      "label_en": "Literary fiction",
+      "label_ja": "純文学",
+      "description": "Serious fiction valued for style, character or ideas rather than a genre plot"
+    },
+    {
+      "id": "human_drama",
+      "kind": "genre",
+      "label_en": "Human drama",
+      "label_ja": "ヒューマンドラマ",
+      "description": "Fiction about people's relationships, struggles and emotions, without a genre plot"
+    },
+    {
+      "id": "mystery",
+      "kind": "genre",
+      "label_en": "Mystery & detective",
+      "label_ja": "推理・ミステリー",
+      "description": "A crime or puzzle is investigated and solved"
+    },
+    {
+      "id": "thriller",
+      "kind": "genre",
+      "label_en": "Thriller & suspense",
+      "label_ja": "サスペンス・スリラー",
+      "description": "Danger, tension and pursuit drive the story: spies, conspiracies, chases"
+    },
+    {
+      "id": "scifi",
+      "kind": "genre",
+      "label_en": "Science fiction",
+      "label_ja": "SF",
+      "description": "Imagined science, technology, space travel or the future"
+    },
+    {
+      "id": "fantasy",
+      "kind": "genre",
+      "label_en": "Fantasy",
+      "label_ja": "ファンタジー",
+      "description": "Magic, invented worlds or supernatural adventure that is not meant to frighten"
+    },
+    {
+      "id": "horror",
+      "kind": "genre",
+      "label_en": "Horror & the supernatural",
+      "label_ja": "ホラー・怪奇",
+      "description": "Ghost stories, the uncanny, stories meant to frighten"
+    },
+    {
+      "id": "romance",
+      "kind": "genre",
+      "label_en": "Romance",
+      "label_ja": "恋愛",
+      "description": "Love and courtship are the central story"
+    },
+    {
+      "id": "adventure",
+      "kind": "genre",
+      "label_en": "Adventure & action",
+      "label_ja": "冒険・アクション",
+      "description": "Journeys, exploration, fights, survival and action"
+    },
+    {
+      "id": "historical_fiction",
+      "kind": "genre",
+      "label_en": "Historical fiction",
+      "label_ja": "歴史・時代小説",
+      "description": "Fiction deliberately set in a period well before the time it was written, including jidai-mono. A novel set in its author's own present is not historical fiction, however old it is now"
+    },
+    {
+      "id": "war",
+      "kind": "genre",
+      "label_en": "War",
+      "label_ja": "戦争",
+      "description": "Stories of soldiers, battles or life in wartime"
+    },
+    {
+      "id": "western",
+      "kind": "genre",
+      "label_en": "Western",
+      "label_ja": "西部劇",
+      "description": "Stories of the American frontier: cowboys, ranches, outlaws"
+    },
+    {
+      "id": "humor",
+      "kind": "genre",
+      "label_en": "Humor & comedy",
+      "label_ja": "ユーモア・ギャグ",
+      "description": "Written mainly to amuse: comic fiction, satire, gags"
+    },
+    {
+      "id": "slice_of_life",
+      "kind": "genre",
+      "label_en": "Slice of life",
+      "label_ja": "日常・ほのぼの",
+      "description": "Fiction about ordinary everyday life with little plot. Not for essays or nonfiction"
+    },
+    {
+      "id": "school",
+      "kind": "genre",
+      "label_en": "School",
+      "label_ja": "学園",
+      "description": "Stories set at a school or among students"
+    },
+    {
+      "id": "sports",
+      "kind": "genre",
+      "label_en": "Sports",
+      "label_ja": "スポーツ",
+      "description": "Stories or books centred on a sport"
+    },
+    {
+      "id": "food",
+      "kind": "genre",
+      "label_en": "Food & cooking",
+      "label_ja": "料理・グルメ",
+      "description": "Books centred on food, cooking or eating"
+    },
+    {
+      "id": "work",
+      "kind": "genre",
+      "label_en": "Work & professions",
+      "label_ja": "職業・お仕事",
+      "description": "Stories centred on a job or profession: doctors, lawyers, office life"
+    },
+    {
+      "id": "folklore",
+      "kind": "genre",
+      "label_en": "Myth, fairy tales & folklore",
+      "label_ja": "神話・昔話・童話",
+      "description": "Myths, legends, fairy tales, folk tales and fables"
+    },
+    {
+      "id": "poetry",
+      "kind": "genre",
+      "label_en": "Poetry",
+      "label_ja": "詩歌",
+      "description": "Poems, verse, tanka, haiku"
+    },
+    {
+      "id": "plays",
+      "kind": "genre",
+      "label_en": "Plays",
+      "label_ja": "戯曲",
+      "description": "Scripts written for the stage or screen"
+    },
+    {
+      "id": "essays",
+      "kind": "genre",
+      "label_en": "Essays & letters",
+      "label_ja": "随筆・書簡",
+      "description": "Essays, sketches, diaries, letters, speeches"
+    },
+    {
+      "id": "biography",
+      "kind": "genre",
+      "label_en": "Biography & memoir",
+      "label_ja": "伝記・回想",
+      "description": "Nonfiction accounts of a real person's life, including autobiography"
+    },
+    {
+      "id": "history",
+      "kind": "genre",
+      "label_en": "History",
+      "label_ja": "歴史",
+      "description": "Nonfiction about past events"
+    },
+    {
+      "id": "philosophy",
+      "kind": "genre",
+      "label_en": "Philosophy & psychology",
+      "label_ja": "哲学・思想・心理",
+      "description": "Philosophy, ethics, thought and psychology"
+    },
+    {
+      "id": "religion",
+      "kind": "genre",
+      "label_en": "Religion & spirituality",
+      "label_ja": "宗教",
+      "description": "Theology, scripture, sermons, religious practice"
+    },
+    {
+      "id": "science",
+      "kind": "genre",
+      "label_en": "Science & mathematics",
+      "label_ja": "科学・数学",
+      "description": "Physics, chemistry, astronomy, mathematics, earth science"
+    },
+    {
+      "id": "nature",
+      "kind": "genre",
+      "label_en": "Nature & animals",
+      "label_ja": "自然・動植物",
+      "description": "Animals, plants, natural history, gardening"
+    },
+    {
+      "id": "technology",
+      "kind": "genre",
+      "label_en": "Technology & engineering",
+      "label_ja": "技術・工学",
+      "description": "Engineering, machines, industry, agriculture techniques"
+    },
+    {
+      "id": "medicine",
+      "kind": "genre",
+      "label_en": "Medicine & health",
+      "label_ja": "医学・健康",
+      "description": "Medicine, disease, health, the body"
+    },
+    {
+      "id": "society",
+      "kind": "genre",
+      "label_en": "Society, politics & law",
+      "label_ja": "社会・政治・法律",
+      "description": "Politics, law, education, social questions, customs"
+    },
+    {
+      "id": "business",
+      "kind": "genre",
+      "label_en": "Business & economics",
+      "label_ja": "経済・ビジネス",
+      "description": "Economics, money, trade, management"
+    },
+    {
+      "id": "language",
+      "kind": "genre",
+      "label_en": "Language & literary criticism",
+      "label_ja": "言語・文学評論",
+      "description": "Linguistics, grammar, words, and criticism of literature"
+    },
+    {
+      "id": "arts",
+      "kind": "genre",
+      "label_en": "Arts & music",
+      "label_ja": "芸術・音楽",
+      "description": "Nonfiction on painting, architecture, music, theatre, film, design"
+    },
+    {
+      "id": "travel",
+      "kind": "genre",
+      "label_en": "Travel & outdoors",
+      "label_ja": "紀行・山岳",
+      "description": "Travel writing, accounts of places, mountaineering"
+    },
+    {
+      "id": "reference",
+      "kind": "genre",
+      "label_en": "Reference & how-to",
+      "label_ja": "実用・参考",
+      "description": "Dictionaries, manuals, cookbooks, hobbies, instruction"
+    },
+    {
+      "id": "children",
+      "kind": "audience",
+      "label_en": "Children",
+      "label_ja": "児童",
+      "description": "Written for children up to about 12"
+    },
+    {
+      "id": "young_adult",
+      "kind": "audience",
+      "label_en": "Young adult",
+      "label_ja": "ヤングアダルト",
+      "description": "Written for teenagers"
+    },
+    {
+      "id": "shonen",
+      "kind": "audience",
+      "label_en": "Shōnen",
+      "label_ja": "少年",
+      "description": "Manga for teenage boys"
+    },
+    {
+      "id": "shojo",
+      "kind": "audience",
+      "label_en": "Shōjo",
+      "label_ja": "少女",
+      "description": "Manga for teenage girls"
+    },
+    {
+      "id": "seinen",
+      "kind": "audience",
+      "label_en": "Seinen",
+      "label_ja": "青年",
+      "description": "Manga for adult men"
+    },
+    {
+      "id": "josei",
+      "kind": "audience",
+      "label_en": "Josei",
+      "label_ja": "女性",
+      "description": "Manga for adult women"
+    },
+    {
+      "id": "adult",
+      "kind": "audience",
+      "label_en": "Adult",
+      "label_ja": "成人向け",
+      "description": "Restricted to readers 18 or older, for example because of explicit sexual or violent content"
+    },
+    {
+      "id": "novel",
+      "kind": "form",
+      "label_en": "Novel",
+      "label_ja": "長編小説",
+      "description": "One long work of prose fiction, including a novella"
+    },
+    {
+      "id": "short_stories",
+      "kind": "form",
+      "label_en": "Short stories",
+      "label_ja": "短編・短編集",
+      "description": "One short story or a collection of short stories"
+    },
+    {
+      "id": "comic",
+      "kind": "form",
+      "label_en": "Comic",
+      "label_ja": "マンガ",
+      "description": "A comic, manga or graphic novel told in pictures"
+    },
+    {
+      "id": "other",
+      "kind": "form",
+      "label_en": "Other",
+      "label_ja": "その他",
+      "description": "Anything else: nonfiction, poetry, plays, essays"
+    }
+  ]
+}

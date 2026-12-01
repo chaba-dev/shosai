@@ -1,0 +1,42 @@
+{
+  "vectors": [
+    {
+      "aliases": [
+        {
+          "match": "少年",
+          "id": "shonen"
+        }
+      ],
+      "canonical": "[{\"id\":\"shonen\",\"match\":\"少年\"}]",
+      "sha256": "7ca44461693832ccc00fac68f8d0a4805572c2e68f6af3554555577f76596cbf"
+    },
+    {
+      "aliases": [
+        {
+          "match": "rom com",
+          "id": "humor"
+        },
+        {
+          "match": "rom com",
+          "id": "romance"
+        },
+        {
+          "match": "shōjo",
+          "id": "shojo"
+        }
+      ],
+      "canonical": "[{\"id\":\"humor\",\"match\":\"rom com\"},{\"id\":\"romance\",\"match\":\"rom com\"},{\"id\":\"shojo\",\"match\":\"shōjo\"}]",
+      "sha256": "80af7a38894368e2da3315b4efd471779a74b5065e7fab34180ceff9cca004a1"
+    },
+    {
+      "aliases": [
+        {
+          "match": "a\"b\\c\u0001\u001f é",
+          "id": "x"
+        }
+      ],
+      "canonical": "[{\"id\":\"x\",\"match\":\"a\\\"b\\\\c\\u0001\\u001f é\"}]",
+      "sha256": "da60d1901f17897b4cc6505fb85de775924dc09a8d54d89f8ef55b8f49b35fae"
+    }
+  ]
+}
