@@ -796,6 +796,11 @@ void main() {
       expect(paragraph.didExceedMaxLines, isFalse);
       expect(paragraph.text.toPlainText(), title);
       expect(cover.contains(tester.getRect(placeholder).topLeft), isTrue);
+      expect(
+        tester.getRect(placeholder).top,
+        greaterThanOrEqualTo(tester.getRect(cardTrigger(title)).bottom),
+        reason: 'Generated title stays below the cover action target',
+      );
     });
 
     testWidgets('a cover paints with the reference semantics label', (
