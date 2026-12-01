@@ -24,6 +24,7 @@ on:
       - "Makefile"
       - "flake.nix"
       - "flake.lock"
+      - ".github/actions/pdfium-archives/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release-pr.yml"
       - ".github/workflows/release-notes.yml"
@@ -49,6 +50,7 @@ on:
       - "Makefile"
       - "flake.nix"
       - "flake.lock"
+      - ".github/actions/pdfium-archives/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/release-pr.yml"
       - ".github/workflows/release-notes.yml"
@@ -60,11 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make check-fmt
 
   flutter-analyze:
@@ -73,11 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make lint
 
   generated-sources:
@@ -86,11 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make check-l10n-codegen
       - run: nix develop .#ci --command make check-theme-tokens
 
@@ -106,11 +96,7 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@main
       # Cache Nix outputs, not Flutter hook state. The hook remains offline
       # and verifies the archive against the shared manifest after a restore.
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make test-app
       - name: Capture failed golden comparisons
         if: failure()
@@ -126,11 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make test-scripts
 
   flutter-linux-host:
@@ -139,11 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make linux-debug
       - name: Verify the Linux bundle carries the declared fonts
         run: nix develop .#ci --command make check-linux-bundle
@@ -154,11 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       # Unsets the PDFium overrides: the bundle's PDFium and SQLite must load.
       - run: nix develop .#ci --command make test-packaged-linux
 
@@ -168,11 +142,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make test-packaged-macos
 
   flutter-macos-host:
@@ -181,11 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
-        with:
-          use-gha-cache: true
-          use-flakehub: false
-          diagnostic-endpoint: ''
+      - uses: ./.github/actions/pdfium-archives
       - run: nix develop .#ci --command make macos-smoke
       - name: Verify the macOS bundle carries the declared fonts
         run: |

@@ -1,0 +1,22 @@
+name: Cache pinned PDFium archives
+description: Acquire the host PDFium archive with Nix and cache only its fixed-output store path
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/shosai-pdfium-cache
+        key: pdfium-nix-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.json') }}
+    - name: Acquire and cache the pinned archive
+      shell: bash
+      run: |
+        cache="$RUNNER_TEMP/shosai-pdfium-cache"
+        mkdir -p "$cache"
+        archives=$(nix build .#pdfium-archives --no-link --print-out-paths \
+          --option extra-substituters "file://$cache")
+        # Only copy fixed-output archives, not the shell/toolchain closure or
+        # generated Flutter state. Nix verifies these content-addressed inputs.
+        for archive in "$archives"/*.tgz; do
+          nix copy --to "file://$cache" "$(readlink "$archive")"
+        done
+        echo "NIX_SHOSAI_PDFIUM_ARCHIVES=$archives" >> "$GITHUB_ENV"

@@ -12,7 +12,7 @@ The Dart hook has no downloader or network fallback.
 | `flake.nix` | Fetch hash-pinned upstream archives into the Nix store, using Nix's fetcher retries and cache |
 | `NIX_SHOSAI_PDFIUM_ARCHIVES` | Pass the archive directory through Dart's documented `NIX_*` hook environment allowlist |
 | `hook/build.dart` | Verify the selected archive, extract into writable build output, register the bundled native asset |
-| CI | Cache Nix outputs in GitHub Actions; do not restore generated hook state or extracted libraries |
+| CI | Cache only PDFium's fixed-output Nix archive in GitHub Actions; do not restore generated hook state or extracted libraries |
 
 `hook/pdfium_archives.json` is the single release/hash manifest for Nix and
 the hook. The default shell supplies the host and Android arm/arm64/x64
@@ -29,8 +29,11 @@ as dependencies, so changes invalidate cached hook output. Tests run under
 Nix fetches the upstream archives without patching them. Bundled library
 bytes and PDFium pins remain unchanged; end users need neither Nix nor its
 store. The separate Nix-provided PDFium used by unit tests remains a test
-override, not the shipped library. CI's Nix cache uses GitHub Actions storage,
-with FlakeHub publishing and diagnostic reporting disabled. A cold cache can
+override, not the shipped library. The shared CI action uses `nix copy` to
+save only the pinned bundling archive in a small local binary cache, restored
+by `actions/cache` and supplied to Nix as a substituter. The key includes OS, architecture and
+the complete manifest, with no fallback keys. It excludes the toolchain and
+shell closure to avoid per-store-path GitHub cache requests. A cold cache can
 still encounter upstream download failures after Nix's bounded retries.
 
 ## Releases and notices
