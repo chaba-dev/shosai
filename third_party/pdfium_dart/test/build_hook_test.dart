@@ -43,4 +43,48 @@ void main() {
       },
     );
   });
+
+  test('verifies archive-only CI restores in a fresh hook output', () async {
+    final archive = Archive();
+    final library = utf8.encode('the real library');
+    archive.addFile(ArchiveFile('lib/libpdfium.so', library.length, library));
+    final bytes = GZipEncoder().encode(TarEncoder().encode(archive));
+    final hash = sha256.convert(bytes).toString();
+
+    for (final corrupt in [false, true]) {
+      var downloads = 0;
+      await testCodeBuildHook(
+        targetOS: OS.linux,
+        targetArchitecture: Architecture.x64,
+        mainMethod: (args) => build(args, (input, output) async {
+          // Mirror actions/cache: restore only the archive, no output.json,
+          // dependency hashes, compiled hooks or extracted library.
+          final restored = File.fromUri(
+            input.outputDirectoryShared.resolve(
+              'chromium_7811/linux-x64-${hash.substring(0, 16)}/pdfium.tgz',
+            ),
+          );
+          await restored.parent.create(recursive: true);
+          await restored.writeAsBytes(corrupt ? [0, 1, 2] : bytes);
+          await hook.buildPdfium(
+            input,
+            output,
+            download: (_) async {
+              downloads++;
+              return bytes;
+            },
+            archiveSha256: {'linux-x64': hash},
+          );
+          expect(await restored.readAsBytes(), bytes);
+        }),
+        check: (input, output) {
+          expect(
+            File.fromUri(output.assets.code.single.file!).readAsStringSync(),
+            'the real library',
+          );
+        },
+      );
+      expect(downloads, corrupt ? 1 : 0);
+    }
+  });
 }

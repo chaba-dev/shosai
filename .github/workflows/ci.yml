@@ -88,6 +88,12 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+      # Cache only archives, never hook outputs or extracted libraries. The
+      # build hook must run and verify the pinned SHA-256 after every restore.
+      - uses: actions/cache@v4
+        with:
+          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
+          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
       - run: nix develop .#ci --command make test-app
       - name: Capture failed golden comparisons
@@ -111,6 +117,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
+          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
       - run: nix develop .#ci --command make linux-debug
       - name: Verify the Linux bundle carries the declared fonts
@@ -121,6 +131,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
+          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
       # Unsets the PDFium overrides: the bundle's PDFium and SQLite must load.
       - run: nix develop .#ci --command make test-packaged-linux
@@ -130,6 +144,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
+          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
       - run: nix develop .#ci --command make test-packaged-macos
 
@@ -138,6 +156,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
+          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
       - run: nix develop .#ci --command make macos-smoke
       - name: Verify the macOS bundle carries the declared fonts

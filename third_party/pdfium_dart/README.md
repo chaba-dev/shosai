@@ -25,6 +25,27 @@ published (`lib/`, `hook/build.dart`, `hook/link.dart`, `pubspec.yaml`,
   list them under `licenses/`) appear on the about screen and in `NOTICES.Z`
   beside this package's own.
 
+The downloader makes at most four attempts, with a 60-second timeout per
+attempt including the response body. It retries transport failures, timeouts,
+HTTP 408/429/500/502/503/504, and HTTP 403 only with a rate-limit signal.
+Backoff is 2/4/8 seconds, extended by a valid `Retry-After` delay or HTTP date.
+If the server requests more than 30 seconds, the build fails rather than
+retrying early or waiting indefinitely. Checksum mismatches are never retried.
+Diagnostics include the attempt, HTTP status, selected request/cache headers
+and retry delay; they omit response bodies, signed redirect URLs and credentials.
+
+CI caches only `pdfium.tgz` files under the hook's shared build directories,
+keyed by runner OS/architecture and the complete pins file. No broad fallback
+keys, generated hook outputs or extracted libraries are restored. A fresh hook
+therefore hashes the restored archive before extraction; a corrupt archive is
+downloaded again and must still match the pin. The first successful job seeds
+the immutable cache; simultaneous cold jobs may still download independently.
+
+Nix supplies the toolchain and the test-only PDFium override. The native-asset
+hook still downloads the pinned archive for app bundles; `nix develop` does not
+make this nested download a Nix fixed-output derivation. The CI archive cache
+reduces that network dependency without changing which library ships.
+
 `tool/pin_pdfium.py <release>` downloads every archive the hook can fetch for
 a pdfium-binaries release and rewrites both `hook/pdfium_archives.dart` and
 `NOTICES`; run it when the release changes. The hashes are those of the

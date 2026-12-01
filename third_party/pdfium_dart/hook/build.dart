@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
-import 'package:http/http.dart' as http;
 
+import 'download.dart';
 import 'pdfium_archives.dart';
 import 'verified_archive.dart';
 
@@ -18,7 +18,7 @@ void main(List<String> args) async {
 Future<void> buildPdfium(
   BuildInput input,
   BuildOutputBuilder output, {
-  Future<List<int>> Function(Uri) download = _download,
+  Future<List<int>> Function(Uri) download = downloadPdfium,
   Map<String, String> archiveSha256 = pdfiumArchiveSha256,
 }) async {
   if (!input.config.buildCodeAssets) return;
@@ -67,14 +67,6 @@ Future<void> buildPdfium(
   output.dependencies
     ..add(archiveFile)
     ..add(outputFile);
-}
-
-Future<List<int>> _download(Uri uri) async {
-  final response = await http.get(uri);
-  if (response.statusCode != 200) {
-    throw Exception('Failed to download PDFium: $uri');
-  }
-  return response.bodyBytes;
 }
 
 final class _PdfiumTarget {
