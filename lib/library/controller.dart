@@ -206,6 +206,7 @@ class LibraryController implements Listenable {
       return;
     }
     if (_model.savingReader &&
+        !_model.scanReadEnabled &&
         (message is LibraryBookOpened ||
             message is LibraryEditionOpened && !message.choose ||
             message is LibrarySourceFileOpened)) {
@@ -753,7 +754,9 @@ class LibraryController implements Listenable {
     // its saves. Keep the last explicit choice, but never overlap readers or
     // let it bypass a mutation's busy effect.
     if (_pendingRead case final read?
-        when !_closing && !_readerActive && !_model.busy) {
+        when !_closing &&
+            !_readerActive &&
+            (!_model.busy || _model.scanReadEnabled)) {
       _pendingRead = null;
       dispatch(read);
     }
@@ -1113,15 +1116,17 @@ class LibraryController implements Listenable {
                     },
               onBatch: append
                   ? null
-                  : (id, files) {
-                      if (files.isEmpty) {
+                  : (id, changed, files) {
+                      if (changed.isEmpty) {
                         provisional.removeWhere(
                           (key, _) => key.locationId == id,
                         );
                       } else {
+                        for (final key in changed) {
+                          provisional.remove((locationId: id, key: key));
+                        }
                         for (final f in files.where(matches)) {
-                          if (provisional.length < libraryPageSize ||
-                              provisional.containsKey(f.locator)) {
+                          if (provisional.length < libraryPageSize) {
                             provisional[f.locator] = f;
                           }
                         }
@@ -1632,13 +1637,28 @@ class LibraryController implements Listenable {
     }());
   }
 
-  void _openSource(LibrarySourceFile file) {
+  void _openSource(LibrarySourceFile requested) {
     final host = _bridge;
     if (_closing ||
         (_model.busy && !_model.scanReadEnabled) ||
         host is! LibraryFoldersHost) {
       return;
     }
+    final file = _model.provisional
+        .followedBy(_model.sourceFiles)
+        .where(
+          (f) =>
+              f.locator == requested.locator &&
+              f.failure == null &&
+              f.entry.name == requested.entry.name &&
+              f.entry.size == requested.entry.size &&
+              f.entry.revision == requested.entry.revision &&
+              f.entry.folderName == requested.entry.folderName &&
+              f.entry.sha256 == requested.entry.sha256 &&
+              f.entry.dropboxContentHash == requested.entry.dropboxContentHash,
+        )
+        .firstOrNull;
+    if (file == null) return;
     if (_model.scanReadEnabled) _discoveryCancellation?.cancel();
     _readerActive = true;
     _previewSources(const []);

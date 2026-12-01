@@ -1142,6 +1142,7 @@ void main() {
       await until(() => gates.length == 2);
       expect(controller.model.discoveryProgress?.booksFound, 1);
       expect(controller.model.loadError, null);
+      final held = controller.model.provisional.single;
       controller.dispatch(const LibraryOperationCancelled());
       expect(controller.model.discoveryProgress, null);
       gates[1].complete();
@@ -1149,6 +1150,13 @@ void main() {
       expect(controller.model.discoveryProgress, null);
       expect(controller.model.provisional, isEmpty);
       expect(controller.model.loadError, 'Library check cancelled.');
+      var admissions = 0;
+      bridge.onRead = (_) async {
+        admissions++;
+        return harnessLibraryBooks().first;
+      };
+      controller.dispatch(LibrarySourceFileOpened(held));
+      expect(admissions, 0);
       location.tree = [
         for (var page = 0; page < 10; page++)
           [
@@ -1194,9 +1202,24 @@ void main() {
           'First provisional: ${provisionalTime}ms; full: ${fullTime}ms; cached before provider open: ${cachedTime}ms',
         );
       }
+      provider.beforeOpen = null;
+      await until(() => controller.model.discoveryProgress?.booksFound == 100);
+      controller.dispatch(LibrarySourceFileOpened(cached.sourceFiles.first));
+      expect(admissions, 1);
+      final afterClose = Completer<void>();
+      gates.add(afterClose);
+      location.afterPage = () => afterClose.future;
+      lastGate.complete();
+      await until(
+        () => controller.model.scanReadEnabled && controller.model.savingReader,
+      );
+      controller.dispatch(
+        LibrarySourceFileOpened(controller.model.sourceFiles.last),
+      );
+      expect(admissions, 2);
       controller.dispose();
       final disposed = controller.model;
-      lastGate.complete();
+      afterClose.complete();
       await until(() => bridge.isDisposed);
       expect(identical(controller.model, disposed), true);
     },
@@ -1267,9 +1290,31 @@ void main() {
       for (final id in provider.locations.keys) {
         await folders.add(LibraryConnection(id, id, 'fixture', {'root': id}));
       }
+      // The first source commits independently. Cancelling the next source
+      // must leave the first available even if its retry cannot list it.
+      final partial = CancellationToken();
+      await expectLater(
+        folders.discover(
+          cancellation: partial,
+          onProgress: (p) {
+            if (p.sourceIndex == 2) partial.cancel();
+          },
+        ),
+        throwsA(isA<CoreException>()),
+      );
+      recursive.failure = const LocationException(LocationFailure.offline);
+      final retry = await folders.discover();
+      expect(
+        retry
+            .where((f) => f.failure == LocationFailure.offline)
+            .map((f) => f.entry.key),
+        ['book', 'pdf'],
+      );
+      recursive.failure = null;
       final progress = <LibraryDiscoveryProgress>[];
       expect(
         (await folders.discover(
+          refresh: true,
           onProgress: progress.add,
         )).map((f) => '${f.locationId}/${f.entry.key}'),
         ['recursive/book', 'recursive/pdf', 'fallback/pdf'],
@@ -1552,13 +1597,14 @@ void main() {
         inspectors: {BookFormat.epub: const EpubInspector()},
       );
       final locations = LibraryLocations(store);
+      final provider = _FixtureProvider(source.path);
       final folders = LibraryFolders(
         Preferences(store),
         library,
         locations,
         () async => '${directory.path}/staged.epub',
         BookFileCache(store, '${directory.path}/cache'),
-        providers: [_FixtureProvider(source.path)],
+        providers: [provider],
       );
       addTearDown(folders.close);
       await folders.add(
@@ -1585,7 +1631,7 @@ void main() {
       expect(
         await folders.discover(
           refresh: true,
-          onBatch: (_, files) => provisional.addAll(files),
+          onBatch: (_, _, files) => provisional.addAll(files),
         ),
         isEmpty,
       );
@@ -1595,6 +1641,46 @@ void main() {
         reason: 'Do not briefly offer a moved copy of removed content.',
       );
       expect((await locations.hidden()).single.entry.name, 'moved.epub');
+      final safe = (
+        entry: const LocationEntry(
+          key: 'same',
+          name: 'Safe.pdf',
+          size: 7,
+          isDirectory: false,
+        ),
+        depth: 0,
+      );
+      final hidden = (
+        entry: LocationEntry(
+          key: 'same',
+          name: 'Hidden.pdf',
+          size: moved.lengthSync(),
+          sha256: book.contentHash,
+          isDirectory: false,
+        ),
+        depth: 0,
+      );
+      final revisions = _RecursiveLocation('src')
+        ..tree = [
+          [safe, hidden],
+          [safe],
+          [hidden],
+        ];
+      provider.locations['src'] = revisions;
+      final observations = <List<String>>[];
+      await folders.discover(
+        refresh: true,
+        onBatch: (_, changed, files) {
+          expect(changed, ['same']);
+          observations.add([for (final f in files) f.entry.name]);
+        },
+      );
+      expect(observations, [
+        <String>[],
+        ['Safe.pdf'],
+        <String>[],
+      ]);
+      provider.locations.clear();
       moved.renameSync(file.path);
       expect(await folders.discover(refresh: true), isEmpty);
       expect((await locations.hidden()).single.entry.name, 'book.epub');

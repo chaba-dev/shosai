@@ -175,7 +175,6 @@ final class LibraryFolders {
   List<LibraryConnection> get pendingReleases => _releases;
 
   bool _discovered = false;
-  bool _catalogLoaded = false;
   bool _loaded = false;
   Future<void> _tail = Future.value();
   bool _closed = false;
@@ -964,21 +963,28 @@ final class LibraryFolders {
   /// an interrupted/offline listing must not mark its unseen files missing.
   /// Before a provider refresh, [onCached] can read the grouped shelf from
   /// the store. It runs inside the folder operation and must not await other
-  /// serialized folder methods. [onBatch] offers up to 50 display-only files;
-  /// an empty batch withdraws that source after a listing failure.
+  /// serialized folder methods. [onBatch] replaces the offers for up to 50
+  /// changed keys; no changed keys withdraws the entire failed source.
   Future<List<LibrarySourceFile>> discover({
     bool refresh = false,
     CancellationToken? cancellation,
     void Function(LibraryDiscoveryProgress progress)? onProgress,
     Future<void> Function(List<LibrarySourceFile>)? onCached,
-    void Function(String sourceId, List<LibrarySourceFile> files)? onBatch,
+    void Function(
+      String sourceId,
+      List<String> changed,
+      List<LibrarySourceFile> files,
+    )?
+    onBatch,
   }) => _serial(() async {
     cancellation.throwIfCancelled();
+    List<LibrarySourceFile>? saved;
     if (onCached != null && (!_discovered || refresh)) {
       final raw = await _preferences.get('device.library.folders');
       final grants = raw == null ? <LibraryConnection>[] : _decodeGrants(raw);
       if (grants.any(_scans)) {
-        await onCached(await _savedCatalog(grants));
+        saved = await _savedCatalog(grants);
+        await onCached(saved);
         cancellation.throwIfCancelled();
       }
     }
@@ -987,15 +993,13 @@ final class LibraryFolders {
     if (refresh && wasLoaded) {
       await _refresh(_grants, cancellation: cancellation);
     }
-    if (!_catalogLoaded) {
-      _catalog = await _savedCatalog(_grants);
-      _catalogLoaded = true;
-    }
     if (_discovered && !refresh) {
       // A removal since the last scan can hide a file listed then.
       _catalog = List.unmodifiable(await _listed(_catalog));
       return _catalog;
     }
+    _discovered = false;
+    final baseline = saved ?? await _savedCatalog(_grants);
     final next = <LibrarySourceFile>[];
     final failures = <String, LocationFailure?>{};
     final scanned = _scanned;
@@ -1015,7 +1019,7 @@ final class LibraryFolders {
       try {
         final location = await _provider(grant.provider).open(grant);
         final provisional =
-            onBatch != null && !_catalog.any((f) => f.locationId == grant.id);
+            onBatch != null && !baseline.any((f) => f.locationId == grant.id);
         var count = 0;
         await for (final page in _discoveryPages(
           location,
@@ -1024,7 +1028,7 @@ final class LibraryFolders {
           grant.directoryLabel,
         )) {
           cancellation.throwIfCancelled();
-          final batch = <LocationEntry>[];
+          final changed = <String>{};
           for (final item in page) {
             final entry = item.entry;
             if (++count > maxDiscoveryEntries ||
@@ -1037,25 +1041,27 @@ final class LibraryFolders {
             if (!entry.isDirectory &&
                 BookFormat.fromExtension(entry.name.split('.').last) != null) {
               entries[entry.key] = entry.withKnownSize();
-              if (provisional) batch.add(entries[entry.key]!);
+              if (provisional) changed.add(entry.key);
               if (entries.length > maxDiscoveredBooks) {
                 throw const CoreException.limitExceeded(
                   'The source contains too many books.',
                 );
               }
+            } else if (entries.remove(entry.key) != null && provisional) {
+              changed.add(entry.key);
             }
           }
+          final batch = changed.toList();
           for (var start = 0; start < batch.length; start += 50) {
             final slice = batch.sublist(start, min(start + 50, batch.length));
-            final keys = await _locations.provisionalKeys(grant.id, slice);
+            final candidates = [for (final key in slice) ?entries[key]];
+            final keys = await _locations.provisionalKeys(grant.id, candidates);
             cancellation.throwIfCancelled();
-            if (keys.isNotEmpty) {
-              onBatch!(grant.id, [
-                for (final e in slice)
-                  if (keys.contains(e.key))
-                    LibrarySourceFile(grant.id, grant.label, e),
-              ]);
-            }
+            onBatch!(grant.id, slice, [
+              for (final e in candidates)
+                if (keys.contains(e.key))
+                  LibrarySourceFile(grant.id, grant.label, e),
+            ]);
           }
           report();
         }
@@ -1078,11 +1084,11 @@ final class LibraryFolders {
               LibrarySourceFile(grant.id, grant.label, entry),
         ]);
       } on LocationException catch (error) {
-        onBatch?.call(grant.id, const []);
+        onBatch?.call(grant.id, const [], const []);
         failures[grant.id] = error.failure;
         await _locations.unavailable(grant.id, generation, error.failure);
         next.addAll([
-          for (final file in _catalog)
+          for (final file in baseline)
             if (file.locationId == grant.id)
               LibrarySourceFile(
                 file.locationId,
@@ -1093,11 +1099,11 @@ final class LibraryFolders {
         ]);
       } on CoreException catch (error) {
         if (error.kind == CoreErrorKind.cancelled) rethrow;
-        onBatch?.call(grant.id, const []);
+        onBatch?.call(grant.id, const [], const []);
         failures[grant.id] = null;
         // An invalid or over-limit source must not hide other connections or
         // local books, nor reconcile unseen files as missing.
-        next.addAll(_catalog.where((file) => file.locationId == grant.id));
+        next.addAll(baseline.where((file) => file.locationId == grant.id));
       }
     }
     cancellation.throwIfCancelled();
