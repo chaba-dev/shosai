@@ -1854,7 +1854,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get sourceReconnectDropboxHint =>
-      'この本の場所は別のバージョンの Shōsai で接続されたため、この端末では再ログインできません。このフォルダを引き続き読むには、この本の場所を残したまま、接続したバージョンで再ログインしてください。このバージョンで Dropbox を追加できる場合も、追加されるのは別のアプリフォルダです。ノートとブックマークはライブラリに残ります。';
+      'このバージョンの Shōsai では、この本の場所に再接続できません。このフォルダを引き続き読むには、この本の場所を残したまま、接続した Shōsai のバージョンで再ログインをお試しください。このバージョンで Dropbox を追加できる場合も、追加すると別のアプリフォルダが接続されることがあります。ノートとブックマークはライブラリに残ります。';
 
   @override
   String sourceCleanupFailed(String source) {
