@@ -80,21 +80,25 @@ jobs:
       - run: nix develop .#ci --command make check-theme-tokens
 
   flutter-test:
-    name: Flutter tests (${{ matrix.os }})
+    name: Flutter tests (${{ matrix.os }}, ${{ matrix.suite }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        suite: [0, 1, 2, packages]
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
-      - run: nix develop .#ci --command make test-app
+      - if: matrix.suite != 'packages'
+        run: nix develop .#ci --command flutter test --total-shards=3 --shard-index=${{ matrix.suite }}
+      - if: matrix.suite == 'packages'
+        run: nix develop .#ci --command make test-packages
       - name: Capture failed golden comparisons
-        if: failure()
+        if: failure() && matrix.suite != 'packages'
         uses: actions/upload-artifact@v4
         with:
-          name: flutter-golden-failures-${{ matrix.os }}
+          name: flutter-golden-failures-${{ matrix.os }}-${{ matrix.suite }}
           path: test/visual/failures/
           if-no-files-found: ignore
 

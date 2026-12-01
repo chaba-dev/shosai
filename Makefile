@@ -1,5 +1,5 @@
 .PHONY: lint fmt check-fmt check
-.PHONY: test test-app test-scripts test-rar-property
+.PHONY: test test-app test-packages test-scripts test-rar-property
 .PHONY: test-packaged-linux test-packaged-macos test-packaged-android
 .PHONY: theme-tokens check-theme-tokens check-l10n-codegen
 .PHONY: design-system design-system-css check-design-system-css design-system-catalog
@@ -74,6 +74,9 @@ test:
 ## Run the app and Dart packages' tests (and the vendored PDFium hook's)
 test-app:
 	flutter test
+	$(MAKE) test-packages
+
+test-packages:
 	cd packages/shosai_epub && dart pub get && dart test
 	cd packages/shosai_cbz && dart pub get && dart test
 	cd packages/shosai_core && dart pub get && dart test
