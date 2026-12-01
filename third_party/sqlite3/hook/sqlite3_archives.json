@@ -1,0 +1,23 @@
+{
+  "release": "sqlite3-3.5.2",
+  "sha256": {
+    "libsqlite3.arm.android.so": "a42fa9d0f5c006d30b000d4904bc497705191c5d7330b178618546004295bb49",
+    "libsqlite3.arm.linux.so": "57cdb940dc6bee2e944a2d8f486f9c9cc5fb2f5b9c9d209259b48b0a220556bf",
+    "libsqlite3.arm64.android.so": "0c2d3bfc8c87abceb21ed72a4bb49964121c5fe1a8ef3848d83ba907d01b6161",
+    "libsqlite3.arm64.ios.dylib": "f1bc69a4304a21e472c15f849c34ae46539483cfa7ce901f54175c6d6cc17991",
+    "libsqlite3.arm64.ios_sim.dylib": "1ce8ac8ebbb3f61fd6282c45a4da15b9c6c6ec169eff40a918520357a502510b",
+    "libsqlite3.arm64.linux.so": "7f0db19fdb987298ab8def51431aba5cec28a81685e8b62cebbc7402df090a16",
+    "libsqlite3.arm64.macos.dylib": "6d80ba56cff1fa44f62bebc3e6b6b71513cc628862a9745c223c7bea8bf813f3",
+    "libsqlite3.ia32.android.so": "3888ba23a79904b968ad7f7cd3b3f59e856a25dcc90953b5a69ea6a4f9961f59",
+    "libsqlite3.ia32.linux.so": "844c095442eed0dc5dbe725d1627586249e029ee39007c833673bd674525d9d3",
+    "libsqlite3.riscv64.linux.so": "4530cddf3347dd6f07a546d27aa740ae110245e2c73020d70e2d043f89aed6da",
+    "libsqlite3.x64.android.so": "949965f0eba976f707ae364cdcb42c342b5f0626081f8d7f0378fb7b52848772",
+    "libsqlite3.x64.ios_sim.dylib": "7bf9c4262f4a95e0d3f58f9b31d825ec6cb6b2f7b2031f00dfe496fff2fcfbd7",
+    "libsqlite3.x64.linux.so": "b17729184e5a2818055ecbddd5ed6642521bfe6e56aafa472330e483c0e2e0d2",
+    "libsqlite3.x64.macos.dylib": "4ee3335ce95e17c36e4002bfeede2a3b2f77d9ac8434d0b7ed421d3e2205b216"
+  },
+  "amalgamation": {
+    "url": "https://sqlite.org/2026/sqlite-amalgamation-3530400.zip",
+    "sha256": "1e71ddf93849c6a6ecf58b827c0692073d2dd7ee40196158068f7b29f422e87d"
+  }
+}

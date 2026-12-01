@@ -244,10 +244,9 @@ packages:
   openssl3:
     dependency: "direct main"
     description:
-      name: openssl3
-      sha256: faf8abe5de9ec1d6f103ddf5abef8fe1816a3f54d738a891bcad1c2836b8bcbc
-      url: "https://pub.dev"
-    source: hosted
+      path: "../../third_party/openssl3"
+      relative: true
+    source: path
     version: "3.5.8+4"
   package_config:
     dependency: transitive
@@ -401,10 +400,9 @@ packages:
   sqlite3:
     dependency: "direct main"
     description:
-      name: sqlite3
-      sha256: "4c7fe79840389aaeaf05fd093f795b631b5a98e2bd28d54e555c100f4a9c7a1c"
-      url: "https://pub.dev"
-    source: hosted
+      path: "../../third_party/sqlite3"
+      relative: true
+    source: path
     version: "3.5.2"
   stack_trace:
     dependency: transitive

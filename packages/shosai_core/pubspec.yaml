@@ -34,3 +34,11 @@ dev_dependencies:
   async: ^2.13.1
   lints: ^6.0.0
   test: ^1.25.0
+
+dependency_overrides:
+  # The application's copies (see its pubspec.yaml): their build hooks take
+  # the pinned libraries from the Nix development shell and never download.
+  openssl3:
+    path: ../../third_party/openssl3
+  sqlite3:
+    path: ../../third_party/sqlite3

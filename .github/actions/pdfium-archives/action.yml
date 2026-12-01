@@ -1,24 +1,27 @@
-name: Cache pinned PDFium archives
-description: Acquire the host PDFium archive with Nix and cache only its fixed-output store path
+name: Cache pinned native archives
+description: Acquire the host PDFium, openssl3 and sqlite3 inputs with Nix and cache only their fixed-output store paths
 runs:
   using: composite
   steps:
     - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/shosai-pdfium-cache
-        key: pdfium-nix-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.json') }}
-    - name: Acquire and cache the pinned archive
+        key: native-nix-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.json', 'third_party/openssl3/hook/openssl3_archives.json', 'third_party/sqlite3/hook/sqlite3_archives.json') }}
+    - name: Acquire and cache the pinned archives
       shell: bash
       run: |
         cache="$RUNNER_TEMP/shosai-pdfium-cache"
         # The root Nix daemon initializes a missing substituter directory.
         # Create nar as the runner first so the later nix copy can write it.
         mkdir -p "$cache/nar"
-        archives=$(nix build .#pdfium-archives --no-link --print-out-paths \
-          --option extra-substituters "file://$cache")
-        # Only copy fixed-output archives, not the shell/toolchain closure or
-        # generated Flutter state. Nix verifies these content-addressed inputs.
-        for archive in "$archives"/*.tgz; do
-          nix copy --to "file://$cache" "$(readlink "$archive")"
+        for name in pdfium openssl3 sqlite3; do
+          archives=$(nix build ".#$name-archives" --no-link --print-out-paths \
+            --option extra-substituters "file://$cache")
+          # Only copy fixed-output archives, not the shell/toolchain closure or
+          # generated Flutter state. Nix verifies these content-addressed inputs.
+          for archive in "$archives"/*; do
+            nix copy --to "file://$cache" "$(readlink "$archive")"
+          done
+          # tr, not ${name^^}: macOS runners' /bin/bash is 3.2.
+          echo "NIX_SHOSAI_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_ARCHIVES=$archives" >> "$GITHUB_ENV"
         done
-        echo "NIX_SHOSAI_PDFIUM_ARCHIVES=$archives" >> "$GITHUB_ENV"

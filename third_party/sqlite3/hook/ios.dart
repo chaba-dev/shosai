@@ -12,32 +12,20 @@ const _archiveHash =
 
 /// Only called for iOS. Other targets retain the upstream hook verbatim.
 Future<void> buildIos(BuildInput input, BuildOutputBuilder output) async {
-  final archive = File.fromUri(
-    input.outputDirectoryShared.resolve('sqlite-$_archiveHash.zip'),
-  );
-  List<int>? bytes = archive.existsSync() ? archive.readAsBytesSync() : null;
-  if (bytes == null || sha256.convert(bytes).toString() != _archiveHash) {
-    final client = HttpClient()
-      ..findProxy = HttpClient.findProxyFromEnvironment;
-    try {
-      final request = await client.getUrl(
-        Uri.parse('https://sqlite.org/2026/sqlite-amalgamation-3530400.zip'),
-      );
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok) {
-        throw StateError('SQLite download returned ${response.statusCode}');
-      }
-      bytes = await response.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
-      if (sha256.convert(bytes).toString() != _archiveHash) {
-        throw StateError('SQLite source archive SHA-256 mismatch');
-      }
-      archive.parent.createSync(recursive: true);
-      final temporary = File('${archive.path}.$pid.partial');
-      temporary.writeAsBytesSync(bytes, flush: true);
-      temporary.renameSync(archive.path);
-    } finally {
-      client.close();
-    }
+  // Nix supplies the pinned amalgamation; the hook never downloads. It is
+  // read and hashed on every run rather than trusted from an earlier one.
+  final archive = File('${nixArchives().path}/sqlite-amalgamation-3530400.zip');
+  output.dependencies.add(archive.uri);
+  if (!archive.existsSync()) {
+    throw FileSystemException(
+      'sqlite3: the Nix archives have no SQLite amalgamation; build iOS in '
+      'the Darwin development shell',
+      archive.path,
+    );
+  }
+  final bytes = archive.readAsBytesSync();
+  if (sha256.convert(bytes).toString() != _archiveHash) {
+    throw StateError('SQLite source archive SHA-256 mismatch');
   }
   final member = ZipDecoder()
       .decodeBytes(bytes)
@@ -95,10 +83,12 @@ Future<void> buildIos(BuildInput input, BuildOutputBuilder output) async {
       '@rpath/libsqlite3.dylib',
     ],
   ).run(input: input, output: output);
+  // CBuilder lists only its inputs; the emitted dylib must be listed too so
+  // a removed or changed library reruns the hook on a warm build.
   output.dependencies
-    ..add(archive.uri)
     ..add(amalgamation)
-    ..add(admission);
+    ..add(admission)
+    ..add(input.outputDirectory.resolve('libsqlite3.dylib'));
 }
 
 String _replaceOnce(String source, String before, String after) {

@@ -124,6 +124,91 @@
           )
         );
 
+        # openssl3's and sqlite3's prebuilt libraries, fetched like PDFium's
+        # archives and named as their build hooks look them up. The Darwin
+        # development shell also carries the sources the iOS builds compile.
+        openssl3Pins = builtins.fromJSON (
+          builtins.readFile ./third_party/openssl3/hook/openssl3_archives.json
+        );
+        sqlite3Pins = builtins.fromJSON (
+          builtins.readFile ./third_party/sqlite3/hook/sqlite3_archives.json
+        );
+        nativeHostTarget =
+          (if stdenv.hostPlatform.isAarch64 then "arm64" else "x64")
+          + "."
+          + (if stdenv.isDarwin then "macos" else "linux");
+        nativeDevTargets = lib.unique (
+          [
+            nativeHostTarget
+            "arm.android"
+            "arm64.android"
+            "x64.android"
+          ]
+          ++ lib.optionals stdenv.isDarwin [
+            "arm64.macos"
+            "x64.macos"
+          ]
+        );
+        nativeLibrary =
+          base: target: "${base}.${target}.${if lib.hasSuffix "macos" target then "dylib" else "so"}";
+        openssl3Source = {
+          name = "openssl-${openssl3Pins.source.version}.tar.gz";
+          path = pkgs.fetchurl {
+            url = "https://github.com/openssl/openssl/releases/download/openssl-${openssl3Pins.source.version}/openssl-${openssl3Pins.source.version}.tar.gz";
+            sha256 = openssl3Pins.source.sha256;
+          };
+        };
+        openssl3ArchivesFor =
+          targets: extra:
+          pkgs.linkFarm "shosai-openssl3-archives" (
+            map (
+              target:
+              let
+                name = nativeLibrary "libopenssl3_crypto" target;
+              in
+              {
+                inherit name;
+                path = pkgs.fetchurl {
+                  url = "https://github.com/cconstab/openssl3/releases/download/${openssl3Pins.release}/${name}";
+                  sha256 = openssl3Pins.sha256.${name};
+                };
+              }
+            ) targets
+            ++ extra
+          );
+        sqlite3Amalgamation = {
+          name = baseNameOf sqlite3Pins.amalgamation.url;
+          path = pkgs.fetchurl {
+            inherit (sqlite3Pins.amalgamation) url sha256;
+          };
+        };
+        sqlite3ArchivesFor =
+          targets: extra:
+          pkgs.linkFarm "shosai-sqlite3-archives" (
+            map (
+              target:
+              let
+                name = nativeLibrary "libsqlite3" target;
+              in
+              {
+                inherit name;
+                path = pkgs.fetchurl {
+                  url = "https://github.com/simolus3/sqlite3.dart/releases/download/${sqlite3Pins.release}/${name}";
+                  sha256 = sqlite3Pins.sha256.${name};
+                };
+              }
+            ) targets
+            ++ extra
+          );
+        openssl3HostArchives = openssl3ArchivesFor [ nativeHostTarget ] [ ];
+        openssl3DevArchives = openssl3ArchivesFor nativeDevTargets (
+          lib.optional stdenv.isDarwin openssl3Source
+        );
+        sqlite3HostArchives = sqlite3ArchivesFor [ nativeHostTarget ] [ ];
+        sqlite3DevArchives = sqlite3ArchivesFor nativeDevTargets (
+          lib.optional stdenv.isDarwin sqlite3Amalgamation
+        );
+
         # What building and testing the application needs: all that CI installs
         buildDeps = with pkgs; [
           # Flutter Linux host build deps
@@ -216,12 +301,16 @@
             extraDeps ? [ ],
             env ? { },
             pdfiumArchives ? pdfiumDevArchives,
+            openssl3Archives ? openssl3DevArchives,
+            sqlite3Archives ? sqlite3DevArchives,
           }:
           pkgs.mkShell (
             {
               nativeBuildInputs = [ flutter ] ++ buildDeps ++ linuxDeps ++ macosDevDeps ++ extraDeps;
               # Dart hooks forward NIX_* and track changes for invalidation.
               NIX_SHOSAI_PDFIUM_ARCHIVES = "${pdfiumArchives}";
+              NIX_SHOSAI_OPENSSL3_ARCHIVES = "${openssl3Archives}";
+              NIX_SHOSAI_SQLITE3_ARCHIVES = "${sqlite3Archives}";
             }
             // env
             // (lib.optionalAttrs stdenv.isLinux {
@@ -276,9 +365,13 @@
         devShells.ci = mkDevShell {
           flutter = ciFlutter;
           pdfiumArchives = pdfiumHostArchives;
+          openssl3Archives = openssl3HostArchives;
+          sqlite3Archives = sqlite3HostArchives;
         };
 
         packages.pdfium-archives = pdfiumHostArchives;
+        packages.openssl3-archives = openssl3HostArchives;
+        packages.sqlite3-archives = sqlite3HostArchives;
       }
     );
 }
