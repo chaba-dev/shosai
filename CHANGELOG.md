@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-11-30
+## [0.1.0] - 2026-12-01
 
 ### 🚀 Features
 
@@ -104,6 +104,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Add Aozora Bunko works as EPUB (#397)
 - *(cbr)* Read RAR comics with the in-tree Dart decoder (#399)
 - *(settings)* Redesign settings and book source connections (#408)
+- *(settings)* Add a Storage section for automatic downloads (#409)
 
 ### 🐛 Bug Fixes
 
