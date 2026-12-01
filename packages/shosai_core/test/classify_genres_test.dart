@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:shosai_core/catalog.dart';
@@ -484,10 +485,13 @@ void main() {
   test('Aozora evidence is fetched once per card and text', () async {
     final cache = Directory('${tempDataDirectory().path}/aozora');
     var fetches = 0;
-    final fetch = cachedAozora(cache, (card, xhtml) async {
+    Future<Map<String, Object?>> source(Uri card, Uri xhtml) async {
       fetches++;
       return {'opening_text': 'Spring rain $fetches.'};
-    });
+    }
+
+    final evidence = AozoraEvidence(cache);
+    final fetch = evidence.through(source);
     final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
     final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
     expect(await fetch(card, text), {'opening_text': 'Spring rain 1.'});
@@ -496,6 +500,59 @@ void main() {
     // A moved text is new evidence.
     await fetch(card, text.replace(path: '/cards/1/files/4_2.html'));
     expect(fetches, 2);
+
+    // Kept as sorted JSON lines a later run reads back, even when the run
+    // stopped before writing them in order or mid-line.
+    final lines = [
+      for (final file in cache.listSync().whereType<File>())
+        ...file.readAsLinesSync(),
+    ];
+    expect(lines, hasLength(2));
+    final shard = cache.listSync().whereType<File>().first;
+    shard.writeAsStringSync('{"card":', mode: FileMode.append);
+    final reread = AozoraEvidence(cache).through(source);
+    expect(await reread(card, text), {'opening_text': 'Spring rain 1.'});
+    expect(fetches, 2);
+    evidence.write();
+    final names = [
+      for (final file in cache.listSync().whereType<File>())
+        file.uri.pathSegments.last,
+    ]..sort();
+    expect(names, hasLength(16));
+    expect(names.first, '0.jsonl');
+    for (final name in names) {
+      final keys = [
+        for (final line in File('${cache.path}/$name').readAsLinesSync())
+          (jsonDecode(line) as Map)['card'] as String,
+      ];
+      expect(keys.every((key) => key.isNotEmpty), isTrue);
+    }
+  });
+
+  test('an overloaded Aozora gets no more fetches this run', () async {
+    final db = _catalog();
+    for (var i = 10; i < 20; i++) {
+      db.execute('INSERT INTO books VALUES (?, ?)', ['aozora:$i', 'Card $i']);
+      db.execute(
+        '''INSERT INTO editions VALUES ('aozora', ?, ?, ?, '新字新仮名', 0,
+        'ja', 'https://www.aozora.gr.jp/cards/1/card.html', 'Public domain in Japan.',
+        'https://www.aozora.gr.jp/cards/1/files/x.html', 'xhtml', NULL, NULL)''',
+        ['$i', 'aozora:$i', 'Card $i'],
+      );
+    }
+    var fetches = 0;
+    await classifyGenres(
+      db,
+      _taxonomy,
+      Directory('${tempDataDirectory().path}/answers'),
+      ask: (state, questions) async => _reply(state, questions),
+      fetchAozora: (card, xhtml) async {
+        fetches++;
+        throw const HttpException('HTTP 503 from https://www.aozora.gr.jp/');
+      },
+    );
+    // One failure per Aozora lane, then none.
+    expect(fetches, lessThanOrEqualTo(2));
   });
 
   test('a Jev reply without an answers object is a failed ask', () {
