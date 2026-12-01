@@ -19,9 +19,18 @@ Future<List<int>> downloadPdfium(
     var retry = true;
     var delay = Duration(seconds: 1 << attempt);
     String detail;
+    final elapsed = Stopwatch()..start();
     try {
-      final response = await client.get(uri).timeout(timeout);
-      if (response.statusCode == 200) return response.bodyBytes;
+      final response = await client
+          .send(http.Request('GET', uri))
+          .timeout(timeout);
+      if (response.statusCode == 200) {
+        return await response.stream.toBytes().timeout(
+          timeout - elapsed.elapsed,
+        );
+      }
+      // Classify errors from headers alone: a truncated error body must not
+      // hide Retry-After or turn a permanent status into a transport retry.
       final headers = response.headers;
       detail = 'HTTP ${response.statusCode}';
       // Never log a redirect URL, body or arbitrary headers: signed release
@@ -44,11 +53,16 @@ Future<List<int>> downloadPdfium(
               (headers.containsKey('retry-after') ||
                   headers['x-ratelimit-remaining'] == '0'));
       if (headers['retry-after'] case final value?) {
-        final seconds = int.tryParse(value);
         Duration? requested;
-        if (seconds != null && seconds >= 0) {
-          // Compare before constructing Duration to avoid integer overflow.
-          requested = Duration(seconds: seconds > 30 ? 31 : seconds);
+        if (RegExp(r'^[0-9]+$').hasMatch(value)) {
+          // Strip leading zeros, then bound the decimal before parsing it.
+          final digits = value.replaceFirst(RegExp(r'^0+'), '');
+          final seconds = digits.isEmpty
+              ? 0
+              : digits.length > 2
+              ? 31
+              : int.parse(digits);
+          requested = Duration(seconds: seconds);
         } else {
           try {
             requested = HttpDate.parse(
@@ -66,6 +80,14 @@ Future<List<int>> downloadPdfium(
       detail = 'HTTP transport failure (ClientException)';
     } on SocketException {
       detail = 'HTTP transport failure (SocketException)';
+    } on HandshakeException catch (error) {
+      // The SDK reports peer closure with this message. Other TLS failures,
+      // including certificate validation, stay terminal. Never log raw errors.
+      retry = error.message == 'Connection terminated during handshake';
+      detail = retry ? 'TLS handshake terminated' : 'TLS handshake failure';
+    } on TlsException {
+      retry = false;
+      detail = 'TLS validation or protocol failure';
     } finally {
       // Also abort an outstanding response/body after a timeout. A fresh
       // client on the next attempt cannot reuse that failed connection.

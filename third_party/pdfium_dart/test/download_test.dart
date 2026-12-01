@@ -126,6 +126,8 @@ void main() {
       'invalid',
       '30',
       '31',
+      '9223372036854775808',
+      '0x20',
     ];
     for (final value in cases) {
       var attempts = 0;
@@ -140,7 +142,7 @@ void main() {
         wait: (duration) async => waits.add(duration),
         log: (_) {},
       );
-      if (value == '31') {
+      if (value == '31' || value == '9223372036854775808') {
         await expectLater(
           result,
           throwsA(
@@ -155,8 +157,8 @@ void main() {
         expect(waits, isEmpty);
       } else {
         expect(await result, [9]);
-        if (value == 'invalid' || value == '30') {
-          expect(waits.single.inSeconds, value == 'invalid' ? 2 : 30);
+        if (value == 'invalid' || value == '0x20' || value == '30') {
+          expect(waits.single.inSeconds, value == '30' ? 30 : 2);
         } else {
           expect(waits.single.inSeconds, inInclusiveRange(17, 20));
         }
@@ -194,6 +196,118 @@ void main() {
     expect(attempts, 4);
     expect(logs.join(), isNot(contains('secret')));
     expect(logs.join(), isNot(contains('password')));
+  });
+
+  test(
+    'honors rate-limit headers even when the error body is truncated',
+    () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      var attempts = 0;
+      final sockets = <Socket>[];
+      server.listen((socket) {
+        sockets.add(socket);
+        attempts++;
+        var sent = false;
+        socket.listen((_) async {
+          if (sent) return;
+          sent = true;
+          socket.write(
+            'HTTP/1.1 429 Too Many Requests\r\n'
+            'Retry-After: 90\r\nContent-Length: 100\r\n\r\nx',
+          );
+          await socket.flush();
+          await socket.close();
+        });
+      });
+      try {
+        await expectLater(
+          downloadPdfium(
+            Uri.parse('http://127.0.0.1:${server.port}/archive'),
+            wait: (_) async => fail('Must not retry before Retry-After'),
+          ),
+          throwsA(
+            isA<Exception>().having(
+              (e) => '$e',
+              'diagnostic',
+              allOf(
+                contains('HTTP 429'),
+                contains('exceeds the 30-second retry budget'),
+              ),
+            ),
+          ),
+        );
+        expect(attempts, 1);
+      } finally {
+        for (final socket in sockets) {
+          socket.destroy();
+        }
+        await server.close();
+      }
+    },
+  );
+
+  test('retries an interrupted TLS handshake with safe diagnostics', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    var attempts = 0;
+    final sockets = <Socket>[];
+    server.listen((socket) {
+      sockets.add(socket);
+      attempts++;
+      socket.listen((_) => socket.close());
+    });
+    try {
+      await expectLater(
+        downloadPdfium(
+          Uri.parse('https://127.0.0.1:${server.port}/archive?secret=token'),
+          wait: (_) async {},
+          log: (_) {},
+        ),
+        throwsA(
+          isA<Exception>().having(
+            (e) => '$e',
+            'diagnostic',
+            allOf(
+              contains('attempt 4/4; TLS handshake terminated'),
+              isNot(contains('secret')),
+            ),
+          ),
+        ),
+      );
+      expect(attempts, 4);
+    } finally {
+      for (final socket in sockets) {
+        socket.destroy();
+      }
+      await server.close();
+    }
+  });
+
+  test('certificate validation failures are terminal and sanitized', () async {
+    var attempts = 0;
+    await expectLater(
+      downloadPdfium(
+        _source,
+        clientFactory: () => MockClient((_) async {
+          attempts++;
+          throw const HandshakeException(
+            'Handshake error secret=token',
+            OSError('CERTIFICATE_VERIFY_FAILED secret=token'),
+          );
+        }),
+        wait: (_) async => fail('Certificate failures must not retry'),
+      ),
+      throwsA(
+        isA<Exception>().having(
+          (e) => '$e',
+          'diagnostic',
+          allOf(
+            contains('attempt 1/4; TLS handshake failure'),
+            isNot(contains('secret')),
+          ),
+        ),
+      ),
+    );
+    expect(attempts, 1);
   });
 
   test(

@@ -90,10 +90,12 @@ jobs:
       - uses: actions/checkout@v4
       # Cache only archives, never hook outputs or extracted libraries. The
       # build hook must run and verify the pinned SHA-256 after every restore.
+      # test-app also builds the vendored package in its own .dart_tool; keep
+      # this key separate from jobs that populate only the app-root archive.
       - uses: actions/cache@v4
         with:
           path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
-          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
+          key: pdfium-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
       - run: nix develop .#ci --command make test-app
       - name: Capture failed golden comparisons

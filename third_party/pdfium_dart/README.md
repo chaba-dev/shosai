@@ -28,6 +28,9 @@ published (`lib/`, `hook/build.dart`, `hook/link.dart`, `pubspec.yaml`,
 The downloader makes at most four attempts, with a 60-second timeout per
 attempt including the response body. It retries transport failures, timeouts,
 HTTP 408/429/500/502/503/504, and HTTP 403 only with a rate-limit signal.
+Peer termination during a TLS handshake is retried; certificate validation
+and other TLS failures remain terminal. Error statuses are classified from
+headers without waiting for an error body.
 Backoff is 2/4/8 seconds, extended by a valid `Retry-After` delay or HTTP date.
 If the server requests more than 30 seconds, the build fails rather than
 retrying early or waiting indefinitely. Checksum mismatches are never retried.
@@ -40,6 +43,8 @@ keys, generated hook outputs or extracted libraries are restored. A fresh hook
 therefore hashes the restored archive before extraction; a corrupt archive is
 downloaded again and must still match the pin. The first successful job seeds
 the immutable cache; simultaneous cold jobs may still download independently.
+The test matrix uses a separate key because it populates both app-root and
+vendored-package hook directories; host/packaged jobs populate only app-root.
 
 Nix supplies the toolchain and the test-only PDFium override. The native-asset
 hook still downloads the pinned archive for app bundles; `nix develop` does not
