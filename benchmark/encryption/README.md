@@ -23,7 +23,7 @@ The result is shown on screen, logged line by line behind `SHOSAI_BENCH| `, and 
 | Define | Default | Meaning |
 | --- | --- | --- |
 | `SHOSAI_BENCH_MEMORY_MIB` | 128 | Bytes each in-memory pass processes; a multiple of 8 |
-| `SHOSAI_BENCH_FILE_MIB` | 256 | Size of the file passes; needs about twice this free, 0 skips them |
+| `SHOSAI_BENCH_FILE_MIB` | 256 | Size of the file passes; needs about three times this free, 0 skips them |
 | `SHOSAI_BENCH_REPEATS` | 3 | Runs of every pass |
 | `SHOSAI_BENCH_EXIT_WHEN_DONE` | false | Exit once the report is logged, for an unattended desktop run |
 | `SHOSAI_BENCH_APPLICATION_ID` | none | Android only: install under this application ID, beside the reader |
