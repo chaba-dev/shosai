@@ -2646,12 +2646,6 @@ abstract class AppLocalizations {
   /// **'Language'**
   String get catalogLanguage;
 
-  /// No description provided for @catalogCategory.
-  ///
-  /// In en, this message translates to:
-  /// **'Category'**
-  String get catalogCategory;
-
   /// No description provided for @catalogSource.
   ///
   /// In en, this message translates to:
@@ -2771,6 +2765,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Audience'**
   String get catalogAudience;
+
+  /// Search's filter button and the title of its filter panel.
+  ///
+  /// In en, this message translates to:
+  /// **'Filters'**
+  String get catalogFilters;
+
+  /// Accessible name of Search's filter button while filters apply.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Filters, 1 applied} other{Filters, {count} applied}}'**
+  String catalogFiltersApplied(int count);
+
+  /// Filter panel section choosing which kinds of results Search shows.
+  ///
+  /// In en, this message translates to:
+  /// **'Show'**
+  String get catalogShow;
+
+  /// Filter panel section of audiences, such as Children.
+  ///
+  /// In en, this message translates to:
+  /// **'For'**
+  String get catalogFor;
+
+  /// Removes every applied search filter.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear all'**
+  String get catalogClearFilters;
+
+  /// Filter panel group of fiction genres.
+  ///
+  /// In en, this message translates to:
+  /// **'Fiction'**
+  String get catalogFiction;
+
+  /// Filter panel group of literary forms: novels, short stories, comics, poetry, plays and essays.
+  ///
+  /// In en, this message translates to:
+  /// **'Forms'**
+  String get catalogForms;
+
+  /// Filter panel group of nonfiction genres.
+  ///
+  /// In en, this message translates to:
+  /// **'Nonfiction'**
+  String get catalogNonfiction;
+
+  /// No description provided for @catalogCloseFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Close filters'**
+  String get catalogCloseFilters;
+
+  /// Closes the phone filter sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Show 1 result} other{Show {count} results}}'**
+  String catalogShowResults(int count);
+
+  /// Closes the phone filter sheet when the number of results is not known.
+  ///
+  /// In en, this message translates to:
+  /// **'Show results'**
+  String get catalogShowAllResults;
+
+  /// No description provided for @catalogRemoveFilter.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {filter}'**
+  String catalogRemoveFilter(String filter);
 
   /// No description provided for @catalogSeries.
   ///

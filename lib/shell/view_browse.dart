@@ -11,6 +11,8 @@ class ShellBrowsePage extends StatefulWidget {
     required this.dispatch,
     required this.onChosen,
     this.searchFocus,
+    this.filterFocus,
+    this.hostsFilterSheet = true,
   });
   final ShellLayout layout;
   final BrowseModel model;
@@ -19,12 +21,26 @@ class ShellBrowsePage extends StatefulWidget {
   final ValueChanged<ShellSearchChoice> onChosen;
   final FocusNode? searchFocus;
 
+  /// The Filters button's focus node, which takes focus back when the
+  /// filter panel closes; the page owns one when none is given.
+  final FocusNode? filterFocus;
+
+  /// Whether the page raises the phone filter sheet itself. The app shell
+  /// raises it instead, as [ShellBrowseFilterSheet], so it covers the bottom
+  /// bar and hides the whole frame from assistive technology.
+  final bool hostsFilterSheet;
+
   @override
   State<ShellBrowsePage> createState() => _ShellBrowsePageState();
 }
 
 class _ShellBrowsePageState extends State<ShellBrowsePage> {
   late final _query = TextEditingController(text: widget.model.criteria.query);
+
+  /// The filter button, which takes focus back when the panel closes.
+  final _ownFilterButton = FocusNode(debugLabel: 'Search filters');
+  FocusNode get _filterButton => widget.filterFocus ?? _ownFilterButton;
+
   @override
   void didUpdateWidget(ShellBrowsePage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -40,6 +56,7 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
   @override
   void dispose() {
     _query.dispose();
+    _ownFilterButton.dispose();
     super.dispose();
   }
 
@@ -50,19 +67,74 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
     String? Function()? language,
     String? Function()? source,
     CatalogAuthor? Function()? author,
-  }) {
-    final c = widget.model.criteria;
-    widget.dispatch(
-      BrowseChanged((
-        query: query ?? c.query,
-        filter: filter ?? c.filter,
-        category: category == null ? c.category : category(),
-        language: language == null ? c.language : language(),
-        source: source == null ? c.source : source(),
-        author: author == null ? c.author : author(),
-      )),
-    );
+    List<String>? genres,
+  }) => widget.dispatch(
+    _browseChanged(
+      widget.model.criteria,
+      query: query,
+      filter: filter,
+      category: category,
+      language: language,
+      source: source,
+      author: author,
+      genres: genres,
+    ),
+  );
+
+  /// The applied filters as removable chips, in the order they show:
+  /// what Search shows, then the free-book filters, then genres by choice.
+  List<({String label, VoidCallback remove})> _applied(AppLocalizations l10n) {
+    final model = widget.model;
+    final c = model.criteria;
+    return [
+      if (c.filter != BrowseFilter.all)
+        (
+          label: _filterLabel(l10n, c.filter),
+          remove: () => _change(filter: BrowseFilter.all),
+        ),
+      if (c.author case final author?)
+        (label: author.name, remove: () => _change(author: () => null)),
+      if (c.category case final id?)
+        (
+          label: _categoryLabel(id) ?? id,
+          remove: () => _change(category: () => null),
+        ),
+      if (c.language case final language?)
+        (label: language, remove: () => _change(language: () => null)),
+      if (c.source case final id?)
+        (
+          label:
+              model.filters.sources
+                  .where((source) => source.id == id)
+                  .firstOrNull
+                  ?.name ??
+              id,
+          remove: () => _change(source: () => null),
+        ),
+      for (final id in c.genres)
+        (
+          label: switch (model.taxonomy
+              .where((value) => value.id == id)
+              .firstOrNull) {
+            final value? => _taxonomyLabel(
+              context,
+              value.labelEn,
+              value.labelJa,
+            ),
+            null => id,
+          },
+          remove: () => _change(
+            genres: [
+              for (final other in c.genres)
+                if (other != id) other,
+            ],
+          ),
+        ),
+    ];
   }
+
+  void _clearFilters() =>
+      widget.dispatch(_browseCleared(widget.model.criteria));
 
   @override
   Widget build(BuildContext context) {
@@ -84,9 +156,11 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
     }
     final catalog =
         c.filter == BrowseFilter.all || c.filter == BrowseFilter.freeBooks;
-    final browse =
-        c.query.trim().isEmpty && c.category == null && c.author == null;
-    final discovery = browse && c.filter == BrowseFilter.all;
+    final discovery =
+        c.query.trim().isEmpty &&
+        c.filter == BrowseFilter.all &&
+        !browseFreeBooksOnly(c);
+    final applied = _applied(l10n);
     final heading =
         c.author?.name ?? _categoryLabel(c.category) ?? l10n.catalogFreeBooks;
     // Larger screens show mixed results' free books on a cover shelf or, by
@@ -100,7 +174,7 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
       widget.onChosen(choice);
     }
 
-    return ColoredBox(
+    final page = ColoredBox(
       color: palette.canvas,
       child: SafeArea(
         bottom: false,
@@ -132,9 +206,11 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              trailing: _query.text.isEmpty
-                  ? null
-                  : Tooltip(
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_query.text.isNotEmpty)
+                    Tooltip(
                       message: l10n.catalogClearSearch,
                       child: ShadIconButton.ghost(
                         width: ShosaiTokens.sizeTouchTarget,
@@ -143,31 +219,27 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
                         onPressed: () => _change(query: ''),
                       ),
                     ),
+                  _BrowseFilterButton(
+                    focusNode: _filterButton,
+                    count: applied.length,
+                    open: model.filtersOpen,
+                    onPressed: () => widget.dispatch(
+                      model.filtersOpen
+                          ? const BrowseFiltersClosed()
+                          : const BrowseFiltersOpened(),
+                    ),
+                  ),
+                ],
+              ),
               onChanged: (value) => _change(query: value, author: () => null),
               onSubmitted: (_) =>
                   widget.dispatch(const BrowseSearchSubmitted()),
             ),
-            if (!discovery) ...[
+            if (applied.isNotEmpty) ...[
               const SizedBox(height: ShosaiTokens.space3),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  spacing: ShosaiTokens.space2,
-                  children: [
-                    for (final filter in BrowseFilter.values)
-                      ChoiceChip(
-                        label: Text(_filterLabel(l10n, filter)),
-                        selected: c.filter == filter,
-                        onSelected: (_) => _change(
-                          filter: filter,
-                          category: () => null,
-                          language: () => null,
-                          source: () => null,
-                          author: () => null,
-                        ),
-                      ),
-                  ],
-                ),
+              _BrowseAppliedRow(
+                applied: applied,
+                onClear: applied.length > 1 ? _clearFilters : null,
               ),
             ],
             const SizedBox(height: ShosaiTokens.space5),
@@ -214,41 +286,8 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
             ],
             if (model.refreshing) _status(l10n.catalogUpdating),
             if (model.offline) _status(l10n.catalogOffline),
-            if (c.filter == BrowseFilter.freeBooks) ...[
-              Wrap(
-                spacing: ShosaiTokens.space2,
-                runSpacing: ShosaiTokens.space2,
-                children: [
-                  if (model.filters.languages.isNotEmpty)
-                    _filterMenu(
-                      l10n.catalogLanguage,
-                      c.language,
-                      [
-                        for (final value in model.filters.languages)
-                          (value, value),
-                      ],
-                      (v) => _change(language: () => v),
-                    ),
-                  if (model.categories.isNotEmpty)
-                    _filterMenu(
-                      l10n.catalogCategory,
-                      c.category,
-                      [
-                        for (final value in model.categories)
-                          (value.id, value.label),
-                      ],
-                      (v) => _change(category: () => v),
-                    ),
-                  if (model.filters.sources.isNotEmpty)
-                    _filterMenu(l10n.catalogSource, c.source, [
-                      for (final value in model.filters.sources)
-                        (value.id, value.name),
-                    ], (v) => _change(source: () => v)),
-                ],
-              ),
-              const SizedBox(height: ShosaiTokens.space5),
-            ],
             if (c.query.trim().isNotEmpty &&
+                !browseFreeBooksOnly(c) &&
                 (c.filter == BrowseFilter.all ||
                     c.filter == BrowseFilter.yourBooks ||
                     c.filter == BrowseFilter.notes)) ...[
@@ -532,6 +571,42 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
         ),
       ),
     );
+    void close() => widget.dispatch(const BrowseFiltersClosed());
+    if (!model.filtersOpen) return page;
+    // Phones raise the panel as a modal sheet; the app shell hosts it when
+    // it can, so it also covers the bottom bar.
+    if (widget.layout == ShellLayout.phone) {
+      if (!widget.hostsFilterSheet) return page;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeFocus(child: ExcludeSemantics(child: page)),
+          ShellBrowseFilterSheet(
+            layout: widget.layout,
+            model: model,
+            dispatch: widget.dispatch,
+            opener: _filterButton,
+          ),
+        ],
+      );
+    }
+    // Desktop and tablet dock the panel beside the results, which update as
+    // filters change, and Escape closes it from either.
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: page),
+          ShellBrowseFilterSheet(
+            layout: widget.layout,
+            model: model,
+            dispatch: widget.dispatch,
+            opener: _filterButton,
+          ),
+        ],
+      ),
+    );
   }
 
   String? _categoryLabel(String? id) {
@@ -558,51 +633,93 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
       ).copyWith(color: ShellPalette.of(context).inkMuted),
     ),
   );
-  Widget _filterMenu(
-    String label,
-    String? selected,
-    List<(String, String)> values,
-    ValueChanged<String?> onChanged,
-  ) => PopupMenuButton<String>(
-    tooltip: label,
-    onSelected: (value) => onChanged(value.isEmpty ? null : value),
-    itemBuilder: (_) => [
-      CheckedPopupMenuItem(
-        value: '',
-        checked: selected == null,
-        child: Text(AppLocalizations.of(context).catalogAll),
-      ),
-      for (final (id, name) in values)
-        CheckedPopupMenuItem(
-          value: id,
-          checked: selected == id,
-          child: Text(name),
-        ),
-    ],
-    child: Chip(
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: ShosaiTokens.space2,
-        children: [
-          Flexible(
-            child: Text(
-              selected == null
-                  ? label
-                  : values
-                        .firstWhere(
-                          (v) => v.$1 == selected,
-                          orElse: () => (selected, selected),
-                        )
-                        .$2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const Icon(LucideIcons.chevronDown, size: 14),
-        ],
-      ),
-    ),
-  );
 }
+
+/// The search criteria [c] with the given parts replaced.
+BrowseChanged _browseChanged(
+  BrowseCriteria c, {
+  String? query,
+  BrowseFilter? filter,
+  String? Function()? category,
+  String? Function()? language,
+  String? Function()? source,
+  CatalogAuthor? Function()? author,
+  List<String>? genres,
+}) => BrowseChanged((
+  query: query ?? c.query,
+  filter: filter ?? c.filter,
+  category: category == null ? c.category : category(),
+  language: language == null ? c.language : language(),
+  source: source == null ? c.source : source(),
+  author: author == null ? c.author : author(),
+  genres: genres ?? c.genres,
+));
+
+/// How many filters [c] applies, as the applied chips show them.
+int browseAppliedFilters(BrowseCriteria c) =>
+    (c.filter == BrowseFilter.all ? 0 : 1) +
+    (c.author == null ? 0 : 1) +
+    (c.category == null ? 0 : 1) +
+    (c.language == null ? 0 : 1) +
+    (c.source == null ? 0 : 1) +
+    c.genres.length;
+
+/// The search criteria [c] with every filter removed and the query kept.
+BrowseChanged _browseCleared(BrowseCriteria c) => _browseChanged(
+  c,
+  filter: BrowseFilter.all,
+  category: () => null,
+  language: () => null,
+  source: () => null,
+  author: () => null,
+  genres: const [],
+);
+
+Widget _browseFilterMenu(
+  BuildContext context,
+  String label,
+  String? selected,
+  List<(String, String)> values,
+  ValueChanged<String?> onChanged,
+) => PopupMenuButton<String>(
+  tooltip: label,
+  onSelected: (value) => onChanged(value.isEmpty ? null : value),
+  itemBuilder: (_) => [
+    CheckedPopupMenuItem(
+      value: '',
+      checked: selected == null,
+      child: Text(AppLocalizations.of(context).catalogAll),
+    ),
+    for (final (id, name) in values)
+      CheckedPopupMenuItem(
+        value: id,
+        checked: selected == id,
+        child: Text(name),
+      ),
+  ],
+  child: Chip(
+    label: Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: ShosaiTokens.space2,
+      children: [
+        Flexible(
+          child: Text(
+            selected == null
+                ? label
+                : values
+                      .firstWhere(
+                        (v) => v.$1 == selected,
+                        orElse: () => (selected, selected),
+                      )
+                      .$2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const Icon(LucideIcons.chevronDown, size: 14),
+      ],
+    ),
+  ),
+);
 
 /// Precomposed member-cover artwork is bundled for the published categories.
 /// New categories retain member previews until their artwork is generated.
@@ -1053,6 +1170,7 @@ class _CatalogBookPage extends StatelessWidget {
         language: null,
         source: null,
         author: (id: author.id, name: author.name, books: author.books),
+        genres: const [],
       )),
     );
     String year(int value) =>
@@ -1346,7 +1464,7 @@ class _CatalogBookPage extends StatelessWidget {
                   phone: phone,
                 ),
               ],
-              _CatalogAboutBook(details),
+              _CatalogAboutBook(details, dispatch: dispatch),
             ],
           );
     return PopScope(
@@ -1568,8 +1686,9 @@ class _CatalogEyebrow extends StatelessWidget {
 /// The book's long description and its facts, below the acquisition actions.
 /// Each part is omitted when the catalog lacks it, and the section with them.
 class _CatalogAboutBook extends StatelessWidget {
-  const _CatalogAboutBook(this.details);
+  const _CatalogAboutBook(this.details, {required this.dispatch});
   final CatalogBookDetails details;
+  final ValueChanged<BrowseMessage> dispatch;
 
   @override
   Widget build(BuildContext context) {
@@ -1587,9 +1706,13 @@ class _CatalogAboutBook extends StatelessWidget {
       for (final genre in details.genres)
         if (genre.kind == kind) _genreLabel(context, genre),
     ].join(' · ');
-    final facts = [
+    // Each genre is a Link to Search filtered by it (RFD 25).
+    final genres = [
+      for (final genre in details.genres)
+        if (genre.kind == 'genre') genre,
+    ];
+    final facts = <(String, String)>[
       for (final (kind, label) in [
-        ('genre', l10n.catalogGenre),
         ('form', l10n.catalogForm),
         ('audience', l10n.catalogAudience),
       ])
@@ -1616,8 +1739,28 @@ class _CatalogAboutBook extends StatelessWidget {
       final text? when text.isNotEmpty => text,
       _ => null,
     };
-    if (description == null && facts.isEmpty) return const SizedBox.shrink();
+    if (description == null && facts.isEmpty && genres.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final value = shellInterfaceStyle(15, 24).copyWith(color: palette.ink);
+    // [top] lowers a label to the first line of a taller value, such as
+    // Links at their touch height.
+    TableRow row(String label, Widget child, {double top = 0}) => TableRow(
+      children: [
+        Padding(
+          padding: EdgeInsetsDirectional.only(
+            top: top,
+            end: ShosaiTokens.space5,
+            bottom: ShosaiTokens.space1,
+          ),
+          child: Text(label, style: value.copyWith(color: palette.inkMuted)),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: ShosaiTokens.space1),
+          child: child,
+        ),
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1641,7 +1784,7 @@ class _CatalogAboutBook extends StatelessWidget {
                   style: shellEditorialStyle(18, 28, weight: FontWeight.w400),
                 ),
               ),
-        if (facts.isNotEmpty) ...[
+        if (facts.isNotEmpty || genres.isNotEmpty) ...[
           const SizedBox(height: ShosaiTokens.space4),
           Table(
             columnWidths: const {
@@ -1649,27 +1792,43 @@ class _CatalogAboutBook extends StatelessWidget {
               1: FlexColumnWidth(),
             },
             children: [
-              for (final (label, text) in facts)
-                TableRow(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(
-                        end: ShosaiTokens.space5,
-                        bottom: ShosaiTokens.space1,
-                      ),
-                      child: Text(
-                        label,
-                        style: value.copyWith(color: palette.inkMuted),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: ShosaiTokens.space1,
-                      ),
-                      child: Text(text, style: value),
-                    ),
-                  ],
+              if (genres.isNotEmpty)
+                row(
+                  l10n.catalogGenre,
+                  Wrap(
+                    spacing: ShosaiTokens.space4,
+                    children: [
+                      for (final genre in genres)
+                        ShellLink(
+                          key: ValueKey('catalog-genre-${genre.id}'),
+                          label: _genreLabel(context, genre),
+                          style: shellInterfaceStyle(15, 24),
+                          onPressed: () => dispatch(
+                            BrowseChanged((
+                              query: '',
+                              filter: BrowseFilter.all,
+                              category: null,
+                              language: null,
+                              source: null,
+                              author: null,
+                              genres: [genre.id],
+                            )),
+                          ),
+                        ),
+                    ],
+                  ),
+                  top: math.max(
+                    0,
+                    (math.max(
+                              ShosaiTokens.sizeTouchTarget,
+                              shosaiShadButtonHeight(context),
+                            ) -
+                            24 * MediaQuery.textScalerOf(context).scale(1)) /
+                        2,
+                  ),
                 ),
+              for (final (label, text) in facts)
+                row(label, Text(text, style: value)),
             ],
           ),
         ],
@@ -1902,6 +2061,556 @@ class _CatalogAcquisitionControls extends StatelessWidget {
           ],
         ],
       ],
+    );
+  }
+}
+
+/// A taxonomy value's label in the interface language, as [_genreLabel].
+String _taxonomyLabel(BuildContext context, String en, String ja) =>
+    Localizations.localeOf(context).languageCode == 'ja' ? ja : en;
+
+String _facetLabel(BuildContext context, CatalogFacet value) =>
+    _taxonomyLabel(context, value.labelEn, value.labelJa);
+
+/// Genres the filter panel lists under Forms with the form values, and under
+/// Nonfiction; every other genre, including one a later taxonomy adds, is
+/// listed under Fiction.
+const _formGenres = {'poetry', 'plays', 'essays'};
+const _nonfictionGenres = {
+  'biography',
+  'history',
+  'philosophy',
+  'religion',
+  'science',
+  'nature',
+  'technology',
+  'medicine',
+  'society',
+  'business',
+  'language',
+  'arts',
+  'travel',
+  'reference',
+};
+
+/// The search field's filter button, with the number of applied filters.
+class _BrowseFilterButton extends StatelessWidget {
+  const _BrowseFilterButton({
+    required this.focusNode,
+    required this.count,
+    required this.open,
+    required this.onPressed,
+  });
+  final FocusNode focusNode;
+  final int count;
+  final bool open;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final label = count == 0
+        ? l10n.catalogFilters
+        : l10n.catalogFiltersApplied(count);
+    // One labelled button for assistive technology, reflecting the focus of
+    // the button below, which owns keyboard focus and activation.
+    return ListenableBuilder(
+      listenable: focusNode,
+      builder: (context, child) => Semantics(
+        container: true,
+        button: true,
+        toggled: open,
+        label: label,
+        focusable: focusNode.canRequestFocus,
+        focused: focusNode.hasFocus,
+        onFocus: focusNode.requestFocus,
+        onTap: onPressed,
+        excludeSemantics: true,
+        child: child,
+      ),
+      child: Tooltip(
+        message: l10n.catalogFilters,
+        child: ShadIconButton.ghost(
+          key: const ValueKey('browse-filter-button'),
+          focusNode: focusNode,
+          width: ShosaiTokens.sizeTouchTarget,
+          height: ShosaiTokens.sizeTouchTarget,
+          foregroundColor: count > 0 || open ? palette.accent : null,
+          // The count rides the icon's corner, so the button keeps its
+          // touch size at every text scale.
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(LucideIcons.slidersHorizontal, size: 20),
+              if (count > 0)
+                PositionedDirectional(
+                  top: -9,
+                  end: -12,
+                  child: MediaQuery.withNoTextScaling(
+                    child: ShellCount(count: count),
+                  ),
+                ),
+            ],
+          ),
+          onPressed: onPressed,
+        ),
+      ),
+    );
+  }
+}
+
+/// The applied filters as one row of removable chips. The row scrolls
+/// sideways with an edge fade when it is wider than the screen, and ends
+/// with Clear all when [onClear] is given.
+class _BrowseAppliedRow extends StatelessWidget {
+  const _BrowseAppliedRow({required this.applied, this.onClear});
+  final List<({String label, VoidCallback remove})> applied;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final row = SingleChildScrollView(
+      key: const ValueKey('browse-applied-filters'),
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        spacing: ShosaiTokens.space2,
+        children: [
+          for (final filter in applied)
+            InputChip(
+              label: Text(filter.label),
+              selected: true,
+              showCheckmark: false,
+              onPressed: filter.remove,
+              onDeleted: filter.remove,
+              deleteIcon: const Icon(LucideIcons.x, size: 16),
+              deleteButtonTooltipMessage: l10n.catalogRemoveFilter(
+                filter.label,
+              ),
+            ),
+          if (onClear case final clear?)
+            ShellLink(
+              label: l10n.catalogClearFilters,
+              style: shellInterfaceStyle(14, 20),
+              onPressed: clear,
+            ),
+          const SizedBox(width: ShosaiTokens.space5),
+        ],
+      ),
+    );
+    // The mask keeps only alpha: opaque ink shows the row, clear ink fades it.
+    final ink = ShellPalette.of(context).ink;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => LinearGradient(
+        begin: AlignmentDirectional.centerStart,
+        end: AlignmentDirectional.centerEnd,
+        colors: [ink, ink, ink.withValues(alpha: 0)],
+        stops: [0, 1 - math.min(1, 28 / math.max(1, bounds.width)), 1],
+      ).createShader(bounds, textDirection: Directionality.of(context)),
+      child: row,
+    );
+  }
+}
+
+/// The filter panel (RFD 25, Search filters): what Search shows, the
+/// free-book menus, then audiences and genres with their counts. Only values
+/// with books in the chosen scope are listed. Desktop and tablet dock it at
+/// the panel width; phones raise it as a modal sheet with a Show results
+/// button, which the app shell hosts over its whole frame.
+class ShellBrowseFilterSheet extends StatefulWidget {
+  const ShellBrowseFilterSheet({
+    super.key,
+    required this.layout,
+    required this.model,
+    required this.dispatch,
+    this.opener,
+  });
+  final ShellLayout layout;
+  final BrowseModel model;
+  final ValueChanged<BrowseMessage> dispatch;
+
+  /// The control that opened the panel, which takes focus back on close.
+  final FocusNode? opener;
+
+  @override
+  State<ShellBrowseFilterSheet> createState() => _BrowseFilterPanelState();
+}
+
+class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
+  /// The panel takes focus when it opens, so Escape and Tab start in it,
+  /// and returns focus to its opener when it closes.
+  final _scope = FocusScopeNode(debugLabel: 'Search filter panel');
+
+  ShellLayout get layout => widget.layout;
+  BrowseModel get model => widget.model;
+  int get applied => browseAppliedFilters(model.criteria);
+  void onClear() => widget.dispatch(_browseCleared(model.criteria));
+  void onClose() => widget.dispatch(const BrowseFiltersClosed());
+  void onChange({
+    BrowseFilter? filter,
+    String? Function()? category,
+    String? Function()? language,
+    String? Function()? source,
+    CatalogAuthor? Function()? author,
+    List<String>? genres,
+  }) => widget.dispatch(
+    _browseChanged(
+      model.criteria,
+      filter: filter,
+      category: category,
+      language: language,
+      source: source,
+      author: author,
+      genres: genres,
+    ),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scope.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    final opener = widget.opener;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (opener?.context?.mounted ?? false) opener!.requestFocus();
+    });
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final c = model.criteria;
+    final catalog =
+        c.filter == BrowseFilter.all || c.filter == BrowseFilter.freeBooks;
+    Widget heading(String text) => Padding(
+      padding: const EdgeInsets.only(
+        top: ShosaiTokens.space5,
+        bottom: ShosaiTokens.space2,
+      ),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: shellInterfaceStyle(
+            14,
+            20,
+            weight: FontWeight.w600,
+          ).copyWith(color: palette.ink),
+        ),
+      ),
+    );
+    Widget group(String text) => Padding(
+      padding: const EdgeInsets.only(
+        top: ShosaiTokens.space2,
+        bottom: ShosaiTokens.space2,
+      ),
+      child: Text(
+        text.toUpperCase(),
+        style: shellInterfaceStyle(
+          11,
+          14,
+          weight: FontWeight.w600,
+        ).copyWith(color: palette.inkMuted, letterSpacing: .88),
+      ),
+    );
+    Widget values(Iterable<CatalogFacet> facets) => Wrap(
+      spacing: ShosaiTokens.space2,
+      runSpacing: ShosaiTokens.space2,
+      children: [
+        for (final value in facets)
+          FilterChip(
+            key: ValueKey('browse-filter-${value.id}'),
+            label: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: ShosaiTokens.space2,
+              children: [
+                Flexible(child: Text(_facetLabel(context, value))),
+                ShellCount(count: value.books),
+              ],
+            ),
+            selected: c.genres.contains(value.id),
+            showCheckmark: false,
+            onSelected: (selected) => onChange(
+              genres: selected
+                  ? [...c.genres, value.id]
+                  : [
+                      for (final id in c.genres)
+                        if (id != value.id) id,
+                    ],
+            ),
+          ),
+      ],
+    );
+    final facets = catalog ? model.facets.values : const <CatalogFacet>[];
+    final audiences = [
+      for (final value in facets)
+        if (value.kind == 'audience') value,
+    ];
+    final genreGroups = [
+      (
+        l10n.catalogFiction,
+        [
+          for (final value in facets)
+            if (value.kind == 'genre' &&
+                !_formGenres.contains(value.id) &&
+                !_nonfictionGenres.contains(value.id))
+              value,
+        ],
+      ),
+      (
+        l10n.catalogForms,
+        [
+          for (final value in facets)
+            if (value.kind == 'form' ||
+                (value.kind == 'genre' && _formGenres.contains(value.id)))
+              value,
+        ],
+      ),
+      (
+        l10n.catalogNonfiction,
+        [
+          for (final value in facets)
+            if (value.kind == 'genre' && _nonfictionGenres.contains(value.id))
+              value,
+        ],
+      ),
+    ];
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  l10n.catalogFilters,
+                  style: shellEditorialStyle(20, 24),
+                ),
+              ),
+            ),
+            Tooltip(
+              message: l10n.catalogCloseFilters,
+              child: ShadIconButton.ghost(
+                key: const ValueKey('browse-filter-close'),
+                width: ShosaiTokens.sizeTouchTarget,
+                height: ShosaiTokens.sizeTouchTarget,
+                icon: const Icon(LucideIcons.x, size: 18),
+                onPressed: onClose,
+              ),
+            ),
+          ],
+        ),
+        heading(l10n.catalogShow),
+        Wrap(
+          spacing: ShosaiTokens.space2,
+          runSpacing: ShosaiTokens.space2,
+          children: [
+            for (final filter in BrowseFilter.values)
+              ChoiceChip(
+                label: Text(_filterLabel(l10n, filter)),
+                selected: c.filter == filter,
+                onSelected: (_) =>
+                    filter == BrowseFilter.all ||
+                        filter == BrowseFilter.freeBooks
+                    ? onChange(filter: filter)
+                    // The reader's books, notes and authors carry no
+                    // free-book metadata, so its filters drop away.
+                    : onChange(
+                        filter: filter,
+                        category: () => null,
+                        language: () => null,
+                        source: () => null,
+                        author: () => null,
+                        genres: const [],
+                      ),
+              ),
+          ],
+        ),
+        if (catalog &&
+            (model.filters.languages.isNotEmpty ||
+                model.filters.sources.isNotEmpty)) ...[
+          const SizedBox(height: ShosaiTokens.space3),
+          Wrap(
+            spacing: ShosaiTokens.space2,
+            runSpacing: ShosaiTokens.space2,
+            children: [
+              if (model.filters.languages.isNotEmpty)
+                _browseFilterMenu(
+                  context,
+                  l10n.catalogLanguage,
+                  c.language,
+                  [for (final value in model.filters.languages) (value, value)],
+                  (v) => onChange(language: () => v),
+                ),
+              if (model.filters.sources.isNotEmpty)
+                _browseFilterMenu(context, l10n.catalogSource, c.source, [
+                  for (final value in model.filters.sources)
+                    (value.id, value.name),
+                ], (v) => onChange(source: () => v)),
+            ],
+          ),
+        ],
+        if (audiences.isNotEmpty) ...[
+          heading(l10n.catalogFor),
+          values(audiences),
+        ],
+        if (genreGroups.any((g) => g.$2.isNotEmpty)) ...[
+          heading(l10n.catalogGenre),
+          for (final (name, members) in genreGroups)
+            if (members.isNotEmpty) ...[group(name), values(members)],
+        ],
+      ],
+    );
+    if (layout != ShellLayout.phone) {
+      return CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
+        child: FocusScope(
+          node: _scope,
+          child: Container(
+            key: const ValueKey('browse-filter-panel'),
+            width: ShosaiTokens.sizePanelWidth,
+            decoration: BoxDecoration(
+              color: palette.chrome,
+              border: BorderDirectional(start: BorderSide(color: palette.line)),
+            ),
+            child: SafeArea(
+              left: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: content,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final size = MediaQuery.sizeOf(context);
+    final buttonHeight = math.max(
+      ShosaiTokens.sizeTouchTarget,
+      shosaiShadButtonHeight(context),
+    );
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) onClose();
+      },
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
+        child: FocusScope(
+          node: _scope,
+          child: Semantics(
+            scopesRoute: true,
+            explicitChildNodes: true,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: ModalBarrier(
+                    color: palette.dark
+                        ? ShosaiTokens.colorDarkScrim
+                        : ShosaiTokens.colorLightScrim,
+                    onDismiss: onClose,
+                    semanticsLabel: l10n.catalogCloseFilters,
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: size.height * .88,
+                      maxWidth: 640,
+                    ),
+                    child: Material(
+                      key: const ValueKey('browse-filter-sheet'),
+                      color: palette.chrome,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(ShosaiTokens.radiusLg),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: SafeArea(
+                        top: false,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 36,
+                                height: 4,
+                                margin: const EdgeInsets.symmetric(
+                                  vertical: ShosaiTokens.space2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.lineStrong,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                            Flexible(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: ShosaiTokens.space4,
+                                ),
+                                child: content,
+                              ),
+                            ),
+                            Container(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  top: BorderSide(color: palette.line),
+                                ),
+                              ),
+                              padding: const EdgeInsets.all(
+                                ShosaiTokens.space4,
+                              ),
+                              child: Row(
+                                spacing: ShosaiTokens.space4,
+                                children: [
+                                  if (applied > 0)
+                                    ShellLink(
+                                      label: l10n.catalogClearFilters,
+                                      onPressed: onClear,
+                                    ),
+                                  Expanded(
+                                    child: ShadButton(
+                                      key: const ValueKey('browse-filter-show'),
+                                      height: buttonHeight,
+                                      onPressed: onClose,
+                                      child: Text(
+                                        catalog &&
+                                                !model.facetsBusy &&
+                                                browseFreeBooksOnly(c)
+                                            ? l10n.catalogShowResults(
+                                                model.facets.books,
+                                              )
+                                            : l10n.catalogShowAllResults,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
