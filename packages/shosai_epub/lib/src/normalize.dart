@@ -1965,19 +1965,29 @@ class _NormalizeContext {
             span.text.isEmpty || _isAsciiWhitespace(span.text.runes.last);
         continue;
       }
-      final normalized = StringBuffer();
-      for (final rune in span.text.runes) {
-        if (_isAsciiWhitespace(rune)) {
-          if (!atStartOrWhitespace) {
-            normalized.write(' ');
-            atStartOrWhitespace = true;
+      final text = span.text;
+      StringBuffer? normalized;
+      var copyFrom = 0;
+      // Only ASCII whitespace changes. Scan code units without rebuilding
+      // unchanged text; copied slices keep supplementary characters intact.
+      for (var index = 0; index < text.length; index++) {
+        final unit = text.codeUnitAt(index);
+        if (_isAsciiWhitespace(unit)) {
+          if (atStartOrWhitespace || unit != 0x20) {
+            normalized ??= StringBuffer();
+            normalized.write(text.substring(copyFrom, index));
+            if (!atStartOrWhitespace) normalized.write(' ');
+            copyFrom = index + 1;
           }
+          atStartOrWhitespace = true;
         } else {
-          normalized.writeCharCode(rune);
           atStartOrWhitespace = false;
         }
       }
-      span.text = normalized.toString();
+      if (normalized != null) {
+        normalized.write(text.substring(copyFrom));
+        span.text = normalized.toString();
+      }
     }
     int? trimRawEnd;
     for (var index = spans.length - 1; index >= 0; index--) {
