@@ -104,6 +104,7 @@ Future<void> main(List<String> args) async {
     if (gate.stopped case final reason?) {
       stdout.writeln('Aozora stopped for this run: $reason');
     }
+    await gate.cooldown();
   } on Exception catch (error) {
     stderr.writeln('Genre classification failed: $error');
     exitCode = 1;
@@ -676,6 +677,16 @@ final class AozoraGate {
   }
 
   void stop(Object reason) => _stopped ??= reason;
+
+  /// Completes once a cooldown [defer] set has passed, at once when Aozora
+  /// is stopped. The run waits on it before it exits, so the next batch's
+  /// process, which starts with a fresh gate, cannot cut the wait short.
+  Future<void> cooldown() async {
+    final wait = _notBefore.difference(DateTime.now());
+    if (_stopped == null && wait > Duration.zero) {
+      await Future<void>.delayed(wait);
+    }
+  }
 }
 
 /// Aozora asked not to be fetched again in this run.
@@ -728,12 +739,15 @@ FetchAozoraContext aozoraFetcher(
   // Works failing one after another mean Aozora is down or refusing us:
   // after [_maxConsecutiveFailures], no more requests this run.
   var failures = 0;
+  // A work counts as fetched only once its context is built, so texts that
+  // will not decode count as failures too.
   return (card, xhtml) async {
-    final Uint8List cardBytes, textBytes;
     try {
-      cardBytes = await get(card);
-      textBytes = await get(xhtml);
+      final page = utf8.decode(await get(card), allowMalformed: true);
+      final text = aozoraOpening(decodeCp932(await get(xhtml)));
+      final context = aozoraCardContext(page, opening: text);
       failures = 0;
+      return context;
     } on AozoraStopped {
       rethrow;
     } on Object {
@@ -742,9 +756,6 @@ FetchAozoraContext aozoraFetcher(
       }
       rethrow;
     }
-    final page = utf8.decode(cardBytes, allowMalformed: true);
-    final text = aozoraOpening(decodeCp932(textBytes));
-    return aozoraCardContext(page, opening: text);
   };
 }
 

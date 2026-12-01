@@ -637,6 +637,13 @@ void main() {
       throwsA(isA<HttpStatusException>()),
     );
     final failedAt = sent.last;
+    // The run waits out the cooldown before it exits, so the next batch's
+    // process does not start inside it.
+    await gate.cooldown();
+    expect(
+      DateTime.now().difference(failedAt),
+      greaterThanOrEqualTo(const Duration(milliseconds: 990)),
+    );
     await fetch(Uri.parse('https://www.aozora.gr.jp/cards/1/card2.html'), text);
     expect(
       sent.last.difference(failedAt),
@@ -673,6 +680,26 @@ void main() {
     );
     expect(requests, 10);
     expect(await fetch(kept, text), {'opening_text': 'A'});
+  });
+
+  test('texts that do not decode count as failed works', () async {
+    final gate = AozoraGate(interval: Duration.zero);
+    var requests = 0;
+    final fetch = aozoraFetcher(gate, (uri) async {
+      requests++;
+      return uri.path.contains('files')
+          ? Uint8List.fromList([0x81])
+          : Uint8List.fromList(utf8.encode('<html></html>'));
+    });
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/1.html');
+    for (var i = 1; i <= 10; i++) {
+      await expectLater(
+        fetch(Uri.parse('https://www.aozora.gr.jp/cards/1/card$i.html'), text),
+        throwsA(isNot(isA<AozoraStopped>())),
+      );
+    }
+    expect(gate.stopped, isNotNull);
+    expect(requests, 20);
   });
 
   test('evidence rows need both URLs and nothing else', () {
