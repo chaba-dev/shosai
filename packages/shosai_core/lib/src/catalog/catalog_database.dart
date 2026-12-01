@@ -112,6 +112,15 @@ typedef CatalogBookDetails = ({
 
 const catalogMoreByAuthorLimit = 12;
 
+/// The audience of books restricted to readers 18 or older (RFD 25). Where
+/// a query takes `adult: false`, books with it are left out.
+const catalogAdultAudience = 'adult';
+
+/// A condition that book [column] is not for adults only.
+String _notAdult(String column) =>
+    '''NOT EXISTS (SELECT 1 FROM book_genres ag WHERE ag.book_id=$column
+    AND ag.genre_id='$catalogAdultAudience')''';
+
 bool catalogMatches(String path, CatalogManifest candidate) {
   if (!File(path).existsSync()) return false;
   try {
@@ -411,8 +420,9 @@ List<CatalogBook> searchCatalog(
   String? author,
   List<String> genres,
   int limit,
-  int offset,
-) {
+  int offset, {
+  required bool adult,
+}) {
   if (!File(path).existsSync()) return const [];
   return _read(path, (db) {
     final (from, values) = _scope(
@@ -423,6 +433,7 @@ List<CatalogBook> searchCatalog(
       source,
       author,
       genres,
+      adult: adult,
     );
     final rows = db.select(
       'SELECT b.id, b.title $from '
@@ -464,8 +475,9 @@ CatalogFacets catalogFacets(
   String? language,
   String? source,
   String? author,
-  List<String> genres,
-) {
+  List<String> genres, {
+  required bool adult,
+}) {
   if (!File(path).existsSync()) return (books: 0, values: const []);
   return _read(path, (db) {
     final (from, values) = _scope(
@@ -476,6 +488,7 @@ CatalogFacets catalogFacets(
       source,
       author,
       genres,
+      adult: adult,
     );
     final books =
         db.select('SELECT COUNT(*) AS n $from', values).single['n'] as int;
@@ -489,6 +502,7 @@ CatalogFacets catalogFacets(
         source,
         author,
         genres,
+        adult: adult,
         exceptKind: kind,
       );
       counted.addAll(
@@ -523,7 +537,9 @@ CatalogFacets catalogFacets(
 /// The FROM and WHERE clauses, over `books b`, and their values for a
 /// search. Chosen [genres] match any value of their kind and every kind
 /// chosen, except [exceptKind]; an ID the catalog does not know matches
-/// nothing. The search index is joined only for a query.
+/// nothing. Without [adult], adult books are left out, so the adult value
+/// counts no books and is not offered. The search index is joined only for
+/// a query.
 (String, List<Object?>) _scope(
   Database db,
   String query,
@@ -532,10 +548,11 @@ CatalogFacets catalogFacets(
   String? source,
   String? author,
   List<String> genres, {
+  required bool adult,
   String? exceptKind,
 }) {
   final folded = caseFold(query.trim());
-  final where = <String>[];
+  final where = <String>[if (!adult) _notAdult('b.id')];
   final values = <Object?>[];
   if (folded.isNotEmpty) {
     if (folded.runes.length >= 3) {
@@ -595,7 +612,7 @@ CatalogFacets catalogFacets(
   );
 }
 
-List<CatalogCategory> catalogCategories(String path) {
+List<CatalogCategory> catalogCategories(String path, {required bool adult}) {
   if (!File(path).existsSync()) return const [];
   return _read(
     path,
@@ -603,6 +620,7 @@ List<CatalogCategory> catalogCategories(String path) {
       db
           .select('''SELECT c.id, c.label, COUNT(*) AS n
     FROM categories c JOIN book_categories bc ON bc.category_id=c.id
+    ${adult ? '' : 'WHERE ${_notAdult('bc.book_id')}'}
     GROUP BY c.id ORDER BY c.label COLLATE NOCASE, c.id''')
           .map(
             (row) => (
@@ -619,8 +637,9 @@ List<CatalogCategory> catalogCategories(String path) {
 /// before joining books; bundled artwork needs no member lookup at all.
 Map<String, List<CatalogBook>> catalogCategoryPreviews(
   String path,
-  List<String> categoryIds,
-) {
+  List<String> categoryIds, {
+  required bool adult,
+}) {
   if (!File(path).existsSync()) return const {};
   return _read(path, (db) {
     final previews = <String, List<CatalogBook>>{};
@@ -628,6 +647,7 @@ Map<String, List<CatalogBook>> catalogCategoryPreviews(
       final rows = db.select(
         '''SELECT b.id, b.title FROM (
         SELECT book_id FROM book_categories WHERE category_id=?
+        ${adult ? '' : 'AND ${_notAdult('book_categories.book_id')}'}
         ORDER BY book_id LIMIT 2
       ) bc JOIN books b ON b.id=bc.book_id ORDER BY b.id''',
         [id],
@@ -647,8 +667,9 @@ List<CatalogAuthor> catalogAuthors(
   String path,
   String query,
   int limit,
-  int offset,
-) {
+  int offset, {
+  required bool adult,
+}) {
   if (!File(path).existsSync()) return const [];
   return _read(path, (db) {
     // Author names are small enough to filter outside FTS, using the same
@@ -659,7 +680,8 @@ List<CatalogAuthor> catalogAuthors(
     final rows = db.select('''SELECT a.id, a.name, d.display_name,
       COUNT(*) AS n FROM authors a
       JOIN book_authors ba ON ba.author_id=a.id
-      LEFT JOIN author_details d ON d.author_id=a.id GROUP BY a.id
+      LEFT JOIN author_details d ON d.author_id=a.id
+      ${adult ? '' : 'WHERE ${_notAdult('ba.book_id')}'} GROUP BY a.id
       ORDER BY a.sort_name COLLATE NOCASE, a.id''');
     return List.unmodifiable(
       rows
@@ -700,14 +722,18 @@ CatalogFilters catalogFilters(String path) {
   );
 }
 
-CatalogBookDetails? catalogBook(String path, String id) {
+/// Book [id]'s details. An adult book is found either way, as a link to it
+/// names it; without [adult], other adult books are left out of
+/// `moreByAuthor` and the author's book counts.
+CatalogBookDetails? catalogBook(String path, String id, {required bool adult}) {
   if (!File(path).existsSync()) return null;
   return _read(path, (db) {
     final rows = db.select('SELECT id, title FROM books WHERE id=?', [id]);
     if (rows.isEmpty) return null;
     final authors = db.select(
       '''SELECT a.id, a.name, d.display_name, d.birth_year, d.death_year,
-      (SELECT COUNT(*) FROM book_authors x WHERE x.author_id=a.id) AS n
+      (SELECT COUNT(*) FROM book_authors x WHERE x.author_id=a.id
+        ${adult ? '' : 'AND ${_notAdult('x.book_id')}'}) AS n
       FROM book_authors ba JOIN authors a ON a.id=ba.author_id
       LEFT JOIN author_details d ON d.author_id=a.id
       WHERE ba.book_id=? ORDER BY ba.position''',
@@ -827,6 +853,7 @@ CatalogBookDetails? catalogBook(String path, String id) {
                     '''SELECT b.id, b.title FROM book_authors ba
               JOIN books b ON b.id=ba.book_id
               WHERE ba.author_id=? AND ba.book_id<>?
+              ${adult ? '' : 'AND ${_notAdult('b.id')}'}
               ORDER BY b.title COLLATE NOCASE, b.id LIMIT ?''',
                     [authors.first['id'], id, catalogMoreByAuthorLimit],
                   )
