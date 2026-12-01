@@ -99,8 +99,10 @@ jobs:
       - uses: ./.github/actions/pdfium-archives
       - name: Run all Flutter tests using the available CPUs
         run: |
-          nix develop .#ci --command bash -c \
-            'flutter test --concurrency="$(python3 -c "import os; print(os.process_cpu_count())")"'
+          nix develop .#ci --command python3 - <<'PY'
+          import os
+          os.execvp("flutter", ["flutter", "test", f"--concurrency={os.process_cpu_count()}"])
+          PY
       - name: Run all Dart package suites
         # Keep running these independent suites when the Flutter tests fail.
         if: ${{ !cancelled() }}
