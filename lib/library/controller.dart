@@ -7,6 +7,7 @@ import 'package:shosai_core/shosai_core.dart'
         maxSelectedImportPaths,
         BookLocator,
         BookEdition,
+        EditionPage,
         BookFormat,
         LibrarySort,
         CancellationToken,
@@ -521,7 +522,11 @@ class LibraryController implements Listenable {
                       ]
                     : message.page.books.map(_withoutCover).toList(),
               ),
-              sourceFiles: message.sourceFiles,
+              sourceFiles: List.unmodifiable(
+                message.append && message.editions != null
+                    ? [..._model.sourceFiles, ...message.sourceFiles]
+                    : message.sourceFiles,
+              ),
               editions: message.editions == null
                   ? null
                   : List<BookEdition>.unmodifiable(
@@ -564,7 +569,7 @@ class LibraryController implements Listenable {
               when loaded.librarySort != message.sort) {
             _saveSettings();
           }
-          if (!message.append && !message.cached) {
+          if (!message.cached) {
             _previewSources(message.sourceFiles);
           }
         }
@@ -741,7 +746,7 @@ class LibraryController implements Listenable {
             _bridge is LibraryEditionsHost &&
             !_readerActive &&
             !_model.busy) {
-          _load();
+          _load(preserveVisible: true);
         }
         _disposeBridgeIfIdle();
       case _LibraryCleanupStatusChanged():
@@ -961,7 +966,11 @@ class LibraryController implements Listenable {
         protection: book.protection,
       );
 
-  void _load({bool append = false, bool refreshSources = false}) {
+  void _load({
+    bool append = false,
+    bool refreshSources = false,
+    bool preserveVisible = false,
+  }) {
     if (_closing) return;
     for (final cancellation in _loadCancellations) {
       _bridge.cancel(id: cancellation);
@@ -972,6 +981,9 @@ class LibraryController implements Listenable {
     final sort = _model.sort;
     final sortChosen = _sortChosen;
     final offset = append ? _model.shelfLength : 0;
+    final visibleCount = preserveVisible && _model.shelfLength > libraryPageSize
+        ? _model.shelfLength
+        : libraryPageSize;
     late final BigInt cancellation;
     try {
       cancellation = _bridge.createCancellation();
@@ -996,15 +1008,13 @@ class LibraryController implements Listenable {
     _foregroundCancellations.add(cancellation);
     _loadCancellations.add(cancellation);
     _beginEffect(loading: true);
-    // The load effect owns the collection's loading state: the skeleton shows
-    // for a first-page load and the grid stays for an appended page, exactly as
-    // the reference's `library_loading && library_offset == 0` branch does.
+    // Regrouping loaded previews must not unmount the scrolled shelf.
     _emit(
       _model.copyWith(
         loading: true,
         provisional: const [],
         showingScanShelf: false,
-        loadingMore: append,
+        loadingMore: append || preserveVisible,
         discoveryProgress: null,
       ),
     );
@@ -1027,6 +1037,7 @@ class LibraryController implements Listenable {
             : sort;
         final host = _bridge;
         var sourceFiles = <LibrarySourceFile>[];
+        var sourceLocations = <String>[];
         String? discoveryError;
         String? sourceWarning;
         var sourcesRequireReconnect = false;
@@ -1039,7 +1050,7 @@ class LibraryController implements Listenable {
           List<LibrarySourceFile> files, {
           bool cached = false,
         }) async {
-          final sourceFiles = files
+          var sourceFiles = files
               .where((f) => host is LibraryEditionsHost || matches(f))
               .toList();
           sourceFiles.sort(
@@ -1056,19 +1067,33 @@ class LibraryController implements Listenable {
           List<BookEdition>? editions;
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
-            final grouped = await (host as LibraryEditionsHost).editionPage(
-              sources: [for (final file in sourceFiles) file.locator],
-              query: query,
-              format: format == null
-                  ? null
-                  : BookFormat.values.byName(format.name),
-              sort: LibrarySort.values.byName(pageSort.name),
-              limit: libraryPageSize,
-              offset: offset,
-              cancellationId: cancellation,
-            );
-            discovery.throwIfCancelled();
-            editions = grouped.editions;
+            editions = <BookEdition>[];
+            late EditionPage grouped;
+            do {
+              grouped = await (host as LibraryEditionsHost).editionPage(
+                sourceLocations: sourceLocations,
+                query: query,
+                format: format == null
+                    ? null
+                    : BookFormat.values.byName(format.name),
+                sort: LibrarySort.values.byName(pageSort.name),
+                limit: libraryPageSize,
+                offset: offset + editions.length,
+                cancellationId: cancellation,
+              );
+              discovery.throwIfCancelled();
+              editions.addAll(grouped.editions);
+            } while (grouped.hasMore &&
+                grouped.editions.isNotEmpty &&
+                editions.length < visibleCount);
+            if (host is LibraryFoldersHost) {
+              sourceFiles = await (host as LibraryFoldersHost).folders
+                  .sourceFiles([
+                    for (final edition in editions)
+                      for (final file in edition.files) ?file.locator,
+                  ]);
+              discovery.throwIfCancelled();
+            }
             page = FlutterLibraryPage(
               books: [
                 for (final e in editions)
@@ -1105,42 +1130,60 @@ class LibraryController implements Listenable {
           final folders = (host as LibraryFoldersHost).folders;
           final provisional = <BookLocator, LibrarySourceFile>{};
           try {
-            sourceFiles = await folders.discover(
-              refresh: refreshSources,
-              cancellation: discovery,
-              onCached: append
-                  ? null
-                  : (files) async {
-                      sourceFiles = files;
-                      await publishPage(files, cached: true);
-                    },
-              onBatch: append
-                  ? null
-                  : (id, changed, files) {
-                      if (changed.isEmpty) {
-                        provisional.removeWhere(
-                          (key, _) => key.locationId == id,
-                        );
-                      } else {
-                        for (final key in changed) {
-                          provisional.remove((locationId: id, key: key));
-                        }
-                        for (final f in files.where(matches)) {
-                          if (provisional.length < libraryPageSize) {
-                            provisional[f.locator] = f;
-                          }
-                        }
-                      }
-                      dispatch(
-                        _LibraryProvisional(
-                          revision,
-                          List.unmodifiable(provisional.values),
-                        ),
-                      );
-                    },
-              onProgress: (progress) =>
-                  dispatch(_LibraryDiscoveryProgressed(revision, progress)),
-            );
+            void batch(
+              String id,
+              List<String> changed,
+              List<LibrarySourceFile> files,
+            ) {
+              if (changed.isEmpty) {
+                provisional.removeWhere((key, _) => key.locationId == id);
+              } else {
+                for (final key in changed) {
+                  provisional.remove((locationId: id, key: key));
+                }
+                for (final f in files.where(matches)) {
+                  if (provisional.length < libraryPageSize) {
+                    provisional[f.locator] = f;
+                  }
+                }
+              }
+              dispatch(
+                _LibraryProvisional(
+                  revision,
+                  List.unmodifiable(provisional.values),
+                ),
+              );
+            }
+
+            void progress(LibraryDiscoveryProgress value) =>
+                dispatch(_LibraryDiscoveryProgressed(revision, value));
+            if (host is LibraryEditionsHost) {
+              sourceLocations = await folders.discoverLocations(
+                refresh: refreshSources,
+                cancellation: discovery,
+                onCached: append
+                    ? null
+                    : (locations) async {
+                        sourceLocations = locations;
+                        await publishPage(const [], cached: true);
+                      },
+                onBatch: append ? null : batch,
+                onProgress: progress,
+              );
+            } else {
+              sourceFiles = await folders.discover(
+                refresh: refreshSources,
+                cancellation: discovery,
+                onCached: append
+                    ? null
+                    : (files) async {
+                        sourceFiles = files;
+                        await publishPage(files, cached: true);
+                      },
+                onBatch: append ? null : batch,
+                onProgress: progress,
+              );
+            }
             final warnings = folders.scanWarnings;
             if (warnings.isNotEmpty) {
               sourcesRequireReconnect = warnings.any(

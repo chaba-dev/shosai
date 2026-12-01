@@ -93,6 +93,91 @@ void main() {
   });
 
   test(
+    'source pages retain only loaded files and preview appended pages',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final source = Directory('${directory.path}/source')..createSync();
+      for (var i = 0; i < 121; i++) {
+        File(
+          '${source.path}/Synthetic ${i.toString().padLeft(3, '0')}.cbz',
+        ).writeAsBytesSync(const []);
+      }
+      await data.folders.add(
+        LibraryConnection('synthetic', 'Synthetic', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      final bridge = ApplicationBridge(data);
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      Future<void> ready(int visible) async {
+        for (var i = 0; i < 500; i++) {
+          final model = controller.model;
+          if (model.loaded &&
+              !model.loading &&
+              !model.busy &&
+              model.editions?.length == visible &&
+              model.sourceFiles.every((file) => file.preview != null)) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        fail('Page/previews did not settle: ${controller.model.error}');
+      }
+
+      controller.dispatch(const LibraryStarted());
+      await ready(libraryPageSize);
+      expect(controller.model.bookCount, 121);
+      expect(controller.model.sourceFiles, hasLength(libraryPageSize));
+      expect((await data.locations.previews()), hasLength(libraryPageSize));
+      final first = controller.model.editions!.first.id;
+      final appendStates = <LibraryCollectionState>[];
+      void observeAppend() =>
+          appendStates.add(controller.model.collectionState);
+      controller.addListener(observeAppend);
+      controller.dispatch(const LibraryMoreRequested());
+      await ready(libraryPageSize * 2);
+      controller.removeListener(observeAppend);
+      expect(appendStates, isNotEmpty);
+      expect(appendStates, everyElement(LibraryCollectionState.ready));
+      expect(controller.model.editions!.first.id, first);
+      expect(controller.model.sourceFiles, hasLength(libraryPageSize * 2));
+      expect((await data.locations.previews()), hasLength(libraryPageSize * 2));
+      controller.dispatch(const LibraryQueryChanged('Synthetic 11'));
+      await ready(10);
+      expect(controller.model.sourceFiles, hasLength(10));
+      expect(controller.model.editions!.map((e) => e.displayFile.title), [
+        for (var i = 110; i < 120; i++) 'Synthetic $i',
+      ]);
+      expect(controller.model.hasMore, isFalse);
+      final cachedCounts = <int>[];
+      void observeCached() {
+        if (controller.model.showingScanShelf) {
+          cachedCounts.add(controller.model.sourceFiles.length);
+        }
+      }
+
+      controller.addListener(observeCached);
+      controller.dispatch(const LibraryRefreshed());
+      await ready(10);
+      controller.removeListener(observeCached);
+      expect(cachedCounts, isNotEmpty);
+      expect(cachedCounts, everyElement(10));
+      expect(controller.model.sourceFiles, hasLength(10));
+    },
+  );
+
+  test(
     'controller resumes chosen file and removes only that copy without getting stuck',
     () async {
       final opened = <int>[];

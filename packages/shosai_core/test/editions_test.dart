@@ -103,6 +103,404 @@ void main() {
   );
 
   test(
+    'connection scopes preserve visibility across reopen and external writes',
+    () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('a', 'First');
+      await locations.connect('b', 'Second');
+      const entry = LocationEntry(
+        key: 'one',
+        name: 'Alpha.cbz',
+        isDirectory: false,
+        size: 12,
+        revision: '1',
+      );
+      await locations.scan('a', generation, [entry]);
+      await locations.scan('b', 1, [
+        const LocationEntry(
+          key: 'two',
+          name: 'Beta.cbz',
+          isDirectory: false,
+          size: 13,
+          revision: '2',
+        ),
+      ]);
+      final first = await shelf.page(
+        sourceLocations: ['a'],
+        sort: LibrarySort.title,
+      );
+      expect(first.editions.single.displayFile.title, 'Alpha');
+      expect(
+        (await shelf.page(
+          sourceLocations: ['b'],
+        )).editions.single.displayFile.title,
+        'Beta',
+      );
+      final complete = await shelf.page(sourceLocations: ['b', 'a', 'a']);
+      expect(complete.bookCount, 2);
+      await t.store.close();
+      // This writer never calls page: durable triggers must record its changes.
+      final writer = await Store.open(t.store.path);
+      await LibraryLocations(writer).savePreview(
+        'a',
+        generation,
+        entry,
+        const BookMetadata(title: 'Changed title'),
+      );
+      await writer.close();
+      final reopened = await Store.open(t.store.path);
+      addTearDown(reopened.close);
+      final pages = LibraryEditions(reopened);
+      final updated = await pages.page(
+        sourceLocations: ['a', 'b'],
+        query: 'Changed',
+      );
+      expect(updated.bookCount, 2);
+      expect(updated.editions.single.id, first.editions.single.id);
+      expect(updated.editions.single.displayFile.title, 'Changed title');
+      await expectLater(
+        reopened.transaction((db) {
+          db.execute("DELETE FROM library_source_files WHERE location_id='a'");
+          throw const CoreException.invalidRequest('rollback');
+        }),
+        throwsCoreError(CoreErrorKind.invalidRequest),
+      );
+      expect((await pages.page(sourceLocations: ['a', 'b'])).bookCount, 2);
+      // A newly removed content makes this unread, same-sized file suspect.
+      await reopened.transaction(
+        (db) => db.execute(
+          'INSERT INTO library_removed_contents(content_hash,size) VALUES(?,12)',
+          ['f' * 64],
+        ),
+      );
+      final hidden = await pages.page(sourceLocations: ['a', 'b']);
+      expect(hidden.editions.single.displayFile.title, 'Beta');
+      expect(hidden.bookCount, 1);
+      await reopened.transaction(
+        (db) => db.execute('DELETE FROM library_removed_contents'),
+      );
+      expect((await pages.page(sourceLocations: ['a', 'b'])).bookCount, 2);
+      await LibraryLocations(reopened).scan('a', generation, []);
+      expect((await pages.page(sourceLocations: ['a', 'b'])).bookCount, 1);
+      expect((await pages.page(sourceLocations: [])).bookCount, 0);
+      await expectLater(
+        () => pages.page(),
+        throwsCoreError(CoreErrorKind.invalidRequest),
+      );
+    },
+  );
+
+  test(
+    'paged sources reflect deltas, rollback, visibility and another writer',
+    () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('synthetic', 'Synthetic');
+      const a = LocationEntry(
+        key: 'a',
+        name: 'Alpha.cbz',
+        isDirectory: false,
+        size: 12,
+        revision: 'a1',
+      );
+      const b = LocationEntry(
+        key: 'b',
+        name: 'Beta.cbz',
+        isDirectory: false,
+        size: 13,
+        revision: 'b1',
+      );
+      const c = LocationEntry(
+        key: 'c',
+        name: 'Gamma.cbz',
+        isDirectory: false,
+        size: 14,
+        revision: 'c1',
+      );
+      const la = (locationId: 'synthetic', key: 'a');
+      const lb = (locationId: 'synthetic', key: 'b');
+      const lc = (locationId: 'synthetic', key: 'c');
+      await locations.scan('synthetic', generation, [a, b]);
+      final original = await shelf.page(
+        sources: [la, lb],
+        sort: LibrarySort.title,
+      );
+      final alpha = original.editions.first.id;
+      expect(original.editions.map((e) => e.displayFile.title), [
+        'Alpha',
+        'Beta',
+      ]);
+      await locations.savePreview(
+        'synthetic',
+        generation,
+        a,
+        const BookMetadata(title: 'Zulu', author: 'Writer'),
+      );
+      final changed = await shelf.page(
+        sources: [la, lb],
+        sort: LibrarySort.title,
+        limit: 1,
+      );
+      expect(changed.editions.single.displayFile.title, 'Beta');
+      expect(changed.hasMore, isTrue);
+      final tail = await shelf.page(
+        sources: [la, lb],
+        sort: LibrarySort.title,
+        limit: 1,
+        offset: 1,
+      );
+      expect(tail.editions.single.id, alpha);
+      expect(tail.editions.single.displayFile.title, 'Zulu');
+      expect(tail.hasMore, isFalse);
+      expect(
+        (await shelf.page(
+          sources: [la, lb],
+          query: 'writer',
+        )).editions.single.id,
+        alpha,
+      );
+      await locations.savePreview(
+        'synthetic',
+        generation,
+        a,
+        const BookMetadata(title: 'Zulu updated', author: 'Writer'),
+      );
+      expect(
+        (await shelf.page(
+          sources: [la, lb],
+          query: 'updated',
+        )).editions.single.id,
+        alpha,
+      );
+      await expectLater(
+        t.store.transaction((db) {
+          db.execute(
+            "UPDATE library_source_previews SET title = 'Rolled back'",
+          );
+          throw const CoreException.invalidRequest('Synthetic rollback');
+        }),
+        throwsCoreError(CoreErrorKind.invalidRequest),
+      );
+      expect(
+        (await shelf.page(sources: [la, lb], query: 'Zulu')).editions.single.id,
+        alpha,
+      );
+      await locations.scan('synthetic', generation, [a, b, c]);
+      expect((await shelf.page(sources: [la, lb, lc])).bookCount, 3);
+      await locations.scan('synthetic', generation, [b, c]);
+      expect((await shelf.page(sources: [lb, lc])).bookCount, 2);
+      expect(
+        (await shelf.page(sources: [lc])).editions.single.displayFile.title,
+        'Gamma',
+      );
+      expect((await shelf.page(sources: [lb, lc])).bookCount, 2);
+      final other = await Store.open(t.store.path);
+      addTearDown(other.close);
+      await LibraryLocations(other).savePreview(
+        'synthetic',
+        generation,
+        b,
+        const BookMetadata(title: 'External writer'),
+      );
+      expect(
+        (await shelf.page(
+          sources: [lb, lc],
+          query: 'external',
+        )).editions.single.displayFile.title,
+        'External writer',
+      );
+      expect(
+        (await LibraryEditions(other).page(sources: [lb, lc])).bookCount,
+        2,
+      );
+    },
+  );
+
+  test(
+    'warm paging preserves grouping when a delta introduces shared evidence',
+    () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('synthetic', 'Synthetic');
+      const a = LocationEntry(
+        key: 'a',
+        name: 'Alpha.cbz',
+        isDirectory: false,
+        size: 12,
+      );
+      const b = LocationEntry(
+        key: 'b',
+        name: 'Beta.cbz',
+        isDirectory: false,
+        size: 13,
+      );
+      const sources = [
+        (locationId: 'synthetic', key: 'a'),
+        (locationId: 'synthetic', key: 'b'),
+      ];
+      await locations.scan('synthetic', generation, [a, b]);
+      expect((await shelf.page(sources: sources)).bookCount, 2);
+      const metadata = BookMetadata(
+        title: 'Shared title',
+        author: 'One author',
+        publication: PublicationMetadata(
+          title: 'Shared title',
+          contributors: ['One author'],
+          identifiers: ['9780306406157'],
+        ),
+      );
+      await locations.savePreview('synthetic', generation, a, metadata);
+      expect((await shelf.page(sources: sources)).bookCount, 2);
+      await locations.savePreview('synthetic', generation, b, metadata);
+      final grouped = await shelf.page(sources: sources);
+      expect(grouped.bookCount, 1);
+      expect(grouped.editions.single.files, hasLength(2));
+      expect(
+        (await shelf.page(sources: sources)).editions.single.files,
+        hasLength(2),
+      );
+      await shelf.separate(
+        grouped.editions.single.id,
+        grouped.editions.single.files.first.key,
+      );
+      final separate = await shelf.page(sources: sources);
+      expect(separate.bookCount, 2);
+      expect(separate.editions.every((e) => e.possibleMatches.isEmpty), isTrue);
+    },
+  );
+
+  test(
+    'indexed orders retain Unicode, missing authors, recent and substring semantics',
+    () async {
+      final bmp = await book(
+        title: '\uE000 sentinel',
+        author: 'Zed',
+        embedded: false,
+      );
+      final astral = await book(
+        title: '😀 sentinel',
+        author: 'Ada',
+        embedded: false,
+      );
+      final cjk = await book(title: '物語 第七巻', author: 'Émile', embedded: false);
+      await t.execute('UPDATE books SET author = NULL WHERE id = ?', [bmp.id]);
+      await t.execute(
+        "UPDATE books SET last_read = '2026-01-02T00:00:00Z' WHERE id = ?",
+        [cjk.id],
+      );
+      await t.execute(
+        "UPDATE books SET last_read = '2026-01-03T00:00:00Z' WHERE id = ?",
+        [astral.id],
+      );
+      // Dates are explicit, so recently-added fixtures cannot outrank the cases.
+      await t.execute("UPDATE books SET date_added = '2025-01-01T00:00:00Z'");
+      for (var repeat = 0; repeat < 2; repeat++) {
+        expect(
+          (await shelf.page(
+            sources: [],
+            sort: LibrarySort.title,
+          )).editions.map((e) => e.displayFile.book!.id),
+          [cjk.id, astral.id, bmp.id],
+        );
+        expect(
+          (await shelf.page(
+            sources: [],
+            sort: LibrarySort.author,
+          )).editions.map((e) => e.displayFile.book!.id),
+          [astral.id, cjk.id, bmp.id],
+        );
+        expect(
+          (await shelf.page(
+            sources: [],
+          )).editions.map((e) => e.displayFile.book!.id),
+          [astral.id, cjk.id, bmp.id],
+        );
+        final found = await shelf.page(sources: [], query: '語 第七');
+        expect(found.bookCount, 3);
+        expect(
+          found.editions.single.displayFile.book,
+          await t.library.get(cjk.id),
+        );
+        expect(
+          (await shelf.page(
+            sources: [],
+            query: 'sentinel',
+            format: BookFormat.pdf,
+          )).editions,
+          isEmpty,
+        );
+        expect((await shelf.page(sources: [], offset: 3)).editions, isEmpty);
+      }
+    },
+  );
+
+  test(
+    'persistent pages retain genre metadata across reopen and updates',
+    () async {
+      final item = await book();
+      const metadata = PublicationMetadata(
+        title: 'Agent workflows',
+        contributors: ['Ada Lee'],
+        genreStrings: [(field: GenreField.genre, value: 'Science Fiction')],
+        genres: (
+          taxonomyVersion: 1,
+          aliases: 'synthetic',
+          ids: ['science-fiction'],
+        ),
+        otherGenres: [
+          {
+            'source': 'synthetic-editor',
+            'ids': ['technology'],
+          },
+        ],
+      );
+      await t.execute(
+        'UPDATE books SET publication_metadata = ? WHERE id = ?',
+        [metadata.encode(), item.id],
+      );
+      expect(
+        (await shelf.page(
+          sources: [],
+        )).editions.single.displayFile.publication.encode(),
+        metadata.encode(),
+      );
+      final reopened = await Store.open(t.store.path);
+      addTearDown(reopened.close);
+      final pages = LibraryEditions(reopened);
+      expect(
+        (await pages.page(
+          sources: [],
+        )).editions.single.displayFile.publication.encode(),
+        metadata.encode(),
+      );
+      await t.execute(
+        'UPDATE books SET publication_metadata = ? WHERE id = ?',
+        [const PublicationMetadata(title: 'Changed').encode(), item.id],
+      );
+      expect(
+        (await pages.page(
+          sources: [],
+        )).editions.single.displayFile.publication.title,
+        'Changed',
+      );
+    },
+  );
+
+  test('legacy publication facts stay readable at record byte limits', () async {
+    final legacy = await book();
+    final title = '"' * 4096;
+    final author = '\\' * 4096;
+    await t.execute(
+      'UPDATE books SET title = ?, author = ?, publication_metadata = NULL WHERE id = ?',
+      [title, author, legacy.id],
+    );
+    for (var repeat = 0; repeat < 2; repeat++) {
+      final file = (await shelf.page(sources: [])).editions.single.displayFile;
+      expect(file.title, title);
+      expect(file.publication.title, title);
+      expect(file.publication.contributors, [author]);
+    }
+  });
+
+  test(
     'unknown edition, authors, languages, volumes and named editions do not bridge',
     () async {
       final secondBook = await book();
