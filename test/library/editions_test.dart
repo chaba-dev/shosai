@@ -36,13 +36,14 @@ final class _InterleavingBridge extends Fake
         RecordsHost,
         LibraryEditionsHost,
         LibraryFoldersHost {
-  _InterleavingBridge(this.bridge, this.between);
+  _InterleavingBridge(this.bridge, this.between, {this.folderOverride});
   final ApplicationBridge bridge;
   final Future<void> Function() between;
+  final LibraryFolders? folderOverride;
   bool armed = true;
 
   @override
-  LibraryFolders get folders => bridge.folders;
+  LibraryFolders get folders => folderOverride ?? bridge.folders;
   @override
   ShosaiRecords get records => bridge.records;
   @override
@@ -89,6 +90,27 @@ final class _InterleavingBridge extends Fake
       await between();
     }
     return page;
+  }
+}
+
+final class _GatedPreviewer implements core.BookPreviewer {
+  final gate = Completer<void>();
+  final calls = <String, int>{};
+  bool offline = false;
+
+  @override
+  Future<core.BookMetadata> preview(
+    core.LibraryLocation location,
+    core.LocationEntry entry, {
+    core.CancellationToken? cancellation,
+  }) async {
+    calls.update(entry.name, (n) => n + 1, ifAbsent: () => 1);
+    await gate.future;
+    cancellation.throwIfCancelled();
+    if (offline && entry.name == 'Item 000.epub') {
+      throw const core.LocationException(core.LocationFailure.offline);
+    }
+    return const core.BookMetadata();
   }
 }
 
@@ -281,6 +303,107 @@ void main() {
     expect(controller.model.sourceFiles, hasLength(1));
     expect(controller.model.hasMore, isFalse);
   });
+
+  for (final offline in [false, true]) {
+    test(
+      offline
+          ? 'background batches retry a retained failure only after refresh or replacement'
+          : 'dismissing Add resumes an interrupted preview sweep',
+      () async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final source = Directory('${directory.path}/source')..createSync();
+        for (var i = 0; i < 201; i++) {
+          File(
+            '${source.path}/Item ${i.toString().padLeft(3, '0')}.epub',
+          ).writeAsBytesSync([0]);
+        }
+        final previewer = _GatedPreviewer()..offline = offline;
+        final folders = LibraryFolders(
+          core.Preferences(data.store),
+          data.library,
+          data.locations,
+          data.snapshots.newPath,
+          data.fileCache,
+          previewers: {core.BookFormat.epub: previewer},
+        );
+        await folders.add(
+          LibraryConnection('test', 'Test', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+        final real = ApplicationBridge(data);
+        final picked = Completer<void>();
+        final controller = LibraryController(
+          bridge: _InterleavingBridge(
+            real,
+            () async {},
+            folderOverride: folders,
+          ),
+          confirmRemoval: (_) async => false,
+          pickImport: () async {
+            await picked.future;
+            return null;
+          },
+          openBook: (_) async {},
+          drainReaderSaves: (_) async {},
+        );
+        addTearDown(() async {
+          if (!previewer.gate.isCompleted) previewer.gate.complete();
+          if (!picked.isCompleted) picked.complete();
+          controller.dispose();
+          await real.drain();
+          await folders.close();
+        });
+        Future<void> previews(int count) async {
+          for (var i = 0; i < 300; i++) {
+            if ((await data.locations.previews()).length == count) return;
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(await data.locations.previews(), hasLength(count));
+        }
+
+        controller.dispatch(const LibraryStarted());
+        await _until(
+          () =>
+              controller.model.loaded &&
+              !controller.model.busy &&
+              previewer.calls.isNotEmpty,
+        );
+        if (!offline) {
+          controller.dispatch(const LibraryImportRequested());
+          expect(controller.model.busy, isTrue);
+        }
+        previewer.gate.complete();
+        if (!offline) {
+          await _until(
+            () => controller.model.sourceFiles.every((f) => f.preview != null),
+          );
+          // Let the finished preview effect encounter the still-open picker.
+          await Future<void>.delayed(Duration.zero);
+          picked.complete();
+          await previews(201);
+        } else {
+          await previews(200);
+          await _until(() => !controller.model.busy);
+          expect(previewer.calls['Item 000.epub'], 1);
+          controller.dispatch(const LibraryRefreshed());
+          await _until(
+            () =>
+                !controller.model.busy && previewer.calls['Item 000.epub'] == 2,
+          );
+          expect(await data.locations.previews(), hasLength(200));
+          // A changed file is eligible even without a controller rescan.
+          previewer.offline = false;
+          File('${source.path}/Item 000.epub').writeAsBytesSync([0, 1]);
+          await folders.discoverLocations(refresh: true);
+          controller.dispatch(const LibraryQueryChanged('Item 000'));
+          await previews(201);
+          expect(previewer.calls['Item 000.epub'], 3);
+        }
+      },
+    );
+  }
 
   test('preference writes between pages do not stop append', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
