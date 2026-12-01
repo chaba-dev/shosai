@@ -106,6 +106,7 @@ All notable changes to this project will be documented in this file.
 - *(settings)* Redesign settings and book source connections (#408)
 - *(settings)* Add a Storage section for automatic downloads (#409)
 - *(catalog)* Classify catalog genres with stored Jev answers (#410)
+- *(browse)* Show catalog genres on the free-book page (#411)
 
 ### 🐛 Bug Fixes
 
@@ -216,6 +217,8 @@ All notable changes to this project will be documented in this file.
 - *(core)* Reuse edition suggestion candidates (#405)
 - *(cbz)* Measure ZIP page headers off the UI isolate (#406)
 - *(core)* Accelerate book fingerprints with native SHA-256 (#407)
+- *(core)* Speed up Unicode edition normalization (#413)
+- *(rar5)* Speed up literal-heavy decompression (#412)
 
 ### 🎨 Styling
 
