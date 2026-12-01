@@ -31,6 +31,10 @@ jobs:
         run: |
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$COMMIT" ]]
           git merge-base --is-ancestor "$COMMIT" origin/main
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      # Acquire only the unchanged archive. Keep native Ubuntu build tools:
+      # release packages must not link to the Nix store.
+      - uses: ./.github/actions/pdfium-archives
       - name: Install native build and packaging tools
         run: |
           sudo apt-get update

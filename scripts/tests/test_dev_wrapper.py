@@ -8,6 +8,11 @@ import unittest
 
 
 WRAPPER = Path(__file__).resolve().parents[2] / ".agents" / "dev"
+SHELL_INPUTS = (
+    "flake.nix",
+    "flake.lock",
+    "third_party/pdfium_dart/hook/pdfium_archives.json",
+)
 
 
 class DevWrapperTests(unittest.TestCase):
@@ -30,8 +35,10 @@ class DevWrapperTests(unittest.TestCase):
         for checkout in (self.main, self.workspace):
             (checkout / ".agents").mkdir(parents=True)
             shutil.copy2(WRAPPER, checkout / ".agents" / "dev")
-            for name in ("flake.nix", "flake.lock"):
-                (checkout / name).write_text(name)
+            for name in SHELL_INPUTS:
+                path = checkout / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
         (self.main / ".git").mkdir()
         (self.main / ".jj" / "repo").mkdir(parents=True)
         (self.workspace / ".jj").mkdir()
@@ -72,7 +79,7 @@ class DevWrapperTests(unittest.TestCase):
         self.assert_safe_invocation(self.workspace)
 
     def test_input_drift_fails_before_nix(self):
-        for name in ("flake.nix", "flake.lock"):
+        for name in SHELL_INPUTS:
             with self.subTest(name=name):
                 path = self.workspace / name
                 path.write_text("different")

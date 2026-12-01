@@ -29,12 +29,26 @@ flutter run                 # select an available host
 
 `make linux-debug` builds the Linux host without running it, and
 `make macos-debug`, `make android-profile` and the `ios-*` targets build the
-other hosts. Without Nix, install Flutter
-3.41 or newer and the native dependencies the Flutter host needs on your
-platform, then run the same Make targets; the PDFium and SQLite libraries are
-fetched by the Dart bindings' build hooks. `make test` also needs a PDFium
-shared library named by `SHOSAI_PDFIUM_LIBRARY`, because `flutter test` does
-not link native assets. See `docs/flutter-architecture.md` for how the
+other hosts. Nix acquires the pinned PDFium archives; its shell exports
+`NIX_SHOSAI_PDFIUM_ARCHIVES` for the Dart hook to verify and bundle without
+network access. SQLite still uses its own build hook. On iOS, PDFium instead
+comes from the existing checksum-pinned CocoaPods XCFramework.
+
+To use a standalone Flutter SDK (3.41 or newer) and native desktop tools,
+install those platform dependencies, then acquire the host PDFium input
+without entering the development shell:
+
+```sh
+export NIX_SHOSAI_PDFIUM_ARCHIVES="$(nix build .#pdfium-archives --no-link --print-out-paths)"
+flutter pub get
+make linux-debug           # or make macos-debug on macOS
+```
+
+This still needs Nix to acquire the archive, but the bundled PDFium bytes are
+unchanged and end users do not need Nix. See the [PDFium build notes](third_party/pdfium_dart/README.md)
+for supplied targets. `make test` also needs a PDFium shared library named by
+`SHOSAI_PDFIUM_LIBRARY` (provided by `nix develop`), because `flutter test`
+does not link native assets. See `docs/flutter-architecture.md` for how the
 application is divided.
 
 ## Development

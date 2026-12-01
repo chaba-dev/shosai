@@ -1480,9 +1480,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get catalogLanguage => '言語';
 
   @override
-  String get catalogCategory => 'カテゴリ';
-
-  @override
   String get catalogSource => '提供元';
 
   @override
@@ -1596,6 +1593,52 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get catalogAudience => '対象';
+
+  @override
+  String get catalogFilters => '絞り込み';
+
+  @override
+  String catalogFiltersApplied(int count) {
+    return '絞り込み（$count件適用中）';
+  }
+
+  @override
+  String get catalogShow => '表示';
+
+  @override
+  String get catalogFor => '対象';
+
+  @override
+  String get catalogClearFilters => 'すべて解除';
+
+  @override
+  String get catalogFiction => 'フィクション';
+
+  @override
+  String get catalogForms => '形式';
+
+  @override
+  String get catalogNonfiction => 'ノンフィクション';
+
+  @override
+  String get catalogCloseFilters => '絞り込みを閉じる';
+
+  @override
+  String catalogShowResults(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '$countString件を表示';
+  }
+
+  @override
+  String get catalogShowAllResults => '結果を表示';
+
+  @override
+  String catalogRemoveFilter(String filter) {
+    return '$filterを解除';
+  }
 
   @override
   String get catalogSeries => 'シリーズ';

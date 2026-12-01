@@ -8,7 +8,6 @@ import 'package:test/test.dart';
 import '../hook/verified_archive.dart';
 
 const _libraryPath = 'lib/libpdfium.so';
-final _source = Uri.parse('https://example.invalid/pdfium-linux-x64.tgz');
 
 void main() {
   late Directory directory;
@@ -16,51 +15,49 @@ void main() {
   late File library;
   late List<int> archiveBytes;
   late String archiveSha256;
-  late int downloads;
 
   setUp(() {
     directory = Directory.systemTemp.createTempSync('verified-archive-');
-    archive = File('${directory.path}/cache/pdfium.tgz');
-    library = File('${directory.path}/cache/libpdfium.so');
+    archive = File('${directory.path}/input/pdfium.tgz');
+    library = File('${directory.path}/output/libpdfium.so');
     archiveBytes = _tgz({
       _libraryPath: 'the real library',
       'LICENSE': 'license',
     });
     archiveSha256 = sha256.convert(archiveBytes).toString();
-    downloads = 0;
+    archive
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(archiveBytes);
   });
 
   tearDown(() => directory.deleteSync(recursive: true));
 
-  Future<void> extract({List<int>? served}) => extractVerifiedPdfium(
+  Future<void> extract() => extractVerifiedPdfium(
     archive: archive,
     library: library,
     expectedSha256: archiveSha256,
     libraryPath: _libraryPath,
-    source: _source,
-    download: () async {
-      downloads++;
-      return served ?? archiveBytes;
-    },
   );
 
-  test('extracts the library from a download that matches the pin', () async {
+  test('extracts the library without modifying its pinned input', () async {
+    final modified = archive.lastModifiedSync();
     await extract();
 
     expect(library.readAsStringSync(), 'the real library');
     expect(archive.readAsBytesSync(), archiveBytes);
-    expect(downloads, 1);
+    expect(archive.lastModifiedSync(), modified);
     expect(
       directory.listSync(recursive: true).map((e) => e.path),
       isNot(contains(contains('.partial-'))),
     );
   });
 
-  test('refuses a download whose SHA-256 differs from the pin', () async {
+  test('refuses an input whose SHA-256 differs from the pin', () async {
     final tampered = _tgz({_libraryPath: 'a tampered library'});
+    archive.writeAsBytesSync(tampered);
 
     await expectLater(
-      extract(served: tampered),
+      extract(),
       throwsA(
         isA<Exception>().having(
           (e) => '$e',
@@ -70,10 +67,10 @@ void main() {
       ),
     );
     expect(library.existsSync(), isFalse);
-    expect(archive.existsSync(), isFalse);
+    expect(archive.readAsBytesSync(), tampered);
   });
 
-  test('replaces a library left without a verified archive', () async {
+  test('replaces a partial extracted library', () async {
     // A truncated write, or a library that never came from a verified
     // archive: its presence alone must not be trusted.
     library
@@ -83,7 +80,6 @@ void main() {
     await extract();
 
     expect(library.readAsStringSync(), 'the real library');
-    expect(downloads, 1);
   });
 
   test('rebuilds a changed library from the cached archive', () async {
@@ -93,19 +89,12 @@ void main() {
     await extract();
 
     expect(library.readAsStringSync(), 'the real library');
-    expect(downloads, 1, reason: 'the cached archive still matches the pin');
   });
 
-  test('downloads again when the cached archive no longer matches', () async {
-    archive
-      ..createSync(recursive: true)
-      ..writeAsBytesSync(_tgz({_libraryPath: 'a tampered library'}));
-
+  test('does not trust an old library when the input is missing', () async {
     await extract();
-
-    expect(library.readAsStringSync(), 'the real library');
-    expect(archive.readAsBytesSync(), archiveBytes);
-    expect(downloads, 1);
+    archive.deleteSync();
+    await expectLater(extract(), throwsA(isA<FileSystemException>()));
   });
 
   test('keeps a library that already matches the archive', () async {
@@ -119,7 +108,6 @@ void main() {
       library.lastModifiedSync(),
       modified.subtract(const Duration(hours: 1)),
     );
-    expect(downloads, 1);
   });
 }
 
