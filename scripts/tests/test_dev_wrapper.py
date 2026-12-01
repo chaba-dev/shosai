@@ -12,6 +12,8 @@ SHELL_INPUTS = (
     "flake.nix",
     "flake.lock",
     "third_party/pdfium_dart/hook/pdfium_archives.json",
+    "third_party/openssl3/hook/openssl3_archives.json",
+    "third_party/sqlite3/hook/sqlite3_archives.json",
 )
 
 

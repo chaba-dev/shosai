@@ -17,27 +17,24 @@ Future<void> buildIos(BuildInput input, BuildOutputBuilder output) async {
   );
   List<int>? bytes = archive.existsSync() ? archive.readAsBytesSync() : null;
   if (bytes == null || sha256.convert(bytes).toString() != _archiveHash) {
-    final client = HttpClient()
-      ..findProxy = HttpClient.findProxyFromEnvironment;
-    try {
-      final request = await client.getUrl(
-        Uri.parse('https://sqlite.org/2026/sqlite-amalgamation-3530400.zip'),
+    // Nix supplies the pinned amalgamation; the hook never downloads.
+    final from = File('${nixArchives().path}/sqlite-amalgamation-3530400.zip');
+    output.dependencies.add(from.uri);
+    if (!from.existsSync()) {
+      throw FileSystemException(
+        'sqlite3: the Nix archives have no SQLite amalgamation; build iOS in '
+        'the Darwin development shell',
+        from.path,
       );
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok) {
-        throw StateError('SQLite download returned ${response.statusCode}');
-      }
-      bytes = await response.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
-      if (sha256.convert(bytes).toString() != _archiveHash) {
-        throw StateError('SQLite source archive SHA-256 mismatch');
-      }
-      archive.parent.createSync(recursive: true);
-      final temporary = File('${archive.path}.$pid.partial');
-      temporary.writeAsBytesSync(bytes, flush: true);
-      temporary.renameSync(archive.path);
-    } finally {
-      client.close();
     }
+    bytes = from.readAsBytesSync();
+    if (sha256.convert(bytes).toString() != _archiveHash) {
+      throw StateError('SQLite source archive SHA-256 mismatch');
+    }
+    archive.parent.createSync(recursive: true);
+    final temporary = File('${archive.path}.$pid.partial');
+    temporary.writeAsBytesSync(bytes, flush: true);
+    temporary.renameSync(archive.path);
   }
   final member = ZipDecoder()
       .decodeBytes(bytes)

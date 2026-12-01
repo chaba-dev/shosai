@@ -4,11 +4,12 @@
 /// Needs Perl 5, `make` (or `nmake`) and the platform C toolchain; takes a few
 /// minutes. Sources come from `source_path` (an OpenSSL tree such as this
 /// repository's submodule) or, by default, the pinned upstream release
-/// tarball, downloaded and verified against `Manifest.sourceTarballSha256`
+/// tarball that Nix supplies, verified against `Manifest.sourceTarballSha256`
 /// (fail closed, ADR-0007).
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
@@ -20,12 +21,8 @@ import '../native_build/targets.dart';
 import 'binary_source.dart';
 import 'download.dart';
 
-const _upstreamTarball =
-    r'https://github.com/openssl/openssl/releases/download/openssl-$VERSION/openssl-$VERSION.tar.gz';
-
 /// The manifest records no size for the source tarball (3.5.x is ~55 MB), so
-/// bound the download generously instead: enough for any OpenSSL release,
-/// small enough that a misbehaving server cannot fill the disk.
+/// bound the copy generously instead: enough for any OpenSSL release.
 const _maxTarballBytes = 256 * 1024 * 1024;
 
 Future<File> buildLocally(
@@ -52,6 +49,7 @@ Future<File> buildLocally(
   } else {
     tree = await _fetchSourceTarball(
       shared,
+      output,
       version: version,
       expectedSha256: source.manifest.sourceTarballSha256,
       releaseTag: source.manifest.releaseTag,
@@ -109,10 +107,11 @@ Future<File> buildLocally(
   return installed;
 }
 
-/// Downloads `openssl-<version>.tar.gz`, verifies it, extracts it once into
-/// [shared] and returns the source tree.
+/// Copies `openssl-<version>.tar.gz` from [nixArchives], verifies it, extracts
+/// it once into [shared] and returns the source tree.
 Future<Directory> _fetchSourceTarball(
-  Directory shared, {
+  Directory shared,
+  BuildOutputBuilder output, {
   required String version,
   required String? expectedSha256,
   required String? releaseTag,
@@ -134,14 +133,21 @@ Future<Directory> _fetchSourceTarball(
   if (!tarball.existsSync() ||
       (await sha256.bind(tarball.openRead()).first).toString() !=
           expectedSha256) {
-    final uri = Uri.parse(_upstreamTarball.replaceAll(r'$VERSION', version));
-    stdout.writeln('openssl3: downloading $uri');
+    final from = File(p.join(nixArchives().path, 'openssl-$version.tar.gz'));
+    output.dependencies.add(from.uri);
+    if (!from.existsSync()) {
+      throw FileSystemException(
+        'openssl3: the Nix archives have no OpenSSL $version source tarball; '
+        'build iOS in the Darwin development shell',
+        from.path,
+      );
+    }
     // Unique temporary name, renamed into place only once verified; a failed
-    // or oversized download never leaves bytes under the tarball's name.
+    // or oversized copy never leaves bytes under the tarball's name.
     final tmp = File('${tarball.path}.$pid.tmp');
     try {
       final written = await writeVerified(
-        downloadStream(uri, releaseTag),
+        from.openRead().map(Uint8List.fromList),
         tmp,
         limit: _maxTarballBytes,
       );
@@ -150,7 +156,7 @@ Future<Directory> _fetchSourceTarball(
           fileName: p.basename(tarball.path),
           expected: expectedSha256,
           actual: written.sha256,
-          source: uri,
+          source: from.uri,
         );
       }
       tmp.renameSync(tarball.path);

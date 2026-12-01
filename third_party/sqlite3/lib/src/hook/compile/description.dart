@@ -5,11 +5,9 @@ import 'dart:typed_data';
 import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
-import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
 import '../assets.dart';
-import '../asset_hashes.dart';
 import '../utils.dart';
 
 /// Possible sources to obtain a `libsqlite3.so` (or the equivalent for other
@@ -18,13 +16,8 @@ sealed class SqliteBinary {
   static SqliteBinary forBuild(BuildInput input) {
     final userDefines = input.userDefines;
 
-    PrecompiledFromGithubAssets fromGitHub(LibraryType type) {
-      final pattern =
-          userDefines['url_pattern'] as String? ??
-          PrecompiledFromGithubAssets.defaultUrlPattern;
-
-      return PrecompiledFromGithubAssets(type, urlPattern: pattern);
-    }
+    // Shōsai: the release libraries come from the directory Nix supplies.
+    PrecompiledFromNix fromGitHub(LibraryType type) => PrecompiledFromNix(type);
 
     switch (userDefines['source']) {
       case null:
@@ -227,69 +220,53 @@ sealed class PrecompiledBinary implements SqliteBinary {
   }
 }
 
-/// Download pre-compiled binaries from the GH release for the `sqlite3`
-/// package.
-final class PrecompiledFromGithubAssets extends PrecompiledBinary {
-  final String urlPattern;
+/// The environment variable naming the directory of pinned release
+/// libraries (and the iOS amalgamation) that `flake.nix` fetches.
+const nixArchivesVariable = 'NIX_SHOSAI_SQLITE3_ARCHIVES';
 
-  const PrecompiledFromGithubAssets(
-    super.type, {
-    this.urlPattern = defaultUrlPattern,
-  }) : super._();
-
-  @visibleForTesting
-  Uri downloadUri(String filename) {
-    return Uri.parse(
-      urlPattern
-          .replaceAll(r'$RELEASE_TAG', releaseTag ?? 'null')
-          .replaceAll(r'$FILENAME', filename),
+/// The directory named by [nixArchivesVariable]. Hooks forward `NIX_*`
+/// variables and rerun when they change.
+Directory nixArchives() {
+  final path = Platform.environment[nixArchivesVariable];
+  if (path == null || path.isEmpty) {
+    throw StateError(
+      'sqlite3: SQLite is supplied by Nix. Run this build with '
+      'nix develop --command <build command>, or export '
+      '$nixArchivesVariable="\$(nix build .#sqlite3-archives --no-link '
+      '--print-out-paths)".',
     );
   }
+  return Directory(path);
+}
+
+/// Pre-compiled binaries from the `sqlite3` package's GitHub release, as
+/// fetched by Nix. The hook never downloads; [PrecompiledBinary.fetch]
+/// verifies each file against its pinned hash.
+final class PrecompiledFromNix extends PrecompiledBinary {
+  const PrecompiledFromNix(super.type) : super._();
 
   @override
   Stream<Uint8List> _fetchFromSource(
     BuildInput input,
     BuildOutputBuilder output,
     String filename,
-  ) async* {
-    final client = HttpClient()
-      // From Dart 3.11, proxy-related environment variables are passed to
-      // hooks. We respect them to ensure we can download these binaries in
-      // environments where that's required
-      // https://github.com/simolus3/sqlite3.dart/issues/335
-      ..findProxy = HttpClient.findProxyFromEnvironment;
-    final uri = downloadUri(filename);
-
-    HttpClientResponse response;
-    try {
-      final request = await client.getUrl(uri);
-      request.headers.add(
-        'User-Agent',
-        'github.com/simolus3/sqlite3.dart artifact downloader, version $releaseTag',
+  ) {
+    final file = File(p.join(nixArchives().path, filename));
+    output.dependencies.add(file.uri);
+    if (!file.existsSync()) {
+      throw FileSystemException(
+        'sqlite3: the Nix archives have no $filename; add its target to '
+        'flake.nix',
+        file.path,
       );
-      response = await request.close();
-    } catch (e, s) {
-      // Improve error message by providing some context about why we download
-      // SQLite.
-      Error.throwWithStackTrace(CouldNotDownloadException(uri, e), s);
     }
-
-    await for (final chunk in response) {
-      if (chunk is Uint8List) {
-        yield chunk;
-      } else {
-        yield Uint8List.fromList(chunk);
-      }
-    }
-
-    client.close();
+    return file.openRead().map(
+      (chunk) => chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
+    );
   }
-
-  static const defaultUrlPattern =
-      r'https://github.com/simolus3/sqlite3.dart/releases/download/$RELEASE_TAG/$FILENAME';
 }
 
-/// A variant of [PrecompiledFromGithubAssets] that doesn't require a github
+/// A variant of [PrecompiledFromNix] that doesn't require a github
 /// release.
 ///
 /// This is only used to test the package: We download the assets we would
