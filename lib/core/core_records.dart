@@ -15,6 +15,7 @@ import 'package:shosai_flutter/core/catalog_downloads.dart';
 import 'package:shosai_flutter/core/connection_credentials.dart';
 import 'package:shosai_flutter/core/documents.dart';
 import 'package:shosai_flutter/core/document_access.dart';
+import 'package:shosai_flutter/core/download_storage.dart';
 import 'package:shosai_flutter/core/dropbox_connection.dart';
 import 'package:shosai_flutter/core/google_drive_connection.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
@@ -1307,7 +1308,8 @@ final class ApplicationBridge
         CatalogAcquisitionHost,
         LibraryFoldersHost,
         LibraryEditionsHost,
-        DocumentAccessHost {
+        DocumentAccessHost,
+        DownloadStorageHost {
   ApplicationBridge(ShosaiCore core)
     : this._(core, OpenDocuments(core.pdfEngine, core.snapshots));
 
@@ -1321,6 +1323,25 @@ final class ApplicationBridge
 
   @override
   CatalogClient get catalog => records._core.catalog;
+
+  @override
+  Future<DownloadStorage> downloadStorage() => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    return records._core.fileCache.storage();
+  });
+
+  @override
+  Future<void> setDownloadLimit(int limit) => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    await records._core.fileCache.setLimit(limit);
+  });
+
+  @override
+  Future<void> setRemoveUnreadDownloads(bool remove) =>
+      records._guard(() async {
+        if (records._closed) throw const CoreException.cancelled();
+        await records._core.fileCache.setRemoveUnread(remove);
+      });
 
   @override
   Future<List<String>> recentCatalogSearches() => records._guard(() async {
