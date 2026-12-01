@@ -15,7 +15,8 @@ import 'package:shosai_core/shosai_core.dart'
         EditionFile,
         BookFormat,
         BookProtection,
-        EditionMatchEvidence;
+        EditionMatchEvidence,
+        downloadLimits;
 import 'package:shosai_flutter/android_document_import_adapter.dart';
 import 'package:shosai_flutter/app_theme.dart';
 import 'package:shosai_flutter/core/records.dart';
@@ -24,6 +25,7 @@ import 'package:shosai_flutter/shared/protected_book_dialog.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/connection_credentials.dart';
+import 'package:shosai_flutter/core/download_storage.dart';
 import 'package:shosai_flutter/core/platform_folder_location.dart';
 import 'package:shosai_flutter/core/dropbox_authorization.dart';
 import 'package:shosai_flutter/core/dropbox_connection.dart';
@@ -33,6 +35,7 @@ import 'package:shosai_flutter/library/dropbox_dialog.dart';
 import 'package:shosai_flutter/library/errors.dart';
 import 'package:shosai_flutter/library/folders_controller.dart';
 import 'package:shosai_flutter/library/folders_view.dart';
+import 'package:shosai_flutter/library/storage_controller.dart';
 import 'package:shosai_flutter/notices/library_notice_text.dart';
 import 'package:shosai_flutter/notices/notices.dart';
 import 'package:shosai_flutter/opened_documents.dart';
@@ -148,6 +151,10 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// connection changed.
   FoldersController? _settingsFolders;
   bool _settingsShowing = false;
+
+  /// The download storage while Settings shows; null where this build
+  /// fetches no books from sources.
+  StorageController? _settingsStorage;
 
   /// The Settings tab on tablets and desktop.
   _SettingsSection _settingsSection = _SettingsSection.sources;
@@ -279,7 +286,13 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       _settingsShowing = settingsShowing;
       if (settingsShowing) {
         _openSettingsFolders();
+        if (_sessionBridge case final DownloadStorageHost host) {
+          _settingsStorage = StorageController(host)
+            ..dispatch(const StorageRefreshed());
+        }
       } else {
+        _settingsStorage?.dispose();
+        _settingsStorage = null;
         unawaited(_closeSettingsFolders());
       }
     }
@@ -290,6 +303,14 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     if (_settingsFolders != null) return;
     final folders = _createFolders();
     if (folders == null) return;
+    var grants = folders.model.grants;
+    // Disconnecting a source discards its downloads, so Storage reads the
+    // space used again whenever the sources change.
+    folders.addListener(() {
+      if (identical(folders.model.grants, grants)) return;
+      grants = folders.model.grants;
+      _settingsStorage?.dispatch(const StorageRefreshed());
+    });
     _settingsFolders = folders..dispatch(FoldersStarted(then: then));
   }
 
@@ -676,6 +697,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     final folders = _settingsFolders;
     _settingsFolders = null;
     folders?.dispose();
+    _settingsStorage?.dispose();
     controller.removeListener(_changed);
     controller.dispose();
     _shell.removeListener(_shellChanged);
@@ -1497,6 +1519,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                       layout: layout,
                       model: controller.model,
                       folders: _settingsFolders,
+                      storage: _settingsStorage,
                       section: _settingsSection,
                       onSection: (section) =>
                           setState(() => _settingsSection = section),

@@ -1718,6 +1718,41 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsReadingIntro => 'すべての本はこの設定で開きます。リーダーの Aa でも変更できます。';
 
   @override
+  String get settingsStorageTab => 'ストレージ';
+
+  @override
+  String get settingsStorageIntro =>
+      '本の場所から開いた本はこの端末にダウンロードされ、コピーが端末にある間はダウンロードせずに開けます。';
+
+  @override
+  String get storageDownloadLimit => '自動ダウンロードの上限';
+
+  @override
+  String storageDownloadLimitHint(String used) {
+    return '$used 使用中。「この端末に保存」した本と、Shōsai に取り込んだ本はこの上限に含まれません。';
+  }
+
+  @override
+  String get storageRemoveUnread => '30日間読んでいないダウンロードを削除';
+
+  @override
+  String get storageRemoveUnreadHint =>
+      '削除した本は次に開くときにもう一度ダウンロードされるため、インターネット接続が必要です。ノートと読んでいた位置は残ります。「この端末に保存」した本は削除されません。';
+
+  @override
+  String get storageFailed => 'ストレージの設定を読み込めないか、保存できませんでした。';
+
+  @override
+  String storageMegabytes(String size) {
+    return '$size MB';
+  }
+
+  @override
+  String storageGigabytes(String size) {
+    return '$size GB';
+  }
+
+  @override
   String get settingsTextSizeHint => 'EPUB の本はこのサイズで開きます。';
 
   @override
