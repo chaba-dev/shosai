@@ -21,6 +21,15 @@ require(dropboxKey.matches(Regex("[a-zA-Z0-9]*"))) { "Invalid Dropbox app key" }
 require(!production || dropboxKey != devDropboxKey) {
     "Use a separate production Dropbox app key or leave Dropbox disabled"
 }
+// A measurement build (benchmark/) installs beside the reader instead of over
+// its library, and claims no sign-in callback the reader also claims.
+val benchmarkId = dartDefines["SHOSAI_BENCH_APPLICATION_ID"].orEmpty()
+require(benchmarkId.isEmpty() || (!production && benchmarkId.matches(Regex("[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+")))) {
+    "SHOSAI_BENCH_APPLICATION_ID needs a development build and a valid application ID"
+}
+require(benchmarkId !in setOf("dev.shosai.reader", "dev.shosai.shosai")) {
+    "A measurement build must not replace the reader"
+}
 
 android {
     namespace = "dev.shosai.shosai"
@@ -45,17 +54,24 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (production) "dev.shosai.reader" else "dev.shosai.shosai"
+        applicationId = benchmarkId.ifEmpty { if (production) "dev.shosai.reader" else "dev.shosai.shosai" }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["appLabel"] = if (production) "Shōsai" else "Shōsai Dev"
+        manifestPlaceholders["appLabel"] = when {
+            benchmarkId.isNotEmpty() -> "Shōsai Bench"
+            production -> "Shōsai"
+            else -> "Shōsai Dev"
+        }
         // Dropbox uses AppAuth's browser callback. Google still uses GIS.
-        manifestPlaceholders["appAuthRedirectScheme"] =
-            if (production && dropboxKey.isEmpty()) "dev.shosai.reader.dropbox-disabled" else "db-$dropboxKey"
+        manifestPlaceholders["appAuthRedirectScheme"] = when {
+            benchmarkId.isNotEmpty() -> "$benchmarkId.dropbox-disabled"
+            production && dropboxKey.isEmpty() -> "dev.shosai.reader.dropbox-disabled"
+            else -> "db-$dropboxKey"
+        }
     }
 
     signingConfigs {
