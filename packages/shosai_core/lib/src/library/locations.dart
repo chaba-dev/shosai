@@ -525,36 +525,50 @@ final class LibraryLocations {
     };
     final known = <String>{};
     final present = entries.map((entry) => entry.key).toSet();
-    db.execute('DELETE FROM library_source_files WHERE location_id = ?', [id]);
-    for (final listed in entries) {
-      final entry = listed.withKnownSize();
-      // A digest the provider reports now outranks every earlier record.
-      final provided = _verifiedSha(entry);
-      final admission = admitted[entry.key];
-      final hiddenFile = hidden[entry.key];
-      // A hidden file stays hidden only while its bytes are shown to be the
-      // same: by its digest, or by an unchanged provider revision.
-      final unchanged = admission != null
-          ? admission.size == entry.size &&
-                admission.revision == entry.revision &&
-                (provided ?? admission.hash) == admission.hash
-          : hiddenFile != null &&
-                _identifies(
-                  hiddenFile.hash,
-                  hiddenFile.size,
-                  hiddenFile.revision,
-                  entry,
-                );
-      if (unchanged ||
-          _reconnected(db, id, entry, removedAdmitted, removedHidden)) {
-        known.add(entry.key);
-      } else {
-        final read = digests[entry.key];
-        db.execute(
-          '''INSERT INTO library_source_files
-          (location_id, locator_key, name, size, revision, folder_name, content_hash)
-          VALUES (?, ?, ?, ?, ?, ?, ?)''',
-          [
+    db.execute(
+      '''DELETE FROM library_source_files WHERE location_id = ?
+         AND locator_key NOT IN (SELECT value FROM json_each(?))''',
+      [id, jsonEncode(present.toList())],
+    );
+    final write = db.prepare('''INSERT INTO library_source_files
+      (location_id, locator_key, name, size, revision, folder_name, content_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(location_id, locator_key) DO UPDATE SET
+        name = excluded.name, size = excluded.size, revision = excluded.revision,
+        folder_name = excluded.folder_name, content_hash = excluded.content_hash
+      WHERE name IS NOT excluded.name OR size IS NOT excluded.size
+         OR revision IS NOT excluded.revision OR folder_name IS NOT excluded.folder_name
+         OR content_hash IS NOT excluded.content_hash''');
+    try {
+      for (final listed in entries) {
+        final entry = listed.withKnownSize();
+        // A digest the provider reports now outranks every earlier record.
+        final provided = _verifiedSha(entry);
+        final admission = admitted[entry.key];
+        final hiddenFile = hidden[entry.key];
+        // A hidden file stays hidden only while its bytes are shown to be the
+        // same: by its digest, or by an unchanged provider revision.
+        final unchanged = admission != null
+            ? admission.size == entry.size &&
+                  admission.revision == entry.revision &&
+                  (provided ?? admission.hash) == admission.hash
+            : hiddenFile != null &&
+                  _identifies(
+                    hiddenFile.hash,
+                    hiddenFile.size,
+                    hiddenFile.revision,
+                    entry,
+                  );
+        if (unchanged ||
+            _reconnected(db, id, entry, removedAdmitted, removedHidden)) {
+          known.add(entry.key);
+          db.execute(
+            'DELETE FROM library_source_files WHERE location_id = ? AND locator_key = ?',
+            [id, entry.key],
+          );
+        } else {
+          final read = digests[entry.key];
+          write.execute([
             id,
             entry.key,
             entry.name,
@@ -568,9 +582,11 @@ final class LibraryLocations {
                         read.revision == entry.revision
                     ? read.hash
                     : null),
-          ],
-        );
+          ]);
+        }
       }
+    } finally {
+      write.close();
     }
     // Removed content is hidden at whatever key or revision it is listed.
     known.addAll(hideRemovedSourceFiles(db, locationId: id));

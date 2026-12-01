@@ -39,7 +39,7 @@ EditionPage _indexedPage(
     rebuild =
         state['all_visible'] != 1 ||
         dirty.length > 500 ||
-        !_updateIsolatedSources(db, allowed, locations, dirty);
+        !_updateSourceComponents(db, allowed, locations, dirty);
   }
   if (rebuild) {
     allowed ??= {
@@ -54,9 +54,9 @@ EditionPage _indexedPage(
       'DELETE FROM edition_pages; DELETE FROM edition_page_files; '
       'DELETE FROM edition_page_keys; DELETE FROM edition_page_search;',
     );
+    _savePageEditions(db, editions);
     var visibleSources = 0;
     for (final edition in editions) {
-      _savePageEdition(db, edition);
       visibleSources += edition.files.where((f) => f.locator != null).length;
     }
     final sources = db
@@ -151,10 +151,19 @@ void _preparePages(Database db) {
                 'INSERT INTO edition_page_dirty VALUES(new.location_id, new.locator_key) ON CONFLICT DO NOTHING;',
             ].join('\n')
           : 'UPDATE edition_page_state SET dirty = 1;';
+      final condition = event != 'UPDATE'
+          ? ''
+          : switch (name) {
+              'book_file_cache' =>
+                'WHEN old.kept != new.kept OR old.content_hash != new.content_hash',
+              'library_locations' =>
+                'WHEN old.label != new.label OR old.removed != new.removed',
+              _ => '',
+            };
       db.execute(
         'CREATE TRIGGER IF NOT EXISTS "edition_page_${name}_$event" '
         'AFTER $event ON "$name" '
-        '${name == 'book_file_cache' && event == 'UPDATE' ? 'WHEN old.kept != new.kept OR old.content_hash != new.content_hash' : ''} '
+        '$condition '
         'BEGIN $body END',
       );
     }
@@ -162,49 +171,28 @@ void _preparePages(Database db) {
   db.execute('CREATE TEMP TABLE edition_pages_prepared(ready INTEGER)');
 }
 
-bool _updateIsolatedSources(
+bool _updateSourceComponents(
   Database db,
   Set<String>? allowed,
   List<String>? locations,
   List<Row> dirty,
 ) {
-  final plans =
-      <({String location, String locator, String? oldId, BookEdition? next})>[];
-  final pendingKeys = <String>{};
+  final changed = <BookLocator>{};
+  final replacements = <EditionFile>[];
+  final ids = <String>{};
+  final keys = <String>{};
   for (final row in dirty) {
     final location = row['location'] as String;
     final locator = row['locator'] as String;
+    changed.add((locationId: location, key: locator));
     final oldId =
         db.select(
               'SELECT id FROM edition_page_files WHERE location = ? AND locator = ?',
               [location, locator],
             ).firstOrNull?['id']
             as String?;
-    if (oldId != null) {
-      if (db
-              .select(
-                'SELECT count(*) FROM shelf_members WHERE edition_id = ?',
-                [oldId],
-              )
-              .single
-              .columnAt(0) !=
-          1) {
-        return false;
-      }
-      // A suggestion in either direction makes this a connected component,
-      // not an isolated row. Recompute it using the established algorithm.
-      if (db
-          .select(
-            '''SELECT 1 FROM edition_page_keys a JOIN edition_page_keys b
-          ON b.key = a.key AND b.id != a.id WHERE a.id = ? LIMIT 1''',
-            [oldId],
-          )
-          .isNotEmpty) {
-        return false;
-      }
-    }
+    if (oldId != null) ids.add(oldId);
     final files = _sourceFiles(db, location: location, locatorKey: locator);
-    BookEdition? next;
     if (files.isNotEmpty) {
       // Incremental updates require the complete source scope. A hidden source
       // could otherwise provide grouping evidence absent from this read model.
@@ -218,112 +206,125 @@ bool _updateIsolatedSources(
         return false;
       }
       final file = files.single;
-      final keys = {..._evidence(file), ..._candidateKeys(file)};
-      for (final key in keys) {
-        if (pendingKeys.contains(key) ||
-            db.select(
-              'SELECT 1 FROM edition_page_keys WHERE key = ? AND id != ? LIMIT 1',
-              [key, oldId ?? ''],
-            ).isNotEmpty) {
-          return false;
-        }
-      }
-      pendingKeys.addAll(keys);
-      final membership = db
+      replacements.add(file);
+      keys.addAll({..._evidence(file), ..._candidateKeys(file)});
+      final membership = db.select(
+        'SELECT edition_id FROM shelf_members WHERE file_key = ?',
+        [file.key],
+      ).firstOrNull;
+      if (membership != null) ids.add(membership['edition_id'] as String);
+    }
+  }
+  ids.addAll(
+    db
+        .select(
+          '''SELECT DISTINCT id FROM edition_page_keys
+       WHERE key IN (SELECT value FROM json_each(?)) LIMIT 501''',
+          [jsonEncode(keys.toList())],
+        )
+        .map((row) => row['id'] as String),
+  );
+
+  // Follow both strong matches and suggestions before changing membership.
+  // A large connected component falls back to the complete inference path.
+  final visited = <String>{};
+  final previous = <BookEdition>[];
+  var fileCount = replacements.length;
+  while (ids.difference(visited).isNotEmpty) {
+    if (ids.length > 500) return false;
+    final frontier = ids.difference(visited);
+    visited.addAll(frontier);
+    final encoded = jsonEncode(frontier.toList());
+    for (final row in db.select(
+      'SELECT payload FROM edition_pages WHERE id IN (SELECT value FROM json_each(?))',
+      [encoded],
+    )) {
+      final edition = _decodeEdition(row['payload'] as String);
+      fileCount += edition.files.length;
+      if (fileCount > 2000) return false;
+      previous.add(edition);
+    }
+    ids.addAll(
+      db
           .select(
-            '''SELECT m.edition_id, e.preferred_key FROM shelf_members m
-          JOIN shelf_editions e ON e.id = m.edition_id WHERE m.file_key = ?''',
-            [file.key],
+            '''SELECT DISTINCT b.id FROM edition_page_keys a
+         JOIN edition_page_keys b ON b.key = a.key
+         WHERE a.id IN (SELECT value FROM json_each(?)) LIMIT 501''',
+            [encoded],
           )
-          .firstOrNull;
-      final id = membership?['edition_id'] as String? ?? newUuid();
-      if (membership != null &&
-          db
-                  .select(
-                    'SELECT count(*) FROM shelf_members WHERE edition_id = ?',
-                    [id],
-                  )
-                  .single
-                  .columnAt(0) !=
-              1) {
-        return false;
-      }
-      next = BookEdition(
-        id,
-        List.unmodifiable([file]),
-        preferredKey: membership?['preferred_key'] == file.key
-            ? file.key
-            : null,
-      );
-    }
-    plans.add((location: location, locator: locator, oldId: oldId, next: next));
+          .map((row) => row['id'] as String),
+    );
   }
-  // Validate the complete delta before changing either decisions or the cache.
-  for (final plan in plans) {
-    if (plan.oldId case final id?) {
-      for (final table in [
-        'edition_pages',
-        'edition_page_files',
-        'edition_page_keys',
-        'edition_page_search',
-      ]) {
-        db.execute('DELETE FROM $table WHERE id = ?', [id]);
-      }
-    }
-    if (plan.next case final edition?) {
-      db.execute('INSERT OR IGNORE INTO shelf_editions(id) VALUES (?)', [
-        edition.id,
-      ]);
-      db.execute(
-        'INSERT OR IGNORE INTO shelf_members(file_key, edition_id) VALUES (?, ?)',
-        [edition.files.single.key, edition.id],
-      );
-      db.execute('UPDATE shelf_editions SET preferred_key = ? WHERE id = ?', [
-        edition.preferredKey,
-        edition.id,
-      ]);
-      _savePageEdition(db, edition);
-    }
+  final next = _snapshot(
+    db,
+    null,
+    componentFiles: [
+      for (final edition in previous)
+        for (final file in edition.files)
+          if (!changed.contains(file.locator)) file,
+      ...replacements,
+    ],
+    componentIds: ids,
+  );
+  for (final table in [
+    'edition_pages',
+    'edition_page_files',
+    'edition_page_keys',
+    'edition_page_search',
+  ]) {
+    db.execute(
+      'DELETE FROM $table WHERE id IN (SELECT value FROM json_each(?))',
+      [jsonEncode(ids.toList())],
+    );
   }
+  _savePageEditions(db, next);
   db.execute('UPDATE edition_page_state SET book_count = book_count + ?', [
-    plans.fold<int>(
-      0,
-      (count, p) =>
-          count + (p.next == null ? 0 : 1) - (p.oldId == null ? 0 : 1),
-    ),
+    next.length - previous.length,
   ]);
   return true;
 }
 
-void _savePageEdition(Database db, BookEdition edition) {
-  final keys = _EditionSortKeys(edition);
-  db.execute('INSERT INTO edition_pages VALUES (?, ?, ?, ?, ?, ?, ?)', [
-    edition.id,
-    _sortBytes(keys.title),
-    _sortBytes(keys.author),
-    (keys.displayFile.author ?? '').isEmpty ? 1 : 0,
-    keys.recent,
-    edition.formats.fold<int>(0, (bits, f) => bits | (1 << f.index)),
-    _encodeEdition(edition),
-  ]);
-  for (final file in edition.files) {
-    if (file.locator case final locator?) {
-      db.execute('INSERT INTO edition_page_files VALUES (?, ?, ?)', [
-        locator.locationId,
-        locator.key,
+void _savePageEditions(Database db, Iterable<BookEdition> editions) {
+  final page = db.prepare(
+    'INSERT INTO edition_pages VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  final locatorRow = db.prepare(
+    'INSERT INTO edition_page_files VALUES (?, ?, ?)',
+  );
+  final keyRow = db.prepare(
+    'INSERT OR IGNORE INTO edition_page_keys VALUES (?, ?)',
+  );
+  final search = db.prepare('INSERT INTO edition_page_search VALUES (?, ?)');
+  try {
+    for (final edition in editions) {
+      final keys = _EditionSortKeys(edition);
+      page.execute([
         edition.id,
+        _sortBytes(keys.title),
+        _sortBytes(keys.author),
+        (keys.displayFile.author ?? '').isEmpty ? 1 : 0,
+        keys.recent,
+        edition.formats.fold<int>(0, (bits, f) => bits | (1 << f.index)),
+        _encodeEdition(edition),
       ]);
+      for (final file in edition.files) {
+        if (file.locator case final locator?) {
+          locatorRow.execute([locator.locationId, locator.key, edition.id]);
+        }
+        for (final key in {..._evidence(file), ..._candidateKeys(file)}) {
+          keyRow.execute([key, edition.id]);
+        }
+        search.execute([
+          edition.id,
+          _normalized('${file.title}\n${file.author ?? ''}\n${file.name}'),
+        ]);
+      }
     }
-    for (final key in {..._evidence(file), ..._candidateKeys(file)}) {
-      db.execute('INSERT OR IGNORE INTO edition_page_keys VALUES (?, ?)', [
-        key,
-        edition.id,
-      ]);
-    }
-    db.execute('INSERT INTO edition_page_search VALUES (?, ?)', [
-      edition.id,
-      _normalized('${file.title}\n${file.author ?? ''}\n${file.name}'),
-    ]);
+  } finally {
+    page.close();
+    locatorRow.close();
+    keyRow.close();
+    search.close();
   }
 }
 

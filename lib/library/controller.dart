@@ -7,6 +7,7 @@ import 'package:shosai_core/shosai_core.dart'
         maxSelectedImportPaths,
         BookLocator,
         BookEdition,
+        EditionPage,
         BookFormat,
         LibrarySort,
         CancellationToken,
@@ -537,7 +538,7 @@ class LibraryController implements Listenable {
               when loaded.librarySort != message.sort) {
             _saveSettings();
           }
-          if (!message.append) _previewSources(message.sourceFiles);
+          _previewSources(message.sourceFiles);
         }
       case _LibraryFailed():
         _releaseCancellation(message.cancellation);
@@ -698,7 +699,7 @@ class LibraryController implements Listenable {
             _bridge is LibraryEditionsHost &&
             !_readerActive &&
             !_model.busy) {
-          _load();
+          _load(preserveVisible: true);
         }
         _disposeBridgeIfIdle();
       case _LibraryCleanupStatusChanged():
@@ -908,7 +909,11 @@ class LibraryController implements Listenable {
         protection: book.protection,
       );
 
-  void _load({bool append = false, bool refreshSources = false}) {
+  void _load({
+    bool append = false,
+    bool refreshSources = false,
+    bool preserveVisible = false,
+  }) {
     if (_closing) return;
     for (final cancellation in _loadCancellations) {
       _bridge.cancel(id: cancellation);
@@ -919,6 +924,9 @@ class LibraryController implements Listenable {
     final sort = _model.sort;
     final sortChosen = _sortChosen;
     final offset = append ? _model.shelfLength : 0;
+    final visibleCount = preserveVisible && _model.shelfLength > libraryPageSize
+        ? _model.shelfLength
+        : libraryPageSize;
     late final BigInt cancellation;
     try {
       cancellation = _bridge.createCancellation();
@@ -1045,25 +1053,31 @@ class LibraryController implements Listenable {
         List<BookEdition>? editions;
         if (host is LibraryEditionsHost) {
           discovery.throwIfCancelled();
-          final grouped = await (host as LibraryEditionsHost).editionPage(
-            sourceLocations: sourceLocations,
-            query: query,
-            format: format == null
-                ? null
-                : BookFormat.values.byName(format.name),
-            sort: LibrarySort.values.byName(pageSort.name),
-            limit: libraryPageSize,
-            offset: offset,
-            cancellationId: cancellation,
-          );
-          discovery.throwIfCancelled();
-          editions = grouped.editions;
+          editions = <BookEdition>[];
+          late EditionPage grouped;
+          do {
+            grouped = await (host as LibraryEditionsHost).editionPage(
+              sourceLocations: sourceLocations,
+              query: query,
+              format: format == null
+                  ? null
+                  : BookFormat.values.byName(format.name),
+              sort: LibrarySort.values.byName(pageSort.name),
+              limit: libraryPageSize,
+              offset: offset + editions.length,
+              cancellationId: cancellation,
+            );
+            discovery.throwIfCancelled();
+            editions.addAll(grouped.editions);
+          } while (grouped.hasMore &&
+              grouped.editions.isNotEmpty &&
+              editions.length < visibleCount);
           if (host is LibraryFoldersHost) {
             sourceFiles = await (host as LibraryFoldersHost).folders
                 .sourceFiles([
                   for (final edition in editions)
                     for (final file in edition.files)
-                      if (file.locator case final locator?) locator,
+                      ?file.locator,
                 ]);
             discovery.throwIfCancelled();
           }
