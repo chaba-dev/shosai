@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:shosai_core/catalog.dart';
@@ -376,6 +377,41 @@ void main() {
     );
     expect(asked, {'Many', 'Untagged primary', 'Vague'});
     expect(result.asked, 3);
+  });
+
+  test('a slow Aozora does not hold up other books', () async {
+    final db = _catalog();
+    for (var i = 10; i < 50; i++) {
+      db.execute('INSERT INTO books VALUES (?, ?)', ['aozora:$i', 'Card $i']);
+      db.execute(
+        '''INSERT INTO editions VALUES ('aozora', ?, ?, ?, '新字新仮名', 0,
+        'ja', 'https://www.aozora.gr.jp/cards/1/card.html', 'Public domain in Japan.',
+        'https://www.aozora.gr.jp/cards/1/files/x.html', 'xhtml', NULL, NULL)''',
+        ['$i', 'aozora:$i', 'Card $i'],
+      );
+    }
+    // Aozora answers only once every book that needs no fetch was asked.
+    final others = Completer<void>();
+    final asked = <String>{};
+    final result = await classifyGenres(
+      db,
+      _taxonomy,
+      Directory('${tempDataDirectory().path}/answers'),
+      ask: (state, questions) async {
+        asked.add(state['title'] as String);
+        if (asked.containsAll({'Many', 'Untagged primary', 'Vague'}) &&
+            !others.isCompleted) {
+          others.complete();
+        }
+        return _reply(state, questions);
+      },
+      fetchAozora: (card, xhtml) async {
+        await others.future;
+        return {};
+      },
+    ).timeout(const Duration(seconds: 10));
+    expect(result.failed, 0);
+    expect(asked, containsAll(['Many', 'Untagged primary', 'Vague']));
   });
 
   test('malformed stored choices publish nothing and are not kept', () async {

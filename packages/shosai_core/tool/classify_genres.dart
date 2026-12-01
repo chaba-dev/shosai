@@ -34,6 +34,9 @@ typedef GenreValue = ({
 });
 
 const _parallelAsks = 8;
+// Aozora asks wait for its one request a second, so they get lanes of their
+// own and never hold up books that need no fetch.
+const _aozoraAsks = 2;
 const _maxGenres = 4;
 const _threshold = 0.5;
 // Stop asking after this many failures in a row: Jev is down or the key is
@@ -188,12 +191,13 @@ classifyGenres(
   final toAsk = ask == null
       ? const <(String, _Record?, Map<String, Map<String, Object?>>)>[]
       : pending;
-  var next = 0;
-  Future<void> worker() async {
-    while (next < toAsk.length &&
-        !spent() &&
-        consecutiveFailures < _maxConsecutiveFailures) {
-      var (id, base, missing) = toAsk[next++];
+  Future<void> worker(
+    Iterator<(String, _Record?, Map<String, Map<String, Object?>>)> queue,
+  ) async {
+    while (!spent() &&
+        consecutiveFailures < _maxConsecutiveFailures &&
+        queue.moveNext()) {
+      var (id, base, missing) = queue.current;
       final context = contexts[id]!;
       final state = {...context.state};
       if (context.aozora case final aozora? when fetchAozora != null) {
@@ -234,7 +238,14 @@ classifyGenres(
     }
   }
 
-  await Future.wait([for (var i = 0; i < _parallelAsks; i++) worker()]);
+  bool fetches((String, _Record?, Map<String, Map<String, Object?>>) item) =>
+      fetchAozora != null && contexts[item.$1]!.aozora != null;
+  final fetching = toAsk.where(fetches).iterator;
+  final others = toAsk.where((item) => !fetches(item)).iterator;
+  await Future.wait([
+    for (var i = 0; i < _aozoraAsks; i++) worker(fetching),
+    for (var i = 0; i < _parallelAsks; i++) worker(others),
+  ]);
   records.removeWhere((id, _) => !contexts.containsKey(id));
   _writeAnswers(answers, records);
 
