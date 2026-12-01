@@ -33,7 +33,8 @@ fi
 if [[ "$flake_root" != "$repo_root" ]]; then
   # These are the local inputs to the current dev shell. Fail rather than use
   # another workspace's toolchain when its flake differs.
-  for input in flake.nix flake.lock third_party/pdfium_dart/hook/pdfium_archives.json; do
+  for input in flake.nix flake.lock third_party/pdfium_dart/hook/pdfium_archives.json \
+    third_party/openssl3/hook/openssl3_archives.json third_party/sqlite3/hook/sqlite3_archives.json; do
     if ! cmp -s "$repo_root/$input" "$flake_root/$input"; then
       echo "Cannot reuse dev shell: $input differs from $flake_root. Use a Git-backed checkout with matching inputs." >&2
       exit 1

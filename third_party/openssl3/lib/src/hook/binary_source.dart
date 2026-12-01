@@ -8,7 +8,6 @@
 /// hooks:
 ///   user_defines:
 ///     openssl3:
-///       url_pattern: "https://mirror.example/$RELEASE_TAG/$FILENAME"
 ///       local_path: native/libopenssl3_crypto.dylib   # + sha256 check
 ///       local_path_unverified: true    # opt out of the sha256 check
 ///       local_build: true              # Configure + make from source
@@ -19,6 +18,10 @@
 ///       test_directory: ../out         # CI only: files + .json sidecars
 ///       manifest_override: ../out/manifest.json   # CI only
 /// ```
+///
+/// Shōsai: with none of these set, the release library comes from the
+/// directory the Nix development shell names in [nixArchivesVariable]. The
+/// hook verifies it against the manifest and never downloads.
 library;
 
 import 'dart:io';
@@ -30,13 +33,24 @@ import '../manifest.dart' as compiled;
 import 'manifest_model.dart';
 import 'supported_targets.dart';
 
-/// Default location of release assets. `$RELEASE_TAG` and `$FILENAME` are
-/// substituted (same placeholders as `package:sqlite3`).
-///
-/// The repository is `cconstab/openssl3` and will be transferred to
-/// `atsign-foundation` unchanged; GitHub redirects the old owner's URLs.
-const defaultUrlPattern =
-    r'https://github.com/cconstab/openssl3/releases/download/$RELEASE_TAG/$FILENAME';
+/// The environment variable naming the directory of pinned release files
+/// (and the iOS source tarball) that `flake.nix` fetches.
+const nixArchivesVariable = 'NIX_SHOSAI_OPENSSL3_ARCHIVES';
+
+/// The directory named by [nixArchivesVariable]. Hooks forward `NIX_*`
+/// variables and rerun when they change.
+Directory nixArchives() {
+  final path = Platform.environment[nixArchivesVariable];
+  if (path == null || path.isEmpty) {
+    throw StateError(
+      'openssl3: libcrypto is supplied by Nix. Run this build with '
+      'nix develop --command <build command>, or export '
+      '$nixArchivesVariable="\$(nix build .#openssl3-archives --no-link '
+      '--print-out-paths)".',
+    );
+  }
+  return Directory(path);
+}
 
 sealed class BinarySource {
   const BinarySource();
@@ -74,20 +88,16 @@ sealed class BinarySource {
     }
 
     // `manifest_override` swaps the compiled-in hashes for a file's. It exists
-    // so this repository can test unreleased builds through a mirror or
-    // `local_path`; combined with the *default* GitHub URL it would silently
-    // weaken "hashes come from the package", so that combination is refused
-    // and every use is announced.
+    // so this repository can test unreleased builds through `local_path`;
+    // combined with the pinned release files it would silently weaken "hashes
+    // come from the package", so that combination is refused and every use is
+    // announced.
     final overrideUri = d.path('manifest_override');
-    if (overrideUri != null &&
-        chosen.isEmpty &&
-        d['url_pattern'] == null &&
-        !flag('local_build')) {
+    if (overrideUri != null && chosen.isEmpty) {
       throw ArgumentError(
         'openssl3: manifest_override only makes sense together with '
-        'url_pattern, local_path, local_build or test_directory. With the '
-        'default download URL the hashes compiled into the package are the '
-        'ones that apply.',
+        'local_path, local_build or test_directory. For the pinned release '
+        'files the hashes compiled into the package are the ones that apply.',
       );
     }
     final Manifest manifest;
@@ -124,16 +134,7 @@ sealed class BinarySource {
           Directory.fromUri(d.path('test_directory')!),
         );
       default:
-        final pattern = switch (d['url_pattern']) {
-          null => defaultUrlPattern,
-          final String s => s,
-          final other => throw ArgumentError.value(
-            other,
-            'url_pattern',
-            'Expected a string',
-          ),
-        };
-        return PrecompiledFromRelease(urlPattern: pattern, manifest: manifest);
+        return NixArchives(nixArchives(), manifest: manifest);
     }
   }
 
@@ -182,22 +183,13 @@ sealed class BundledSource extends BinarySource {
   const BundledSource();
 }
 
-/// Download `<file>` for the resolved target from a GitHub release (or a
-/// mirror given by `url_pattern`) and verify it against the manifest.
-final class PrecompiledFromRelease extends BundledSource {
-  final String urlPattern;
+/// Use the release's `<file>` for the resolved target from [directory],
+/// which `flake.nix` fills, verified against the manifest.
+final class NixArchives extends BundledSource {
+  final Directory directory;
   final Manifest manifest;
 
-  const PrecompiledFromRelease({
-    required this.urlPattern,
-    required this.manifest,
-  });
-
-  Uri downloadUri(String fileName) => Uri.parse(
-    urlPattern
-        .replaceAll(r'$RELEASE_TAG', manifest.releaseTag ?? 'null')
-        .replaceAll(r'$FILENAME', fileName),
-  );
+  const NixArchives(this.directory, {required this.manifest});
 }
 
 /// CI only: read `<dir>/<file>` and verify it against the sha256 in the
@@ -220,8 +212,8 @@ final class LocalPath extends BundledSource {
 
 /// Compile from source with Perl and a C toolchain (slow; documented loudly).
 final class LocalBuild extends BundledSource {
-  /// An OpenSSL source tree; when `null` the pinned release tarball is
-  /// downloaded and verified against [Manifest.sourceTarballSha256].
+  /// An OpenSSL source tree; when `null` the pinned release tarball from
+  /// [nixArchives] is verified against [Manifest.sourceTarballSha256].
   final Directory? sourcePath;
   final Manifest manifest;
 
