@@ -174,6 +174,7 @@ void main() {
                     language: null,
                     source: null,
                     author: null,
+                    genres: [],
                   ),
                   books: [
                     (
@@ -408,6 +409,7 @@ void main() {
             language: null,
             source: null,
             author: null,
+            genres: [],
           )),
         );
         controller.dispatch(const BrowseSearchSubmitted());
@@ -493,7 +495,12 @@ void main() {
         );
         await tester.enterText(input, 'Pride');
         await until(tester, () => !controller.model.busy);
-        expect(find.byType(ChoiceChip), findsNWidgets(5));
+        // Search's scope is a filter now: no chip row until one applies.
+        expect(find.byType(ChoiceChip), findsNothing);
+        expect(
+          find.byKey(const ValueKey('browse-applied-filters')),
+          findsNothing,
+        );
         expect(
           controller.model.recentSearches,
           isEmpty,
@@ -1473,6 +1480,7 @@ void main() {
         language: null,
         source: null,
         author: null,
+        genres: [],
       )),
     );
     await until(
@@ -1504,6 +1512,7 @@ void main() {
         language: null,
         source: null,
         author: null,
+        genres: [],
       )),
     );
     await until(
@@ -1584,6 +1593,7 @@ void main() {
           language: null,
           source: null,
           author: null,
+          genres: [],
         )),
       );
       await until(
@@ -1780,6 +1790,7 @@ void main() {
           language: null,
           source: null,
           author: null,
+          genres: [],
         )),
       );
       await until(tester, () => !controller.model.busy);
@@ -1793,6 +1804,7 @@ void main() {
           language: 'ja',
           source: 'gutenberg',
           author: austen,
+          genres: [],
         )),
       );
       await until(tester, () => !controller.model.busy);
@@ -1809,6 +1821,7 @@ void main() {
           language: null,
           source: null,
           author: null,
+          genres: [],
         )),
       );
       controller.dispatch(
@@ -1819,6 +1832,7 @@ void main() {
           language: null,
           source: null,
           author: null,
+          genres: [],
         )),
       );
       await until(tester, () => !controller.model.busy);
@@ -1870,6 +1884,7 @@ void main() {
         language: null,
         source: null,
         author: null,
+        genres: [],
       )),
     );
     await until(tester, () => !controller.local.model.busy);
@@ -2181,6 +2196,128 @@ void main() {
     );
   }
 
+  for (final (name, size, locale) in [
+    ('desktop', const Size(1280, 900), const Locale('en')),
+    ('phone', const Size(430, 932), const Locale('en')),
+    ('phone-ja', const Size(430, 932), const Locale('ja')),
+  ]) {
+    testWidgets('$name genre filters narrow free books and chips remove them', (
+      tester,
+    ) async {
+      HarnessView(size: size).apply(tester);
+      final ja = locale.languageCode == 'ja';
+      final controller = BrowseController(
+        bridge: CatalogHarnessBridge(catalog),
+        openLink: (_) async {},
+      );
+      addTearDown(controller.dispose);
+      final layout = ShellLayout.forWidth(size.width);
+      await tester.pumpWidget(
+        productionShell(
+          locale: locale,
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => ShellBrowsePage(
+                layout: layout,
+                model: controller.model,
+                local: controller.local.model,
+                dispatch: controller.dispatch,
+                onChosen: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      controller.dispatch(const BrowseOpened());
+      await until(
+        tester,
+        () => !controller.model.busy && !controller.model.refreshing,
+      );
+      await tester.tap(find.byKey(const ValueKey('browse-filter-button')));
+      await until(tester, () => controller.model.filtersOpen);
+      final panel = find.byKey(
+        ValueKey(
+          layout == ShellLayout.phone
+              ? 'browse-filter-sheet'
+              : 'browse-filter-panel',
+        ),
+      );
+      expect(panel, findsOneWidget);
+      // Only values with books are listed: the fixture's taxonomy has four,
+      // and only Pride and Prejudice carries them.
+      expect(
+        [
+          for (final chip in tester.widgetList<FilterChip>(
+            find.descendant(of: panel, matching: find.byType(FilterChip)),
+          ))
+            '${chip.key}',
+        ],
+        [
+          "[<'browse-filter-literary'>]",
+          "[<'browse-filter-human_drama'>]",
+          "[<'browse-filter-romance'>]",
+          "[<'browse-filter-novel'>]",
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('browse-filter-romance')));
+      await until(
+        tester,
+        () => !controller.model.busy && controller.model.books.length == 1,
+      );
+      expect(controller.model.criteria.genres, ['romance']);
+      expect(controller.model.books.single.title, 'Pride and Prejudice');
+      await capture(tester, 'catalog-filters-$name-panel');
+      if (layout == ShellLayout.phone) {
+        expect(find.text(ja ? '1件を表示' : 'Show 1 result'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('browse-filter-show')));
+        await until(tester, () => !controller.model.filtersOpen);
+      } else {
+        // Desktop applies at once and keeps the results beside the panel.
+        expect(
+          tester.getRect(panel).left,
+          greaterThan(
+            tester.getRect(find.text('Pride and Prejudice').first).right,
+          ),
+        );
+      }
+      final applied = find.byKey(const ValueKey('browse-applied-filters'));
+      expect(
+        find.descendant(
+          of: applied,
+          matching: find.text(ja ? '恋愛' : 'Romance'),
+        ),
+        findsOneWidget,
+      );
+      await capture(tester, 'catalog-filters-$name-applied');
+      await tester.tap(
+        find.descendant(of: applied, matching: find.byIcon(LucideIcons.x)),
+      );
+      await until(
+        tester,
+        () => !controller.model.busy && controller.model.books.length > 1,
+      );
+      expect(controller.model.criteria.genres, isEmpty);
+      expect(applied, findsNothing);
+
+      // A book's genre Link opens Search filtered by that genre alone.
+      controller.dispatch(const BrowseFiltersClosed());
+      controller.dispatch(const BrowseBookRequested('0'));
+      await until(tester, () => controller.model.details != null);
+      final link = find.byKey(const ValueKey('catalog-genre-literary'));
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      await tester.tap(link);
+      await until(
+        tester,
+        () => controller.model.details == null && !controller.model.busy,
+      );
+      expect(controller.model.criteria.genres, ['literary']);
+      expect(controller.model.criteria.filter, BrowseFilter.all);
+      expect(controller.model.books.single.id, '0');
+    });
+  }
+
   for (final (name, size, dark, scale, locale) in [
     ('desktop', const Size(1280, 900), false, 1.0, const Locale('en')),
     ('desktop-dark', const Size(1280, 900), true, 1.0, const Locale('en')),
@@ -2248,6 +2385,7 @@ void main() {
           language: null,
           source: null,
           author: null,
+          genres: [],
         )),
       );
       await until(tester, () => !controller.model.busy);
@@ -2297,13 +2435,26 @@ void main() {
         findsOneWidget,
       );
       // The primary genre leads the Genre row.
+      // Each genre is a Link to its filter.
+      expect(
+        [
+          for (final link in tester.widgetList<ShellLink>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is ShellLink && '${w.key}'.startsWith("[<'catalog-genre-"),
+            ),
+          ))
+            link.label,
+        ],
+        locale.languageCode == 'ja'
+            ? ['恋愛', '純文学', 'ヒューマンドラマ']
+            : ['Romance', 'Literary fiction', 'Human drama'],
+      );
       if (locale.languageCode == 'ja') {
-        expect(find.text('恋愛 · 純文学 · ヒューマンドラマ'), findsOneWidget);
         expect(find.text('長編小説'), findsOneWidget);
       }
       if (locale.languageCode == 'en') {
         for (final text in [
-          'Romance · Literary fiction · Human drama',
           'Novel',
           'Austen novels, book 2',
           '121,533 words',

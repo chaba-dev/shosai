@@ -19,6 +19,8 @@ export 'catalog_database.dart'
         CatalogBookDetails,
         CatalogBookAuthor,
         CatalogGenre,
+        CatalogFacet,
+        CatalogFacets,
         CatalogAuthor,
         catalogMoreByAuthorLimit,
         CatalogFilters;
@@ -153,12 +155,15 @@ final class CatalogClient {
 
   /// Title/author substring search. Empty queries browse locally; filters and
   /// paging never contact a source. Query syntax is literal, not FTS syntax.
+  /// [genres] are taxonomy value IDs: a book matches any chosen value of a
+  /// kind and every kind chosen (RFD 25).
   Future<List<CatalogBook>> search({
     String query = '',
     String? category,
     String? language,
     String? source,
     String? author,
+    List<String> genres = const [],
     int limit = 30,
     int offset = 0,
     CancellationToken? cancellation,
@@ -176,8 +181,36 @@ final class CatalogClient {
         language,
         source,
         author,
+        genres,
         limit,
         offset,
+      ),
+      cancellation: cancellation,
+    );
+  }
+
+  /// The number of books [search] finds with the same criteria, and the
+  /// taxonomy values that would narrow them, each with its count.
+  Future<CatalogFacets> facets({
+    String query = '',
+    String? category,
+    String? language,
+    String? source,
+    String? author,
+    List<String> genres = const [],
+    CancellationToken? cancellation,
+  }) {
+    _checkOpen();
+    final database = _database;
+    return runCancellable(
+      () => catalogFacets(
+        database,
+        query,
+        category,
+        language,
+        source,
+        author,
+        genres,
       ),
       cancellation: cancellation,
     );

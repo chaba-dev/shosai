@@ -389,6 +389,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             language: c.language,
             source: c.source,
             author: c.author,
+            genres: c.genres,
           )),
         );
       }

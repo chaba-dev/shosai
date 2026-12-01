@@ -10,6 +10,8 @@ import 'package:shosai_flutter/theme_tokens.dart';
 
 enum BrowseFilter { all, yourBooks, notes, freeBooks, authors }
 
+/// What Search shows. [genres] holds the chosen genre, audience and form
+/// IDs (RFD 25) in the order they were chosen.
 typedef BrowseCriteria = ({
   String query,
   BrowseFilter filter,
@@ -17,7 +19,18 @@ typedef BrowseCriteria = ({
   String? language,
   String? source,
   CatalogAuthor? author,
+  List<String> genres,
 });
+
+/// Whether [criteria] hold a filter only free books carry, so the reader's
+/// books and notes, which have no catalog metadata, drop out of the results.
+bool browseFreeBooksOnly(BrowseCriteria criteria) =>
+    criteria.filter == BrowseFilter.freeBooks ||
+    criteria.category != null ||
+    criteria.language != null ||
+    criteria.source != null ||
+    criteria.author != null ||
+    criteria.genres.isNotEmpty;
 
 /// Unified Search owns local queries; the application, not this screen, owns
 /// catalog refreshes. Query/detail revisions prevent late results replacing a
@@ -149,6 +162,10 @@ class BrowseController extends ChangeNotifier {
         }
       case BrowseSearchSubmitted():
         _rememberSearch();
+      case BrowseFiltersOpened():
+        _emit(_model.copyWith(filtersOpen: true));
+      case BrowseFiltersClosed():
+        _emit(_model.copyWith(filtersOpen: false));
       case BrowseChanged(:final criteria):
         if (criteria == _model.criteria) {
           // The same author from their own book's details: show their books.
@@ -182,10 +199,34 @@ class BrowseController extends ChangeNotifier {
         :final categories,
         :final categoryBooks,
         :final filters,
+        :final facets,
         :final more,
         :final installed,
       ):
         if (revision != _revision) return;
+        // A value a catalog update retired cannot be shown or matched.
+        final c = _model.criteria;
+        final known = {for (final value in facets.values) value.id};
+        if (installed &&
+            (c.filter == BrowseFilter.all ||
+                c.filter == BrowseFilter.freeBooks) &&
+            c.genres.any((id) => !known.contains(id))) {
+          dispatch(
+            BrowseChanged((
+              query: c.query,
+              filter: c.filter,
+              category: c.category,
+              language: c.language,
+              source: c.source,
+              author: c.author,
+              genres: [
+                for (final id in c.genres)
+                  if (known.contains(id)) id,
+              ],
+            )),
+          );
+          return;
+        }
         _emit(
           _model.copyWith(
             books: books,
@@ -193,6 +234,7 @@ class BrowseController extends ChangeNotifier {
             categories: categories,
             categoryBooks: categoryBooks,
             filters: filters,
+            facets: facets,
             busy: false,
             more: more,
             installed: installed,
@@ -521,7 +563,7 @@ class BrowseController extends ChangeNotifier {
     );
     local.dispatch(
       ShellSearchQueryChanged(
-        c.filter == BrowseFilter.freeBooks || c.filter == BrowseFilter.authors
+        browseFreeBooksOnly(c) || c.filter == BrowseFilter.authors
             ? ''
             : c.query,
       ),
@@ -570,12 +612,24 @@ class BrowseController extends ChangeNotifier {
               languages: const <String>[],
               sources: const <({String id, String name})>[],
             );
+        final facets =
+            c.filter == BrowseFilter.all || c.filter == BrowseFilter.freeBooks
+            ? await catalog?.facets(
+                    query: c.query,
+                    category: c.category,
+                    language: c.language,
+                    source: c.source,
+                    author: c.author?.id,
+                    genres: c.genres,
+                    cancellation: cancellation,
+                  ) ??
+                  _noFacets
+            : _noFacets;
         var categoryBooks = _model.categoryBooks;
         if (categoryBooks.isEmpty &&
             c.filter == BrowseFilter.all &&
             c.query.trim().isEmpty &&
-            c.category == null &&
-            c.author == null) {
+            !browseFreeBooksOnly(c)) {
           categoryBooks =
               await catalog?.categoryPreviews(
                 categoryIds: [
@@ -602,6 +656,7 @@ class BrowseController extends ChangeNotifier {
             c.filter == BrowseFilter.freeBooks) {
           if (c.filter == BrowseFilter.all &&
               c.query.trim().isNotEmpty &&
+              c.genres.isEmpty &&
               previousBooks.isEmpty) {
             authors =
                 await catalog?.authors(
@@ -618,6 +673,7 @@ class BrowseController extends ChangeNotifier {
                 language: c.language,
                 source: c.source,
                 author: c.author?.id,
+                genres: c.genres,
                 limit: 31,
                 offset: previousBooks.length,
                 cancellation: cancellation,
@@ -632,6 +688,7 @@ class BrowseController extends ChangeNotifier {
             categories,
             categoryBooks,
             filters,
+            facets,
             books.length > 30 || authors.length > 30,
             installed,
           ),
@@ -657,6 +714,8 @@ class BrowseController extends ChangeNotifier {
   }
 }
 
+const CatalogFacets _noFacets = (books: 0, values: []);
+
 /// Subject tags a phone details page shows before its "+N more" chip.
 const catalogPhoneSubjectLimit = 5;
 
@@ -666,13 +725,14 @@ enum BrowseLayout { grid, list }
 
 final class BrowseModel {
   const BrowseModel({
-    this.criteria = (
+    this.criteria = const (
       query: '',
       filter: BrowseFilter.all,
       category: null,
       language: null,
       source: null,
       author: null,
+      genres: <String>[],
     ),
     this.books = const [],
     this.authors = const [],
@@ -680,6 +740,8 @@ final class BrowseModel {
     this.categoryBooks = const {},
     this.recentSearches = const [],
     this.filters = (languages: const [], sources: const []),
+    this.facets = _noFacets,
+    this.filtersOpen = false,
     this.busy = false,
     this.more = false,
     this.refreshing = false,
@@ -710,6 +772,12 @@ final class BrowseModel {
   final Map<String, List<CatalogBook>> categoryBooks;
   final List<String> recentSearches;
   final CatalogFilters filters;
+
+  /// The free books the criteria find and the values that narrow them.
+  final CatalogFacets facets;
+
+  /// Whether the filter panel is open: a sheet on phones, docked elsewhere.
+  final bool filtersOpen;
   final bool busy,
       more,
       refreshing,
@@ -733,6 +801,8 @@ final class BrowseModel {
     Map<String, List<CatalogBook>>? categoryBooks,
     List<String>? recentSearches,
     CatalogFilters? filters,
+    CatalogFacets? facets,
+    bool? filtersOpen,
     bool? busy,
     bool? more,
     bool? refreshing,
@@ -764,6 +834,8 @@ final class BrowseModel {
         ? this.recentSearches
         : List.unmodifiable(recentSearches),
     filters: filters ?? this.filters,
+    facets: facets ?? this.facets,
+    filtersOpen: filtersOpen ?? this.filtersOpen,
     busy: busy ?? this.busy,
     more: more ?? this.more,
     refreshing: refreshing ?? this.refreshing,
@@ -811,6 +883,14 @@ final class BrowseOpened extends BrowseMessage {
 
 final class BrowseSearchSubmitted extends BrowseMessage {
   const BrowseSearchSubmitted();
+}
+
+final class BrowseFiltersOpened extends BrowseMessage {
+  const BrowseFiltersOpened();
+}
+
+final class BrowseFiltersClosed extends BrowseMessage {
+  const BrowseFiltersClosed();
 }
 
 final class BrowseLayoutChanged extends BrowseMessage {
@@ -888,6 +968,7 @@ final class _BrowseLoaded extends BrowseMessage {
     this.categories,
     this.categoryBooks,
     this.filters,
+    this.facets,
     this.more,
     this.installed,
   );
@@ -897,6 +978,7 @@ final class _BrowseLoaded extends BrowseMessage {
   final List<CatalogCategory> categories;
   final Map<String, List<CatalogBook>> categoryBooks;
   final CatalogFilters filters;
+  final CatalogFacets facets;
   final bool more;
   final bool installed;
 }

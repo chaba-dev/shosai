@@ -60,6 +60,18 @@ typedef CatalogGenre = ({
   bool primary,
 });
 
+/// A taxonomy value with the number of books a search finds with it chosen.
+typedef CatalogFacet = ({
+  String id,
+  String kind,
+  String labelEn,
+  String labelJa,
+  int books,
+});
+
+/// The books a search finds and the taxonomy values it can narrow them by.
+typedef CatalogFacets = ({int books, List<CatalogFacet> values});
+
 typedef CatalogBookDetails = ({
   CatalogBook book,
   List<CatalogEdition> editions,
@@ -389,44 +401,21 @@ List<CatalogBook> searchCatalog(
   String? language,
   String? source,
   String? author,
+  List<String> genres,
   int limit,
   int offset,
 ) {
   if (!File(path).existsSync()) return const [];
   return _read(path, (db) {
-    final folded = caseFold(query.trim());
-    final where = <String>[];
-    final values = <Object?>[];
-    if (folded.isNotEmpty) {
-      if (folded.runes.length >= 3) {
-        where.add('catalog_search MATCH ?');
-        values.add('"${folded.replaceAll('"', '""')}"');
-      } else {
-        where.add(
-          '(instr(catalog_search.title, ?) > 0 OR instr(catalog_search.authors, ?) > 0)',
-        );
-        values.addAll([folded, folded]);
-      }
-    }
-    if (category != null) {
-      where.add(
-        'EXISTS (SELECT 1 FROM book_categories bc WHERE bc.book_id=b.id AND bc.category_id=?)',
-      );
-      values.add(category);
-    }
-    if (author != null) {
-      where.add(
-        'EXISTS (SELECT 1 FROM book_authors ba WHERE ba.book_id=b.id AND ba.author_id=?)',
-      );
-      values.add(author);
-    }
-    if (language != null || source != null) {
-      where.add('''EXISTS (SELECT 1 FROM editions e WHERE e.book_id=b.id
-        ${language == null ? '' : 'AND e.language=?'}
-        ${source == null ? '' : 'AND e.source_id=?'})''');
-      if (language != null) values.add(language);
-      if (source != null) values.add(source);
-    }
+    final (where, values) = _scope(
+      db,
+      query,
+      category,
+      language,
+      source,
+      author,
+      genres,
+    );
     final rows = db.select(
       '''SELECT b.id, b.title FROM books b
       JOIN catalog_search ON catalog_search.rowid=b.rowid
@@ -436,6 +425,167 @@ List<CatalogBook> searchCatalog(
     );
     return List.unmodifiable(rows.map((row) => _book(db, row)));
   });
+}
+
+/// How many books a search finds, and for each taxonomy value how many of
+/// them it would find with that value chosen too (RFD 25, Search filters).
+/// Values of one kind are counted with the other kinds' choices applied and
+/// without their own kind's, since chosen values of a kind add books. Values
+/// with no books are left out unless chosen; all are in taxonomy order.
+CatalogFacets catalogFacets(
+  String path,
+  String query,
+  String? category,
+  String? language,
+  String? source,
+  String? author,
+  List<String> genres,
+) {
+  if (!File(path).existsSync()) return (books: 0, values: const []);
+  return _read(path, (db) {
+    final (where, values) = _scope(
+      db,
+      query,
+      category,
+      language,
+      source,
+      author,
+      genres,
+    );
+    final books =
+        db.select(
+              '''SELECT COUNT(*) AS n FROM books b
+          JOIN catalog_search ON catalog_search.rowid=b.rowid
+          ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}''',
+              values,
+            ).single['n']
+            as int;
+    final counted = <CatalogFacet>[];
+    for (final kind in const ['genre', 'audience', 'form']) {
+      final (where, values) = _scope(
+        db,
+        query,
+        category,
+        language,
+        source,
+        author,
+        genres,
+        exceptKind: kind,
+      );
+      counted.addAll(
+        db
+            .select(
+              '''SELECT g.id, g.kind, g.label_en, g.label_ja, g.position,
+              COUNT(*) AS n FROM books b
+              JOIN catalog_search ON catalog_search.rowid=b.rowid
+              JOIN book_genres bg ON bg.book_id=b.id
+              JOIN genres g ON g.id=bg.genre_id
+              WHERE g.kind=? ${where.isEmpty ? '' : 'AND ${where.join(' AND ')}'}
+              GROUP BY g.id ORDER BY g.position, g.id''',
+              [kind, ...values],
+            )
+            .map(
+              (row) => (
+                id: row['id'] as String,
+                kind: row['kind'] as String,
+                labelEn: row['label_en'] as String,
+                labelJa: row['label_ja'] as String,
+                books: row['n'] as int,
+              ),
+            ),
+      );
+    }
+    // A chosen value stays listed, so it can be seen and removed.
+    final listed = {for (final value in counted) value.id};
+    final order = <String, int>{};
+    for (final row in db.select(
+      'SELECT id, kind, label_en, label_ja, position FROM genres',
+    )) {
+      final id = row['id'] as String;
+      order[id] = row['position'] as int;
+      if (genres.contains(id) && !listed.contains(id)) {
+        counted.add((
+          id: id,
+          kind: row['kind'] as String,
+          labelEn: row['label_en'] as String,
+          labelJa: row['label_ja'] as String,
+          books: 0,
+        ));
+      }
+    }
+    counted.sort((a, b) => order[a.id]!.compareTo(order[b.id]!));
+    return (books: books, values: List.unmodifiable(counted));
+  });
+}
+
+/// The WHERE terms and their values for a search over `books b` joined to
+/// `catalog_search`. Chosen [genres] match any value of their kind and every
+/// kind chosen, except [exceptKind]; an ID the catalog does not know matches
+/// nothing.
+(List<String>, List<Object?>) _scope(
+  Database db,
+  String query,
+  String? category,
+  String? language,
+  String? source,
+  String? author,
+  List<String> genres, {
+  String? exceptKind,
+}) {
+  final folded = caseFold(query.trim());
+  final where = <String>[];
+  final values = <Object?>[];
+  if (folded.isNotEmpty) {
+    if (folded.runes.length >= 3) {
+      where.add('catalog_search MATCH ?');
+      values.add('"${folded.replaceAll('"', '""')}"');
+    } else {
+      where.add(
+        '(instr(catalog_search.title, ?) > 0 OR instr(catalog_search.authors, ?) > 0)',
+      );
+      values.addAll([folded, folded]);
+    }
+  }
+  if (category != null) {
+    where.add(
+      'EXISTS (SELECT 1 FROM book_categories bc WHERE bc.book_id=b.id AND bc.category_id=?)',
+    );
+    values.add(category);
+  }
+  if (author != null) {
+    where.add(
+      'EXISTS (SELECT 1 FROM book_authors ba WHERE ba.book_id=b.id AND ba.author_id=?)',
+    );
+    values.add(author);
+  }
+  if (language != null || source != null) {
+    where.add('''EXISTS (SELECT 1 FROM editions e WHERE e.book_id=b.id
+      ${language == null ? '' : 'AND e.language=?'}
+      ${source == null ? '' : 'AND e.source_id=?'})''');
+    if (language != null) values.add(language);
+    if (source != null) values.add(source);
+  }
+  if (genres.isNotEmpty) {
+    final kinds = <String?, List<String>>{};
+    final known = {
+      for (final row in db.select(
+        'SELECT id, kind FROM genres WHERE id IN '
+        '(${List.filled(genres.length, '?').join(', ')})',
+        genres,
+      ))
+        row['id'] as String: row['kind'] as String,
+    };
+    for (final id in genres) {
+      (kinds[known[id]] ??= []).add(id);
+    }
+    for (final MapEntry(key: kind, value: ids) in kinds.entries) {
+      if (kind != null && kind == exceptKind) continue;
+      where.add('''EXISTS (SELECT 1 FROM book_genres bg WHERE bg.book_id=b.id
+        AND bg.genre_id IN (${List.filled(ids.length, '?').join(', ')}))''');
+      values.addAll(ids);
+    }
+  }
+  return (where, values);
 }
 
 List<CatalogCategory> catalogCategories(String path) {

@@ -1058,7 +1058,10 @@ void main() {
         find.byKey(const ValueKey('browse-search-field')),
         'lead',
       );
-      // Search scopes appear once typing starts, before the debounce fires.
+      // What Search shows is chosen in its filter panel, which docks on
+      // desktop and stays open while results change.
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('browse-filter-button')));
       await tester.pump();
       await tester.tap(find.widgetWithText(ChoiceChip, 'Notes'));
       await tester.pump(const Duration(milliseconds: 250));
@@ -1068,7 +1071,7 @@ void main() {
       expect(find.text('NOTES · 1'), findsOneWidget);
       expect(find.byKey(const ValueKey('shell-search-book-4')), findsNothing);
 
-      await tester.tap(find.text('Your books').last);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Your books'));
       await tester.pumpAndSettle();
       expect(bridge.libraryTextSearches, hasLength(1));
       expect(find.text('NOTES · 1'), findsNothing);

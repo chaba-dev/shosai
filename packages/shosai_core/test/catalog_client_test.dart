@@ -599,6 +599,53 @@ void main() {
     final pride = (await client.book('pride'))!;
     expect(pride.summary, 'Courtship, at length.');
     expect(pride.genres, isEmpty);
+    final facets = await client.facets();
+    expect(facets.books, 3);
+    expect(facets.values, isEmpty);
+    expect(await client.search(genres: ['literary']), isEmpty);
+  });
+
+  test('genre filters match any value of a kind and every kind', () async {
+    expect(await client.refresh(), CatalogRefresh.installed);
+    Future<List<String>> ids(List<String> genres, {String query = ''}) async =>
+        [
+          for (final book in await client.search(query: query, genres: genres))
+            book.id,
+        ];
+    expect(await ids(['romance']), ['pride']);
+    expect(await ids(['literary', 'romance']), ['pride', 'cat']);
+    expect(await ids(['literary', 'novel']), ['pride']);
+    expect(await ids(['literary'], query: '吾輩'), ['cat']);
+    // A value the catalog no longer has matches nothing.
+    expect(await ids(['romance', 'retired']), isEmpty);
+
+    // A kind's own choices do not narrow its counts; other kinds' do.
+    String counts(CatalogFacets facets) => [
+      facets.books,
+      for (final value in facets.values) '${value.id}:${value.books}',
+    ].join(' ');
+    expect(counts(await client.facets()), '3 literary:2 romance:1 novel:1');
+    expect(
+      counts(await client.facets(genres: ['romance'])),
+      '1 literary:2 romance:1 novel:1',
+    );
+    expect(
+      counts(await client.facets(genres: ['novel'])),
+      '1 literary:1 romance:1 novel:1',
+    );
+    expect(counts(await client.facets(query: '吾輩')), '1 literary:1');
+    // A chosen value without books stays listed, so it can be removed.
+    expect(
+      counts(await client.facets(query: '吾輩', genres: ['novel'])),
+      '0 novel:0',
+    );
+    expect((await client.facets()).values.first, (
+      id: 'literary',
+      kind: 'genre',
+      labelEn: 'Literary fiction',
+      labelJa: '純文学',
+      books: 2,
+    ));
   });
 
   test(
