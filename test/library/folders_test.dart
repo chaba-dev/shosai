@@ -267,7 +267,11 @@ void main() {
               'saved',
               providerLabel,
               provider.id,
-              {'root': directory.path, 'credential': 'old'},
+              {
+                'root': directory.path,
+                'credential': 'old',
+                if (providerId == 'dropbox') 'clientId': 'saved-app-key',
+              },
               directory: 'Reading',
               directoryLabel: 'Reading',
             ),
@@ -281,6 +285,7 @@ void main() {
         }))!;
         final (directory, store, folders, provider) = data;
         var offline = true;
+        final appKeys = <String?>[];
         Completer<void>? authorizationGate;
         Future<LibraryConnection?> authorize(String id) async {
           await authorizationGate?.future;
@@ -295,7 +300,14 @@ void main() {
           folders: folders,
           setup: (_) async => null,
           setupGoogleDrive: providerId == 'google-drive' ? authorize : null,
-          setupDropbox: providerId == 'dropbox' ? authorize : null,
+          setupDropbox: providerId == 'dropbox'
+              ? (id, {appKey}) {
+                  appKeys.add(appKey);
+                  return authorize(id);
+                }
+              : null,
+          // Only the Dropbox app the source was connected with signs in here.
+          dropboxSignsIn: (appKey) => appKey == 'saved-app-key',
           confirmRemoval: (_) async => false,
         )..dispatch(const FoldersStarted());
         addTearDown(() async {
@@ -393,6 +405,13 @@ void main() {
         expect(
           controller.model.grants.single.configuration['credential'],
           'new',
+        );
+        // Signing in to another Dropbox app would show another app folder.
+        expect(
+          appKeys,
+          providerId == 'dropbox'
+              ? ['saved-app-key', 'saved-app-key']
+              : isEmpty,
         );
         await captureHarnessArtifact(
           tester,
@@ -667,6 +686,92 @@ void main() {
       },
     );
   }
+
+  testWidgets('a Dropbox source connected to an app this device cannot sign '
+      'in to says to add Dropbox again instead of offering Reconnect', (
+    tester,
+  ) async {
+    final (directory, store, folders) = (await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('other-app');
+      final store = await Store.open('${directory.path}/library.sqlite3');
+      final folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [
+          _FixtureProvider(directory.path, id: 'dropbox')
+            ..refreshFailures['saved'] = const LocationException(
+              LocationFailure.revoked,
+            ),
+        ],
+      );
+      await folders.add(
+        LibraryConnection('saved', 'Dropbox', 'dropbox', {
+          'root': directory.path,
+          'credential': 'old',
+          'clientId': 'earlier-app-key',
+        }),
+      );
+      // The source stopped allowing access, so it needs signing in again.
+      await folders.discover(refresh: true);
+      return (directory, store, folders);
+    }))!;
+    var signIns = 0;
+    final controller = FoldersController(
+      folders: folders,
+      setup: (_) async => null,
+      setupDropbox: (_, {appKey}) async {
+        signIns++;
+        return null;
+      },
+      dropboxSignsIn: (appKey) => appKey == 'this-build-key',
+      confirmRemoval: (_) async => false,
+    )..dispatch(const FoldersStarted());
+    addTearDown(() async {
+      controller.dispose();
+      await tester.runAsync(() async {
+        await controller.drain();
+        await store.close();
+        await directory.delete(recursive: true);
+      });
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    await tester.pumpWidget(
+      ShosaiShell(
+        locale: const Locale('en'),
+        home: RepaintBoundary(
+          key: harnessBoundaryKey,
+          child: SettingsSourcesHarness(controller: controller),
+        ),
+      ),
+    );
+    Future<void> settle() async {
+      for (var i = 0; controller.model.busy && i < 500; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      await tester.pumpAndSettle();
+    }
+
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-saved')));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.sourceReconnectDropboxHint), findsOneWidget);
+    expect(find.text(l10n.locationReconnect), findsNothing);
+    await captureHarnessArtifact(tester, 'dropbox-other-app-en');
+    controller.dispatch(const FoldersReconnectRequested());
+    await settle();
+    expect(signIns, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   test(
     'admission keeps newly conflicting metadata separate with safe ownership',
@@ -1770,6 +1875,99 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Sign in again on a Dropbox source authorizes the app it was '
+      'connected with, not this build\'s app', (tester) async {
+    final (directory, store, folders) = (await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('saved-key');
+      final store = await Store.open('${directory.path}/library.sqlite3');
+      final folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        LibraryLocations(store),
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [_FixtureProvider(directory.path, id: 'dropbox')],
+      );
+      await folders.add(
+        LibraryConnection('saved', 'Dropbox', 'dropbox', {
+          'root': directory.path,
+          'credential': 'old',
+          'clientId': 'saved-app-key',
+        }),
+      );
+      return (directory, store, folders);
+    }))!;
+    expect(DropboxConnectionProvider.defaultClientId, isNot('saved-app-key'));
+    final launched = <Uri>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (call) async {
+        launched.add(Uri.parse((call.arguments as Map)['url'] as String));
+        return true;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        null,
+      ),
+    );
+    final bridge = _SourceBridge(folders, books: const []);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      var closed = false;
+      final closing = () async {
+        await folders.close();
+        await store.close();
+        await directory.delete(recursive: true);
+      }().whenComplete(() => closed = true);
+      for (var frame = 0; frame < 500 && !closed; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      await closing;
+    });
+    await tester.pumpWidget(
+      productionShell(
+        home: ProductShell(
+          bridgeFactory: () => bridge,
+          readerBuilder: (_, _, _, _, _, _, _, _, _, _) => const SizedBox(),
+        ),
+      ),
+    );
+    Future<void> settle() async {
+      for (var attempt = 0; attempt < 30; attempt++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+    }
+
+    await settle();
+    await tester.tap(find.text('Settings'));
+    await settle();
+    await tester.tap(find.byKey(const ValueKey('settings-source-saved')));
+    await settle();
+    final signIn = find.byKey(const ValueKey('settings-source-sign-in'));
+    await tester.ensureVisible(signIn);
+    await settle();
+    await tester.tap(signIn);
+    await settle();
+    expect(launched.single.queryParameters['client_id'], 'saved-app-key');
+    // Abandoning the sign-in leaves the source as it was.
+    await tester.tap(find.text('Cancel').last);
+    await settle();
+    expect((await tester.runAsync(folders.list))!.single.configuration, {
+      'root': directory.path,
+      'credential': 'old',
+      'clientId': 'saved-app-key',
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   for (final (locale, action, useRoot) in [
     for (final locale in [const Locale('en'), const Locale('ja')])
       for (final action in ['folder', 'dropbox', 'google-drive'])
@@ -1835,7 +2033,7 @@ void main() {
           // Local metadata fixtures exercise all three independent setup
           // intents together, not live cloud OAuth/device acceptance.
           setup: (id) => connect(id, 'folder'),
-          setupDropbox: (id) => connect(id, 'dropbox'),
+          setupDropbox: (id, {appKey}) => connect(id, 'dropbox'),
           setupGoogleDrive: (id) => connect(id, 'google-drive'),
           confirmRemoval: (_) async => true,
         )..dispatch(const FoldersStarted());
@@ -2019,10 +2217,12 @@ void main() {
         'root': directory.path,
         'credential': credential,
       }),
-      setupDropbox: (id) async => LibraryConnection(id, 'Dropbox', 'dropbox', {
-        'root': directory.path,
-        'credential': credential,
-      }),
+      setupDropbox: (id, {appKey}) async => LibraryConnection(
+        id,
+        'Dropbox',
+        'dropbox',
+        {'root': directory.path, 'credential': credential},
+      ),
       confirmRemoval: confirmRemoval ?? (_) async => false,
     );
 
@@ -2034,6 +2234,7 @@ void main() {
           LibraryConnection(id, id, kind, {
             'root': directory.path,
             'credential': credential,
+            if (kind == 'dropbox') 'clientId': 'fixture-app-key',
           }),
         );
       }
@@ -2119,7 +2320,7 @@ void main() {
       final controller = FoldersController(
         folders: folders,
         setup: (_) async => null,
-        setupDropbox: (_) => authorization.future,
+        setupDropbox: (_, {appKey}) => authorization.future,
         confirmRemoval: (_) async => false,
       );
       addTearDown(controller.dispose);
@@ -2497,7 +2698,7 @@ void main() {
       final controller = FoldersController(
         folders: folders,
         setup: (_) async => null,
-        setupDropbox: (_) => authorization.future,
+        setupDropbox: (_, {appKey}) => authorization.future,
         confirmRemoval: (_) async => true,
       );
       addTearDown(() async {
@@ -2645,7 +2846,7 @@ void main() {
           final controller = FoldersController(
             folders: folders,
             setup: (_) async => null,
-            setupDropbox: authorize,
+            setupDropbox: (id, {appKey}) => authorize(id),
             setupGoogleDrive: authorize,
             confirmRemoval: (_) async => true,
           )..dispatch(const FoldersStarted());
@@ -2887,7 +3088,7 @@ void main() {
         final controller = FoldersController(
           folders: folders,
           setup: (_) => picker.future,
-          setupDropbox: (_) => picker.future,
+          setupDropbox: (_, {appKey}) => picker.future,
           setupGoogleDrive: (_) => picker.future,
           confirmRemoval: (_) async => true,
         );

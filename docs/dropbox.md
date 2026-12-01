@@ -48,9 +48,9 @@ The App folder restriction is a property of the registered app, not an OAuth
 scope or client-side path filter. Supplying a Full Dropbox app key would grant
 broader access; Shōsai does not infer or verify the registration's access type.
 If an app was already registered as Full Dropbox, create an App folder
-registration, replace the build key, and reconnect with that app. Disconnect
-the old connection and revoke its authorization in Dropbox's Connected apps
-settings to withdraw the old grant.
+registration, replace the build key, then disconnect the old connection and add
+Dropbox again with that app. Revoke the old authorization in Dropbox's Connected
+apps settings to withdraw the old grant.
 
 Authorization uses S256 PKCE and offline access, without a client secret.
 On **iOS and Android**, authorization always opens a system browser session
@@ -137,7 +137,15 @@ continues to use the existing cache-first path; books and notes survive removal.
 To withdraw the app's account-wide authorization, use Dropbox's Connected apps
 settings. Reconnect a revoked connection to authorize access again; a scan of the
 reconnected folder recognizes files still at the size and revision they were
-opened at and locates their books in the new connection.
+opened at and locates their books in the new connection. Reconnect signs in to
+the app key saved on the connection, not the build's current key, because
+another app shows another app folder. Android registers the browser callback
+for the build's own key only, so Android offers no Reconnect for a connection
+made with another key. Keep that connection and reconnect it from a build
+configured with its original key to read the same app folder again. Adding
+Dropbox in this build connects this build's app folder, which is a different
+folder, and a build with no Dropbox key cannot add Dropbox at all.
+Disconnecting never deletes books in Dropbox.
 
 Reads stream with backpressure, validate exclusive-end byte ranges and refuse
 an ignored range. Requests own cancellable sockets with a 60-second deadline;
