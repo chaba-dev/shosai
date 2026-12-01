@@ -183,6 +183,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.sourceFiles, {
     this.cached = false,
     this.editions,
+    this.editionSnapshot,
     this.discoveryError,
     this.sourceWarning,
     this.sourcesRequireReconnect = false,
@@ -198,6 +199,7 @@ final class _LibraryLoaded extends LibraryMessage {
   final List<LibrarySourceFile> sourceFiles;
   final bool cached;
   final List<BookEdition>? editions;
+  final String? editionSnapshot;
   final String? discoveryError;
   final String? sourceWarning;
   final bool sourcesRequireReconnect;

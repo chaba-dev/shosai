@@ -102,6 +102,33 @@ void main() {
     },
   );
 
+  test('unchanged scans preserve pages with an already missing book', () async {
+    final missing = await book(title: 'Missing');
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('test', 'Test');
+    await locations.locate(missing.contentHash, (
+      locationId: 'test',
+      key: 'gone',
+    ), generation: generation);
+    const entry = LocationEntry(
+      key: 'here',
+      name: 'Here.cbz',
+      isDirectory: false,
+      size: 20,
+      revision: 'v1',
+    );
+    await locations.scan('test', generation, [entry]);
+    final first = await shelf.page(sourceLocations: ['test']);
+    expect(first.snapshot, isNotNull);
+    await locations.scan('test', generation, [entry]);
+    final second = await shelf.page(sourceLocations: ['test']);
+    expect(second.snapshot, first.snapshot);
+    expect(
+      second.editions.map((edition) => edition.id),
+      first.editions.map((edition) => edition.id),
+    );
+  });
+
   test(
     'connection scopes preserve visibility across reopen and external writes',
     () async {

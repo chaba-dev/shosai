@@ -1002,6 +1002,15 @@ final class LibraryFolders {
     return List.unmodifiable(_scanned.map((grant) => grant.id));
   });
 
+  /// The permitted source scope, without opening providers or joining a scan.
+  Future<List<String>> sourceLocations() async {
+    final raw = await _preferences.get('device.library.folders');
+    return [
+      if (raw != null)
+        for (final grant in _decodeGrants(raw).where(_scans)) grant.id,
+    ];
+  }
+
   /// Read only requested, currently permitted source records without opening
   /// providers or re-entering the serialized scan that requested a cached page.
   Future<List<LibrarySourceFile>> sourceFiles(
