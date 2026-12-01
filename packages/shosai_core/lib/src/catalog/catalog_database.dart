@@ -49,6 +49,17 @@ typedef CatalogBookAuthor = ({
   int? deathYear,
   int books,
 });
+
+/// One taxonomy value assigned to a work (RFD 25), with the catalog's labels.
+/// [kind] is `genre`, `audience` or `form`.
+typedef CatalogGenre = ({
+  String id,
+  String kind,
+  String labelEn,
+  String labelJa,
+  bool primary,
+});
+
 typedef CatalogBookDetails = ({
   CatalogBook book,
   List<CatalogEdition> editions,
@@ -70,6 +81,10 @@ typedef CatalogBookDetails = ({
 
   /// The series the book belongs to, with its position when numbered.
   List<({String name, int? position})> series,
+
+  /// The work's genres, audiences and form: the primary genre first, then
+  /// in taxonomy order.
+  List<CatalogGenre> genres,
 
   /// Up to [catalogMoreByAuthorLimit] other books by the first author.
   List<CatalogBook> moreByAuthor,
@@ -629,6 +644,24 @@ CatalogBookDetails? catalogBook(String path, String id) {
                     ),
                   ),
             ),
+      genres: List<CatalogGenre>.unmodifiable(
+        db
+            .select(
+              '''SELECT g.id, g.kind, g.label_en, g.label_ja, bg.is_primary
+              FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+              WHERE bg.book_id=? ORDER BY bg.is_primary DESC, g.position''',
+              [id],
+            )
+            .map(
+              (row) => (
+                id: row['id'] as String,
+                kind: row['kind'] as String,
+                labelEn: row['label_en'] as String,
+                labelJa: row['label_ja'] as String,
+                primary: row['is_primary'] == 1,
+              ),
+            ),
+      ),
       moreByAuthor: authors.isEmpty
           ? const []
           : List<CatalogBook>.unmodifiable(

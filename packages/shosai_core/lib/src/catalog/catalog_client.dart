@@ -18,6 +18,7 @@ export 'catalog_database.dart'
         CatalogEdition,
         CatalogBookDetails,
         CatalogBookAuthor,
+        CatalogGenre,
         CatalogAuthor,
         catalogMoreByAuthorLimit,
         CatalogFilters;

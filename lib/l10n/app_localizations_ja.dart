@@ -1589,6 +1589,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get catalogAboutBook => 'この本について';
 
   @override
+  String get catalogGenre => 'ジャンル';
+
+  @override
+  String get catalogForm => '形式';
+
+  @override
+  String get catalogAudience => '対象';
+
+  @override
   String get catalogSeries => 'シリーズ';
 
   @override
