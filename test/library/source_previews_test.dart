@@ -575,8 +575,8 @@ void main() {
     }
 
     controller.dispatch(const LibraryStarted());
-    // The shelf loads while the preview is still reading.
-    await until(() => controller.model.loaded);
+    // Discovery has published the committed shelf, but preview I/O is gated.
+    await until(() => controller.model.loaded && !controller.model.loading);
     final unread = controller.model.sourceFiles.single;
     expect(unread.title, 'book');
     expect(controller.model.loading, isFalse);

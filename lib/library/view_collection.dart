@@ -867,7 +867,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
           (file) =>
               !file.unavailable && widget.openBookIds.contains(file.book?.id),
         ),
-        onPressed: model.busy && !model.savingReader
+        onPressed: model.busy && !model.savingReader && !model.scanReadEnabled
             ? null
             : () => widget.openEdition?.call(item, false),
         action: ShadTooltip(
@@ -921,7 +921,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     : l10n.libraryBookUnavailable,
               ),
         progress: 0,
-        onPressed: model.busy && !model.savingReader
+        onPressed: model.busy && !model.savingReader && !model.scanReadEnabled
             ? null
             : () => widget.openSourceFile?.call(item),
       );
@@ -1004,6 +1004,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
         ...widget.model.books,
         ...widget.model.sourceFiles,
       ],
+      ...widget.model.provisional,
     ];
     if (widget.model.editions == null &&
         widget.model.sourceFiles.isNotEmpty &&
@@ -1125,7 +1126,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             loadCover: widget.loadCover,
                             loadSourceCover: widget.loadSourceCover,
                             onOpen:
-                                widget.model.busy && !widget.model.savingReader
+                                widget.model.busy &&
+                                    !widget.model.savingReader &&
+                                    !widget.model.scanReadEnabled
                                 ? null
                                 : () => widget.openEdition?.call(item, false),
                             onChoose: widget.model.busy
@@ -1142,7 +1145,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             loadCover: widget.loadSourceCover,
                             shelf: shelf,
                             onPressed:
-                                widget.model.busy && !widget.model.savingReader
+                                widget.model.busy &&
+                                    !widget.model.savingReader &&
+                                    !widget.model.scanReadEnabled
                                 ? null
                                 : () => widget.openSourceFile?.call(file),
                           );

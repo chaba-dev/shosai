@@ -105,6 +105,9 @@ final class LibraryModel {
   const LibraryModel({
     this.books = const [],
     this.sourceFiles = const [],
+    this.provisional = const [],
+    this.showingScanShelf = false,
+    this.scanReadEnabled = false,
     this.editions,
     this.covers = const {},
     this.sourceCovers = const {},
@@ -139,6 +142,9 @@ final class LibraryModel {
 
   final List<FlutterLibraryBook> books;
   final List<LibrarySourceFile> sourceFiles;
+  final List<LibrarySourceFile> provisional;
+  final bool showingScanShelf;
+  final bool scanReadEnabled;
   final List<BookEdition>? editions;
   int get shelfLength => editions?.length ?? books.length;
   final Map<int, Uint8List> covers;
@@ -238,12 +244,15 @@ final class LibraryModel {
   LibraryCollectionState get collectionState {
     // Closing refreshes progress behind the existing cards: replacing them
     // with a skeleton would cancel a Read gesture that has already started.
-    if (loading && !loadingMore && !savingReader) {
+    if (loading && !loadingMore && !savingReader && !showingScanShelf) {
       return LibraryCollectionState.loading;
     }
-    if (editions?.isNotEmpty ?? (books.isNotEmpty || sourceFiles.isNotEmpty)) {
+    if (provisional.isNotEmpty ||
+        (editions?.isNotEmpty ??
+            (books.isNotEmpty || sourceFiles.isNotEmpty))) {
       return LibraryCollectionState.ready;
     }
+    if (loading && showingScanShelf) return LibraryCollectionState.loading;
     if (query.isEmpty && format == null) return LibraryCollectionState.empty;
     return LibraryCollectionState.noMatches;
   }
@@ -262,6 +271,9 @@ final class LibraryModel {
   LibraryModel copyWith({
     List<FlutterLibraryBook>? books,
     List<LibrarySourceFile>? sourceFiles,
+    List<LibrarySourceFile>? provisional,
+    bool? showingScanShelf,
+    bool? scanReadEnabled,
     Object? editions = _same,
     Map<int, Uint8List>? covers,
     Map<BookLocator, Uint8List>? sourceCovers,
@@ -295,6 +307,9 @@ final class LibraryModel {
   }) => LibraryModel(
     books: books ?? this.books,
     sourceFiles: sourceFiles ?? this.sourceFiles,
+    provisional: provisional ?? this.provisional,
+    showingScanShelf: showingScanShelf ?? this.showingScanShelf,
+    scanReadEnabled: scanReadEnabled ?? this.scanReadEnabled,
     editions: identical(editions, _same)
         ? this.editions
         : editions as List<BookEdition>?,

@@ -181,6 +181,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.cancellation,
     this.sort,
     this.sourceFiles, {
+    this.cached = false,
     this.editions,
     this.discoveryError,
     this.sourceWarning,
@@ -195,10 +196,17 @@ final class _LibraryLoaded extends LibraryMessage {
   /// The order [page] is listed in.
   final FlutterLibrarySort sort;
   final List<LibrarySourceFile> sourceFiles;
+  final bool cached;
   final List<BookEdition>? editions;
   final String? discoveryError;
   final String? sourceWarning;
   final bool sourcesRequireReconnect;
+}
+
+final class _LibraryProvisional extends LibraryMessage {
+  const _LibraryProvisional(this.revision, this.files);
+  final int revision;
+  final List<LibrarySourceFile> files;
 }
 
 final class _LibrarySettingsLoaded extends LibraryMessage {
