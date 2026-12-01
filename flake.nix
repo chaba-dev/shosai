@@ -35,14 +35,21 @@
         };
         inherit (pkgs) lib stdenv;
 
-        androidSdk = (pkgs.androidenv.composeAndroidPackages {
-          platformVersions = [ "35" "36" ];
-          buildToolsVersions = [ "35.0.0" "36.0.0" ];
-          includeCmake = true;
-          cmakeVersions = [ "3.22.1" ];
-          includeNDK = true;
-          ndkVersion = "28.2.13676358";
-        }).androidsdk;
+        androidSdk =
+          (pkgs.androidenv.composeAndroidPackages {
+            platformVersions = [
+              "35"
+              "36"
+            ];
+            buildToolsVersions = [
+              "35.0.0"
+              "36.0.0"
+            ];
+            includeCmake = true;
+            cmakeVersions = [ "3.22.1" ];
+            includeNDK = true;
+            ndkVersion = "28.2.13676358";
+          }).androidsdk;
 
         androidJdk = pkgs.jdk17;
 
@@ -80,6 +87,42 @@
         hostXcrun = pkgs.writeShellScriptBin "xcrun" ''
           exec /usr/bin/xcrun "$@"
         '';
+
+        # Fetch the upstream archives without patching their library bytes:
+        # app bundles must not acquire runtime references to the Nix store.
+        pdfiumPins = builtins.fromJSON (
+          builtins.readFile ./third_party/pdfium_dart/hook/pdfium_archives.json
+        );
+        pdfiumHostTarget =
+          (if stdenv.isDarwin then "mac" else "linux")
+          + "-"
+          + (if stdenv.hostPlatform.isAarch64 then "arm64" else "x64");
+        pdfiumArchivesFor =
+          targets:
+          pkgs.linkFarm "shosai-pdfium-archives" (
+            map (target: {
+              name = "pdfium-${target}.tgz";
+              path = pkgs.fetchurl {
+                url = "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfiumPins.release}/pdfium-${target}.tgz";
+                sha256 = pdfiumPins.sha256.${target};
+              };
+            }) targets
+          );
+        pdfiumHostArchives = pdfiumArchivesFor [ pdfiumHostTarget ];
+        pdfiumDevArchives = pdfiumArchivesFor (
+          lib.unique (
+            [
+              pdfiumHostTarget
+              "android-arm"
+              "android-arm64"
+              "android-x64"
+            ]
+            ++ lib.optionals stdenv.isDarwin [
+              "mac-arm64"
+              "mac-x64"
+            ]
+          )
+        );
 
         # What building and testing the application needs: all that CI installs
         buildDeps = with pkgs; [
@@ -172,48 +215,54 @@
             flutter,
             extraDeps ? [ ],
             env ? { },
+            pdfiumArchives ? pdfiumDevArchives,
           }:
           pkgs.mkShell (
             {
               nativeBuildInputs = [ flutter ] ++ buildDeps ++ linuxDeps ++ macosDevDeps ++ extraDeps;
+              # Dart hooks forward NIX_* and track changes for invalidation.
+              NIX_SHOSAI_PDFIUM_ARCHIVES = "${pdfiumArchives}";
             }
             // env
-          // (lib.optionalAttrs stdenv.isLinux {
-            # Linux: LD_LIBRARY_PATH for shared libraries
-            LD_LIBRARY_PATH = lib.makeLibraryPath (with pkgs; [
-              libxkbcommon
-              wayland
-              libx11
-              libxcursor
-              libxrandr
-              libxi
-              vulkan-loader
-              # libEGL for the Flutter Linux host; it fails to start without one
-              libGL
-            ]);
+            // (lib.optionalAttrs stdenv.isLinux {
+              # Linux: LD_LIBRARY_PATH for shared libraries
+              LD_LIBRARY_PATH = lib.makeLibraryPath (
+                with pkgs;
+                [
+                  libxkbcommon
+                  wayland
+                  libx11
+                  libxcursor
+                  libxrandr
+                  libxi
+                  vulkan-loader
+                  # libEGL for the Flutter Linux host; it fails to start without one
+                  libGL
+                ]
+              );
 
-            # Mesa as libglvnd's only EGL vendor, for headless runs under Xvfb
-            # (`make test-packaged-linux`). Not set shell-wide: it would
-            # hide every other vendor, such as a desktop's NVIDIA driver.
-            SHOSAI_TEST_EGL_VENDOR = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+              # Mesa as libglvnd's only EGL vendor, for headless runs under Xvfb
+              # (`make test-packaged-linux`). Not set shell-wide: it would
+              # hide every other vendor, such as a desktop's NVIDIA driver.
+              SHOSAI_TEST_EGL_VENDOR = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
 
-            # The Flutter PDF engine tests load PDFium from here: `flutter test`
-            # does not link pdfrx's native asset. Application bundles carry
-            # pdfrx's own PDFium.
-            SHOSAI_PDFIUM_LIBRARY = "${pkgs.pdfium-binaries}/lib/libpdfium.so";
-          })
-          // (lib.optionalAttrs stdenv.isDarwin {
-            SHOSAI_PDFIUM_LIBRARY = "${pkgs.pdfium-binaries}/lib/libpdfium.dylib";
+              # The Flutter PDF engine tests load PDFium from here: `flutter test`
+              # does not link pdfrx's native asset. Application bundles carry
+              # pdfrx's own PDFium.
+              SHOSAI_PDFIUM_LIBRARY = "${pkgs.pdfium-binaries}/lib/libpdfium.so";
+            })
+            // (lib.optionalAttrs stdenv.isDarwin {
+              SHOSAI_PDFIUM_LIBRARY = "${pkgs.pdfium-binaries}/lib/libpdfium.dylib";
 
-            # Builds use the host Apple SDK and system libraries rather than
-            # embedding dependencies from the Nix SDK or store.
-            shellHook = ''
-              export DEVELOPER_DIR="$(env -u DEVELOPER_DIR /usr/bin/xcode-select --print-path)"
-              export SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
-              export PATH="${hostXcrun}/bin:$PATH"
-              export MACOSX_DEPLOYMENT_TARGET=13.0
-            '';
-          })
+              # Builds use the host Apple SDK and system libraries rather than
+              # embedding dependencies from the Nix SDK or store.
+              shellHook = ''
+                export DEVELOPER_DIR="$(env -u DEVELOPER_DIR /usr/bin/xcode-select --print-path)"
+                export SDKROOT="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+                export PATH="${hostXcrun}/bin:$PATH"
+                export MACOSX_DEPLOYMENT_TARGET=13.0
+              '';
+            })
           );
       in
       {
@@ -224,7 +273,12 @@
         };
 
         # The shell CI uses: `nix develop .#ci`
-        devShells.ci = mkDevShell { flutter = ciFlutter; };
+        devShells.ci = mkDevShell {
+          flutter = ciFlutter;
+          pdfiumArchives = pdfiumHostArchives;
+        };
+
+        packages.pdfium-archives = pdfiumHostArchives;
       }
     );
 }

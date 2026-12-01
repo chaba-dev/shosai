@@ -1,10 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 
-import 'download.dart';
-import 'pdfium_archives.dart';
 import 'verified_archive.dart';
 
 const _assetName = 'libpdfium';
@@ -13,17 +12,32 @@ void main(List<String> args) async {
   await build(args, (input, output) => buildPdfium(input, output));
 }
 
-/// The hook's body. [download] and [archiveSha256] default to the release
-/// pinned in `pdfium_archives.dart`; tests replace them.
+/// Bundles a verified local archive supplied by the Nix development shell.
 Future<void> buildPdfium(
   BuildInput input,
   BuildOutputBuilder output, {
-  Future<List<int>> Function(Uri) download = downloadPdfium,
-  Map<String, String> archiveSha256 = pdfiumArchiveSha256,
+  String? archivesDirectory,
+  Map<String, String>? archiveSha256,
 }) async {
   if (!input.config.buildCodeAssets) return;
   if (input.config.code.targetOS == OS.iOS) return;
 
+  // hooks explicitly forwards NIX_* variables and invalidates cached outputs
+  // when they change. No generated pubspec or network fallback is needed.
+  archivesDirectory ??= Platform.environment['NIX_SHOSAI_PDFIUM_ARCHIVES'];
+  if (archivesDirectory == null || archivesDirectory.isEmpty) {
+    throw StateError(
+      'PDFium archives are supplied by Nix. Run this build with '
+      'nix develop --command <build command>.',
+    );
+  }
+  final manifestFile = File.fromUri(
+    input.packageRoot.resolve('hook/pdfium_archives.json'),
+  );
+  final manifest =
+      jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
+  final release = manifest['release'] as String;
+  archiveSha256 ??= (manifest['sha256'] as Map).cast<String, String>();
   final target = _PdfiumTarget.fromCodeConfig(input.config.code);
   final expectedSha256 = archiveSha256[target.archiveName];
   if (expectedSha256 == null) {
@@ -32,25 +46,20 @@ Future<void> buildPdfium(
       'see tool/pin_pdfium.py.',
     );
   }
-  // The directory names the archive's hash, so a pin change never reuses
-  // another archive's cache; extractVerifiedPdfium rechecks the cache itself.
-  final outputSubdir = pdfiumRelease.replaceAll('%2F', '_');
+  // Keep extracted files in the writable hook output, never the Nix store.
+  final outputSubdir = release.replaceAll('%2F', '_');
   final outputFile = input.outputDirectoryShared.resolve(
     '$outputSubdir/${target.archiveName}-${expectedSha256.substring(0, 16)}/${target.libraryFileName}',
   );
-  final archiveFile = outputFile.resolve('pdfium.tgz');
-  final archiveUri = Uri.parse(
-    'https://github.com/bblanchon/pdfium-binaries/releases/download/'
-    '$pdfiumRelease/pdfium-${target.archivePlatform}-${target.archiveArch}.tgz',
+  final archiveFile = File(
+    '$archivesDirectory/pdfium-${target.archiveName}.tgz',
   );
 
   await extractVerifiedPdfium(
-    archive: File.fromUri(archiveFile),
+    archive: archiveFile,
     library: File.fromUri(outputFile),
     expectedSha256: expectedSha256,
     libraryPath: target.archiveLibraryPath,
-    source: archiveUri,
-    download: () => download(archiveUri),
   );
 
   output.assets.code.add(
@@ -65,7 +74,8 @@ Future<void> buildPdfium(
   // dependency changes, so a cached file changed after the build sends the
   // next build back through the verification above.
   output.dependencies
-    ..add(archiveFile)
+    ..add(manifestFile.uri)
+    ..add(archiveFile.uri)
     ..add(outputFile);
 }
 

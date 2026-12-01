@@ -1,5 +1,7 @@
+import hashlib
 import importlib.util
 import io
+import json
 import pathlib
 import subprocess
 import sys
@@ -45,7 +47,7 @@ class PinPdfiumTest(unittest.TestCase):
         self.package = pathlib.Path(self.temporary.name)
         (self.package / "hook").mkdir()
         (self.package / "LICENSE").write_text("MIT License\n")
-        self.archives = self.package / "hook" / "pdfium_archives.dart"
+        self.archives = self.package / "hook" / "pdfium_archives.json"
         self.notices = self.package / "NOTICES"
         self.archives.write_text("old pins\n")
         self.notices.write_text("old notices\n")
@@ -56,6 +58,7 @@ class PinPdfiumTest(unittest.TestCase):
 
     def _run(self, files: dict[str, str]) -> int:
         archive = _tgz(files)
+        self.served_archive = archive
         with (
             mock.patch.object(
                 self.tool.urllib.request,
@@ -86,7 +89,10 @@ class PinPdfiumTest(unittest.TestCase):
         )
 
         self.assertEqual(result, 0)
-        self.assertIn("chromium%2F9999", self.archives.read_text())
+        pins = json.loads(self.archives.read_text())
+        self.assertEqual(pins["release"], "chromium%2F9999")
+        expected = hashlib.sha256(self.served_archive).hexdigest()
+        self.assertEqual(pins["sha256"], dict.fromkeys(self.tool.TARGETS, expected))
         notices = self.notices.read_text()
         for name in ("pdfium_dart", "pdfium", "pdfium-binaries", "zlib"):
             self.assertIn(f"\n{name}\n\n", "\n" + notices)

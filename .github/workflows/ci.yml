@@ -60,6 +60,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make check-fmt
 
   flutter-analyze:
@@ -68,6 +73,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make lint
 
   generated-sources:
@@ -76,6 +86,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make check-l10n-codegen
       - run: nix develop .#ci --command make check-theme-tokens
 
@@ -88,15 +103,14 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
-      # Cache only archives, never hook outputs or extracted libraries. The
-      # build hook must run and verify the pinned SHA-256 after every restore.
-      # test-app also builds the vendored package in its own .dart_tool; keep
-      # this key separate from jobs that populate only the app-root archive.
-      - uses: actions/cache@v4
-        with:
-          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
-          key: pdfium-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
+      # Cache Nix outputs, not Flutter hook state. The hook remains offline
+      # and verifies the archive against the shared manifest after a restore.
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make test-app
       - name: Capture failed golden comparisons
         if: failure()
@@ -112,6 +126,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make test-scripts
 
   flutter-linux-host:
@@ -119,11 +138,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
-          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make linux-debug
       - name: Verify the Linux bundle carries the declared fonts
         run: nix develop .#ci --command make check-linux-bundle
@@ -133,11 +153,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
-          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       # Unsets the PDFium overrides: the bundle's PDFium and SQLite must load.
       - run: nix develop .#ci --command make test-packaged-linux
 
@@ -146,11 +167,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
-          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make test-packaged-macos
 
   flutter-macos-host:
@@ -158,11 +180,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: '**/.dart_tool/hooks_runner/shared/pdfium_dart/build/**/pdfium.tgz'
-          key: pdfium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/pdfium_dart/hook/pdfium_archives.dart') }}
       - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
       - run: nix develop .#ci --command make macos-smoke
       - name: Verify the macOS bundle carries the declared fonts
         run: |

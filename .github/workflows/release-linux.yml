@@ -31,6 +31,18 @@ jobs:
         run: |
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$COMMIT" ]]
           git merge-base --is-ancestor "$COMMIT" origin/main
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - uses: DeterminateSystems/magic-nix-cache-action@8941f279e15828abcd2fc8fbb7cd282ab00972a7
+        with:
+          use-gha-cache: true
+          use-flakehub: false
+          diagnostic-endpoint: ''
+      - name: Acquire pinned PDFium archive
+        run: |
+          # Acquire only the unchanged archive. Build with native Ubuntu tools,
+          # not nix develop: release packages must not link to the Nix store.
+          archives=$(nix build .#pdfium-archives --no-link --print-out-paths)
+          echo "NIX_SHOSAI_PDFIUM_ARCHIVES=$archives" >> "$GITHUB_ENV"
       - name: Install native build and packaging tools
         run: |
           sudo apt-get update
