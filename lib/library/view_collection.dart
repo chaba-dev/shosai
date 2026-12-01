@@ -1751,7 +1751,10 @@ class _SourceFileCard extends StatelessWidget {
               cover: cover,
               demandRevision: demandRevision,
               loadCover: loadCover,
-              type: shelf.coverType,
+              // This discovery-only card has no cover action to reserve.
+              type: shelf.phone
+                  ? ShellCoverType.phoneShelf
+                  : ShellCoverType.shelf,
             ),
           ),
           const SizedBox(height: _cardSpacing),
