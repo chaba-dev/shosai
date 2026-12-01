@@ -358,8 +358,8 @@ final class ReaderController implements Listenable {
   /// first report then lays the chapter out.
   bool _epubHeightPending = false;
 
-  /// The search match a book opened at, marked once the reader settles on
-  /// its page (RFD 16: the current match is marked on the page).
+  /// The match a book opened or navigated to, marked once the reader settles
+  /// on its page (RFD 16: the current match is marked on the page).
   ({int unit, int offset, int length})? _openMatch;
 
   /// Embedded `@font-face` families already registered in this process.
@@ -490,6 +490,8 @@ final class ReaderController implements Listenable {
   ReaderLayout _requestedLayout;
   _RelayoutIntent? _activeRelayoutIntent;
   ReaderLayout? _failedLayout;
+  // Refitting the old page cannot resolve a failed navigation to another place.
+  bool _navigationFailed = false;
   String? _recoveryPath;
   int? _recoveryBookId;
   static final Map<int, _ReadingStateSaveQueue> _bookReadingStateSaves = {};
@@ -1607,6 +1609,10 @@ final class ReaderController implements Listenable {
       case _ReaderRelayoutFailed():
         if (_isCurrent(message.generation) &&
             message.revision == _layoutRevision) {
+          if ((_model.document?.format.fixedPages ?? false) &&
+              (_activeRelayoutIntent?.navigation ?? false)) {
+            _navigationFailed = true;
+          }
           _activeRelayoutIntent = null;
           _failedLayout = message.layout;
           // A failed layout with nothing installed yet is the open's failure,
@@ -1819,6 +1825,7 @@ final class ReaderController implements Listenable {
     _activeRelayoutIntent = null;
     final openLayout = _requestedLayout;
     _failedLayout = null;
+    _navigationFailed = false;
     _pdfRelayoutDeferred = false;
     _annotationRevision += 1;
     _releaseModelResources(publish: true);
@@ -2561,15 +2568,7 @@ final class ReaderController implements Listenable {
       return;
     }
     final intent = _activeRelayoutIntent;
-    final isNavigation =
-        intent != null &&
-        // A passive relayout targets the page being read, which on a PDF
-        // spread may be its second page.
-        (intent.unit != _model.readingLocation.unit ||
-            intent.offset != null ||
-            intent.length != null ||
-            intent.replaceReadingOffset ||
-            intent.epubEdge == EpubPositionEdge.end);
+    final isNavigation = intent?.navigation ?? false;
     if (document != null &&
         _model.relayoutBusy &&
         !isNavigation &&
@@ -2844,6 +2843,15 @@ final class ReaderController implements Listenable {
       return;
     }
     _failedLayout = null;
+    // A passive relayout targets the page being read, which on a PDF spread
+    // may be its second page. Only a new location request replaces its failure.
+    final navigation =
+        targetUnit != _model.readingLocation.unit ||
+        offset != null ||
+        length != null ||
+        replaceReadingOffset ||
+        epubEdge == EpubPositionEdge.end;
+    if (navigation) _navigationFailed = false;
     _activeRelayoutIntent = _RelayoutIntent(
       unit: targetUnit,
       offset: offset,
@@ -2851,6 +2859,7 @@ final class ReaderController implements Listenable {
       replaceReadingOffset: replaceReadingOffset,
       epubEdge: epubEdge,
       rasterFit: _rasterFit,
+      navigation: navigation,
     );
     for (final active in _relayoutCancellations) {
       _bridge.cancel(id: active);
@@ -2864,18 +2873,14 @@ final class ReaderController implements Listenable {
     // the surface (see [_selectionCancelled]); otherwise a resize would steal
     // focus from an open panel or the header.
     _selectionCancelled(requestSurfaceFocus: false);
-    final navigation =
-        targetUnit != _model.unit ||
-        offset != null ||
-        length != null ||
-        replaceReadingOffset ||
-        epubEdge == EpubPositionEdge.end;
     _emit(
       _model.copyWith(
         relayoutBusy: true,
         relayoutPending: false,
         selectionError: null,
-        relayoutError: keepRelayoutError ? _unchanged : null,
+        relayoutError: keepRelayoutError || _navigationFailed
+            ? _unchanged
+            : null,
         // A chapter refusal outlives a passive relayout of the page still
         // shown (its own alert changes the page height); a new location
         // request replaces it.
@@ -5705,7 +5710,7 @@ final class ReaderController implements Listenable {
         selectionPhase: message.length == null
             ? _model.selectionPhase
             : ReaderSelectionPhase.selected,
-        relayoutError: null,
+        relayoutError: _navigationFailed ? _unchanged : null,
         annotationsReady: message.annotationError == null,
         annotationError:
             message.annotationError ??
@@ -5721,11 +5726,14 @@ final class ReaderController implements Listenable {
       ),
     );
     oldImage?.dispose();
-    if (message.length != null) {
-      _frameScheduler(
-        () => dispatch(
-          _ReaderSurfaceFocusReady(message.generation, message.revision),
-        ),
+    if (message.offset != null && message.length != null) {
+      // A deferred raster refit clears selection. Mark and focus this match
+      // only after all necessary refits, using page-local offsets for spreads.
+      final location = _model.readingLocation;
+      _openMatch = (
+        unit: location.unit,
+        offset: location.offset!,
+        length: message.length!,
       );
     }
     final bookId = _model.document?.bookId;
@@ -6941,14 +6949,14 @@ final class ReaderController implements Listenable {
       return;
     }
     // Likewise a PDF box or pixel ratio change that arrived while the reader
-    // was busy renders the page at its latest fitted size; the match the
-    // book opened at is marked once that render is in, which would clear it.
+    // was busy renders the page at its latest fitted size; an opening or
+    // navigation match is marked once that render is in, which would clear it.
     _refitPdfPage();
     if (!_model.relayoutBusy) _markOpenMatch();
   }
 
-  /// Selects the search match the book opened at, once the reader has settled
-  /// on its page and is still reading there.
+  /// Selects an opening or navigation match once the reader has settled on
+  /// its page and is still reading there.
   void _markOpenMatch() {
     final match = _openMatch;
     if (match == null || _model.selectionSurface == null) return;
@@ -6972,7 +6980,11 @@ final class ReaderController implements Listenable {
         keyboardActionInvocation: false,
       ),
     );
-    _focusAdapter(ReaderFocusTarget.surface);
+    final generation = _model.generation;
+    final revision = _layoutRevision;
+    _frameScheduler(
+      () => dispatch(_ReaderSurfaceFocusReady(generation, revision)),
+    );
   }
 
   void _navigateAnnotation(String id) {

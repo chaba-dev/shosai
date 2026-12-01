@@ -3512,7 +3512,7 @@ void main() {
         final held = Completer<FlutterRenderedBuffer>();
         bridge.renderCompleters.add(held);
         final renders = bridge.renderScales.length;
-        controller.dispatch(const ReaderUnitRequested(2, offset: 5));
+        controller.dispatch(const ReaderUnitRequested(2, offset: 2, length: 3));
         await drain();
         expect(bridge.renderScales.last, closeTo(.5, 1e-9));
 
@@ -3528,7 +3528,9 @@ void main() {
         await drain();
 
         expect(controller.model.unit, 2);
-        expect(controller.model.readingOffset, 5);
+        expect(controller.model.readingOffset, 2);
+        expect(controller.model.selectionPhase, ReaderSelectionPhase.selected);
+        expect((controller.model.anchor, controller.model.focus), (2, 5));
         expect(controller.model.relayoutBusy, isFalse);
         expect(controller.model.relayoutError, isNull);
         // Keep the completed navigation, then sharpen it once at the latest
@@ -3540,6 +3542,42 @@ void main() {
         await bridge.disposed.future;
       },
     );
+
+    test('a refit cannot hide a failed page jump', () async {
+      final bridge = _ControlledBridge(
+        logicalUnitCount: 3,
+        immediateLists: true,
+      );
+      final controller = _epubController(bridge, renderPdfAhead: false);
+      report(controller, 396);
+      await _openControlled(controller, bridge, '/tmp/book.pdf');
+      await drain();
+      final held = Completer<FlutterRenderedBuffer>();
+      bridge.renderCompleters.add(held);
+      controller.dispatch(const ReaderUnitRequested(2, offset: 2, length: 3));
+      await drain();
+      report(controller, 594, devicePixelRatio: 2);
+      held.completeError(StateError('target render failed'));
+      await drain();
+
+      expect(controller.model.unit, 0);
+      expect(controller.model.relayoutBusy, isFalse);
+      expect(controller.model.relayoutError, isNotNull);
+      // Another passive fit still concerns the old page, not the failed jump.
+      report(controller, 792, devicePixelRatio: 2);
+      await drain();
+      expect(controller.model.unit, 0);
+      expect(controller.model.relayoutError, isNotNull);
+
+      // An explicit retry replaces the failure and can reach the target.
+      controller.dispatch(const ReaderUnitRequested(2, offset: 2, length: 3));
+      await drain();
+      expect(controller.model.unit, 2);
+      expect(controller.model.relayoutError, isNull);
+      expect((controller.model.anchor, controller.model.focus), (2, 5));
+      controller.dispose();
+      await bridge.disposed.future;
+    });
 
     test('a small fitted scale is not rounded away', () async {
       final (controller, bridge) = await open();
