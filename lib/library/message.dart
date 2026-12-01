@@ -381,9 +381,16 @@ final class _LibrarySourcePreviewed extends LibraryMessage {
 }
 
 final class _LibrarySourcePreviewsFinished extends LibraryMessage {
-  const _LibrarySourcePreviewsFinished(this.pass, this.changed);
+  const _LibrarySourcePreviewsFinished(
+    this.pass,
+    this.changed,
+    this.after,
+    this.catalogFinished,
+  );
   final int pass;
   final bool changed;
+  final BookLocator? after;
+  final bool catalogFinished;
 }
 
 final class _LibraryCleanupStatusChanged extends LibraryMessage {

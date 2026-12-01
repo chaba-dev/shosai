@@ -709,6 +709,9 @@ CREATE INDEX edition_page_search_id ON edition_page_search(id);
 CREATE TABLE edition_page_dirty(location TEXT, locator TEXT,
     PRIMARY KEY(location, locator));
 '''),
+  Migration(25, 'edition page snapshot generation', '''
+ALTER TABLE edition_page_state ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

@@ -45,6 +45,47 @@ void main() {
     },
   );
 
+  test('schema 24 upgrades paging generation without losing sources', () async {
+    final directory = tempDataDirectory();
+    final path = '${directory.path}/library.sqlite3';
+    final migrations = schemaMigrations.where((m) => m.version <= 24).toList();
+    final old = await Store.open(path, migrations: migrations);
+    final locations = LibraryLocations(old);
+    final generation = await locations.connect('test', 'Test');
+    await locations.scan('test', generation, [
+      const LocationEntry(
+        key: 'one',
+        name: 'One.cbz',
+        isDirectory: false,
+        size: 20,
+        revision: 'v1',
+      ),
+    ]);
+    await Preferences(old).set('device.test', 'preserved');
+    await old.close();
+    final upgraded = await Store.open(path);
+    expect(upgraded.schemaVersion, 25);
+    expect(await Preferences(upgraded).get('device.test'), 'preserved');
+    final page = await LibraryEditions(
+      upgraded,
+    ).page(sourceLocations: ['test']);
+    expect(page.editions.single.displayFile.title, 'One');
+    expect(page.snapshot, isNotNull);
+    await upgraded.close();
+    await expectLater(
+      Store.open(path, migrations: migrations),
+      throwsA(isA<CoreException>()),
+    );
+    final reopened = await Store.open(path);
+    addTearDown(reopened.close);
+    expect(
+      (await LibraryEditions(
+        reopened,
+      ).page(sourceLocations: ['test'])).snapshot,
+      page.snapshot,
+    );
+  });
+
   test('migrations are idempotent and data survives reopening', () async {
     final directory = tempDataDirectory();
     final path = '${directory.path}/library.sqlite3';

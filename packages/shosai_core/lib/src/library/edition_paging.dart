@@ -2,15 +2,10 @@ part of 'editions.dart';
 
 // Persistent prototype read model. Cache rows and invalidation triggers commit
 // with their source writes, including writes made by another Store connection.
-EditionPage _indexedPage(
+void _reconcilePages(
   Database db,
   Set<String>? allowed,
   List<String>? locations,
-  String query,
-  BookFormat? format,
-  LibrarySort sort,
-  int limit,
-  int offset,
 ) {
   _preparePages(db);
   final state = db.select('SELECT * FROM edition_page_state').single;
@@ -73,8 +68,25 @@ EditionPage _indexedPage(
   // only after every affected cached row is in the same transaction.
   if (rebuild || dirty.isNotEmpty || state['scope'] != scope) {
     db.execute('DELETE FROM edition_page_dirty');
-    db.execute('UPDATE edition_page_state SET dirty = 0, scope = ?', [scope]);
+    db.execute(
+      '''UPDATE edition_page_state
+      SET dirty = 0, scope = ?, generation = generation + 1''',
+      [scope],
+    );
   }
+}
+
+EditionPage _indexedPage(
+  Database db,
+  Set<String>? allowed,
+  List<String>? locations,
+  String query,
+  BookFormat? format,
+  LibrarySort sort,
+  int limit,
+  int offset,
+) {
+  _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
   final conditions = <String>[];
   final arguments = <Object?>[];
@@ -106,12 +118,11 @@ EditionPage _indexedPage(
       rows.take(limit).map((r) => _decodeEdition(r['payload'] as String)),
     ),
     hasMore: rows.length > limit,
-    // data_version observes other connections; total_changes observes this
-    // connection, including writes already queued when a preview is cancelled.
-    snapshot: jsonEncode([
-      db.select('PRAGMA data_version').single.columnAt(0),
-      db.select('SELECT total_changes()').single.columnAt(0),
-    ]),
+    snapshot: db
+        .select('SELECT generation FROM edition_page_state')
+        .single
+        .columnAt(0)
+        .toString(),
     bookCount:
         db
                 .select('SELECT book_count FROM edition_page_state')

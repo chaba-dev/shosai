@@ -368,8 +368,8 @@ final class EditionPage {
   final bool hasMore;
   final int bookCount;
 
-  /// Opaque identity for pages read from the same open Store. Changed local or
-  /// external writes invalidate it; callers must not combine different snapshots.
+  /// Opaque materialized-page generation within this library. Unrelated writes
+  /// do not change it; callers must not combine different generations.
   final String? snapshot;
 }
 
@@ -380,6 +380,41 @@ final class EditionPage {
 final class LibraryEditions {
   const LibraryEditions(this._store);
   final Store _store;
+
+  /// Resolve one edition, or the edition containing an admitted book, on the
+  /// worker. Reconcile the same permitted scope as paging before looking it up.
+  Future<BookEdition?> find({
+    String? id,
+    int? bookId,
+    required List<String> sourceLocations,
+  }) {
+    if ((id == null) == (bookId == null)) {
+      throw const CoreException.invalidRequest('Select one edition or book.');
+    }
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      final key =
+          id ??
+          db
+              .select(
+                '''SELECT m.edition_id FROM shelf_members m
+        JOIN books b ON m.file_key = 'hash:' || b.content_hash WHERE b.id = ?''',
+                [bookId],
+              )
+              .firstOrNull
+              ?.columnAt(0);
+      final payload =
+          db
+                  .select('SELECT payload FROM edition_pages WHERE id = ?', [
+                    key,
+                  ])
+                  .firstOrNull
+                  ?.columnAt(0)
+              as String?;
+      return payload == null ? null : _decodeEdition(payload);
+    });
+  }
 
   /// The local catalog for the searchable, explicit Group with… chooser.
   Future<List<BookEdition>> all({

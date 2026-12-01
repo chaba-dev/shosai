@@ -125,6 +125,8 @@ class LibraryController implements Listenable {
   /// number: a completion from a replaced pass is ignored.
   CancellationToken? _previewCancellation;
   int _previewPass = 0;
+  BookLocator? _backgroundPreviewAfter;
+  bool _backgroundPreviewsFinished = false;
 
   /// Includes source admission and save draining, not just the reader route.
   /// PDF previews share the reader's PDFium worker and must yield to it.
@@ -573,7 +575,7 @@ class LibraryController implements Listenable {
             _saveSettings();
           }
           if (!message.cached) {
-            _previewSources(_model.sourceFiles);
+            _previewSources(_model.sourceFiles, background: true);
           }
         }
       case _LibraryFailed():
@@ -743,6 +745,10 @@ class LibraryController implements Listenable {
         );
       case _LibrarySourcePreviewsFinished():
         _activeEffects -= 1;
+        if (!_closing && message.pass == _previewPass) {
+          _backgroundPreviewAfter = message.after;
+          _backgroundPreviewsFinished = message.catalogFinished;
+        }
         if (!_closing &&
             message.pass == _previewPass &&
             message.changed &&
@@ -918,7 +924,10 @@ class LibraryController implements Listenable {
   /// Cancelling the pass also cancels its ranged I/O, releasing PDFium's
   /// worker if it is waiting for cloud bytes. A native call already executing
   /// finishes cooperatively; no further previews are admitted while reading.
-  void _previewSources(List<LibrarySourceFile> files) {
+  void _previewSources(
+    List<LibrarySourceFile> files, {
+    bool background = false,
+  }) {
     _previewCancellation?.cancel();
     _previewCancellation = null;
     final pass = ++_previewPass;
@@ -926,27 +935,48 @@ class LibraryController implements Listenable {
     if (_closing ||
         _readerActive ||
         host is! LibraryFoldersHost ||
-        !files.any((file) => file.previewable)) {
+        (!files.any((file) => file.previewable) &&
+            (!background || _backgroundPreviewsFinished))) {
       return;
     }
     final folders = (host as LibraryFoldersHost).folders;
     final cancellation = _previewCancellation = CancellationToken();
     var changed = false;
+    var after = _backgroundPreviewAfter;
+    var finished = _backgroundPreviewsFinished;
     _activeEffects += 1;
     unawaited(() async {
       try {
+        void previewed(LibrarySourceFile file) {
+          changed = true;
+          dispatch(_LibrarySourcePreviewed(pass, file));
+        }
+
         await folders.previewSourceFiles(
           files,
           cancellation: cancellation,
-          onPreviewed: (file) {
-            changed = true;
-            dispatch(_LibrarySourcePreviewed(pass, file));
-          },
+          onPreviewed: previewed,
         );
+        // Publish visible changes first. Subsequent passes discover off-page
+        // metadata in bounded batches and refresh the active query after each.
+        while (!changed && background && !finished) {
+          final last = await folders.previewCatalogBatch(
+            after: after,
+            onPreviewed: previewed,
+            cancellation: cancellation,
+          );
+          if (last == null) {
+            finished = true;
+          } else {
+            after = last;
+          }
+        }
       } catch (_) {
         // A preview is optional: the shelf keeps the generated covers.
       } finally {
-        dispatch(_LibrarySourcePreviewsFinished(pass, changed));
+        dispatch(
+          _LibrarySourcePreviewsFinished(pass, changed, after, finished),
+        );
       }
     }());
   }
@@ -975,6 +1005,10 @@ class LibraryController implements Listenable {
     bool preserveVisible = false,
   }) {
     if (_closing) return;
+    if (refreshSources) {
+      _backgroundPreviewAfter = null;
+      _backgroundPreviewsFinished = false;
+    }
     for (final cancellation in _loadCancellations) {
       _bridge.cancel(id: cancellation);
     }
@@ -1514,19 +1548,17 @@ class LibraryController implements Listenable {
       try {
         // Close refresh resets paging. A queued card can be outside that first
         // page and carry a preference that Read as has since replaced.
-        final catalog = visible == null
-            ? await editions.all(
-                sourceLocations: host is LibraryFoldersHost
-                    ? await (host as LibraryFoldersHost).folders
-                          .sourceLocations()
-                    : <String>[],
-              )
-            : const <BookEdition>[];
-        cancellation.throwIfCancelled();
-        if (!_ownsAdapter(revision)) return;
+        final sourceLocations = visible == null && host is LibraryFoldersHost
+            ? await (host as LibraryFoldersHost).folders.sourceLocations()
+            : <String>[];
         final edition =
             visible ??
-            catalog.where((edition) => edition.id == requested.id).firstOrNull;
+            await editions.find(
+              id: requested.id,
+              sourceLocations: sourceLocations,
+            );
+        cancellation.throwIfCancelled();
+        if (!_ownsAdapter(revision)) return;
         if (edition == null) {
           // Only a vanished provisional edition can use the admission mapping.
           // Resolve its admitted file again rather than reopening stale state.
@@ -1534,8 +1566,13 @@ class LibraryController implements Listenable {
             final id,
             final book,
           ) when !choose && id == requested.id) {
-            final admitted = catalog
-                .expand((edition) => edition.files)
+            final resolved = await editions.find(
+              bookId: book.bookId,
+              sourceLocations: sourceLocations,
+            );
+            cancellation.throwIfCancelled();
+            if (!_ownsAdapter(revision)) return;
+            final admitted = resolved?.files
                 .where((file) => file.book?.id == book.bookId)
                 .firstOrNull;
             if (admitted?.book case final current?
