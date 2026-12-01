@@ -365,6 +365,7 @@ class LibraryCollection extends StatelessWidget {
       cancelImport: cancelImport,
     ),
     LibraryCollectionState.ready => _LibraryGrid(
+      key: ValueKey((model.query, model.format, model.sort)),
       model: model,
       openBookIds: openBookIds,
       sortBooks: sortBooks,
@@ -638,6 +639,7 @@ class _CollectionAlert extends StatelessWidget {
 /// anything and never writes model state.
 class _LibraryGrid extends StatefulWidget {
   const _LibraryGrid({
+    super.key,
     required this.model,
     required this.openBookIds,
     required this.sortBooks,
