@@ -102,6 +102,62 @@ void main() {
     },
   );
 
+  test(
+    'edition lookup reconciles permitted sources and admitted members',
+    () async {
+      final admitted = await book(title: 'Local');
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('test', 'Test');
+      const entry = LocationEntry(
+        key: 'one',
+        name: 'Source.cbz',
+        isDirectory: false,
+        size: 20,
+        revision: 'v1',
+      );
+      await locations.scan('test', generation, [entry]);
+      final page = await shelf.page(sourceLocations: ['test']);
+      final source = page.editions.singleWhere(
+        (e) => e.displayFile.locator != null,
+      );
+      expect(
+        (await shelf.find(id: source.id, sourceLocations: ['test']))!.files,
+        hasLength(1),
+      );
+      expect(await shelf.find(id: source.id, sourceLocations: []), isNull);
+      final writer = await Store.open(t.store.path);
+      await LibraryLocations(writer).savePreview(
+        'test',
+        generation,
+        entry,
+        const BookMetadata(title: 'Changed'),
+      );
+      await writer.close();
+      expect(
+        (await shelf.find(
+          id: source.id,
+          sourceLocations: ['test'],
+        ))!.displayFile.title,
+        'Changed',
+      );
+      final local = await shelf.find(
+        bookId: admitted.id,
+        sourceLocations: ['test'],
+      );
+      expect(local!.files.single.book!.id, admitted.id);
+      expect(await shelf.find(bookId: -1, sourceLocations: ['test']), isNull);
+      expect(
+        await shelf.find(id: 'missing', sourceLocations: ['test']),
+        isNull,
+      );
+      await locations.scan('test', generation, []);
+      expect(
+        await shelf.find(id: source.id, sourceLocations: ['test']),
+        isNull,
+      );
+    },
+  );
+
   test('unchanged scans preserve pages with an already missing book', () async {
     final missing = await book(title: 'Missing');
     final locations = LibraryLocations(t.store);
@@ -126,6 +182,30 @@ void main() {
     expect(
       second.editions.map((edition) => edition.id),
       first.editions.map((edition) => edition.id),
+    );
+    await Preferences(t.store).set('device.test', 'local');
+    final writer = await Store.open(t.store.path);
+    await Preferences(writer).set('device.test', 'external');
+    expect(
+      (await shelf.page(sourceLocations: ['test'])).snapshot,
+      first.snapshot,
+    );
+    await LibraryLocations(writer).savePreview(
+      'test',
+      generation,
+      entry,
+      const BookMetadata(title: 'Changed'),
+    );
+    await writer.close();
+    final changed = await shelf.page(sourceLocations: ['test']);
+    expect(changed.snapshot, isNot(first.snapshot));
+    final reopened = await Store.open(t.store.path);
+    addTearDown(reopened.close);
+    expect(
+      (await LibraryEditions(
+        reopened,
+      ).page(sourceLocations: ['test'])).snapshot,
+      changed.snapshot,
     );
   });
 

@@ -204,7 +204,6 @@ void main() {
       await ready(libraryPageSize);
       expect(controller.model.bookCount, 121);
       expect(controller.model.sourceFiles, hasLength(libraryPageSize));
-      expect((await data.locations.previews()), hasLength(libraryPageSize));
       final first = controller.model.editions!.first.id;
       final appendStates = <LibraryCollectionState>[];
       void observeAppend() =>
@@ -217,7 +216,6 @@ void main() {
       expect(appendStates, everyElement(LibraryCollectionState.ready));
       expect(controller.model.editions!.first.id, first);
       expect(controller.model.sourceFiles, hasLength(libraryPageSize * 2));
-      expect((await data.locations.previews()), hasLength(libraryPageSize * 2));
       controller.dispatch(const LibraryQueryChanged('Synthetic 11'));
       await ready(10);
       expect(controller.model.sourceFiles, hasLength(10));
@@ -241,6 +239,81 @@ void main() {
       expect(controller.model.sourceFiles, hasLength(10));
     },
   );
+
+  test('search discovers embedded titles beyond unvisited pages', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    final source = Directory('${directory.path}/source')..createSync();
+    for (var i = 0; i < 120; i++) {
+      File(
+        '${source.path}/A ${i.toString().padLeft(3, '0')}.cbz',
+      ).writeAsBytesSync([]);
+    }
+    File(
+      'packages/shosai_core/test/fixtures/sample.epub',
+    ).copySync('${source.path}/Z ISBN.epub');
+    await data.folders.add(
+      LibraryConnection('test', 'Test', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    controller.dispatch(const LibraryQueryChanged('Sample Book'));
+    await _until(
+      () =>
+          !controller.model.busy &&
+          controller.model.editions?.singleOrNull?.displayFile.title ==
+              'Sample Book',
+    );
+    expect(controller.model.sourceFiles, hasLength(1));
+    expect(controller.model.hasMore, isFalse);
+  });
+
+  test('preference writes between pages do not stop append', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _addPrecedingEditions(data.store, 51);
+    final other = await core.Store.open(data.store.path);
+    addTearDown(other.close);
+    var writes = 0;
+    final real = ApplicationBridge(data);
+    late _InterleavingBridge bridge;
+    bridge = _InterleavingBridge(real, () async {
+      await core.Preferences(other).set('device.test.counter', '${++writes}');
+      bridge.armed = true;
+    });
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await real.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(controller.model.editions, hasLength(50));
+    controller.dispatch(const LibraryMoreRequested());
+    await _until(() => !controller.model.busy);
+    expect(controller.model.editions, hasLength(51));
+    expect(controller.model.pagingFailed, isFalse);
+    expect(controller.model.loadError, isNull);
+  });
 
   test('Read refuses a source replaced between paging and hydration', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));

@@ -1232,6 +1232,31 @@ final class LibraryFolders {
     }
   }
 
+  /// Continue metadata discovery beyond displayed pages, retaining at most one
+  /// keyset batch. A failed file is revisited on the next pass, not in a loop.
+  Future<BookLocator?> previewCatalogBatch({
+    BookLocator? after,
+    required void Function(LibrarySourceFile file) onPreviewed,
+    required CancellationToken cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final keys = await _locations.unpreviewedFiles(
+      await sourceLocations(),
+      after: after,
+    );
+    cancellation.throwIfCancelled();
+    if (keys.isEmpty) return null;
+    final files = await sourceFiles(keys);
+    cancellation.throwIfCancelled();
+    await previewSourceFiles(
+      files,
+      onPreviewed: onPreviewed,
+      cancellation: cancellation,
+    );
+    cancellation.throwIfCancelled();
+    return keys.last;
+  }
+
   /// Optimized providers own server pagination; others retain the bounded
   /// directory-key traversal, including empty pages with a continuation.
   Stream<List<LocationTreeEntry>> _discoveryPages(

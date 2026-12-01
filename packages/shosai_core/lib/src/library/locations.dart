@@ -130,6 +130,33 @@ final class LibraryLocations {
     ],
   );
 
+  /// A keyset batch of eligible files whose current revision has no preview.
+  /// The cursor lets a pass skip unreachable files without retaining them all.
+  Future<List<BookLocator>> unpreviewedFiles(
+    List<String> locationIds, {
+    BookLocator? after,
+  }) => _store.read(
+    (db) => [
+      for (final row in db.select(
+        '''SELECT f.location_id, f.locator_key
+      FROM library_source_files f
+      JOIN library_locations l ON l.id = f.location_id AND l.removed = 0
+      WHERE f.location_id IN (SELECT value FROM json_each(?))
+        AND NOT ($_unreadRemovedSuspect)
+        AND NOT EXISTS (SELECT 1 FROM library_source_previews p
+          WHERE p.location_id = f.location_id AND p.locator_key = f.locator_key
+            AND p.size IS f.size AND p.revision IS f.revision)
+        ${after == null ? '' : 'AND (f.location_id, f.locator_key) > (?, ?)'}
+      ORDER BY f.location_id, f.locator_key LIMIT 50''',
+        [
+          jsonEncode(locationIds),
+          if (after != null) ...[after.locationId, after.key],
+        ],
+      ))
+        (locationId: row.columnAt(0) as String, key: row.columnAt(1) as String),
+    ],
+  );
+
   /// Connections with eligible cached offers, without transferring those files.
   Future<Set<String>> catalogLocations() => _store.read(
     (db) => {
