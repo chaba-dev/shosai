@@ -91,6 +91,7 @@ EditionPage _indexedPage(
   bool includePossibleMatches, {
   required bool groupSeries,
   required String? seriesId,
+  required List<String> offeredSeries,
 }) {
   _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
@@ -193,7 +194,11 @@ EditionPage _indexedPage(
     chapterPositions: Map.unmodifiable(positions),
     seriesCandidates: folds && seriesId == null && offset == 0
         ? List.unmodifiable(
-            _seriesCandidates(db, hidden: hideAdult ? adultIds : null),
+            _seriesCandidates(
+              db,
+              hidden: hideAdult ? adultIds : null,
+              offered: offeredSeries,
+            ),
           )
         : const [],
     hasMore: rows.length > limit,

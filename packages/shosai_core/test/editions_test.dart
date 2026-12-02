@@ -468,8 +468,77 @@ void main() {
             .memberCount,
         4,
       );
+
+      // An alias into the accepted series keeps it grouped on its own, so
+      // it no longer offers Ungroup and the core refuses without a change.
+      await other.aliasSeries(runs.first.id, candidate.id);
+      final joined = await other.page(sources: [], groupSeries: true);
+      expect(
+        joined.series.values.singleWhere((s) => s.id == candidate.id).accepted,
+        isFalse,
+      );
+      for (final id in [candidate.id, runs.first.id]) {
+        await expectLater(
+          other.ungroupSeries(id),
+          throwsA(isA<CoreException>()),
+        );
+      }
+      expect(
+        (await other.page(sources: [], groupSeries: true)).snapshot,
+        joined.snapshot,
+      );
     },
   );
+
+  test('shown candidates keep their place in the bounded window', () async {
+    Future<void> series(int n, int books) async {
+      for (var i = 1; i <= books; i++) {
+        await book(
+          title: 'S$n-$i',
+          author: 'Display only',
+          embedded: false,
+          format: 'cbz',
+          comicSeries: 'S${n.toString().padLeft(2, '0')}',
+          comicNumber: '$i',
+        );
+      }
+    }
+
+    for (var n = 1; n <= seriesCandidateLimit; n++) {
+      await series(n, 2);
+    }
+    final shown = (await shelf.page(
+      sources: [],
+      groupSeries: true,
+    )).seriesCandidates.map((c) => c.id).toList();
+    expect(shown, hasLength(seriesCandidateLimit));
+
+    // A larger newcomer outranks every shown row but displaces none of them.
+    await series(21, 3);
+    Future<List<String>> offered(List<String> shown) async => [
+      for (final c in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+        offeredSeries: shown,
+      )).seriesCandidates)
+        c.name,
+    ];
+    expect((await offered(const [])).first, 'S21');
+    expect((await offered(const [])), isNot(contains('S20')));
+    expect(await offered(shown), isNot(contains('S21')));
+    expect((await offered(shown)).toSet(), {
+      for (var n = 1; n <= 20; n++) 'S${n.toString().padLeft(2, '0')}',
+    });
+
+    // Once a shown row is accepted, its vacancy goes to the newcomer.
+    await shelf.acceptSeries(shown[4]);
+    expect(await offered(shown), contains('S21'));
+    expect(await offered(shown), hasLength(seriesCandidateLimit));
+    expect(
+      () => shelf.page(sources: [], offeredSeries: [...shown, 'extra']),
+      throwsA(isA<CoreException>()),
+    );
+  });
 
   test(
     'edition lookup reconciles permitted sources and admitted members',

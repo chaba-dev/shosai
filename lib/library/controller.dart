@@ -143,6 +143,9 @@ class LibraryController implements Listenable {
   bool _backgroundPreviewsFinished = false;
   int? _pendingPreviewRefresh;
   bool _pendingSeriesRefresh = false;
+
+  /// The group or ungroup decision whose failure the alert's Retry repeats.
+  LibraryMessage? _failedSeriesDecision;
   // Retained files get priority without retrying failures on every batch's
   // page refresh. Off-page attempts are bounded by the keyset cursor instead.
   final Set<(BookLocator, int?, String?)> _previewAttempts = {};
@@ -326,6 +329,12 @@ class LibraryController implements Listenable {
             _load();
           case LibraryFailure.settings:
             _saveSettings();
+          case LibraryFailure.series:
+            if (_failedSeriesDecision case final decision?) {
+              dispatch(decision);
+            } else {
+              _load();
+            }
         }
       case LibraryCleanupRetryRequested():
         _retryCleanup();
@@ -525,18 +534,25 @@ class LibraryController implements Listenable {
       case LibraryEditionOpened():
         _openEdition(message.edition, choose: message.choose);
       case LibrarySeriesAccepted(:final candidate):
-        _decideSeries((editions) => editions.acceptSeries(candidate.id));
+        _decideSeries(
+          message,
+          (editions) => editions.acceptSeries(candidate.id),
+        );
       case LibrarySeriesUngrouped(:final series):
-        _decideSeries((editions) => editions.ungroupSeries(series.id));
-      case _LibrarySeriesDecisionFinished(:final error):
+        _decideSeries(message, (editions) => editions.ungroupSeries(series.id));
+      case _LibrarySeriesDecisionFinished(:final decision, :final error):
         if (_closing) {
           dispatch(const _LibraryEffectFinished());
           break;
         }
+        // The alert's Retry repeats the failed decision itself.
+        _failedSeriesDecision = error == null ? null : decision;
         _emit(
           _model.copyWith(
             error: error,
-            failure: error == null ? LibraryFailure.none : LibraryFailure.load,
+            failure: error == null
+                ? LibraryFailure.none
+                : LibraryFailure.series,
           ),
         );
         // An ungrouped series no longer exists, so its view returns to All
@@ -1218,6 +1234,8 @@ class LibraryController implements Listenable {
     final format = _model.format;
     final sort = _model.sort;
     final activeSeries = _model.activeSeries;
+    // The rows on screen stay in the core's bounded window while eligible.
+    final offeredSeries = [for (final c in _model.seriesCandidates) c.id];
     final sortChosen = _sortChosen;
     final offset = append ? _model.shelfLength : 0;
     final visibleCount = preserveVisible && _model.shelfLength > libraryPageSize
@@ -1335,6 +1353,7 @@ class LibraryController implements Listenable {
                   sort: LibrarySort.values.byName(pageSort.name),
                   groupSeries: true,
                   seriesId: activeSeries?.id,
+                  offeredSeries: offeredSeries,
                   limit: libraryPageSize,
                   offset: pageOffset + editions.length,
                   cancellationId: cancellation,
@@ -1661,7 +1680,10 @@ class LibraryController implements Listenable {
   }
 
   /// Records the reader's grouping decision; the shelf then reloads.
-  void _decideSeries(Future<void> Function(LibraryEditions editions) decide) {
+  void _decideSeries(
+    LibraryMessage decision,
+    Future<void> Function(LibraryEditions editions) decide,
+  ) {
     final host = _bridge;
     if (_closing || _model.busy || host is! LibraryEditionsHost) return;
     _beginEffect();
@@ -1672,7 +1694,7 @@ class LibraryController implements Listenable {
       } catch (failure) {
         error = safeError(failure, _localizations());
       }
-      dispatch(_LibrarySeriesDecisionFinished(error));
+      dispatch(_LibrarySeriesDecisionFinished(decision, error));
     }());
   }
 

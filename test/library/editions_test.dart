@@ -35,6 +35,17 @@ Future<void> _recordOfflineLocator(
   ),
 );
 
+/// Writes a series acceptance behind the controller, as another device would.
+Future<void> _setAccepted(core.Store store, String identity, bool present) =>
+    store.transaction(
+      (db) => db.execute(
+        present
+            ? "INSERT INTO series_accepted VALUES (?, 'then')"
+            : 'DELETE FROM series_accepted WHERE identity = ?',
+        [identity],
+      ),
+    );
+
 Future<void> _until(bool Function() done) async {
   for (var i = 0; i < 200 && !done(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -102,6 +113,7 @@ final class _InterleavingBridge extends Fake
     required core.LibrarySort sort,
     bool groupSeries = false,
     String? seriesId,
+    List<String> offeredSeries = const [],
     required int limit,
     required int offset,
     required BigInt cancellationId,
@@ -114,6 +126,7 @@ final class _InterleavingBridge extends Fake
       sort: sort,
       groupSeries: groupSeries,
       seriesId: seriesId,
+      offeredSeries: offeredSeries,
       limit: limit,
       offset: offset,
       cancellationId: cancellationId,
@@ -419,10 +432,31 @@ void main() {
         'series-ungroup-${dark ? 'dark' : 'light'}',
       );
 
-      // Ungrouping returns to All books with the chapters as separate books
-      // and the series offered again.
+      // A failed Ungroup stays in the series with an alert whose Retry
+      // repeats the Ungroup, not a shelf reload.
+      final accepted = model().activeSeries!.id;
+      Future<void> acceptance(bool present) =>
+          tester.runAsync(() => _setAccepted(data.store, accepted, present));
+      await acceptance(false);
       await tester.runAsync(() async {
         await tester.tap(ungroup);
+        await tester.pump();
+      });
+      await waitForModel(() => model().error != null && !model().busy);
+      expect(model().failure, LibraryFailure.series);
+      expect(model().activeSeries?.id, accepted);
+      final retry = find.text('Retry');
+      expect(retry, findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'series-ungroup-failed-${dark ? 'dark' : 'light'}',
+      );
+
+      // Once Ungroup can succeed, Retry returns to All books with the
+      // chapters as separate books and the series offered again.
+      await acceptance(true);
+      await tester.runAsync(() async {
+        await tester.tap(retry);
         await tester.pump();
       });
       await waitForModel(
@@ -437,7 +471,9 @@ void main() {
         ('2', 2),
       ]);
       expect(ungroup, findsNothing);
+      expect(retry, findsNothing);
       expect(model().error, isNull);
+      expect(model().failure, LibraryFailure.none);
       expect(tester.takeException(), isNull);
       await tester.runAsync(() async {
         await tester.pumpWidget(const SizedBox());

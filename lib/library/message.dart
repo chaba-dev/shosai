@@ -17,7 +17,10 @@ final class LibrarySeriesUngrouped extends LibraryMessage {
 }
 
 final class _LibrarySeriesDecisionFinished extends LibraryMessage {
-  const _LibrarySeriesDecisionFinished(this.error);
+  const _LibrarySeriesDecisionFinished(this.decision, this.error);
+
+  /// The [LibrarySeriesAccepted] or [LibrarySeriesUngrouped] that finished.
+  final LibraryMessage decision;
   final String? error;
 }
 

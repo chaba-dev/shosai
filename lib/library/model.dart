@@ -392,6 +392,6 @@ final class LibraryModel {
   );
 }
 
-enum LibraryFailure { none, load, import, removal, settings }
+enum LibraryFailure { none, load, import, removal, settings, series }
 
 const _same = Object();
