@@ -1,0 +1,102 @@
+name: Nix cache benchmark
+
+on:
+  push:
+    branches: [ci/nix-cache-benchmark]
+    paths: [.github/workflows/nix-cache-benchmark.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nix-cache-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Full suites (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      # Serialize snapshot uploads so each budget check sees the previous save.
+      max-parallel: 1
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Keep the application and toolchain identical across cold/warm runs.
+          ref: a33b69db02c8581f5d3724f41e9c9df23f67b93a
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Restore bundled Nix store
+        id: cache
+        uses: nix-community/cache-nix-action/restore@38809bb8d0300b1815b1738134eb7398ff2c8657
+        with:
+          primary-key: shosai-nix-benchmark-v1-a33b69db-${{ runner.os }}-${{ runner.arch }}
+          save: false
+      - uses: ./.github/actions/pdfium-archives
+      - name: Prepare Nix environment
+        run: nix develop .#ci --command true
+      - name: Check snapshot storage budget
+        if: steps.cache.outputs.hit-primary-key != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          # Count logical bytes, including tar-header allowance, before saving.
+          # This bounds the compressed snapshot conservatively without GC.
+          sudo python3 - <<'PY' | tee "$RUNNER_TEMP/nix-snapshot-bound"
+          import os
+          import stat
+          total = 0
+          def fail(error):
+              raise error
+          for root, directories, files in os.walk('/nix', onerror=fail):
+              for name in directories + files:
+                  info = os.lstat(os.path.join(root, name))
+                  total += 4096
+                  if stat.S_ISREG(info.st_mode):
+                      total += info.st_size
+          print((total * 110 + 99) // 100 + 100_000_000)
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" > "$RUNNER_TEMP/cache-usage.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" > "$RUNNER_TEMP/cache-list.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          usage = json.loads((root / 'cache-usage.json').read_text())
+          pages = json.loads((root / 'cache-list.json').read_text())
+          used = max(usage['active_caches_size_in_bytes'], sum(
+              cache['size_in_bytes'] for page in pages for cache in page['actions_caches']
+          ))
+          bound = int((root / 'nix-snapshot-bound').read_text())
+          print(f'Existing cache bytes: {used}; snapshot upper estimate: {bound}')
+          if used + bound > 9_000_000_000:
+              raise SystemExit('Refusing cache upload: retain 1 GB below the free 10 GB allowance')
+          PY
+      - name: Save bundled Nix store
+        if: steps.cache.outputs.hit-primary-key != 'true'
+        uses: nix-community/cache-nix-action/save@38809bb8d0300b1815b1738134eb7398ff2c8657
+        with:
+          primary-key: shosai-nix-benchmark-v1-a33b69db-${{ runner.os }}-${{ runner.arch }}
+      - name: Run all Flutter tests using the available CPUs
+        run: |
+          nix develop .#ci --command python3 - <<'PY'
+          import os
+          os.execvp('flutter', ['flutter', 'test', f'--concurrency={os.process_cpu_count()}'])
+          PY
+      - name: Run all Dart package suites
+        if: ${{ !cancelled() }}
+        run: nix develop .#ci --command make test-packages
+      - name: Capture failed golden comparisons
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nix-benchmark-golden-failures-${{ matrix.os }}-${{ github.run_attempt }}
+          path: test/visual/failures/
+          if-no-files-found: ignore
