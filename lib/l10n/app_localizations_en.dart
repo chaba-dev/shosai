@@ -1907,7 +1907,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsContentIntro =>
-      'Books for readers 18 or older stay out of sight until you choose otherwise.';
+      'Free books for readers 18 or older stay out of sight until you choose otherwise.';
 
   @override
   String get settingsShowAdult => 'Show 18+ free books';

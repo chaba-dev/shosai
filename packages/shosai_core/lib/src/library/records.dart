@@ -492,7 +492,14 @@ LibraryPage _page(
   return LibraryPage(
     books,
     hasMore: rows.length > limit,
-    bookCount: db.select('SELECT count(*) FROM books').first.columnAt(0) as int,
+    bookCount:
+        db
+                .select(
+                  'SELECT count(*) FROM books${hideAdult ? ' WHERE $notAdult' : ''}',
+                )
+                .first
+                .columnAt(0)
+            as int,
     continueReading: db
         .select('''SELECT $bookColumns FROM books
              WHERE last_read IS NOT NULL AND progress < 1.0

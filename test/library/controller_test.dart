@@ -614,6 +614,76 @@ void main() {
   });
 
   test(
+    'adult settings survive stale edits, failed writes and closing',
+    () async {
+      final bridge = _StubLibraryBridge();
+      final confirm = Completer<bool>();
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => true,
+        confirmAdult: () => confirm.future,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+      );
+      controller.dispatch(const LibraryStarted());
+      await _settle();
+      bridge.pages.single.complete(
+        FlutterLibraryPage(books: [_book(1, 'A Book')], hasMore: false),
+      );
+      await _settle();
+
+      // A stale snapshot cannot turn Show 18+ on without the confirmation.
+      final stale = controller.model.settings!.copyWith(showAdultBooks: true);
+      controller.dispatch(LibrarySettingsChanged(stale));
+      await _settle();
+      expect(bridge.storedSettings.showAdultBooks, isFalse);
+
+      // Hide is saved, then a queued unrelated write fails: the shelf still
+      // reloads for the saved Hide.
+      final pages = bridge.pages.length;
+      final hideWrite = bridge.saveGate = Completer<void>();
+      controller.dispatch(
+        LibrarySettingsChanged(
+          controller.model.settings!.copyWith(hideAdultBooks: true),
+        ),
+      );
+      await _settle();
+      final themeWrite = bridge.saveGate = Completer<void>();
+      controller.dispatch(
+        LibrarySettingsChanged(
+          controller.model.settings!.copyWith(theme: 'dark'),
+        ),
+      );
+      await _settle();
+      hideWrite.complete();
+      await _settle();
+      expect(bridge.storedSettings.hideAdultBooks, isTrue);
+      bridge.saveError = StateError('disk full');
+      themeWrite.complete();
+      await _settle();
+      expect(controller.model.failure, LibraryFailure.settings);
+      expect(bridge.storedSettings.theme, isNot('dark'));
+      expect(bridge.pages.length, pages + 1);
+      bridge.saveGate = null;
+      bridge.saveError = null;
+      bridge.pages.last.complete(
+        FlutterLibraryPage(books: [_book(1, 'A Book')], hasMore: false),
+      );
+      await _settle();
+
+      // Closing while the 18+ dialog is open still releases the bridge.
+      controller.dispatch(const LibraryShowAdultRequested(true));
+      await _settle();
+      controller.dispose();
+      confirm.complete(true);
+      await _settle();
+      expect(bridge.isDisposed, isTrue);
+      expect(bridge.storedSettings.showAdultBooks, isFalse);
+    },
+  );
+
+  test(
     'the Pages and animations settings are saved with the settings',
     () async {
       final bridge = _StubLibraryBridge();

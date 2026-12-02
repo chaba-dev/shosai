@@ -429,6 +429,47 @@ void main() {
     expect(controller.model.criteria.genres, isEmpty);
   });
 
+  test('hiding adult books refreshes only what the open book shows', () async {
+    final db = sqlite3.open('${root.path}/catalog.sqlite3');
+    db.execute('''INSERT INTO genres VALUES
+        ('adult', 'audience', 'Adult', '成人向け', 50);
+      INSERT INTO book_genres VALUES ('2', 'adult', 0)''');
+    db.close();
+    final bridge = _HeldOptionsBridge(catalog);
+    final controller = BrowseController(bridge: bridge, openLink: (_) async {});
+    addTearDown(controller.dispose);
+    Future<void> until(bool Function() ready) async {
+      for (var i = 0; i < 200 && !ready(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(ready(), isTrue);
+    }
+
+    List<String> more() => [
+      for (final book in controller.model.details!.moreByAuthor) book.id,
+    ];
+    controller.dispatch(const BrowseAdultChanged(true));
+    controller.dispatch(const BrowseBookRequested('0'));
+    await until(() => controller.model.details != null);
+    expect(more(), contains('2'));
+    controller.dispatch(const BrowseEditionSelected(1));
+    // A save-options read is still out when the setting changes.
+    final options = bridge.held = Completer<void>();
+    controller.dispatch(const BrowseSaveOptionsRequested());
+    await Future<void>.delayed(Duration.zero);
+
+    controller.dispatch(const BrowseAdultChanged(false));
+    // The old adult recommendations go before the new ones are read.
+    expect(controller.model.details!.moreByAuthor, isEmpty);
+    await until(() => controller.model.details!.moreByAuthor.isNotEmpty);
+    expect(more(), isNot(contains('2')));
+    expect(controller.model.details!.book.id, '0');
+    expect(controller.model.edition, 1);
+    options.complete();
+    await until(() => !controller.model.optionsBusy);
+    expect(controller.model.saveOptions, isNotNull);
+  });
+
   test(
     'early submissions merge persisted history and serialize saves',
     () async {
@@ -2790,6 +2831,17 @@ void main() {
         }
       },
     );
+  }
+}
+
+/// Holds each save-options read while [held] is set.
+class _HeldOptionsBridge extends CatalogHarnessBridge {
+  _HeldOptionsBridge(super.catalog);
+  Completer<void>? held;
+  @override
+  Future<CatalogSaveOptions> catalogSaveOptions() async {
+    await held?.future;
+    return super.catalogSaveOptions();
   }
 }
 
