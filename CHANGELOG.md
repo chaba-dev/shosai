@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-01
+## [0.1.0] - 2026-12-02
 
 ### 🚀 Features
 
@@ -111,6 +111,7 @@ All notable changes to this project will be documented in this file.
 - *(genres)* Look up file metadata in the bundled alias table (#421)
 - *(library)* Show books while connections are scanned (#422)
 - *(genres)* Read and map genre metadata for personal books (#423)
+- *(genres)* Keep Aozora evidence as sharded JSON lines and back off when Aozora asks (#428)
 
 ### 🐛 Bug Fixes
 
@@ -232,6 +233,8 @@ All notable changes to this project will be documented in this file.
 - *(core)* Speed up Unicode edition normalization (#413)
 - *(rar5)* Speed up literal-heavy decompression (#412)
 - *(rar)* Read Huffman lookahead a word at a time (#426)
+- *(genres)* Keep Aozora fetches from holding up other classification asks (#427)
+- *(library)* Page connected editions from persistent indexes (#430)
 
 ### 🎨 Styling
 
