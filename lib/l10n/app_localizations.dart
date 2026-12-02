@@ -134,6 +134,12 @@ abstract class AppLocalizations {
   /// **'Group as series'**
   String get librarySeriesGroupAction;
 
+  /// No description provided for @librarySeriesUngroupAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Ungroup'**
+  String get librarySeriesUngroupAction;
+
   /// No description provided for @librarySeriesPosition.
   ///
   /// In en, this message translates to:

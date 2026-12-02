@@ -10,6 +10,8 @@ import 'package:shosai_core/shosai_core.dart'
         EditionPage,
         SeriesSummary,
         SeriesCandidate,
+        seriesCandidateLimit,
+        LibraryEditions,
         sourceEditionKey,
         BookFormat,
         LibrarySort,
@@ -142,6 +144,12 @@ class LibraryController implements Listenable {
   bool _backgroundPreviewsFinished = false;
   int? _pendingPreviewRefresh;
   bool _pendingSeriesRefresh = false;
+
+  /// The group or ungroup decision whose failure the alert's Retry repeats.
+  LibraryMessage? _failedSeriesDecision;
+
+  /// The series just ungrouped, offered on the All books it returns to.
+  String? _ungroupedSeries;
   // Retained files get priority without retrying failures on every batch's
   // page refresh. Off-page attempts are bounded by the keyset cursor instead.
   final Set<(BookLocator, int?, String?)> _previewAttempts = {};
@@ -229,7 +237,7 @@ class LibraryController implements Listenable {
         message is! _LibrarySourceCoverEffectFinished &&
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
-        message is! _LibrarySeriesAcceptFinished &&
+        message is! _LibrarySeriesDecisionFinished &&
         message is! _LibraryAdultConfirmed &&
         message is! _LibraryCleanupStatusChanged) {
       return;
@@ -325,6 +333,12 @@ class LibraryController implements Listenable {
             _load();
           case LibraryFailure.settings:
             _saveSettings();
+          case LibraryFailure.series:
+            if (_failedSeriesDecision case final decision?) {
+              dispatch(decision);
+            } else {
+              _load();
+            }
         }
       case LibraryCleanupRetryRequested():
         _retryCleanup();
@@ -524,36 +538,42 @@ class LibraryController implements Listenable {
       case LibraryEditionOpened():
         _openEdition(message.edition, choose: message.choose);
       case LibrarySeriesAccepted(:final candidate):
-        _acceptSeries(candidate);
-      case _LibrarySeriesAcceptFinished(:final error):
+        _decideSeries(
+          message,
+          (editions) => editions.acceptSeries(candidate.id),
+        );
+      case LibrarySeriesUngrouped(:final series):
+        _decideSeries(message, (editions) => editions.ungroupSeries(series.id));
+      case _LibrarySeriesDecisionFinished(:final decision, :final error):
         if (_closing) {
           dispatch(const _LibraryEffectFinished());
           break;
         }
+        // The alert's Retry repeats the failed decision itself.
+        _failedSeriesDecision = error == null ? null : decision;
         _emit(
           _model.copyWith(
             error: error,
-            failure: error == null ? LibraryFailure.none : LibraryFailure.load,
+            failure: error == null
+                ? LibraryFailure.none
+                : LibraryFailure.series,
           ),
         );
-        _load(preserveVisible: true);
+        // An ungrouped series no longer exists, so its open view returns to
+        // All books, where it is offered again; an accepted one appears on
+        // the shelf in place.
+        if (decision case LibrarySeriesUngrouped(
+          :final series,
+        ) when error == null && _model.activeSeries?.id == series.id) {
+          _ungroupedSeries = series.id;
+          _showSeries(null);
+        } else {
+          _load(preserveVisible: true);
+        }
         dispatch(const _LibraryEffectFinished());
       case LibrarySeriesSelected(:final series):
         if (_model.busy || _model.activeSeries?.id == series?.id) break;
-        _emit(
-          _model.copyWith(
-            activeSeries: series,
-            editions: const <BookEdition>[],
-            books: const [],
-            sourceFiles: const [],
-            series: const {},
-            chapterPositions: const {},
-            continueReading: null,
-            bookCount: null,
-            hasMore: false,
-          ),
-        );
-        _load();
+        _showSeries(series);
       case LibrarySourceFileOpened():
         _openSource(message.file);
       case _LibrarySourceFileAdmitted():
@@ -612,6 +632,7 @@ class LibraryController implements Listenable {
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
           _editionSnapshot = message.editionSnapshot;
+          if (!message.cached && !message.append) _ungroupedSeries = null;
           if (!message.append) {
             _editionsStale = false;
             _displayedQuery = _model.query;
@@ -662,7 +683,10 @@ class LibraryController implements Listenable {
               }),
               seriesCandidates: message.append
                   ? _model.seriesCandidates
-                  : message.seriesCandidates,
+                  : _stableCandidates(
+                      _model.seriesCandidates,
+                      message.seriesCandidates,
+                    ),
               // An order chosen while the settings loaded is the one kept.
               settings: (_model.settings ?? message.settings)?.copyWith(
                 librarySort: message.sort,
@@ -1219,6 +1243,13 @@ class LibraryController implements Listenable {
     final format = _model.format;
     final sort = _model.sort;
     final activeSeries = _model.activeSeries;
+    // The rows on screen stay in the core's bounded window while eligible,
+    // and a series just ungrouped is offered again on the All books it
+    // returns to. A cached publication of this load replaces them below.
+    var offeredSeries = {
+      ?_ungroupedSeries,
+      for (final candidate in _model.seriesCandidates) candidate.id,
+    }.take(seriesCandidateLimit).toList();
     final sortChosen = _sortChosen;
     final offset = append ? _model.shelfLength : 0;
     final visibleCount = preserveVisible && _model.shelfLength > libraryPageSize
@@ -1336,6 +1367,7 @@ class LibraryController implements Listenable {
                   sort: LibrarySort.values.byName(pageSort.name),
                   groupSeries: true,
                   seriesId: activeSeries?.id,
+                  offeredSeries: offeredSeries,
                   limit: libraryPageSize,
                   offset: pageOffset + editions.length,
                   cancellationId: cancellation,
@@ -1426,6 +1458,11 @@ class LibraryController implements Listenable {
               sourcesRequireReconnect: sourcesRequireReconnect,
             ),
           );
+          // The stable merge reorders these rows without changing which are
+          // shown, so they are the rows the next publication keeps.
+          if (!appendPage && host is LibraryEditionsHost) {
+            offeredSeries = [for (final c in seriesCandidates) c.id];
+          }
         }
 
         if (host is LibraryFoldersHost) {
@@ -1644,19 +1681,44 @@ class LibraryController implements Listenable {
     }());
   }
 
-  /// Records the reader's decision; the shelf reloads with the new card.
-  void _acceptSeries(SeriesCandidate candidate) {
+  void _showSeries(SeriesSummary? series) {
+    // A failed group or ungroup belongs to the shelf it was tried on.
+    final seriesFailure = _model.failure == LibraryFailure.series;
+    if (seriesFailure) _failedSeriesDecision = null;
+    _emit(
+      _model.copyWith(
+        error: seriesFailure ? null : _model.error,
+        failure: seriesFailure ? LibraryFailure.none : _model.failure,
+        activeSeries: series,
+        editions: const <BookEdition>[],
+        books: const [],
+        sourceFiles: const [],
+        series: const {},
+        chapterPositions: const {},
+        continueReading: null,
+        bookCount: null,
+        hasMore: false,
+      ),
+    );
+    _load();
+  }
+
+  /// Records the reader's grouping decision; the shelf then reloads.
+  void _decideSeries(
+    LibraryMessage decision,
+    Future<void> Function(LibraryEditions editions) decide,
+  ) {
     final host = _bridge;
     if (_closing || _model.busy || host is! LibraryEditionsHost) return;
     _beginEffect();
     unawaited(() async {
       String? error;
       try {
-        await (host as LibraryEditionsHost).editions.acceptSeries(candidate.id);
+        await decide((host as LibraryEditionsHost).editions);
       } catch (failure) {
         error = safeError(failure, _localizations());
       }
-      dispatch(_LibrarySeriesAcceptFinished(error));
+      dispatch(_LibrarySeriesDecisionFinished(decision, error));
     }());
   }
 
@@ -2290,4 +2352,17 @@ class LibraryController implements Listenable {
       _bridge.dispose();
     }
   }
+}
+
+/// Offered rows keep their places while previews arrive and counts change, so
+/// a tap lands on the series it aimed at; newly offered series join the end.
+List<SeriesCandidate> _stableCandidates(
+  List<SeriesCandidate> shown,
+  List<SeriesCandidate> offered,
+) {
+  final byId = {for (final candidate in offered) candidate.id: candidate};
+  return List.unmodifiable([
+    for (final candidate in shown) ?byId.remove(candidate.id),
+    ...byId.values,
+  ]);
 }

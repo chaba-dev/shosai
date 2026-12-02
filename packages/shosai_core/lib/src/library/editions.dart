@@ -544,10 +544,12 @@ final class LibraryEditions {
     int offset = 0,
     bool hideAdult = false,
     bool includePossibleMatches = true,
+    List<String> offeredSeries = const [],
   }) {
     if (limit < 1 ||
         limit > 500 ||
         offset < 0 ||
+        offeredSeries.length > seriesCandidateLimit ||
         (sources == null) == (sourceLocations == null)) {
       throw const CoreException.invalidRequest('Invalid edition page.');
     }
@@ -569,6 +571,7 @@ final class LibraryEditions {
         includePossibleMatches,
         groupSeries: groupSeries,
         seriesId: seriesId,
+        offeredSeries: offeredSeries,
       ),
     );
   }
@@ -631,6 +634,23 @@ final class LibraryEditions {
       'INSERT INTO series_accepted VALUES (?, ?) ON CONFLICT DO NOTHING',
       [identity, DateTime.now().toUtc().toIso8601String()],
     );
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
+
+  /// Undo [acceptSeries]: its books return to the shelf as separate books and
+  /// the series is offered again. Files and annotations are unchanged. A
+  /// series an alias joins stays grouped without the acceptance, so it is
+  /// refused rather than reported ungrouped.
+  Future<void> ungroupSeries(String identity) => _store.transaction((db) {
+    db.execute(
+      '''DELETE FROM series_accepted WHERE identity = ?1
+      AND ?1 NOT IN (SELECT identity FROM series_aliases)
+      AND ?1 NOT IN (SELECT target FROM series_aliases)''',
+      [identity],
+    );
+    if (db.updatedRows == 0) {
+      throw const CoreException.notFound('Series not found.');
+    }
     db.execute('UPDATE edition_page_state SET generation = generation + 1');
   });
 

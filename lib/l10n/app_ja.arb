@@ -6,6 +6,7 @@
   "librarySeriesCandidateBooks": "{count}冊",
   "librarySeriesCandidateRunBooks": "ボリューム {run}・{count}冊",
   "librarySeriesGroupAction": "シリーズにまとめる",
+  "librarySeriesUngroupAction": "まとめを解除",
   "librarySeriesPosition": "第{number}巻",
   "libraryTitle": "ライブラリ",
   "libraryCheckingSource": "{source}を確認中",

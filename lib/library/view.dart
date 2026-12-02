@@ -1727,20 +1727,35 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (model.activeSeries case final series?)
-          Row(
-            children: [
-              ShadButton.ghost(
-                onPressed: model.busy
-                    ? null
-                    : () => controller.dispatch(
-                        const LibrarySeriesSelected(null),
-                      ),
-                child: Text(l10n.filterAllBooks),
-              ),
-              Expanded(
-                child: Text(series.name, style: shellEditorialStyle(22, 26)),
-              ),
-            ],
+          Padding(
+            // The back button's own inset aligns its label with the shelf;
+            // Ungroup ends where the shelf does.
+            padding: EdgeInsets.only(right: _collectionPadding(layout).right),
+            child: Row(
+              children: [
+                ShadButton.ghost(
+                  onPressed: model.busy
+                      ? null
+                      : () => controller.dispatch(
+                          const LibrarySeriesSelected(null),
+                        ),
+                  child: Text(l10n.filterAllBooks),
+                ),
+                Expanded(
+                  child: Text(series.name, style: shellEditorialStyle(22, 26)),
+                ),
+                if (series.accepted)
+                  ShadButton.outline(
+                    height: shosaiShadButtonHeight(context),
+                    onPressed: model.busy
+                        ? null
+                        : () => controller.dispatch(
+                            LibrarySeriesUngrouped(series),
+                          ),
+                    child: Text(l10n.librarySeriesUngroupAction),
+                  ),
+              ],
+            ),
           ),
         if (model.providerCleanupPending)
           LibraryBanner(
