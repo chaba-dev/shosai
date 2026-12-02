@@ -396,7 +396,7 @@ class _SettingsIndexEntry extends StatelessWidget {
           decoration: BoxDecoration(
             border: BorderDirectional(
               start: BorderSide(
-                color: selected ? palette.accent : Colors.transparent,
+                color: palette.accent.withValues(alpha: selected ? 1 : 0),
                 width: 2,
               ),
             ),
