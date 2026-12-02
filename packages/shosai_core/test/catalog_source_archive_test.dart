@@ -1,0 +1,160 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:test/test.dart';
+
+import '../tool/archive_catalog_sources.dart';
+import '../tool/catalog_source_archive.dart';
+import 'support/temp_store.dart';
+
+String _blob(List<int> bytes) => sha1.convert([
+  ...utf8.encode('blob ${bytes.length}\u0000'),
+  ...bytes,
+]).toString();
+
+void main() {
+  test(
+    'Gutenberg source retains unknown CSV and nested/repeated RDF fields',
+    () async {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync(
+          'Text#,Type,Title,Extra\n1007,Text,Title,"A, B"\n7,Sound,Audio,音声\n',
+        );
+      final rdf = File('${root.path}/feed.rdf')
+        ..writeAsStringSync('''
+<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:p="http://www.gutenberg.org/2009/pgterms/" xmlns:x="urn:future">
+ <p:ebook r:about="ebooks/1007"><x:new flag="yes">前 <x:part>中</x:part> 後</x:new>
+ <x:new>Second</x:new></p:ebook>
+ <p:ebook r:about="ebooks/7"><x:other>Audio metadata too</x:other></p:ebook>
+</r:RDF>''');
+      final output = Directory('${root.path}/sources');
+      expect(await archiveGutenbergMetadata(csv, rdf, output), (
+        csv: 2,
+        rdf: 2,
+      ));
+      final archive = CatalogSourceArchive(Directory('${output.path}/rdf'));
+      await archive.open();
+      final first = (await archive.read('1007'))!['data']['metadata'];
+      expect(first['children'], [
+        {
+          'name': 'x:new',
+          'namespace': 'urn:future',
+          'attributes': [
+            {'name': 'flag', 'namespace': null, 'value': 'yes'},
+          ],
+          'children': [
+            '前 ',
+            {
+              'name': 'x:part',
+              'namespace': 'urn:future',
+              'attributes': [],
+              'children': ['中'],
+            },
+            ' 後',
+          ],
+        },
+        {
+          'name': 'x:new',
+          'namespace': 'urn:future',
+          'attributes': [],
+          'children': ['Second'],
+        },
+      ]);
+      final csvArchive = CatalogSourceArchive(Directory('${output.path}/csv'));
+      await csvArchive.open();
+      expect(
+        (await csvArchive.read('1007'))!['data']['fields']['Extra'],
+        'A, B',
+      );
+      expect((await csvArchive.read('7'))!['data']['fields']['Extra'], '音声');
+      final files = output.listSync(recursive: true).whereType<File>().toList();
+      final before = {for (final f in files) f.path: f.readAsStringSync()};
+      await archiveGutenbergMetadata(csv, rdf, output);
+      expect({for (final f in files) f.path: f.readAsStringSync()}, before);
+    },
+  );
+
+  test(
+    'Standard Ebooks metadata resumes without fetching unchanged OPFs',
+    () async {
+      final root = tempDataDirectory();
+      final bytes = Uint8List.fromList(
+        utf8.encode('''
+<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+ <metadata><dc:title>Title</dc:title><dc:description>&lt;p&gt;One &lt;i&gt;two&lt;/i&gt;.&lt;/p&gt;</dc:description>
+ <meta property="future:field">Retained</meta></metadata><manifest/><spine/>
+</package>'''),
+      );
+      final repo = (
+        name: 'author_title',
+        commit: 'a' * 40,
+        opf: _blob(bytes),
+        cover: null as String?,
+      );
+      expect(
+        await archiveStandardEbooksMetadata(root, [repo], (_) async => bytes),
+        1,
+      );
+      final archive = CatalogSourceArchive(Directory('${root.path}/metadata'));
+      await archive.open();
+      final data = (await archive.read(repo.name))!['data'];
+      final metadata = data['metadata']['children'][0]['children'] as List;
+      expect(metadata[1]['children'][0]['name'], 'p');
+      expect(metadata[1]['children'][0]['children'][0], 'One ');
+      expect(metadata[2]['children'], ['Retained']);
+      expect(
+        await archiveStandardEbooksMetadata(root, [
+          repo,
+        ], (_) async => throw StateError('offline')),
+        1,
+      );
+      final next = (
+        name: repo.name,
+        commit: 'b' * 40,
+        opf: repo.opf,
+        cover: repo.cover,
+      );
+      await archiveStandardEbooksMetadata(root, [
+        next,
+      ], (_) async => throw StateError('same OPF'));
+      expect((await archive.read(repo.name))!['data']['commit'], 'b' * 40);
+      final changed = (
+        name: repo.name,
+        commit: 'c' * 40,
+        opf: 'd' * 40,
+        cover: repo.cover,
+      );
+      await expectLater(
+        archiveStandardEbooksMetadata(root, [changed], (_) async => bytes),
+        throwsFormatException,
+      );
+      expect((await archive.read(repo.name))!['data']['commit'], 'b' * 40);
+    },
+  );
+
+  test(
+    'resume preserves complete answers after a partial append and sorts replacements',
+    () async {
+      final root = tempDataDirectory();
+      var archive = CatalogSourceArchive(root);
+      await archive.open();
+      archive.put('1007', 'old', {'text': 'old'});
+      archive.put('7', 'first', {'text': 'kept'});
+      final shard = File('${root.path}/007.jsonl');
+      shard.writeAsBytesSync([123, 34, 0xe3], mode: FileMode.append);
+      archive = CatalogSourceArchive(root);
+      await archive.open();
+      expect((await archive.read('7'))!['data'], {'text': 'kept'});
+      archive.put('1007', 'new', {'text': 'replacement'});
+      await archive.compact();
+      final records = await archive.records().toList();
+      expect(records.map((r) => r['id']), ['1007', '7']);
+      expect(records.map((r) => r['data']['text']), ['replacement', 'kept']);
+      expect(archive.length, 2);
+    },
+  );
+}
