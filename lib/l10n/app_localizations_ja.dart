@@ -1777,6 +1777,33 @@ class AppLocalizationsJa extends AppLocalizations {
       '本の場所から開いた本はこの端末にダウンロードされ、コピーが端末にある間はダウンロードせずに開けます。';
 
   @override
+  String get settingsContentTab => 'コンテンツ';
+
+  @override
+  String get settingsContentIntro => '18歳以上向けの無料の本は、設定を変えるまで表示されません。';
+
+  @override
+  String get settingsShowAdult => '18歳以上向けの無料の本を表示';
+
+  @override
+  String get settingsShowAdultHint => '18歳以上向けの無料の本を検索に表示し、絞り込みにも使えるようにします。';
+
+  @override
+  String get settingsHideAdult => 'ライブラリの18歳以上向けの本を隠す';
+
+  @override
+  String get settingsHideAdultHint => 'ファイルに18歳以上向けと記された自分の本を、本棚に表示しません。';
+
+  @override
+  String get adultConfirmTitle => '18歳以上ですか？';
+
+  @override
+  String get adultConfirmBody => 'これらの無料の本は18歳以上向けです。設定からいつでも非表示に戻せます。';
+
+  @override
+  String get adultConfirmAction => '18歳以上です';
+
+  @override
   String get storageDownloadLimit => '自動ダウンロードの上限';
 
   @override

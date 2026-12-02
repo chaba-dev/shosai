@@ -122,7 +122,10 @@ final class LibraryRecords {
     LibrarySort sort,
     int limit,
     int offset,
-  ) => _store.read((db) => _page(db, query, format?.name, sort, limit, offset));
+    bool hideAdult,
+  ) => _store.read(
+    (db) => _page(db, query, format?.name, sort, limit, offset, hideAdult),
+  );
 
   /// Record a referenced import of [path], or ask for its metadata first.
   Future<CommitOutcome> commitReferenced(
@@ -459,8 +462,14 @@ LibraryPage _page(
   LibrarySort sort,
   int limit,
   int offset,
+  bool hideAdult,
 ) {
-  final where = <String>[];
+  // Only the file's own mapped genres say a personal book is adult.
+  const notAdult =
+      '''NOT EXISTS (SELECT 1 FROM json_each(publication_metadata, '\$.genres') g,
+        json_each(g.value, '\$.ids') i
+        WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+  final where = <String>[if (hideAdult) notAdult];
   final arguments = <Object?>[];
   if (query != null && query.isNotEmpty) {
     final pattern =
@@ -483,10 +492,18 @@ LibraryPage _page(
   return LibraryPage(
     books,
     hasMore: rows.length > limit,
-    bookCount: db.select('SELECT count(*) FROM books').first.columnAt(0) as int,
+    bookCount:
+        db
+                .select(
+                  'SELECT count(*) FROM books${hideAdult ? ' WHERE $notAdult' : ''}',
+                )
+                .first
+                .columnAt(0)
+            as int,
     continueReading: db
         .select('''SELECT $bookColumns FROM books
              WHERE last_read IS NOT NULL AND progress < 1.0
+             ${hideAdult ? 'AND $notAdult' : ''}
              ORDER BY last_read DESC, id DESC LIMIT 1''')
         .map(bookFromRow)
         .firstOrNull,

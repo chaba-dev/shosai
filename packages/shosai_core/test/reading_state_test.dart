@@ -416,6 +416,15 @@ void main() {
       expect(await Preferences(t.store).get('library.sort'), 'author');
     });
 
+    test('a Hide 18+ read that started before a save keeps the save', () async {
+      final settings = LibrarySettingsStore(t.store);
+      final early = settings.loadHideAdult();
+      await settings.saveHideAdult(true);
+      expect(await early, isFalse);
+      expect(await settings.loadHideAdult(), isTrue);
+      expect(await Preferences(t.store).get('library.hide_adult'), 'true');
+    });
+
     test('an unknown stored sort falls back to recent', () async {
       await Preferences(t.store).set('library.sort', 'colour');
 

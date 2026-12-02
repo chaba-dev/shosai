@@ -162,6 +162,18 @@ FlutterSelectionSurface _surface(
   visualLines: const [],
 );
 
+/// A store write marking book [id] 18+ through its file's own genres. It is
+/// built outside the tests so the closure sent to the store captures only
+/// [id].
+void Function(dynamic) _markAdult(int id) =>
+    (db) => db.execute(
+      '''UPDATE books SET publication_metadata = json_set(
+       coalesce(publication_metadata, '{}'), '\$.genres',
+       json('[{"source":"file","ids":["adult"]}]'))
+     WHERE id = ?''',
+      [id],
+    );
+
 void main() {
   late Directory directory;
   late ShosaiCore core;
@@ -1196,6 +1208,42 @@ void main() {
       ),
     );
   });
+
+  test(
+    'Hide 18+ applies to every bridge\'s library pages once saved',
+    () async {
+      final epub = await import(_epubFixture);
+      final pdf = await import(_pdfFixture);
+      await core.store.transaction(_markAdult(epub.bookId));
+      Future<List<int>> listed(ApplicationBridge bridge) async {
+        final page = await bridge.libraryPage(
+          limit: 10,
+          offset: 0,
+          cancellationId: bridge.createCancellation(),
+        );
+        expect(page.bookCount, page.books.length);
+        return [for (final book in page.books) book.bookId];
+      }
+
+      // Search lists through its own long-lived bridge on the same core.
+      final search = ApplicationBridge(core);
+      expect(await listed(bridge), unorderedEquals([epub.bookId, pdf.bookId]));
+      expect(await listed(search), unorderedEquals([epub.bookId, pdf.bookId]));
+      final settings = await bridge.loadReaderSettings(
+        cancellationId: bridge.createCancellation(),
+      );
+      await bridge.saveReaderSettings(
+        value: settings.copyWith(hideAdultBooks: true),
+      );
+      expect(await listed(bridge), [pdf.bookId]);
+      expect(await listed(search), [pdf.bookId]);
+      await bridge.saveReaderSettings(
+        value: settings.copyWith(hideAdultBooks: false),
+      );
+      expect(await listed(bridge), unorderedEquals([epub.bookId, pdf.bookId]));
+      expect(await listed(search), unorderedEquals([epub.bookId, pdf.bookId]));
+    },
+  );
 
   test('a cancelled import reports what it finished', () async {
     final cancellation = bridge.createCancellation();

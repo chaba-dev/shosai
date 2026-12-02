@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -507,6 +508,48 @@ void main() {
       await t.library.updateProgress(epub.id, 0.5);
 
       expect(await ids(), [epub.id, pdf.id]);
+    });
+
+    test('hides books whose own file maps to adult, when asked', () async {
+      Map<String, Object?> genres(String source, List<String> ids) => {
+        'source': source,
+        'taxonomy_version': 1,
+        'aliases': 'h',
+        'ids': ids,
+      };
+      String metadata(List<Map<String, Object?>> genres) => jsonEncode({
+        'title': null,
+        'contributors': [],
+        'identifiers': [],
+        'language': null,
+        'edition': null,
+        'volume': null,
+        'genres': genres,
+      });
+      await t.executeMany(
+        'UPDATE books SET publication_metadata = ? WHERE id = ?',
+        [
+          [
+            metadata([
+              genres('file', ['romance', 'adult']),
+            ]),
+            epub.id,
+          ],
+          // Only the file's own genres count, not another source's.
+          [
+            metadata([
+              genres('other', ['adult']),
+              genres('file', ['romance']),
+            ]),
+            pdf.id,
+          ],
+        ],
+      );
+      await t.library.updateProgress(epub.id, 0.5);
+      expect(await ids(), [epub.id, pdf.id]);
+      final hidden = await t.library.page(hideAdult: true);
+      expect([for (final book in hidden.books) book.id], [pdf.id]);
+      expect(hidden.continueReading, isNull);
     });
 
     test('sorts by title and by author, with authorless books last', () async {

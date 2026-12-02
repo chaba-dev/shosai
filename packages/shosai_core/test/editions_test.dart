@@ -23,6 +23,7 @@ void main() {
     bool embedded = true,
     String? name,
     String? folder,
+    List<String>? genres,
   }) async {
     final hash = (++sequence).toRadixString(16).padLeft(64, '0');
     final path = '/books/$hash.$format';
@@ -45,6 +46,9 @@ void main() {
           edition: edition,
           language: language,
           volume: volume,
+          genres: genres == null
+              ? null
+              : (taxonomyVersion: 1, aliases: 'h', ids: genres),
         ).encode(),
         name,
         folder,
@@ -52,6 +56,24 @@ void main() {
     );
     return (await t.library.get(id))!;
   }
+
+  test('hiding adult books drops a whole edition before paging', () async {
+    // The adult PDF groups with an untagged EPUB; either file hides it.
+    await book();
+    await book(format: 'pdf', genres: ['romance', 'adult']);
+    final other = await book(title: 'Zoology', genres: ['romance']);
+    final all = await shelf.page(sources: [], sort: LibrarySort.title);
+    expect(all.bookCount, 2);
+    final hidden = await shelf.page(
+      sources: [],
+      sort: LibrarySort.title,
+      limit: 1,
+      hideAdult: true,
+    );
+    expect(hidden.bookCount, 1);
+    expect(hidden.hasMore, isFalse);
+    expect(hidden.editions.single.files.single.book!.id, other.id);
+  });
 
   test(
     'groups all files before pagination, search, filters and counts',

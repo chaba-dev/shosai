@@ -1903,6 +1903,37 @@ class AppLocalizationsEn extends AppLocalizations {
       'Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.';
 
   @override
+  String get settingsContentTab => 'Content';
+
+  @override
+  String get settingsContentIntro =>
+      'Free books for readers 18 or older stay out of sight until you choose otherwise.';
+
+  @override
+  String get settingsShowAdult => 'Show 18+ free books';
+
+  @override
+  String get settingsShowAdultHint =>
+      'Free books restricted to readers 18 or older appear in Search and can be filtered.';
+
+  @override
+  String get settingsHideAdult => 'Hide 18+ books in my library';
+
+  @override
+  String get settingsHideAdultHint =>
+      'Your own books whose file marks them 18+ stay off your shelf.';
+
+  @override
+  String get adultConfirmTitle => 'Are you 18 or older?';
+
+  @override
+  String get adultConfirmBody =>
+      'These free books are restricted to readers 18 or older. You can turn them off again in Settings.';
+
+  @override
+  String get adultConfirmAction => 'I’m 18 or older';
+
+  @override
   String get storageDownloadLimit => 'Automatic download limit';
 
   @override

@@ -74,12 +74,22 @@ class BrowseController extends ChangeNotifier {
   int _facetRevision = 0;
   int _revision = 0;
   int _detailRevision = 0;
+
+  /// The latest catalog read of the open book's details: a read Show 18+
+  /// started leaves the open book's other effects current.
+  int _bookRead = 0;
   bool _disposed = false;
   bool _refreshing = false;
   bool _historyRequested = false;
   bool _historyLoaded = false;
   bool _historyDirty = false;
   bool _layoutChosen = false;
+
+  /// Whether free books for adults only are shown, as Settings says.
+  bool _adult = false;
+
+  /// The book whose details show or are loading.
+  String? _detailId;
   Future<void> _historyWrite = Future.value();
 
   void _localChanged() {
@@ -173,6 +183,89 @@ class BrowseController extends ChangeNotifier {
         }
       case BrowseFiltersClosed():
         _emit(_model.copyWith(filtersOpen: false));
+      case BrowseAdultChanged(:final show):
+        if (show == _adult) return;
+        _adult = show;
+        // Adult cannot stay chosen once adult books are hidden.
+        final c = _model.criteria;
+        // Counts and categories taken with the old setting go at once, so
+        // they cannot be chosen while the new ones load.
+        _emit(
+          _model.copyWith(
+            categoryBooks: const {},
+            categories: const [],
+            facets: _noFacets,
+            criteria: (
+              query: c.query,
+              filter: c.filter,
+              category: c.category,
+              language: c.language,
+              source: c.source,
+              author: c.author,
+              genres: [
+                for (final id in c.genres)
+                  if (show || id != catalogAdultAudience) id,
+              ],
+            ),
+          ),
+        );
+        _searchLocal();
+        _load();
+        _loadFacets();
+        // The open book stays open; its more-by-author list and the
+        // author's count are read again. Hiding withholds the old ones at
+        // once, and they stay withheld if the read fails.
+        if (_detailId case final id?
+            when _model.details != null || _model.detailBusy) {
+          _detailCancellation?.cancel();
+          final revision = _detailRevision;
+          final read = ++_bookRead;
+          final cancellation = _detailCancellation = CancellationToken();
+          final current = _model.details;
+          if (!show && current != null) {
+            _emit(
+              _model.copyWith(details: () => _withAudience(current, const [])),
+            );
+          }
+          unawaited(() async {
+            CatalogBookDetails? details;
+            try {
+              details = await catalog?.book(
+                id,
+                adult: show,
+                cancellation: cancellation,
+              );
+            } catch (_) {}
+            dispatch(
+              current == null
+                  ? _BrowseBookLoaded(revision, details, read)
+                  : _BrowseDetailsRefreshed(revision, details, read),
+            );
+          }());
+        }
+      case _BrowseDetailsRefreshed(
+        :final revision,
+        :final details,
+        :final read,
+      ):
+        final current = _model.details;
+        if (revision != _detailRevision ||
+            read != _bookRead ||
+            details == null ||
+            current == null) {
+          return;
+        }
+        // Only the audience-dependent parts change, so the chosen edition
+        // and everything else on the page stay as they are.
+        _emit(
+          _model.copyWith(
+            details: () => _withAudience(
+              current,
+              details.moreByAuthor,
+              authors: details.authors,
+            ),
+          ),
+        );
       case BrowseChanged(:final criteria):
         if (criteria == _model.criteria) {
           // The same author from their own book's details: show their books.
@@ -273,10 +366,12 @@ class BrowseController extends ChangeNotifier {
           _loadFacets();
         }
       case BrowseBookRequested(:final id):
+        _detailId = id;
         _rememberSearch();
         _cancelAdd();
         _detailCancellation?.cancel();
         final revision = ++_detailRevision;
+        final read = ++_bookRead;
         final cancellation = _detailCancellation = CancellationToken();
         _emit(
           _model.copyWith(
@@ -291,14 +386,18 @@ class BrowseController extends ChangeNotifier {
         _loadSaveOptions(revision);
         unawaited(() async {
           try {
-            final details = await catalog?.book(id, cancellation: cancellation);
-            dispatch(_BrowseBookLoaded(revision, details));
+            final details = await catalog?.book(
+              id,
+              adult: _adult,
+              cancellation: cancellation,
+            );
+            dispatch(_BrowseBookLoaded(revision, details, read));
           } catch (_) {
-            dispatch(_BrowseBookLoaded(revision, null));
+            dispatch(_BrowseBookLoaded(revision, null, read));
           }
         }());
-      case _BrowseBookLoaded(:final revision, :final details):
-        if (revision != _detailRevision) return;
+      case _BrowseBookLoaded(:final revision, :final details, :final read):
+        if (revision != _detailRevision || read != _bookRead) return;
         _emit(
           _model.copyWith(
             details: () => details,
@@ -613,6 +712,7 @@ class BrowseController extends ChangeNotifier {
 
   void _query(int revision) {
     final c = _model.criteria;
+    final adult = _adult;
     final previousBooks = _model.books;
     final previousAuthors = _model.authors;
     final cancellation = _queryCancellation = CancellationToken();
@@ -620,7 +720,10 @@ class BrowseController extends ChangeNotifier {
       try {
         final installed = await catalog?.isInstalled ?? false;
         final categories =
-            await catalog?.categories(cancellation: cancellation) ??
+            await catalog?.categories(
+              adult: adult,
+              cancellation: cancellation,
+            ) ??
             const <CatalogCategory>[];
         final filters =
             await catalog?.filters(cancellation: cancellation) ??
@@ -643,6 +746,7 @@ class BrowseController extends ChangeNotifier {
                     if (!catalogCategoryArtwork.containsKey(category.id))
                       category.id,
                 ],
+                adult: adult,
                 cancellation: cancellation,
               ) ??
               const {};
@@ -655,6 +759,7 @@ class BrowseController extends ChangeNotifier {
                 query: c.query,
                 limit: 31,
                 offset: previousAuthors.length,
+                adult: adult,
                 cancellation: cancellation,
               ) ??
               const [];
@@ -668,6 +773,7 @@ class BrowseController extends ChangeNotifier {
                 await catalog?.authors(
                   query: c.query,
                   limit: 3,
+                  adult: adult,
                   cancellation: cancellation,
                 ) ??
                 const [];
@@ -682,6 +788,7 @@ class BrowseController extends ChangeNotifier {
                 genres: c.genres,
                 limit: 31,
                 offset: previousBooks.length,
+                adult: adult,
                 cancellation: cancellation,
               ) ??
               const [];
@@ -728,6 +835,7 @@ class BrowseController extends ChangeNotifier {
           source: c.source,
           author: c.author?.id,
           genres: c.genres,
+          adult: _adult,
           cancellation: cancellation,
         );
         dispatch(_BrowseFacetsLoaded(revision, facets));
@@ -943,6 +1051,13 @@ final class BrowseFiltersClosed extends BrowseMessage {
   const BrowseFiltersClosed();
 }
 
+/// Settings turned Show adult books on or off.
+final class BrowseAdultChanged extends BrowseMessage {
+  const BrowseAdultChanged(this.show);
+
+  final bool show;
+}
+
 final class _BrowseFacetsLoaded extends BrowseMessage {
   const _BrowseFacetsLoaded(this.revision, this.facets);
   final int revision;
@@ -1040,10 +1155,41 @@ final class _BrowseLoaded extends BrowseMessage {
 }
 
 final class _BrowseBookLoaded extends BrowseMessage {
-  const _BrowseBookLoaded(this.revision, this.details);
+  const _BrowseBookLoaded(this.revision, this.details, this.read);
   final int revision;
   final CatalogBookDetails? details;
+  final int read;
 }
+
+/// The open book's details read again after Show 18+ changed.
+final class _BrowseDetailsRefreshed extends BrowseMessage {
+  const _BrowseDetailsRefreshed(this.revision, this.details, this.read);
+  final int revision;
+  final CatalogBookDetails? details;
+  final int read;
+}
+
+/// [details] with another more-by-author list, and the authors' counts when
+/// given: the parts of a book's details that depend on Show 18+.
+CatalogBookDetails _withAudience(
+  CatalogBookDetails details,
+  List<CatalogBook> moreByAuthor, {
+  List<CatalogBookAuthor>? authors,
+}) => (
+  book: details.book,
+  editions: details.editions,
+  subjects: details.subjects,
+  authors: authors ?? details.authors,
+  summary: details.summary,
+  readingEase: details.readingEase,
+  description: details.description,
+  wordCount: details.wordCount,
+  released: details.released,
+  releasedBy: details.releasedBy,
+  series: details.series,
+  genres: details.genres,
+  moreByAuthor: moreByAuthor,
+);
 
 final class _BrowseLinkFailed extends BrowseMessage {
   const _BrowseLinkFailed(this.revision);
