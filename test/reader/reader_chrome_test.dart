@@ -1466,23 +1466,49 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    for (final (name, size, path) in [
-      ('PDF on a phone', const Size(390, 844), '/books/atlas.pdf'),
-      ('PDF on a tablet', const Size(1024, 768), '/books/atlas.pdf'),
-      ('PDF on a tall tablet', const Size(900, 1200), '/books/atlas.pdf'),
+    for (final (name, size, path, slide) in [
+      ('PDF on a phone', const Size(390, 844), '/books/atlas.pdf', false),
+      ('PDF on a tablet', const Size(1024, 768), '/books/atlas.pdf', false),
+      (
+        'PDF on a tall tablet',
+        const Size(900, 1200),
+        '/books/atlas.pdf',
+        false,
+      ),
       (
         'EPUB spread on a tablet',
         const Size(1180, 820),
         '/books/slow-rivers.epub',
+        false,
+      ),
+      // A slide moves the page sideways, so only the stage above and below
+      // it stays uncovered while it is held.
+      ('PDF on a phone', const Size(390, 844), '/books/atlas.pdf', true),
+      ('PDF on a tablet', const Size(1024, 768), '/books/atlas.pdf', true),
+      ('PDF on a tall tablet', const Size(900, 1200), '/books/atlas.pdf', true),
+      (
+        'EPUB spread on a tablet',
+        const Size(1180, 820),
+        '/books/slow-rivers.epub',
+        true,
       ),
     ]) {
-      testWidgets('a held curl keeps the stage around the page: $name', (
+      final kind = slide ? 'slide' : 'curl';
+      testWidgets('a held $kind keeps the stage around the page: $name', (
         tester,
       ) async {
         _setView(tester, size);
         await _open(
           tester,
-          _reader(bridge: _ChromeBridge(), initialPath: path),
+          _reader(
+            bridge: _ChromeBridge(),
+            initialPath: path,
+            // Night keeps the stage apart from the page's paper.
+            settings: _epub.copyWith(
+              theme: slide ? 'dark' : 'light',
+              pageTurn: slide ? FlutterPageTurn.slide : FlutterPageTurn.flip,
+            ),
+          ),
         );
         await tester.pumpAndSettle();
         final root = tester.getTopLeft(find.byKey(harnessBoundaryKey));
@@ -1498,7 +1524,7 @@ void main() {
           points.addAll([
             paper.bottomCenter + const Offset(0, 12),
             // The pixel beside the paper's left edge, in its edge line.
-            paper.centerLeft - const Offset(.5, 0),
+            if (!slide) paper.centerLeft - const Offset(.5, 0),
           ]);
         } else {
           // Around the fitted raster, on the stage beside the page.
@@ -1517,7 +1543,19 @@ void main() {
           if (fitted.top - paint.top >= 6) {
             points.add(fitted.topCenter - const Offset(0, 4));
           }
-          if (fitted.left - paint.left >= 6) {
+          if (slide) {
+            // Below the page as well as above it, and the stage's far sides,
+            // which a short slide does not reach.
+            if (paint.bottom - fitted.bottom >= 6) {
+              points.add(fitted.bottomCenter + const Offset(0, 4));
+            }
+            if (fitted.left - paint.left >= 130) {
+              points.addAll([
+                Offset(paint.left + 4, paint.center.dy),
+                Offset(paint.right - 4, paint.center.dy),
+              ]);
+            }
+          } else if (fitted.left - paint.left >= 6) {
             points.add(fitted.centerLeft - const Offset(4, 0));
           } else {
             // A page as wide as its box casts the soft corner of its shadow
@@ -1558,11 +1596,70 @@ void main() {
           );
           await tester.pump(const Duration(milliseconds: 16));
         }
-        expect(find.byKey(const ValueKey('reader-page-curl')), findsOneWidget);
+        expect(find.byKey(ValueKey('reader-page-$kind')), findsOneWidget);
         expect(await surround(), before);
         await gesture.moveBy(const Offset(120, 0));
         await gesture.up();
         await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    for (final turn in [FlutterPageTurn.flip, FlutterPageTurn.slide]) {
+      testWidgets('a quick second turn starts from the page just turned to '
+          '(${turn.name})', (tester) async {
+        _setView(tester, const Size(390, 844));
+        await _open(
+          tester,
+          _reader(
+            bridge: _ChromeBridge(unitCount: 5),
+            settings: _epub.copyWith(pageTurn: turn),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final key = ValueKey(
+          turn == FlutterPageTurn.slide
+              ? 'reader-page-slide'
+              : 'reader-page-curl',
+        );
+        Future<dynamic> turning() async {
+          final stage = tester.getRect(
+            find.byKey(const ValueKey('reader-stage')),
+          );
+          await tester.tapAt(
+            Offset(stage.left + stage.width * .85, stage.center.dy),
+          );
+          for (var frame = 0; frame < 30; frame++) {
+            await tester.pump(const Duration(milliseconds: 4));
+            final paint = find.byKey(key);
+            if (paint.evaluate().isEmpty) continue;
+            final dynamic painter = tester.widget<CustomPaint>(paint).painter;
+            if (painter.incoming != null) return painter;
+          }
+          fail('the turn never showed its destination');
+        }
+
+        Future<ByteData?> bytes(ui.Image image) =>
+            tester.runAsync<ByteData?>(() => image.toByteData());
+
+        final first = await turning();
+        final source = await bytes(first.outgoing as ui.Image);
+        final destination = await bytes(first.incoming as ui.Image);
+        expect(
+          destination!.buffer.asUint8List(),
+          isNot(source!.buffer.asUint8List()),
+        );
+        // Well inside the first turn's settling time.
+        expect(first.progress as double, lessThan(1));
+        final second = await turning();
+        final from = await bytes(second.outgoing as ui.Image);
+        expect(
+          from!.buffer.asUint8List(),
+          destination.buffer.asUint8List(),
+          reason: 'the second turn must not replay the first turn\'s page',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(key), findsNothing);
         expect(tester.takeException(), isNull);
       });
     }

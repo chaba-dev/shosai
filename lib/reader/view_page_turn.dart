@@ -36,8 +36,10 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
   Rect? _pageRect;
   Size? _size;
   int _delta = 1;
-  // Source geometry stays fixed while navigation adopts the destination.
+  // Source geometry and direction stay fixed while navigation adopts the
+  // destination, which may be a chapter written in another direction.
   bool _turnSpread = false;
+  bool _turnRightToLeft = false;
   bool _dragging = false;
   bool _committing = false;
   double _dragFraction = 0;
@@ -166,7 +168,13 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
       );
     }
     if (delta != 0 && before.contentState == ReaderContentState.ready) {
-      if (_outgoing == null) {
+      // Only the drag that committed this step keeps its snapshot. Any other
+      // step, such as a key pressed while an earlier turn is still settling,
+      // starts from the page on screen: the live page is still painted under
+      // the overlay, so it holds the earlier turn's destination.
+      if (_outgoing == null || !_committing) {
+        _reset();
+        _turnRightToLeft = before.rightToLeft;
         _turnSpread =
             oldWidget.spread &&
             (!(before.document?.format.fixedPages ?? false) ||
@@ -313,6 +321,7 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
       _reset();
       _dragging = true;
       _delta = delta;
+      _turnRightToLeft = model.rightToLeft;
       _turnSpread =
           widget.spread &&
           (!(model.document?.format.fixedPages ?? false) ||
@@ -436,7 +445,7 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
                                 _progress.value,
                                 widget.model.columnsPresentation
                                     ? _delta < 0
-                                    : (_delta < 0) != widget.model.rightToLeft,
+                                    : (_delta < 0) != _turnRightToLeft,
                                 pageColors(
                                   widget.model.typography.theme,
                                 ).background,
@@ -448,7 +457,7 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
                                 pageRect: _pageRect,
                                 progress: _progress.value,
                                 backward: _delta < 0,
-                                rightToLeft: widget.model.rightToLeft,
+                                rightToLeft: _turnRightToLeft,
                                 spread: _turnSpread,
                                 paper: pageColors(
                                   widget.model.typography.theme,
@@ -486,7 +495,9 @@ class _PageSlidePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = paper);
+    // A sliding page keeps the stage around a fitted PDF or comic page, as at
+    // rest: the snapshots are transparent there and the stage shows through.
+    if (vertical) canvas.drawRect(Offset.zero & size, Paint()..color = paper);
     final distance =
         (vertical ? size.height : size.width) * (backward ? -1 : 1);
     void draw(ui.Image image, double offset) => canvas.drawImageRect(

@@ -159,11 +159,11 @@ void main() {
         expect(find.text('Page turn'), findsOneWidget);
         await capture('$name-aa');
         await tester.tap(
-          find.byKey(ValueKey('reader-typography-${slide ? 'flip' : 'slide'}')),
+          find.byKey(ValueKey('reader-page-turn-${slide ? 'flip' : 'slide'}')),
         );
         await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(ValueKey('reader-typography-${slide ? 'slide' : 'flip'}')),
+          find.byKey(ValueKey('reader-page-turn-${slide ? 'slide' : 'flip'}')),
         );
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
