@@ -45,9 +45,8 @@ class ShellPlacePage extends StatelessWidget {
               header: true,
               child: Text(
                 shellPlaceLabel(l10n, place),
-                style: shellScreenTitleStyle(
-                  layout,
-                ).copyWith(color: palette.ink),
+                style: shellScreenTitleStyle(layout)
+                    .copyWith(color: palette.ink),
               ),
             ),
             const SizedBox(height: 48),

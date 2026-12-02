@@ -1,6 +1,6 @@
 import 'dart:ui' show SemanticsAction;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_flutter/core/bridge.dart';
@@ -12,6 +12,12 @@ import 'package:shosai_flutter/shared/pdf_password_dialog.dart';
 import 'package:shosai_flutter/shared/protected_book_dialog.dart';
 
 import '../support/production_shell_harness.dart';
+
+// Flutter 3.50's byTooltip only recognizes the legacy Material Tooltip when
+// excludeFromSemantics is true. These controls supply their own named semantics.
+Finder _tooltip(String message) => find.byWidgetPredicate(
+  (widget) => widget is Tooltip && widget.message == message,
+);
 
 void main() {
   setUpAll(loadHarnessFonts);
@@ -48,212 +54,202 @@ void main() {
       platform: TargetPlatform.iOS,
     ),
   ]) {
-    testWidgets(
-      'locked shelf unlock dialog at $scenario',
-      (tester) async {
-        final size = scenario.size;
-        final suffix = scenario.brightness == Brightness.dark ? '-dark' : '';
-        tester.platformDispatcher.platformBrightnessTestValue =
-            scenario.brightness;
-        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-        tester.view.physicalSize = size * 2;
-        tester.view.devicePixelRatio = 2;
-        addTearDown(tester.view.reset);
-        final semantics = tester.ensureSemantics();
-        String? result;
-        final book = FlutterLibraryBook(
-          bookId: 7,
-          title: 'The locked atlas',
-          author: 'Fixture author',
-          format: FlutterBookFormat.pdf,
-          pathKey: '/synthetic/locked.pdf',
-          managed: true,
-          progress: 0,
-          dateAdded: '2026-11-18',
-          protection: FlutterBookProtection.password,
-        );
-        await tester.pumpWidget(
-          productionShell(
-            home: Scaffold(
-              body: Builder(
-                builder: (context) => LibraryCollection(
-                  model: LibraryModel(books: [book], loaded: true),
-                  openBook: (_) async {
-                    result = await Navigator.of(context).push<String>(
-                      ShadDialogRoute(
-                        pageBuilder: (_) => const PdfPasswordDialog(
-                          request: PdfPasswordRequest('The locked atlas'),
-                        ),
+    testWidgets('locked shelf unlock dialog at $scenario', (tester) async {
+      final size = scenario.size;
+      final suffix = scenario.brightness == Brightness.dark ? '-dark' : '';
+      tester.platformDispatcher.platformBrightnessTestValue =
+          scenario.brightness;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      tester.view.physicalSize = size * 2;
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+      String? result;
+      final book = FlutterLibraryBook(
+        bookId: 7,
+        title: 'The locked atlas',
+        author: 'Fixture author',
+        format: FlutterBookFormat.pdf,
+        pathKey: '/synthetic/locked.pdf',
+        managed: true,
+        progress: 0,
+        dateAdded: '2026-11-18',
+        protection: FlutterBookProtection.password,
+      );
+      await tester.pumpWidget(
+        productionShell(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => LibraryCollection(
+                model: LibraryModel(books: [book], loaded: true),
+                openBook: (_) async {
+                  result = await Navigator.of(context).push<String>(
+                    ShadDialogRoute(
+                      pageBuilder: (_) => const PdfPasswordDialog(
+                        request: PdfPasswordRequest('The locked atlas'),
                       ),
-                    );
-                  },
-                  openNotes: () {},
-                  removeBook: (_) {},
-                  loadMore: () {},
-                  retryPaging: () {},
-                  loadCover: (_) => false,
-                  retry: () {},
-                  addFirstBooks: () {},
-                  cancelImport: () {},
-                ),
+                    ),
+                  );
+                },
+                openNotes: () {},
+                removeBook: (_) {},
+                loadMore: () {},
+                retryPaging: () {},
+                loadCover: (_) => false,
+                retry: () {},
+                addFirstBooks: () {},
+                cancelImport: () {},
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Locked'), findsOneWidget);
-        await captureHarnessArtifact(
-          tester,
-          'protected-shelf-${size.width.toInt()}$suffix',
-        );
-        await tester.tap(find.text('The locked atlas').last);
-        await tester.pumpAndSettle();
-        expect(find.text('Unlock PDF'), findsOneWidget);
-        expect(
-          tester.getSemantics(find.byType(EditableText)).label,
-          'Password',
-        );
-        final passwordSemantics = tester
-            .getSemantics(find.byType(EditableText))
-            .getSemanticsData();
-        expect(passwordSemantics.flagsCollection.isTextField, isTrue);
-        expect(passwordSemantics.flagsCollection.isObscured, isTrue);
-        expect(passwordSemantics.hasAction(SemanticsAction.setText), isTrue);
-        expect(
-          tester
-              .getSemantics(
-                find.descendant(
-                  of: find.byTooltip('Show password'),
-                  matching: find.byType(ShadIconButton),
-                ),
-              )
-              .label,
-          'Show password',
-        );
-        final closeSemantics = tester
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Locked'), findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'protected-shelf-${size.width.toInt()}$suffix',
+      );
+      await tester.tap(find.text('The locked atlas').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock PDF'), findsOneWidget);
+      expect(tester.getSemantics(find.byType(EditableText)).label, 'Password');
+      final passwordSemantics = tester
+          .getSemantics(find.byType(EditableText))
+          .getSemanticsData();
+      expect(passwordSemantics.flagsCollection.isTextField, isTrue);
+      expect(passwordSemantics.flagsCollection.isObscured, isTrue);
+      expect(passwordSemantics.hasAction(SemanticsAction.setText), isTrue);
+      expect(
+        tester
             .getSemantics(
               find.descendant(
-                of: find.byTooltip('Close'),
+                of: _tooltip('Show password'),
                 matching: find.byType(ShadIconButton),
               ),
             )
-            .getSemanticsData();
-        expect(closeSemantics.label, 'Close');
-        expect(closeSemantics.flagsCollection.isButton, isTrue);
-        expect(closeSemantics.hasAction(SemanticsAction.tap), isTrue);
-        final field = tester.getRect(find.byType(ShadInput));
-        final toggle = tester.getRect(find.byTooltip('Show password'));
-        expect(field.intersect(toggle), toggle);
-        final target =
-            size.width >= 1200 && scenario.platform == TargetPlatform.linux
-            ? 32.0
-            : 44.0;
-        expect(field.height, target);
-        expect(toggle.size, Size.square(target));
-        expect(tester.getSize(find.byTooltip('Close')), Size.square(target));
-        final openButton = tester.getRect(
-          find.ancestor(
-            of: find.text('Open PDF'),
-            matching: find.byType(ShadButton),
-          ),
-        );
-        final cancelButton = tester.getRect(
-          find.ancestor(
-            of: find.text('Cancel'),
-            matching: find.byType(ShadButton),
-          ),
-        );
-        expect(openButton.height, target);
-        expect(cancelButton.height, target);
-        expect(cancelButton.left, field.left);
-        if (size.width < 512) {
-          expect(cancelButton.top, greaterThan(openButton.bottom));
-          expect(cancelButton.right, field.right);
-        } else {
-          expect(cancelButton.center.dy, openButton.center.dy);
-        }
-        expect(field.right, openButton.right);
-        final cancelSemantics = tester
-            .getSemantics(find.text('Cancel'))
-            .getSemanticsData();
-        expect(cancelSemantics.label, 'Cancel');
-        expect(cancelSemantics.flagsCollection.isButton, isTrue);
-        expect(cancelSemantics.hasAction(SemanticsAction.tap), isTrue);
-        final openSemantics = tester
-            .getSemantics(find.text('Open PDF'))
-            .getSemanticsData();
-        expect(openSemantics.label, 'Open PDF');
-        expect(openSemantics.flagsCollection.isButton, isTrue);
-        expect(
-          tester.getRect(find.byType(EditableText)).right,
-          lessThanOrEqualTo(toggle.left),
-        );
-        expect(
-          tester.widget<EditableText>(find.byType(EditableText)).obscureText,
-          isTrue,
-        );
-        await captureHarnessArtifact(
-          tester,
-          'protected-unlock-${size.width.toInt()}$suffix',
-        );
-        final owner = tester.getSemantics(find.byType(EditableText)).owner!;
-        owner.performAction(
-          tester.getSemantics(find.byType(EditableText)).id,
-          SemanticsAction.setText,
-          'synthetic-secret',
-        );
-        await tester.pump();
-        owner.performAction(
-          tester
-              .getSemantics(
-                find.descendant(
-                  of: find.byTooltip('Show password'),
-                  matching: find.byType(ShadIconButton),
-                ),
-              )
-              .id,
-          SemanticsAction.tap,
-        );
-        await tester.pump();
-        final hideSemantics = tester
+            .label,
+        'Show password',
+      );
+      final closeSemantics = tester
+          .getSemantics(
+            find.descendant(
+              of: _tooltip('Close'),
+              matching: find.byType(ShadIconButton),
+            ),
+          )
+          .getSemanticsData();
+      expect(closeSemantics.label, 'Close');
+      expect(closeSemantics.flagsCollection.isButton, isTrue);
+      expect(closeSemantics.hasAction(SemanticsAction.tap), isTrue);
+      final field = tester.getRect(find.byType(ShadInput));
+      final toggle = tester.getRect(_tooltip('Show password'));
+      expect(field.intersect(toggle), toggle);
+      final target =
+          size.width >= 1200 && scenario.platform == TargetPlatform.linux
+          ? 32.0
+          : 44.0;
+      expect(field.height, target);
+      expect(toggle.size, Size.square(target));
+      expect(tester.getSize(_tooltip('Close')), Size.square(target));
+      final openButton = tester.getRect(
+        find.ancestor(
+          of: find.text('Open PDF'),
+          matching: find.byType(ShadButton),
+        ),
+      );
+      final cancelButton = tester.getRect(
+        find.ancestor(
+          of: find.text('Cancel'),
+          matching: find.byType(ShadButton),
+        ),
+      );
+      expect(openButton.height, target);
+      expect(cancelButton.height, target);
+      expect(cancelButton.left, field.left);
+      if (size.width < 512) {
+        expect(cancelButton.top, greaterThan(openButton.bottom));
+        expect(cancelButton.right, field.right);
+      } else {
+        expect(cancelButton.center.dy, openButton.center.dy);
+      }
+      expect(field.right, openButton.right);
+      final cancelSemantics = tester
+          .getSemantics(find.text('Cancel'))
+          .getSemanticsData();
+      expect(cancelSemantics.label, 'Cancel');
+      expect(cancelSemantics.flagsCollection.isButton, isTrue);
+      expect(cancelSemantics.hasAction(SemanticsAction.tap), isTrue);
+      final openSemantics = tester
+          .getSemantics(find.text('Open PDF'))
+          .getSemanticsData();
+      expect(openSemantics.label, 'Open PDF');
+      expect(openSemantics.flagsCollection.isButton, isTrue);
+      expect(
+        tester.getRect(find.byType(EditableText)).right,
+        lessThanOrEqualTo(toggle.left),
+      );
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).obscureText,
+        isTrue,
+      );
+      await captureHarnessArtifact(
+        tester,
+        'protected-unlock-${size.width.toInt()}$suffix',
+      );
+      final owner = tester.getSemantics(find.byType(EditableText)).owner!;
+      owner.performAction(
+        tester.getSemantics(find.byType(EditableText)).id,
+        SemanticsAction.setText,
+        'synthetic-secret',
+      );
+      await tester.pump();
+      owner.performAction(
+        tester
             .getSemantics(
               find.descendant(
-                of: find.byTooltip('Hide password'),
+                of: _tooltip('Show password'),
                 matching: find.byType(ShadIconButton),
               ),
             )
-            .getSemanticsData();
-        expect(hideSemantics.label, 'Hide password');
-        expect(hideSemantics.flagsCollection.isButton, isTrue);
-        expect(hideSemantics.hasAction(SemanticsAction.tap), isTrue);
-        expect(
-          tester.getSemantics(find.byType(EditableText)).label,
-          'Password',
-        );
-        expect(
-          tester.widget<EditableText>(find.byType(EditableText)).obscureText,
-          isFalse,
-        );
-        await tester.tap(find.byTooltip('Hide password'));
-        await tester.pump();
-        expect(
-          tester.widget<EditableText>(find.byType(EditableText)).obscureText,
-          isTrue,
-        );
-        await tester.tap(find.text('Open PDF'));
-        await tester.pumpAndSettle();
-        expect(result, 'synthetic-secret');
-        await tester.tap(find.text('The locked atlas').last);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Cancel'));
-        await tester.pumpAndSettle();
-        expect(result, isNull);
-        expect(find.text('Locked'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-        semantics.dispose();
-      },
-      variant: TargetPlatformVariant.only(scenario.platform),
-    );
+            .id,
+        SemanticsAction.tap,
+      );
+      await tester.pump();
+      final hideSemantics = tester
+          .getSemantics(
+            find.descendant(
+              of: _tooltip('Hide password'),
+              matching: find.byType(ShadIconButton),
+            ),
+          )
+          .getSemanticsData();
+      expect(hideSemantics.label, 'Hide password');
+      expect(hideSemantics.flagsCollection.isButton, isTrue);
+      expect(hideSemantics.hasAction(SemanticsAction.tap), isTrue);
+      expect(tester.getSemantics(find.byType(EditableText)).label, 'Password');
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).obscureText,
+        isFalse,
+      );
+      await tester.tap(_tooltip('Hide password'));
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).obscureText,
+        isTrue,
+      );
+      await tester.tap(find.text('Open PDF'));
+      await tester.pumpAndSettle();
+      expect(result, 'synthetic-secret');
+      await tester.tap(find.text('The locked atlas').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+      expect(find.text('Locked'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    }, variant: TargetPlatformVariant.only(scenario.platform));
   }
 
   for (final scenario in [
@@ -346,9 +342,8 @@ void main() {
                 onPressed: () => Navigator.of(context).push(
                   ShadDialogRoute<void>(
                     pageBuilder: (context) => MediaQuery(
-                      data: MediaQuery.of(
-                        context,
-                      ).copyWith(textScaler: const TextScaler.linear(2)),
+                      data: MediaQuery.of(context)
+                          .copyWith(textScaler: const TextScaler.linear(2)),
                       child: Builder(
                         builder: (context) {
                           final l10n = AppLocalizations.of(context);
@@ -383,18 +378,18 @@ void main() {
       final title = tester.getRect(
         find.text(password ? 'PDF のロックを解除' : 'この本はロックされています'),
       );
-      final close = tester.getRect(find.byTooltip('閉じる'));
+      final close = tester.getRect(_tooltip('閉じる'));
       await captureHarnessArtifact(
         tester,
         password ? 'protected-unlock-ja-200pct' : 'protected-drm-ja-200pct',
       );
       expect(title.right, lessThanOrEqualTo(close.left - 8));
-      expect(find.byTooltip('閉じる').hitTestable(), findsOneWidget);
+      expect(_tooltip('閉じる').hitTestable(), findsOneWidget);
       expect(
         tester
             .getSemantics(
               find.descendant(
-                of: find.byTooltip('閉じる'),
+                of: _tooltip('閉じる'),
                 matching: find.byType(ShadIconButton),
               ),
             )
@@ -414,7 +409,7 @@ void main() {
           tester
               .getSemantics(
                 find.descendant(
-                  of: find.byTooltip(l10n.pdfPasswordShow),
+                  of: _tooltip(l10n.pdfPasswordShow),
                   matching: find.byType(ShadIconButton),
                 ),
               )
@@ -422,7 +417,7 @@ void main() {
           l10n.pdfPasswordShow,
         );
       }
-      await tester.tap(find.byTooltip('閉じる'));
+      await tester.tap(_tooltip('閉じる'));
       await tester.pumpAndSettle();
       expect(find.text('Open fixture'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -445,9 +440,8 @@ void main() {
               onPressed: () => Navigator.of(context).push(
                 ShadDialogRoute<void>(
                   pageBuilder: (context) => MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: const TextScaler.linear(1.5)),
+                    data: MediaQuery.of(context)
+                        .copyWith(textScaler: const TextScaler.linear(1.5)),
                     child: const PdfPasswordDialog(
                       request: PdfPasswordRequest(
                         'A long password-protected synthetic PDF title',

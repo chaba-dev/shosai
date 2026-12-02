@@ -187,8 +187,10 @@ final class EpubLayoutLimitExceeded implements Exception {
 typedef EpubImageDecoder = Future<ui.Image?> Function(Uint8List bytes);
 
 /// Registers one embedded `@font-face` family under [family].
-typedef EpubFontRegistrar =
-    Future<void> Function(String family, Uint8List bytes);
+typedef EpubFontRegistrar = Future<void> Function(
+  String family,
+  Uint8List bytes,
+);
 
 /// A parsed Dart-engine EPUB document for one reader document generation.
 ///

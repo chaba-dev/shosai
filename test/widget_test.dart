@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +17,7 @@ import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/theme_tokens.dart';
 import 'package:shosai_flutter/reader/controller.dart'
     show ReaderTypographyChanged;
+
 import 'support/bridge_pdf_engine.dart';
 import 'support/bridge_records.dart';
 import 'support/production_shell_harness.dart'
@@ -1744,9 +1745,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: const TextScaler.linear(2)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
           child: child!,
         ),
         home: ReaderScreen(
@@ -1942,9 +1942,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: const TextScaler.linear(2)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
           child: child!,
         ),
         home: ReaderScreen(
@@ -5039,9 +5038,8 @@ void main() {
       }) => MaterialApp(
         theme: ThemeData(brightness: brightness),
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
         home: ReaderScreen(
@@ -5171,9 +5169,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(padding: const EdgeInsets.only(left: 20, right: 30)),
+          data: MediaQuery.of(context)
+              .copyWith(padding: const EdgeInsets.only(left: 20, right: 30)),
           child: child!,
         ),
         home: ReaderScreen(
@@ -5966,83 +5963,84 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    testWidgets('$platform retains cleared selection status during replacement', (
-      tester,
-    ) async {
-      final semantics = tester.ensureSemantics();
-      debugDefaultTargetPlatformOverride = platform;
-      try {
-        final bridge = _ControlledBridge(format: FlutterBookFormat.pdf);
-        await tester.pumpWidget(
-          MaterialApp(
-            home: ReaderScreen(
-              debugPathEntry: true,
-              bridge: bridge,
-              decoder: (pixels, {required width, required height}) =>
-                  _testImage(),
+    testWidgets(
+      '$platform retains cleared selection status during replacement',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          final bridge = _ControlledBridge(format: FlutterBookFormat.pdf);
+          await tester.pumpWidget(
+            MaterialApp(
+              home: ReaderScreen(
+                debugPathEntry: true,
+                bridge: bridge,
+                decoder: (pixels, {required width, required height}) =>
+                    _testImage(),
+              ),
             ),
-          ),
-        );
-        await tester.enterText(find.byType(ShadInput), '/tmp/book.epub');
-        await tester.tap(find.text('Open document'));
-        await tester.pumpAndSettle();
-        await dismissReaderZonesHint(tester);
-        final statusFinder = find.byKey(
-          const ValueKey('reader-selection-status'),
-        );
-        final statusNode = tester.getSemantics(statusFinder);
+          );
+          await tester.enterText(find.byType(ShadInput), '/tmp/book.epub');
+          await tester.tap(find.text('Open document'));
+          await tester.pumpAndSettle();
+          await dismissReaderZonesHint(tester);
+          final statusFinder = find.byKey(
+            const ValueKey('reader-selection-status'),
+          );
+          final statusNode = tester.getSemantics(statusFinder);
 
-        await tester.tap(
-          find.byKey(const ValueKey('reader-selection-surface')),
-        );
-        // Allow the double-tap recognizer's minimum inter-tap timer to end,
-        // but not its 300 ms single-tap delay: keyboard focus is immediate.
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-        await tester.pump();
-        expect(statusNode.getSemanticsData().label, 'Selected text: e');
-
-        final editable = tester.state<EditableTextState>(
-          find.byType(EditableText),
-        );
-        for (
-          var tabs = 0;
-          tabs < 12 && !editable.widget.focusNode.hasFocus;
-          tabs += 1
-        ) {
+          await tester.tap(
+            find.byKey(const ValueKey('reader-selection-surface')),
+          );
+          // Allow the double-tap recognizer's minimum inter-tap timer to end,
+          // but not its 300 ms single-tap delay: keyboard focus is immediate.
+          await tester.pump(const Duration(milliseconds: 50));
           await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
           await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
           await tester.pump();
+          expect(statusNode.getSemanticsData().label, 'Selected text: e');
+
+          final editable = tester.state<EditableTextState>(
+            find.byType(EditableText),
+          );
+          for (
+            var tabs = 0;
+            tabs < 12 && !editable.widget.focusNode.hasFocus;
+            tabs += 1
+          ) {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.pump();
+          }
+          expect(editable.widget.focusNode.hasFocus, isTrue);
+          tester.testTextInput.enterText('/tmp/replacement.epub');
+          bridge.failCancellationCreation = true;
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+          await tester.pump();
+
+          expect(tester.getSemantics(statusFinder), same(statusNode));
+          expect(statusNode.getSemanticsData().label, 'No text selected');
+          expect(
+            statusNode.getSemanticsData().flagsCollection.isLiveRegion,
+            isTrue,
+          );
+          expect(
+            find.text(
+              'The operation is no longer available. Reopen the book and try again.',
+            ),
+            findsOneWidget,
+          );
+
+          await tester.pumpWidget(const SizedBox());
+          await bridge.disposed.future;
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+          semantics.dispose();
         }
-        expect(editable.widget.focusNode.hasFocus, isTrue);
-        tester.testTextInput.enterText('/tmp/replacement.epub');
-        bridge.failCancellationCreation = true;
-        await tester.testTextInput.receiveAction(TextInputAction.done);
-        await tester.pump();
-
-        expect(tester.getSemantics(statusFinder), same(statusNode));
-        expect(statusNode.getSemanticsData().label, 'No text selected');
-        expect(
-          statusNode.getSemanticsData().flagsCollection.isLiveRegion,
-          isTrue,
-        );
-        expect(
-          find.text(
-            'The operation is no longer available. Reopen the book and try again.',
-          ),
-          findsOneWidget,
-        );
-
-        await tester.pumpWidget(const SizedBox());
-        await bridge.disposed.future;
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-        semantics.dispose();
-      }
-    });
+      },
+    );
   }
 
   for (final format in [FlutterBookFormat.pdf]) {
@@ -6158,9 +6156,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: const TextScaler.linear(2)),
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
           child: child!,
         ),
         home: ReaderScreen(
@@ -7414,60 +7411,57 @@ void main() {
     await bridge.disposed.future;
   });
 
-  test(
-    'reading-state failure and recovery preserve an older bookmark failure',
-    () async {
-      final bridge = _ControlledBridge(
-        bookId: 7,
-        logicalUnitCount: 3,
-        immediateLists: true,
-      );
-      final bookmark = Completer<FlutterBookmark?>();
-      final failedSave = Completer<void>();
-      bridge.bookmarkToggleCompleters.add(bookmark);
-      bridge.readingStateCompleters.add(failedSave);
-      final controller = _epubController(bridge);
-      await _openControlled(controller, bridge, '/tmp/book.epub');
+  test('reading-state failure and recovery preserve an older bookmark failure', () async {
+    final bridge = _ControlledBridge(
+      bookId: 7,
+      logicalUnitCount: 3,
+      immediateLists: true,
+    );
+    final bookmark = Completer<FlutterBookmark?>();
+    final failedSave = Completer<void>();
+    bridge.bookmarkToggleCompleters.add(bookmark);
+    bridge.readingStateCompleters.add(failedSave);
+    final controller = _epubController(bridge);
+    await _openControlled(controller, bridge, '/tmp/book.epub');
 
-      controller.dispatch(const ReaderBookmarkToggled());
-      bookmark.completeError(StateError('bookmark failed'));
-      await _waitUntil(() => !controller.model.bookmarkBusy);
-      expect(
-        controller.model.persistenceError,
-        'Bookmark changes were not saved: The operation could not be completed.',
-      );
+    controller.dispatch(const ReaderBookmarkToggled());
+    bookmark.completeError(StateError('bookmark failed'));
+    await _waitUntil(() => !controller.model.bookmarkBusy);
+    expect(
+      controller.model.persistenceError,
+      'Bookmark changes were not saved: The operation could not be completed.',
+    );
 
-      controller.dispatch(const ReaderUnitRequested(1));
-      await _waitUntil(() => bridge.savedReadingStates.length == 1);
-      failedSave.completeError(StateError('position failed'));
-      await _waitUntil(
-        () =>
-            controller.model.toolError?.startsWith(
-              'Reading position was not saved:',
-            ) ??
-            false,
-      );
-      controller.dispatch(const ReaderUnitRequested(2));
-      await _waitUntil(() => bridge.savedReadingStates.length == 2);
-      await expectLater(
-        ReaderController.drainBookWrites(7),
-        throwsA(
-          isA<ReaderPersistenceException>().having(
-            (error) => error.message,
-            'message',
-            'Bookmark changes were not saved: The operation could not be completed.',
-          ),
+    controller.dispatch(const ReaderUnitRequested(1));
+    await _waitUntil(() => bridge.savedReadingStates.length == 1);
+    failedSave.completeError(StateError('position failed'));
+    await _waitUntil(
+      () =>
+          controller.model.toolError?.startsWith(
+            'Reading position was not saved:',
+          ) ??
+          false,
+    );
+    controller.dispatch(const ReaderUnitRequested(2));
+    await _waitUntil(() => bridge.savedReadingStates.length == 2);
+    await expectLater(
+      ReaderController.drainBookWrites(7),
+      throwsA(
+        isA<ReaderPersistenceException>().having(
+          (error) => error.message,
+          'message',
+          'Bookmark changes were not saved: The operation could not be completed.',
         ),
-      );
-      expect(
-        controller.model.persistenceError,
-        'Bookmark changes were not saved: The operation could not be completed.',
-      );
+      ),
+    );
+    expect(
+      controller.model.persistenceError,
+      'Bookmark changes were not saved: The operation could not be completed.',
+    );
 
-      controller.dispose();
-      await bridge.disposed.future;
-    },
-  );
+    controller.dispose();
+    await bridge.disposed.future;
+  });
 
   test('reading-state save failure is exposed outside tool chrome', () async {
     final bridge = _ControlledBridge(

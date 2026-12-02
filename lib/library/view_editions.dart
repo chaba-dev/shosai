@@ -262,10 +262,10 @@ class LibraryQuickPicker extends StatelessWidget {
                   ))
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: palette.surface,
-                          border: Border.all(color: palette.line),
+                      child: Material(
+                        color: palette.surface,
+                        shape: RoundedRectangleBorder(
+                          side: BorderSide(color: palette.line),
                           borderRadius: BorderRadius.circular(
                             ShosaiTokens.radiusSmall,
                           ),

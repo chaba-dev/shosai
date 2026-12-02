@@ -42,9 +42,9 @@ void main() {
         ? 'opt-in: set SHOSAI_EPUB_REAL_CORPUS to run against a manifest'
         : null,
     () async {
-      final manifest =
-          jsonDecode(File(manifestPath!).readAsStringSync())
-              as Map<String, Object?>;
+      final manifest = jsonDecode(
+        File(manifestPath!).readAsStringSync(),
+      ) as Map<String, Object?>;
       final books = (manifest['books'] as List<Object?>)
           .cast<Map<String, Object?>>();
       _validateManifest(books);

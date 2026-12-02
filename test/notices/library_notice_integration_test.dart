@@ -5,6 +5,7 @@ import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/notices/library_notice_text.dart';
 import 'package:shosai_flutter/notices/notices.dart';
 import 'package:shosai_flutter/core/bridge.dart';
+
 import '../support/bridge_pdf_engine.dart';
 import '../support/bridge_records.dart';
 
@@ -158,45 +159,42 @@ void main() {
     expect(notices, hasLength(1));
   });
 
-  test(
-    'a partial import stays inline, reports no notice, and a new operation succeeds',
-    () async {
-      final bridge = _StubBridge()
-        ..importReport = _report(
-          imported: 1,
-          failed: 1,
-          items: [
-            FlutterImportItem(pathKey: '/tmp/a.epub', book: _book(2, 'Landed')),
-            FlutterImportItem(
-              pathKey: '/tmp/b.epub',
-              error: 'unsupported format',
-            ),
-          ],
-        );
-      final notices = <NoticeRequest>[];
-      final controller = _controller(bridge, noticeReporter: notices.add);
-      addTearDown(controller.dispose);
+  test('a partial import stays inline, reports no notice, and a new operation succeeds', () async {
+    final bridge = _StubBridge()
+      ..importReport = _report(
+        imported: 1,
+        failed: 1,
+        items: [
+          FlutterImportItem(pathKey: '/tmp/a.epub', book: _book(2, 'Landed')),
+          FlutterImportItem(
+            pathKey: '/tmp/b.epub',
+            error: 'unsupported format',
+          ),
+        ],
+      );
+    final notices = <NoticeRequest>[];
+    final controller = _controller(bridge, noticeReporter: notices.add);
+    addTearDown(controller.dispose);
 
-      await _start(controller);
-      controller.dispatch(const LibraryImportRequested());
-      await _settle();
+    await _start(controller);
+    controller.dispatch(const LibraryImportRequested());
+    await _settle();
 
-      expect(notices, isEmpty);
-      expect(controller.model.error, isNotNull);
-      expect(controller.model.error, contains('failed'));
+    expect(notices, isEmpty);
+    expect(controller.model.error, isNotNull);
+    expect(controller.model.error, contains('failed'));
 
-      // The inline surface's retry is a new operation: a clean result reports
-      // exactly one success and clears the failure state.
-      bridge.importReport = _report(imported: 3);
-      controller.dispatch(const LibraryRetryRequested());
-      await _settle();
+    // The inline surface's retry is a new operation: a clean result reports
+    // exactly one success and clears the failure state.
+    bridge.importReport = _report(imported: 3);
+    controller.dispatch(const LibraryRetryRequested());
+    await _settle();
 
-      expect(notices, hasLength(1));
-      expect((notices.single.text as LibraryImportSucceededNotice).count, 3);
-      expect(controller.model.error, isNull);
-      expect(controller.model.failure, LibraryFailure.none);
-    },
-  );
+    expect(notices, hasLength(1));
+    expect((notices.single.text as LibraryImportSucceededNotice).count, 3);
+    expect(controller.model.error, isNull);
+    expect(controller.model.failure, LibraryFailure.none);
+  });
 
   test('a warning-only import stays inline and reports no notice', () async {
     final bridge = _StubBridge()
@@ -349,38 +347,35 @@ void main() {
     expect(controller.model.error, isNotNull);
   });
 
-  test(
-    'a settings save keeps its success feedback when a concurrent load is cancelled',
-    () async {
-      final bridge = _StubBridge()..saveCompleter = Completer<void>();
-      final notices = <NoticeRequest>[];
-      final controller = _controller(bridge, noticeReporter: notices.add);
-      addTearDown(controller.dispose);
+  test('a settings save keeps its success feedback when a concurrent load is cancelled', () async {
+    final bridge = _StubBridge()..saveCompleter = Completer<void>();
+    final notices = <NoticeRequest>[];
+    final controller = _controller(bridge, noticeReporter: notices.add);
+    addTearDown(controller.dispose);
 
-      await _start(controller);
-      controller.dispatch(
-        LibrarySettingsChanged(
-          controller.model.settings!.copyWith(epubFontSize: 20),
-        ),
-      );
-      await _settle();
-      expect(bridge.saveCalls, 1);
+    await _start(controller);
+    controller.dispatch(
+      LibrarySettingsChanged(
+        controller.model.settings!.copyWith(epubFontSize: 20),
+      ),
+    );
+    await _settle();
+    expect(bridge.saveCalls, 1);
 
-      // A concurrent load starts and its cancel action invalidates the shared
-      // adapter revision; the settings write is already persisted, so its
-      // feedback must survive.
-      controller.dispatch(const LibraryFormatChanged(null));
-      await _settle();
-      controller.dispatch(const LibraryOperationCancelled());
-      await _settle();
-      bridge.saveCompleter!.complete();
-      await _settle();
+    // A concurrent load starts and its cancel action invalidates the shared
+    // adapter revision; the settings write is already persisted, so its
+    // feedback must survive.
+    controller.dispatch(const LibraryFormatChanged(null));
+    await _settle();
+    controller.dispatch(const LibraryOperationCancelled());
+    await _settle();
+    bridge.saveCompleter!.complete();
+    await _settle();
 
-      expect(controller.model.settings?.epubFontSize, 20);
-      expect(notices, hasLength(1));
-      expect(notices.single.text, isA<LibrarySettingsSavedNotice>());
-    },
-  );
+    expect(controller.model.settings?.epubFontSize, 20);
+    expect(notices, hasLength(1));
+    expect(notices.single.text, isA<LibrarySettingsSavedNotice>());
+  });
 
   test('a late import completion after disposal reports no notice', () async {
     final bridge = _StubBridge()

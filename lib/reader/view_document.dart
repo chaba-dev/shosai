@@ -188,261 +188,278 @@ class _DocumentViewState extends State<_DocumentView> {
               onTapOutside: (event) =>
                   dispatch(ReaderSelectionPointerPressedOutside(event.pointer)),
               child: LayoutBuilder(
-                builder: (context, constraints) => NotificationListener<Notification>(
-                  // A scroll (or a clamped scroll offset after a resize)
-                  // changes the content transform without rebuilding this
-                  // widget, so the overlay is told to re-read it. The
-                  // listener is typed for `Notification` because
-                  // `ScrollMetricsNotification` is not a
-                  // `ScrollNotification` in this Flutter version. It is a
-                  // proxy: the Stack's coordinate space is unchanged.
-                  onNotification: (notification) {
-                    if (notification is ScrollUpdateNotification ||
-                        notification is ScrollMetricsNotification) {
-                      _measureSelectionBounds(_ReaderChromeBounds.of(context));
-                    }
-                    return false;
-                  },
-                  child: Stack(
-                    key: _overlayKey,
-                    children: [
-                      Positioned.fill(
-                        child: CallbackShortcuts(
-                          bindings: {
-                            ...readerPageKeys(model, dispatch, arrows: true),
-                            const SingleActivator(
-                              LogicalKeyboardKey.enter,
-                            ): () =>
-                                dispatch(const ReaderSelectionCommitted()),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowLeft,
-                              shift: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.visualLeft,
-                                arrow: true,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowRight,
-                              shift: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.visualRight,
-                                arrow: true,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowLeft,
-                              shift: true,
-                              control: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.previousWord,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowRight,
-                              shift: true,
-                              control: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.nextWord,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowLeft,
-                              shift: true,
-                              alt: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.previousWord,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowRight,
-                              shift: true,
-                              alt: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.nextWord,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowUp,
-                              shift: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.previousLine,
-                                arrow: true,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowDown,
-                              shift: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.nextLine,
-                                arrow: true,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.home,
-                              shift: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.lineStart,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.end,
-                              shift: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.lineEnd,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowLeft,
-                              shift: true,
-                              meta: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.lineStart,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.arrowRight,
-                              shift: true,
-                              meta: true,
-                            ): () => dispatch(
-                              const ReaderSelectionKeyboardExtended(
-                                ReaderSelectionMovement.lineEnd,
-                              ),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.contextMenu,
-                            ): () => dispatch(
-                              const ReaderSelectionActionsRequested(),
-                            ),
-                            const SingleActivator(
-                              LogicalKeyboardKey.f10,
-                              shift: true,
-                            ): () => dispatch(
-                              const ReaderSelectionActionsRequested(),
-                            ),
-                          },
-                          child: Focus(
-                            key: const ValueKey('reader-selection-focus'),
-                            focusNode: readerFocus,
-                            autofocus: true,
-                            child: AnimatedBuilder(
-                              animation: Listenable.merge([
-                                readerFocus,
-                                _keyboardHighlight,
-                              ]),
-                              builder: (context, child) => Semantics(
-                                key: const ValueKey('reader-content-semantics'),
-                                readOnly: true,
-                                label: l10n.readerDocumentText(surface.text),
-                                hint: screenReaderSelectionAvailable
-                                    ? l10n.readerSelectTextHint
-                                    : null,
-                                onTap: screenReaderSelectionAvailable
-                                    ? () => dispatch(
-                                        const ReaderSelectionAllRequested(),
-                                      )
-                                    : null,
-                                child: DecoratedBox(
-                                  key: const ValueKey('reader-focus-indicator'),
-                                  position: DecorationPosition.foreground,
-                                  decoration: BoxDecoration(
-                                    border:
-                                        readerFocus.hasFocus &&
-                                            _keyboardHighlight.value
-                                        ? Border.all(
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
-                                            width: 2,
+                builder: (context, constraints) =>
+                    NotificationListener<Notification>(
+                      // A scroll (or a clamped scroll offset after a resize)
+                      // changes the content transform without rebuilding this
+                      // widget, so the overlay is told to re-read it. The
+                      // listener is typed for `Notification` because
+                      // `ScrollMetricsNotification` is not a
+                      // `ScrollNotification` in this Flutter version. It is a
+                      // proxy: the Stack's coordinate space is unchanged.
+                      onNotification: (notification) {
+                        if (notification is ScrollUpdateNotification ||
+                            notification is ScrollMetricsNotification) {
+                          _measureSelectionBounds(
+                            _ReaderChromeBounds.of(context),
+                          );
+                        }
+                        return false;
+                      },
+                      child: Stack(
+                        key: _overlayKey,
+                        children: [
+                          Positioned.fill(
+                            child: CallbackShortcuts(
+                              bindings: {
+                                ...readerPageKeys(
+                                  model,
+                                  dispatch,
+                                  arrows: true,
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.enter,
+                                ): () =>
+                                    dispatch(const ReaderSelectionCommitted()),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowLeft,
+                                  shift: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.visualLeft,
+                                    arrow: true,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowRight,
+                                  shift: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.visualRight,
+                                    arrow: true,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowLeft,
+                                  shift: true,
+                                  control: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.previousWord,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowRight,
+                                  shift: true,
+                                  control: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.nextWord,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowLeft,
+                                  shift: true,
+                                  alt: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.previousWord,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowRight,
+                                  shift: true,
+                                  alt: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.nextWord,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowUp,
+                                  shift: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.previousLine,
+                                    arrow: true,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowDown,
+                                  shift: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.nextLine,
+                                    arrow: true,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.home,
+                                  shift: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.lineStart,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.end,
+                                  shift: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.lineEnd,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowLeft,
+                                  shift: true,
+                                  meta: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.lineStart,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.arrowRight,
+                                  shift: true,
+                                  meta: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionKeyboardExtended(
+                                    ReaderSelectionMovement.lineEnd,
+                                  ),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.contextMenu,
+                                ): () => dispatch(
+                                  const ReaderSelectionActionsRequested(),
+                                ),
+                                const SingleActivator(
+                                  LogicalKeyboardKey.f10,
+                                  shift: true,
+                                ): () => dispatch(
+                                  const ReaderSelectionActionsRequested(),
+                                ),
+                              },
+                              child: Focus(
+                                key: const ValueKey('reader-selection-focus'),
+                                focusNode: readerFocus,
+                                autofocus: true,
+                                child: AnimatedBuilder(
+                                  animation: Listenable.merge([
+                                    readerFocus,
+                                    _keyboardHighlight,
+                                  ]),
+                                  builder: (context, child) => Semantics(
+                                    key: const ValueKey(
+                                      'reader-content-semantics',
+                                    ),
+                                    readOnly: true,
+                                    label: l10n.readerDocumentText(
+                                      surface.text,
+                                    ),
+                                    hint: screenReaderSelectionAvailable
+                                        ? l10n.readerSelectTextHint
+                                        : null,
+                                    onTap: screenReaderSelectionAvailable
+                                        ? () => dispatch(
+                                            const ReaderSelectionAllRequested(),
                                           )
                                         : null,
+                                    child: DecoratedBox(
+                                      key: const ValueKey(
+                                        'reader-focus-indicator',
+                                      ),
+                                      position: DecorationPosition.foreground,
+                                      decoration: BoxDecoration(
+                                        border:
+                                            readerFocus.hasFocus &&
+                                                _keyboardHighlight.value
+                                            ? Border.all(
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .primary,
+                                                width: 2,
+                                              )
+                                            : null,
+                                      ),
+                                      child: child,
+                                    ),
                                   ),
-                                  child: child,
-                                ),
-                              ),
-                              child: Listener(
-                                behavior: HitTestBehavior.translucent,
-                                onPointerDown: (event) {
-                                  if (event.kind !=
-                                          ui.PointerDeviceKind.mouse ||
-                                      (event.buttons & 1) != 0) {
-                                    readerFocus.requestFocus();
-                                  }
-                                },
-                                child: _animatePage(
-                                  model.columnsPresentation
-                                      ? _ReaderColumns(
-                                          model: model,
-                                          dispatch: dispatch,
-                                          contentKey: _contentKey,
-                                        )
-                                      : _ReachableSelectableSurface(
-                                          contentKey: _contentKey,
-                                          onContentGeometryChanged: () =>
-                                              _measureSelectionBounds(
-                                                _ReaderChromeBounds.of(context),
+                                  child: Listener(
+                                    behavior: HitTestBehavior.translucent,
+                                    onPointerDown: (event) {
+                                      if (event.kind !=
+                                              ui.PointerDeviceKind.mouse ||
+                                          (event.buttons & 1) != 0) {
+                                        readerFocus.requestFocus();
+                                      }
+                                    },
+                                    child: _animatePage(
+                                      model.columnsPresentation
+                                          ? _ReaderColumns(
+                                              model: model,
+                                              dispatch: dispatch,
+                                              contentKey: _contentKey,
+                                            )
+                                          : _ReachableSelectableSurface(
+                                              contentKey: _contentKey,
+                                              onContentGeometryChanged: () =>
+                                                  _measureSelectionBounds(
+                                                    _ReaderChromeBounds.of(
+                                                      context,
+                                                    ),
+                                                  ),
+                                              presentationKey: ValueKey(
+                                                model.continuousPresentation
+                                                    ? 'reader-continuous-presentation'
+                                                    : 'reader-paginated-presentation',
                                               ),
-                                          presentationKey: ValueKey(
-                                            model.continuousPresentation
-                                                ? 'reader-continuous-presentation'
-                                                : 'reader-paginated-presentation',
-                                          ),
-                                          document: document,
-                                          surface: surface,
-                                          image: page,
-                                          epubPage: model.epubPage,
-                                          model: model,
-                                          dispatch: dispatch,
-                                        ),
+                                              document: document,
+                                              surface: surface,
+                                              image: page,
+                                              epubPage: model.epubPage,
+                                              model: model,
+                                              dispatch: dispatch,
+                                            ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                      if (model.selectionPhase == ReaderSelectionPhase.selected)
-                        Positioned.fill(
-                          child: ValueListenableBuilder<int>(
-                            // Re-reads the content transform after a scroll or a
-                            // content resize, so the surface follows the range
-                            // instead of staying where it was first placed.
-                            valueListenable: _contentGeometry,
-                            builder: (context, revision, child) =>
-                                CustomSingleChildLayout(
-                                  delegate: _SelectionActionsLayout(
-                                    target: _selectionTarget,
-                                    handles: _selectionHandles,
-                                    bounds:
-                                        (_selectionBounds ??
-                                                (Offset.zero &
-                                                    constraints.biggest))
-                                            .intersect(
-                                              Offset.zero & constraints.biggest,
-                                            ),
-                                  ),
-                                  child: child,
+                          if (model.selectionPhase ==
+                              ReaderSelectionPhase.selected)
+                            Positioned.fill(
+                              child: ValueListenableBuilder<int>(
+                                // Re-reads the content transform after a scroll or a
+                                // content resize, so the surface follows the range
+                                // instead of staying where it was first placed.
+                                valueListenable: _contentGeometry,
+                                builder: (context, revision, child) =>
+                                    CustomSingleChildLayout(
+                                      delegate: _SelectionActionsLayout(
+                                        target: _selectionTarget,
+                                        handles: _selectionHandles,
+                                        bounds:
+                                            (_selectionBounds ??
+                                                    (Offset.zero &
+                                                        constraints.biggest))
+                                                .intersect(
+                                                  Offset.zero &
+                                                      constraints.biggest,
+                                                ),
+                                      ),
+                                      child: child,
+                                    ),
+                                child: _SelectionActions(
+                                  model: model,
+                                  dispatch: dispatch,
+                                  focusNode: actionFocus,
                                 ),
-                            child: _SelectionActions(
-                              model: model,
-                              dispatch: dispatch,
-                              focusNode: actionFocus,
+                              ),
                             ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                        ],
+                      ),
+                    ),
               ),
             ),
           ),

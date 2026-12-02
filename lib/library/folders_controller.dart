@@ -182,8 +182,10 @@ final class FoldersModel {
 
 /// Connects a Dropbox source with the id given, signing in to the Dropbox app
 /// [appKey] names, or to the build's own app when it is null.
-typedef DropboxSetup =
-    Future<LibraryConnection?> Function(String id, {String? appKey});
+typedef DropboxSetup = Future<LibraryConnection?> Function(
+  String id, {
+  String? appKey,
+});
 
 bool _anyAppKey(String _) => true;
 
@@ -192,19 +194,14 @@ bool _anyAppKey(String _) => true;
 /// never destroys durable books or notes.
 final class FoldersController extends ChangeNotifier {
   FoldersController({
-    required LibraryFolders folders,
-    required Future<LibraryConnection?> Function(String id) setup,
-    required Future<bool> Function(LibraryConnection connection) confirmRemoval,
-    DropboxSetup? setupDropbox,
-    bool Function(String appKey) dropboxSignsIn = _anyAppKey,
-    Future<LibraryConnection?> Function(String id)? setupGoogleDrive,
+    required this._folders,
+    required this._setup,
+    required this._confirmRemoval,
+    this._setupDropbox,
+    this._dropboxSignsIn = _anyAppKey,
+    this._setupGoogleDrive,
     this.supportsFolders = true,
-  }) : _folders = folders,
-       _setup = setup,
-       _setupDropbox = setupDropbox,
-       _dropboxSignsIn = dropboxSignsIn,
-       _setupGoogleDrive = setupGoogleDrive,
-       _confirmRemoval = confirmRemoval;
+  });
   final LibraryFolders _folders;
   final Future<LibraryConnection?> Function(String id) _setup;
   final DropboxSetup? _setupDropbox;

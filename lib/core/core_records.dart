@@ -1373,9 +1373,8 @@ final class ApplicationBridge
   @override
   Future<List<String>> recentCatalogSearches() => records._guard(() async {
     if (records._closed) throw const CoreException.cancelled();
-    final value = await Preferences(
-      records._core.store,
-    ).get('search.catalog.recent');
+    final value = await Preferences(records._core.store)
+        .get('search.catalog.recent');
     if (value == null) return const [];
     final decoded = jsonDecode(value) as List<dynamic>;
     return List<String>.unmodifiable(decoded.cast<String>());
@@ -1385,9 +1384,8 @@ final class ApplicationBridge
   Future<void> saveRecentCatalogSearches(List<String> queries) =>
       records._guard(() async {
         if (records._closed) throw const CoreException.cancelled();
-        await Preferences(
-          records._core.store,
-        ).set('search.catalog.recent', jsonEncode(queries));
+        await Preferences(records._core.store)
+            .set('search.catalog.recent', jsonEncode(queries));
       });
 
   @override

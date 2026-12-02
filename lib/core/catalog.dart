@@ -2,6 +2,7 @@
 library;
 
 import 'package:shosai_core/catalog.dart';
+
 import 'bridge.dart';
 
 export 'package:shosai_core/catalog.dart';

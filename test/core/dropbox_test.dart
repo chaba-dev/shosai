@@ -135,11 +135,9 @@ final class _Dropbox {
           '{"error":{".tag":"path","path":{".tag":"not_found"}}}',
         );
       } else {
-        final args =
-            jsonDecode(
-                  request.headers.value('Dropbox-API-Arg') ?? utf8.decode(body),
-                )
-                as Map;
+        final args = jsonDecode(
+          request.headers.value('Dropbox-API-Arg') ?? utf8.decode(body),
+        ) as Map;
         // Model an App folder token: paths are relative to its dedicated root,
         // and account paths/IDs outside it cannot be resolved. This fixture is
         // not evidence of the real provider's permission enforcement.
@@ -494,40 +492,37 @@ void main() {
     },
   );
 
-  test(
-    'recursive traversal rejects repeated cursors and stops before next page on cancel',
-    () async {
-      final location = DropboxLocation(
-        'one',
-        DropboxClient(
-          accessToken: ({bool renew = false}) async => 'fixture',
-          api: fixture.root,
-        ),
-      );
-      fixture.recursivePages = [
-        [],
-        [],
-        [fixture.entry],
-      ];
-      fixture.repeatCursor = true;
-      await expectLater(
-        location.listRecursive().drain<void>(),
-        throwsA(isA<CoreException>()),
-      );
-      expect(fixture.calls, hasLength(2));
-      fixture.calls.clear();
-      fixture.repeatCursor = false;
-      final cancellation = CancellationToken();
-      await expectLater(
-        location.listRecursive(cancellation: cancellation).map((page) {
-          cancellation.cancel();
-          return page;
-        }).drain<void>(),
-        throwsA(cancelled),
-      );
-      expect(fixture.calls, ['/files/list_folder']);
-    },
-  );
+  test('recursive traversal rejects repeated cursors and stops before next page on cancel', () async {
+    final location = DropboxLocation(
+      'one',
+      DropboxClient(
+        accessToken: ({bool renew = false}) async => 'fixture',
+        api: fixture.root,
+      ),
+    );
+    fixture.recursivePages = [
+      [],
+      [],
+      [fixture.entry],
+    ];
+    fixture.repeatCursor = true;
+    await expectLater(
+      location.listRecursive().drain<void>(),
+      throwsA(isA<CoreException>()),
+    );
+    expect(fixture.calls, hasLength(2));
+    fixture.calls.clear();
+    fixture.repeatCursor = false;
+    final cancellation = CancellationToken();
+    await expectLater(
+      location.listRecursive(cancellation: cancellation).map((page) {
+        cancellation.cancel();
+        return page;
+      }).drain<void>(),
+      throwsA(cancelled),
+    );
+    expect(fixture.calls, ['/files/list_folder']);
+  });
 
   test('build app key configures PKCE or explicitly disables setup', () async {
     final expected = const bool.hasEnvironment('SHOSAI_DROPBOX_APP_KEY')
@@ -573,156 +568,144 @@ void main() {
     }
   });
 
-  test(
-    'S256 setup stores only refresh token, reopen renews and release isolates connections',
-    () async {
-      final provider = fixture.provider();
-      final first = (await provider.setup('one'))!;
-      final second = (await provider.setup('two'))!;
-      expect(fixture.credentials.values.length, 2);
-      expect(jsonEncode(first.toJson()), isNot(contains('refresh-')));
-      expect(jsonEncode(first.toJson()), isNot(contains('access-')));
-      // Disabling new setup must not change the key of an existing grant.
-      final reopened = DropboxConnectionProvider(
-        credentials: fixture.credentials,
-        clientId: '',
-        tokenEndpoint: fixture.root.resolve('oauth2/token'),
-        api: fixture.root,
-        content: fixture.root,
-      );
-      final location = await reopened.open(
-        LibraryConnection.fromJson(first.toJson()),
-      );
-      await Future.wait([location.stat('id:book'), location.stat('id:book')]);
-      expect(fixture.tokenForms.last['client_id'], 'fixture-app-key');
-      expect(
-        fixture.tokenForms
-            .where((v) => v['grant_type'] == 'refresh_token')
-            .length,
-        1,
-      );
-      await reopened.release(first);
-      await expectLater(
-        location.stat('id:book'),
-        throwsA(failure(LocationFailure.revoked)),
-      );
-      expect((await (await provider.open(second)).stat('id:book')).size, 7);
-      expect(fixture.credentials.values.length, 1);
-    },
-  );
+  test('S256 setup stores only refresh token, reopen renews and release isolates connections', () async {
+    final provider = fixture.provider();
+    final first = (await provider.setup('one'))!;
+    final second = (await provider.setup('two'))!;
+    expect(fixture.credentials.values.length, 2);
+    expect(jsonEncode(first.toJson()), isNot(contains('refresh-')));
+    expect(jsonEncode(first.toJson()), isNot(contains('access-')));
+    // Disabling new setup must not change the key of an existing grant.
+    final reopened = DropboxConnectionProvider(
+      credentials: fixture.credentials,
+      clientId: '',
+      tokenEndpoint: fixture.root.resolve('oauth2/token'),
+      api: fixture.root,
+      content: fixture.root,
+    );
+    final location = await reopened.open(
+      LibraryConnection.fromJson(first.toJson()),
+    );
+    await Future.wait([location.stat('id:book'), location.stat('id:book')]);
+    expect(fixture.tokenForms.last['client_id'], 'fixture-app-key');
+    expect(
+      fixture.tokenForms
+          .where((v) => v['grant_type'] == 'refresh_token')
+          .length,
+      1,
+    );
+    await reopened.release(first);
+    await expectLater(
+      location.stat('id:book'),
+      throwsA(failure(LocationFailure.revoked)),
+    );
+    expect((await (await provider.open(second)).stat('id:book')).size, 7);
+    expect(fixture.credentials.values.length, 1);
+  });
 
-  test(
-    'metadata pages and stat never download; whole and exclusive ranges preserve bytes',
-    () async {
-      final provider = fixture.provider();
-      final location = await provider.open((await provider.setup('one'))!);
-      final page = await location.list(limit: 1);
-      expect(page.entries.single.key, 'id:folder');
-      final next = await location.list(cursor: page.nextCursor, limit: 1);
-      expect(next.entries.single.revision, 'r1');
-      expect(next.nextCursor, null);
-      expect(
-        (await location.list(directory: 'id:folder')).entries.single.key,
-        'id:book',
-      );
-      for (final outside in ['/Photos/private.jpg', 'id:outside']) {
-        await expectLater(
-          location.list(directory: outside),
-          throwsA(failure(LocationFailure.missing)),
-        );
-        await expectLater(
-          location.stat(outside),
-          throwsA(failure(LocationFailure.missing)),
-        );
-      }
-      await location.stat('id:book');
-      expect(fixture.calls, isNot(contains('/files/download')));
+  test('metadata pages and stat never download; whole and exclusive ranges preserve bytes', () async {
+    final provider = fixture.provider();
+    final location = await provider.open((await provider.setup('one'))!);
+    final page = await location.list(limit: 1);
+    expect(page.entries.single.key, 'id:folder');
+    final next = await location.list(cursor: page.nextCursor, limit: 1);
+    expect(next.entries.single.revision, 'r1');
+    expect(next.nextCursor, null);
+    expect(
+      (await location.list(directory: 'id:folder')).entries.single.key,
+      'id:book',
+    );
+    for (final outside in ['/Photos/private.jpg', 'id:outside']) {
       await expectLater(
-        readAll(location.read('id:outside')),
+        location.list(directory: outside),
         throwsA(failure(LocationFailure.missing)),
       );
-      expect(await readAll(location.read('id:book')), fixture.book);
-      expect(await readAll(location.read('id:book', start: 2, end: 5)), [
-        29,
-        47,
-        81,
-      ]);
-      expect(await readAll(location.read('id:book', start: 5, end: 99)), [
-        109,
-        211,
-      ]);
-      final before = fixture.calls.where((v) => v == '/files/download').length;
-      expect(await readAll(location.read('id:book', start: 7)), isEmpty);
-      expect(await readAll(location.read('id:book', start: 9)), isEmpty);
-      expect(
-        await readAll(location.read('id:book', start: 3, end: 3)),
-        isEmpty,
-      );
-      expect(fixture.calls.where((v) => v == '/files/download').length, before);
       await expectLater(
-        readAll(location.read('id:book', start: -1)),
-        throwsA(isA<CoreException>()),
+        location.stat(outside),
+        throwsA(failure(LocationFailure.missing)),
       );
-      fixture.ignoreRange = true;
-      await expectLater(
-        readAll(location.read('id:book', start: 1, end: 3)),
-        throwsA(
-          isA<CoreException>().having(
-            (e) => e.kind,
-            'kind',
-            CoreErrorKind.unsupported,
-          ),
+    }
+    await location.stat('id:book');
+    expect(fixture.calls, isNot(contains('/files/download')));
+    await expectLater(
+      readAll(location.read('id:outside')),
+      throwsA(failure(LocationFailure.missing)),
+    );
+    expect(await readAll(location.read('id:book')), fixture.book);
+    expect(await readAll(location.read('id:book', start: 2, end: 5)), [
+      29,
+      47,
+      81,
+    ]);
+    expect(await readAll(location.read('id:book', start: 5, end: 99)), [
+      109,
+      211,
+    ]);
+    final before = fixture.calls.where((v) => v == '/files/download').length;
+    expect(await readAll(location.read('id:book', start: 7)), isEmpty);
+    expect(await readAll(location.read('id:book', start: 9)), isEmpty);
+    expect(await readAll(location.read('id:book', start: 3, end: 3)), isEmpty);
+    expect(fixture.calls.where((v) => v == '/files/download').length, before);
+    await expectLater(
+      readAll(location.read('id:book', start: -1)),
+      throwsA(isA<CoreException>()),
+    );
+    fixture.ignoreRange = true;
+    await expectLater(
+      readAll(location.read('id:book', start: 1, end: 3)),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.unsupported,
         ),
-      );
-      fixture.ignoreRange = false;
-      fixture.shortRange = true;
-      await expectLater(
-        readAll(location.read('id:book', start: 2, end: 5)),
-        throwsA(
-          isA<CoreException>().having(
-            (e) => e.kind,
-            'kind',
-            CoreErrorKind.malformed,
-          ),
+      ),
+    );
+    fixture.ignoreRange = false;
+    fixture.shortRange = true;
+    await expectLater(
+      readAll(location.read('id:book', start: 2, end: 5)),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.malformed,
         ),
-      );
-    },
-  );
+      ),
+    );
+  });
 
-  test(
-    'expired renewal is shared, cancellation isolates callers and release rejects stale renewal',
-    () async {
-      fixture.expiresIn = 1;
-      final provider = fixture.provider();
-      final connection = (await provider.setup('one'))!;
-      final location = await provider.open(connection);
-      fixture.tokenWait = Completer<void>();
-      fixture.tokenArrived = Completer<void>();
-      final token = CancellationToken();
-      final cancelledCall = expectLater(
-        location.stat('id:book', cancellation: token),
-        throwsA(cancelled),
-      );
-      final healthyCall = location.stat('id:book');
-      await fixture.tokenArrived!.future;
-      token.cancel();
-      await cancelledCall.timeout(const Duration(seconds: 2));
-      fixture.tokenWait!.complete();
-      expect((await healthyCall).size, 7);
-      expect(fixture.tokenForms.length, 2);
-      fixture.tokenWait = Completer<void>();
-      fixture.tokenArrived = Completer<void>();
-      final stale = expectLater(
-        location.stat('id:book'),
-        throwsA(failure(LocationFailure.revoked)),
-      );
-      await fixture.tokenArrived!.future;
-      await provider.release(connection);
-      fixture.tokenWait!.complete();
-      await stale;
-      expect(fixture.credentials.values, isEmpty);
-    },
-  );
+  test('expired renewal is shared, cancellation isolates callers and release rejects stale renewal', () async {
+    fixture.expiresIn = 1;
+    final provider = fixture.provider();
+    final connection = (await provider.setup('one'))!;
+    final location = await provider.open(connection);
+    fixture.tokenWait = Completer<void>();
+    fixture.tokenArrived = Completer<void>();
+    final token = CancellationToken();
+    final cancelledCall = expectLater(
+      location.stat('id:book', cancellation: token),
+      throwsA(cancelled),
+    );
+    final healthyCall = location.stat('id:book');
+    await fixture.tokenArrived!.future;
+    token.cancel();
+    await cancelledCall.timeout(const Duration(seconds: 2));
+    fixture.tokenWait!.complete();
+    expect((await healthyCall).size, 7);
+    expect(fixture.tokenForms.length, 2);
+    fixture.tokenWait = Completer<void>();
+    fixture.tokenArrived = Completer<void>();
+    final stale = expectLater(
+      location.stat('id:book'),
+      throwsA(failure(LocationFailure.revoked)),
+    );
+    await fixture.tokenArrived!.future;
+    await provider.release(connection);
+    fixture.tokenWait!.complete();
+    await stale;
+    expect(fixture.credentials.values, isEmpty);
+  });
 
   test(
     '401 renews once; revoked, missing and offline stay typed and retryable',
@@ -835,148 +818,141 @@ void main() {
     },
   );
 
-  test(
-    'catalog stays lazy and selected book uses existing cache/Keep and identity seams',
-    () async {
-      fixture.book = await File(
-        'packages/shosai_core/test/fixtures/sample.epub',
-      ).readAsBytes();
-      final directory = await Directory.systemTemp.createTemp('shosai-dropbox');
-      final store = await Store.open('${directory.path}/library.sqlite3');
-      final library = Library(
-        store,
-        managedDirectory: '${directory.path}/books',
-      );
-      final locations = LibraryLocations(store);
-      final cache = BookFileCache(store, '${directory.path}/cache');
-      final provider = fixture.provider();
-      final folders = LibraryFolders(
-        Preferences(store),
-        library,
-        locations,
-        () async => '${directory.path}/stage.epub',
-        cache,
-        providers: [provider],
-      );
-      addTearDown(() async {
-        await folders.close();
-        await store.close();
-        await directory.delete(recursive: true);
-      });
-      await folders.add((await provider.setup('one'))!);
-      // The fixture root has a folder then book; selecting the source key is
-      // persisted independently of credentials and book identities.
-      await folders.configure('one', directory: 'id:folder', label: 'Books');
-      final found = await folders.discover();
-      expect(found.single.entry.key, 'id:book');
-      expect(fixture.calls, isNot(contains('/files/download')));
-      fixture.offline = true;
-      expect(await folders.discover(refresh: true), isNotEmpty);
-      expect(folders.scanWarnings, [
-        (source: 'Dropbox', failure: LocationFailure.offline),
-      ]);
-      fixture.offline = false;
-      expect(await folders.discover(refresh: true), hasLength(1));
-      expect(folders.scanWarnings, isEmpty);
-      final book = await folders.importEntry('one', found.single.entry);
-      final notes = Annotations(store);
-      await notes.createNote(book.id, const BookAnchor(), 'Keep these notes.');
-      final bookmarks = Bookmarks(store);
-      final bookmark = await bookmarks.toggle(book.id, 1, offset: 9);
-      const position = ReadingPosition(unit: 1, offset: 17);
-      await ReadingState(store).save(book.id, position, unitCount: 3);
-      expect(book.located, true);
-      expect((await locations.copies(book.contentHash)).single.locator, (
-        locationId: 'one',
-        key: 'id:book',
-      ));
-      expect(fixture.calls.where((v) => v == '/files/download'), hasLength(1));
-      await folders.setKept(book.id, true);
-      fixture.offline = true;
-      expect(
-        await folders.withBookFile(book, (path) => File(path).readAsBytes()),
-        fixture.book,
-      );
-      expect((await library.get(book.id))!.keptOnDevice, true);
-      expect(fixture.calls.where((v) => v == '/files/download'), hasLength(1));
-
-      // Model an Android restore: durable library and kept files remain, but
-      // the device-bound vault and all provider sessions start empty.
+  test('catalog stays lazy and selected book uses existing cache/Keep and identity seams', () async {
+    fixture.book = await File('packages/shosai_core/test/fixtures/sample.epub')
+        .readAsBytes();
+    final directory = await Directory.systemTemp.createTemp('shosai-dropbox');
+    final store = await Store.open('${directory.path}/library.sqlite3');
+    final library = Library(store, managedDirectory: '${directory.path}/books');
+    final locations = LibraryLocations(store);
+    final cache = BookFileCache(store, '${directory.path}/cache');
+    final provider = fixture.provider();
+    final folders = LibraryFolders(
+      Preferences(store),
+      library,
+      locations,
+      () async => '${directory.path}/stage.epub',
+      cache,
+      providers: [provider],
+    );
+    addTearDown(() async {
       await folders.close();
-      fixture.credentials.values.clear();
-      final restoredProvider = fixture.provider();
-      final restored = LibraryFolders(
-        Preferences(store),
-        library,
-        locations,
-        () async => '${directory.path}/restored-stage.epub',
-        cache,
-        providers: [restoredProvider],
-      );
-      addTearDown(restored.close);
-      await restored.discover();
-      expect(restored.scanWarnings, [
-        (source: 'Dropbox', failure: LocationFailure.revoked),
-      ]);
-      expect(
-        await restored.withBookFile(book, (path) => File(path).readAsBytes()),
-        fixture.book,
-      );
-      fixture.offline = false;
-      var cancel = true;
-      final reconnect = FoldersController(
-        folders: restored,
-        setup: (_) async => null,
-        // This build has moved on to another Dropbox app; the source signs
-        // in again to the app it was connected with.
-        setupDropbox: (id, {appKey}) async => cancel
-            ? null
-            : fixture.provider(clientId: appKey ?? 'next-build-key').setup(id),
-        confirmRemoval: (_) async => false,
-      )..dispatch(const FoldersStarted());
-      addTearDown(reconnect.dispose);
-      await reconnect.drain();
-      reconnect.dispatch(const FoldersSelected('one'));
-      final saved = (await restored.list()).single;
-      reconnect.dispatch(const FoldersReconnectRequested());
-      await reconnect.drain();
-      expect((await restored.list()).single.configuration, saved.configuration);
-      expect(fixture.credentials.values, isEmpty);
-      cancel = false;
-      reconnect.dispatch(const FoldersReconnectRequested());
-      await reconnect.drain();
-      expect(reconnect.model.error, isNull);
-      final adopted = (await restored.list()).single;
-      expect(adopted.id, 'one');
-      expect(adopted.directory, 'id:folder');
-      expect(adopted.directoryLabel, 'Books');
-      expect(adopted.configuration, isNot(saved.configuration));
-      expect(adopted.configuration['clientId'], 'fixture-app-key');
-      expect(fixture.tokenForms.last['client_id'], 'fixture-app-key');
-      expect(await restored.discover(refresh: true), isEmpty);
-      expect(restored.scanWarnings, isEmpty);
-      expect(await bookmarks.list(book.id), [bookmark]);
-      expect(await ReadingState(store).load(book.id), position);
-      expect(
-        await notes.summary(book.id),
-        const NotesSummary(1, 'Keep these notes.'),
-      );
-      expect(
-        await restored.withBookFile(book, (path) => File(path).readAsBytes()),
-        fixture.book,
-      );
-      expect(fixture.calls.where((v) => v == '/files/download'), hasLength(1));
-      await restored.remove('one');
-      expect(
-        (await locations.copies(book.contentHash)).single.failure,
-        LocationFailure.revoked,
-      );
-      expect((await library.get(book.id))!.contentHash, book.contentHash);
-      expect(
-        await notes.summary(book.id),
-        const NotesSummary(1, 'Keep these notes.'),
-      );
-      expect(fixture.credentials.values, isEmpty);
-    },
-  );
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+    await folders.add((await provider.setup('one'))!);
+    // The fixture root has a folder then book; selecting the source key is
+    // persisted independently of credentials and book identities.
+    await folders.configure('one', directory: 'id:folder', label: 'Books');
+    final found = await folders.discover();
+    expect(found.single.entry.key, 'id:book');
+    expect(fixture.calls, isNot(contains('/files/download')));
+    fixture.offline = true;
+    expect(await folders.discover(refresh: true), isNotEmpty);
+    expect(folders.scanWarnings, [
+      (source: 'Dropbox', failure: LocationFailure.offline),
+    ]);
+    fixture.offline = false;
+    expect(await folders.discover(refresh: true), hasLength(1));
+    expect(folders.scanWarnings, isEmpty);
+    final book = await folders.importEntry('one', found.single.entry);
+    final notes = Annotations(store);
+    await notes.createNote(book.id, const BookAnchor(), 'Keep these notes.');
+    final bookmarks = Bookmarks(store);
+    final bookmark = await bookmarks.toggle(book.id, 1, offset: 9);
+    const position = ReadingPosition(unit: 1, offset: 17);
+    await ReadingState(store).save(book.id, position, unitCount: 3);
+    expect(book.located, true);
+    expect((await locations.copies(book.contentHash)).single.locator, (
+      locationId: 'one',
+      key: 'id:book',
+    ));
+    expect(fixture.calls.where((v) => v == '/files/download'), hasLength(1));
+    await folders.setKept(book.id, true);
+    fixture.offline = true;
+    expect(
+      await folders.withBookFile(book, (path) => File(path).readAsBytes()),
+      fixture.book,
+    );
+    expect((await library.get(book.id))!.keptOnDevice, true);
+    expect(fixture.calls.where((v) => v == '/files/download'), hasLength(1));
+
+    // Model an Android restore: durable library and kept files remain, but
+    // the device-bound vault and all provider sessions start empty.
+    await folders.close();
+    fixture.credentials.values.clear();
+    final restoredProvider = fixture.provider();
+    final restored = LibraryFolders(
+      Preferences(store),
+      library,
+      locations,
+      () async => '${directory.path}/restored-stage.epub',
+      cache,
+      providers: [restoredProvider],
+    );
+    addTearDown(restored.close);
+    await restored.discover();
+    expect(restored.scanWarnings, [
+      (source: 'Dropbox', failure: LocationFailure.revoked),
+    ]);
+    expect(
+      await restored.withBookFile(book, (path) => File(path).readAsBytes()),
+      fixture.book,
+    );
+    fixture.offline = false;
+    var cancel = true;
+    final reconnect = FoldersController(
+      folders: restored,
+      setup: (_) async => null,
+      // This build has moved on to another Dropbox app; the source signs
+      // in again to the app it was connected with.
+      setupDropbox: (id, {appKey}) async => cancel
+          ? null
+          : fixture.provider(clientId: appKey ?? 'next-build-key').setup(id),
+      confirmRemoval: (_) async => false,
+    )..dispatch(const FoldersStarted());
+    addTearDown(reconnect.dispose);
+    await reconnect.drain();
+    reconnect.dispatch(const FoldersSelected('one'));
+    final saved = (await restored.list()).single;
+    reconnect.dispatch(const FoldersReconnectRequested());
+    await reconnect.drain();
+    expect((await restored.list()).single.configuration, saved.configuration);
+    expect(fixture.credentials.values, isEmpty);
+    cancel = false;
+    reconnect.dispatch(const FoldersReconnectRequested());
+    await reconnect.drain();
+    expect(reconnect.model.error, isNull);
+    final adopted = (await restored.list()).single;
+    expect(adopted.id, 'one');
+    expect(adopted.directory, 'id:folder');
+    expect(adopted.directoryLabel, 'Books');
+    expect(adopted.configuration, isNot(saved.configuration));
+    expect(adopted.configuration['clientId'], 'fixture-app-key');
+    expect(fixture.tokenForms.last['client_id'], 'fixture-app-key');
+    expect(await restored.discover(refresh: true), isEmpty);
+    expect(restored.scanWarnings, isEmpty);
+    expect(await bookmarks.list(book.id), [bookmark]);
+    expect(await ReadingState(store).load(book.id), position);
+    expect(
+      await notes.summary(book.id),
+      const NotesSummary(1, 'Keep these notes.'),
+    );
+    expect(
+      await restored.withBookFile(book, (path) => File(path).readAsBytes()),
+      fixture.book,
+    );
+    expect(fixture.calls.where((v) => v == '/files/download'), hasLength(1));
+    await restored.remove('one');
+    expect(
+      (await locations.copies(book.contentHash)).single.failure,
+      LocationFailure.revoked,
+    );
+    expect((await library.get(book.id))!.contentHash, book.contentHash);
+    expect(
+      await notes.summary(book.id),
+      const NotesSummary(1, 'Keep these notes.'),
+    );
+    expect(fixture.credentials.values, isEmpty);
+  });
 }

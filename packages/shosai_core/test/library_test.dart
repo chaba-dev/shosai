@@ -1660,22 +1660,18 @@ void main() {
       );
     });
 
-    test(
-      'an extensionless FIFO is refused without blocking',
-      () async {
-        final t = await TempLibrary.create();
-        final fifo = t.path('pipe');
-        expect((await Process.run('mkfifo', [fifo])).exitCode, 0);
+    test('an extensionless FIFO is refused without blocking', () async {
+      final t = await TempLibrary.create();
+      final fifo = t.path('pipe');
+      expect((await Process.run('mkfifo', [fifo])).exitCode, 0);
 
-        final item = await t.library
-            .importFile(fifo, managed: false)
-            .timeout(const Duration(seconds: 5));
+      final item = await t.library
+          .importFile(fifo, managed: false)
+          .timeout(const Duration(seconds: 5));
 
-        expect(item.book, isNull);
-        expect(item.error, contains('Not a regular file'));
-      },
-      skip: Platform.isWindows ? 'needs mkfifo' : false,
-    );
+      expect(item.book, isNull);
+      expect(item.error, contains('Not a regular file'));
+    }, skip: Platform.isWindows ? 'needs mkfifo' : false);
 
     test(
       'a content probe that cannot close the file fails that file',

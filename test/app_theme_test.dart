@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -540,9 +540,9 @@ void main() {
 
   group('token source', () {
     test('the generated Dart tokens match assets/theme/tokens.json', () {
-      final document =
-          jsonDecode(File('assets/theme/tokens.json').readAsStringSync())
-              as Map<String, dynamic>;
+      final document = jsonDecode(
+        File('assets/theme/tokens.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
 
       // A `{path}` value names another token; follow it to the literal.
       String resolve(String value) {
@@ -563,9 +563,8 @@ void main() {
       }
 
       Color rgb(String value) {
-        final match = RegExp(
-          r'^rgb\(([^,]+), ([^,]+), ([^)]+)\)$',
-        ).firstMatch(value);
+        final match = RegExp(r'^rgb\(([^,]+), ([^,]+), ([^)]+)\)$')
+            .firstMatch(value);
         expect(match, isNotNull, reason: value);
         return Color.from(
           alpha: 1,
@@ -577,9 +576,8 @@ void main() {
 
       Color rgba(String source) {
         final value = resolve(source);
-        final match = RegExp(
-          r'^rgba\(#([0-9A-Fa-f]{6}), ([^)]+)\)$',
-        ).firstMatch(value);
+        final match = RegExp(r'^rgba\(#([0-9A-Fa-f]{6}), ([^)]+)\)$')
+            .firstMatch(value);
         expect(match, isNotNull, reason: value);
         return Color.fromRGBO(
           int.parse(match!.group(1)!.substring(0, 2), radix: 16),
@@ -796,11 +794,9 @@ void main() {
         const afterRaw = Colors.blue;
       ''';
       final rawFindings = dartColorLiterals(multiline);
-      expect(
-        rawFindings.map((finding) => finding.description).toList(),
-        ['Colors.blue'],
-        reason: 'findings: $rawFindings',
-      );
+      expect(rawFindings.map((finding) => finding.description).toList(), [
+        'Colors.blue',
+      ], reason: 'findings: $rawFindings');
       expect(
         found.any((finding) => finding.description.contains('fromRGBO')),
         isTrue,
@@ -955,9 +951,8 @@ bool isNumericLiteral(String argument) {
     final digits = unsigned.substring(2);
     return digits.isNotEmpty && RegExp(r'^[0-9a-fA-F_]+$').hasMatch(digits);
   }
-  return RegExp(
-    r'^(\d[\d_]*\.?[\d_]*|\.\d[\d_]*)([eE][+-]?\d[\d_]*)?$',
-  ).hasMatch(unsigned);
+  return RegExp(r'^(\d[\d_]*\.?[\d_]*|\.\d[\d_]*)([eE][+-]?\d[\d_]*)?$')
+      .hasMatch(unsigned);
 }
 
 /// Literal color constructions in Dart source, with the line they appear on.

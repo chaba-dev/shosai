@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_flutter/android_document_import_adapter.dart';
@@ -50,9 +50,9 @@ void main() {
   }
 
   /// The locale the application actually rendered with.
-  String renderedLocale(WidgetTester tester) => Localizations.localeOf(
-    tester.element(find.byType(LibraryCollection)),
-  ).toLanguageTag();
+  String renderedLocale(WidgetTester tester) =>
+      Localizations.localeOf(tester.element(find.byType(LibraryCollection)))
+          .toLanguageTag();
 
   Future<HarnessBridge> render(
     WidgetTester tester,
@@ -258,12 +258,10 @@ void main() {
     });
 
     testWidgets('W1280 search-reload skeleton', (tester) async {
-      final bridge =
-          gatedBridge(
-                books: harnessLibraryBooks().take(3).toList(),
-                covers: harnessCovers(count: 3),
-              )
-              as _GatedLibraryBridge;
+      final bridge = gatedBridge(
+        books: harnessLibraryBooks().take(3).toList(),
+        covers: harnessCovers(count: 3),
+      ) as _GatedLibraryBridge;
       const view = HarnessView(size: Size(1280, 800));
       view.apply(tester);
       await renderHarnessState(
@@ -374,12 +372,10 @@ void main() {
     });
 
     testWidgets('W1280 next-page feedback while it loads', (tester) async {
-      final bridge =
-          gatedBridge(
-                books: harnessLibraryBooks().take(3).toList(),
-                covers: harnessCovers(count: 3),
-              )
-              as _GatedLibraryBridge;
+      final bridge = gatedBridge(
+        books: harnessLibraryBooks().take(3).toList(),
+        covers: harnessCovers(count: 3),
+      ) as _GatedLibraryBridge;
       // The short first page has no scroll end, so the collection asks for the
       // next page after the frame; the bridge holds it and the reference's
       // loading line is the captured pending state.
@@ -413,12 +409,10 @@ void main() {
     });
 
     testWidgets('W1280 paging failure above the grid', (tester) async {
-      final bridge =
-          gatedBridge(
-                books: harnessLibraryBooks().take(3).toList(),
-                covers: harnessCovers(count: 3),
-              )
-              as _GatedLibraryBridge;
+      final bridge = gatedBridge(
+        books: harnessLibraryBooks().take(3).toList(),
+        covers: harnessCovers(count: 3),
+      ) as _GatedLibraryBridge;
       // The appended page fails, so the collection's own alert and its Retry
       // carry the recovery; the loaded grid stays below it.
       bridge.firstPageHasMore = true;

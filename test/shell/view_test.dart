@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
@@ -419,9 +419,8 @@ void main() {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        var model = _model(
-          reading: switcher,
-        ).copyWith(switching: switcher, currentBookId: current);
+        var model = _model(reading: switcher)
+            .copyWith(switching: switcher, currentBookId: current);
         final opened = <int>[];
         await tester.pumpWidget(
           productionShell(

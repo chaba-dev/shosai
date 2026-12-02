@@ -44,9 +44,9 @@ jobs:
           flatpak install --user -y --noninteractive --no-related flathub org.gnome.Platform//51 org.gnome.Sdk//51
       - name: Install Flutter and locked dependencies
         run: |
-          curl -fsSL https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.41.5-stable.tar.xz \
+          curl -fsSL https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz \
             -o "$RUNNER_TEMP/flutter.tar.xz"
-          printf '%s  %s\n' 18901d456a5e458c4c69fa7859852b64fac29da9f89476a959abfacbac7f4fdb \
+          printf '%s  %s\n' 4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678 \
             "$RUNNER_TEMP/flutter.tar.xz" | sha256sum -c
           tar -xJf "$RUNNER_TEMP/flutter.tar.xz" -C "$RUNNER_TEMP"
           rm "$RUNNER_TEMP/flutter.tar.xz"

@@ -87,9 +87,10 @@ void main() {
     expect(
       tester.getSize(labelledButton()).height,
       greaterThan(
-        ShadTheme.of(
-          tester.element(labelledButton()),
-        ).buttonSizesTheme.regular!.height,
+        ShadTheme.of(tester.element(labelledButton()))
+            .buttonSizesTheme
+            .regular!
+            .height,
       ),
       reason: 'the button grows only because the scaled label needs the room',
     );

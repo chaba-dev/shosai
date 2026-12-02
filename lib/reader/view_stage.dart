@@ -543,9 +543,8 @@ TextStyle _readerFolioStyle(ReaderModel model, {Color? color}) => TextStyle(
   fontWeight: FontWeight.w400,
   color:
       color ??
-      pageColors(
-        model.typography.theme,
-      ).foreground.withValues(alpha: ShosaiTokens.readerFolioInkAlpha),
+      pageColors(model.typography.theme).foreground
+          .withValues(alpha: ShosaiTokens.readerFolioInkAlpha),
 );
 
 class _ReaderFolio extends StatelessWidget {

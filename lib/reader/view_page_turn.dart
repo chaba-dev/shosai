@@ -447,9 +447,8 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
                                 widget.model.columnsPresentation
                                     ? _delta < 0
                                     : (_delta < 0) != _turnRightToLeft,
-                                pageColors(
-                                  widget.model.typography.theme,
-                                ).background,
+                                pageColors(widget.model.typography.theme)
+                                    .background,
                                 vertical: widget.model.columnsPresentation,
                               )
                             : _PageCurlPainter(
@@ -460,9 +459,8 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
                                 backward: _delta < 0,
                                 rightToLeft: _turnRightToLeft,
                                 spread: _turnSpread,
-                                paper: pageColors(
-                                  widget.model.typography.theme,
-                                ).background,
+                                paper: pageColors(widget.model.typography.theme)
+                                    .background,
                               ),
                       ),
                     ),

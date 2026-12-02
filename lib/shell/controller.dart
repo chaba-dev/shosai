@@ -39,19 +39,14 @@ typedef ShellPageMiniatureCapture = FutureOr<ui.Image?> Function(int bookId);
 /// saved, one write at a time, the latest one winning.
 class ShellController extends ChangeNotifier {
   ShellController({
-    required ShellReaderPresenter presentReader,
-    required ShellReaderDismisser dismissReader,
-    ShellPageMiniatureCapture? capturePageMiniature,
-    ShellOpenBooksLoader? loadOpenBooks,
+    required this._presentReader,
+    required this._dismissReader,
+    this._capturePageMiniature,
+    this._loadOpenBooks,
     ShellOpenBooksSaver? saveOpenBooks,
-    ShellReadingResumer? resumeReading,
+    this._resumeReading,
     ShellModel initial = const ShellModel(),
-  }) : _presentReader = presentReader,
-       _dismissReader = dismissReader,
-       _capturePageMiniature = capturePageMiniature,
-       _loadOpenBooks = loadOpenBooks,
-       _saveOpenBooksAdapter = saveOpenBooks,
-       _resumeReading = resumeReading,
+  }) : _saveOpenBooksAdapter = saveOpenBooks,
        _model = initial;
 
   static const int pageMiniatureBudgetBytes = 16 * 1024 * 1024;
@@ -103,9 +98,8 @@ class ShellController extends ChangeNotifier {
       _readOpenBooks(restoring);
       return;
     }
-    if (message case ShellBookClosed(
-      :final id,
-    ) when _openBooksRequested && !_openBooksRead) {
+    if (message case ShellBookClosed(:final id)
+        when _openBooksRequested && !_openBooksRead) {
       _closedBeforeRead.add(id);
     }
     if (message case _ShellOpenBooksLoaded(:final saved, :final restoring)) {

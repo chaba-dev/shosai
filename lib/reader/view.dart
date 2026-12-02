@@ -14,7 +14,7 @@ import 'package:flutter/gestures.dart'
         PointerDownEvent,
         VelocityTracker,
         kSecondaryButton;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart'
     show
         ClipPathLayer,
@@ -24,7 +24,6 @@ import 'package:flutter/rendering.dart'
         RenderRepaintBoundary;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_flutter/app_theme.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
@@ -201,9 +200,7 @@ Widget _withReaderLocalizations(BuildContext context, Widget child) {
     locale: Localizations.maybeLocaleOf(context) ?? const Locale('en'),
     delegates: const [
       AppLocalizations.delegate,
-      GlobalMaterialLocalizations.delegate,
-      GlobalCupertinoLocalizations.delegate,
-      GlobalWidgetsLocalizations.delegate,
+      ...GlobalMaterialLocalizations.delegates,
     ],
     child: child,
   );

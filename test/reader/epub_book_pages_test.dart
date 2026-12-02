@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_flutter/core/bridge.dart';
@@ -126,11 +126,9 @@ void main() {
   ) async {
     await openReader(tester, bridge(book));
     expect(texts(tester, 'reader-folio'), ['page 1']);
-    expect(
-      texts(tester, 'reader-running-head'),
-      [''],
-      reason: 'the book opens on a chapter opening',
-    );
+    expect(texts(tester, 'reader-running-head'), [
+      '',
+    ], reason: 'the book opens on a chapter opening');
 
     var turns = 0;
     while (page(tester).unit == 0) {
@@ -143,16 +141,12 @@ void main() {
       }
     }
     expect(turns, greaterThan(1), reason: 'the first chapter takes pages');
-    expect(
-      texts(tester, 'reader-folio'),
-      ['page ${turns + 1}'],
-      reason: 'the second chapter does not start again at page 1',
-    );
-    expect(
-      texts(tester, 'reader-running-head'),
-      [''],
-      reason: 'a chapter opening still leaves the head quiet',
-    );
+    expect(texts(tester, 'reader-folio'), [
+      'page ${turns + 1}',
+    ], reason: 'the second chapter does not start again at page 1');
+    expect(texts(tester, 'reader-running-head'), [
+      '',
+    ], reason: 'a chapter opening still leaves the head quiet');
 
     await turn(tester);
     expect(texts(tester, 'reader-folio'), ['page ${turns + 2}']);
@@ -177,11 +171,10 @@ void main() {
     await turn(tester);
     expect(page(tester).unit, 1);
     expect(texts(tester, 'reader-folio'), ['page 2', 'page 3']);
-    expect(
-      texts(tester, 'reader-running-head'),
-      ['', isNotEmpty],
-      reason: 'the opening page is quiet; its facing page carries the head',
-    );
+    expect(texts(tester, 'reader-running-head'), [
+      '',
+      isNotEmpty,
+    ], reason: 'the opening page is quiet; its facing page carries the head');
     await closeReader(tester);
   });
 

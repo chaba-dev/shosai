@@ -89,12 +89,10 @@ final class PdfStripSelection {
       text: text.toString(),
       copyEligible: pages.values.every((s) => s.copyEligible),
       endpoints: List.unmodifiable(endpoints),
-      graphemeBoundaries: Uint32List.fromList(
-        graphemes.toList()..sort(),
-      ).asUnmodifiableView(),
-      wordBoundaries: Uint32List.fromList(
-        words.toList()..sort(),
-      ).asUnmodifiableView(),
+      graphemeBoundaries: Uint32List.fromList(graphemes.toList()..sort())
+          .asUnmodifiableView(),
+      wordBoundaries: Uint32List.fromList(words.toList()..sort())
+          .asUnmodifiableView(),
       visualLines: List.unmodifiable(lines),
     );
   }

@@ -393,9 +393,9 @@ void main() {
       'falls back where it cannot stand a letter in one em', () async {
     final arabic = FontLoader('Noto Sans Arabic')
       ..addFont(
-        File(
-          'fixtures/fonts/NotoSansArabic.ttf',
-        ).readAsBytes().then(ByteData.sublistView),
+        File('fixtures/fonts/NotoSansArabic.ttf')
+            .readAsBytes()
+            .then(ByteData.sublistView),
       );
     await arabic.load();
     final built = buildBlockText(
@@ -647,9 +647,9 @@ void main() {
     // cannot be made one em long.
     final arabic = FontLoader('Noto Sans Arabic')
       ..addFont(
-        File(
-          'fixtures/fonts/NotoSansArabic.ttf',
-        ).readAsBytes().then(ByteData.sublistView),
+        File('fixtures/fonts/NotoSansArabic.ttf')
+            .readAsBytes()
+            .then(ByteData.sublistView),
       );
     await arabic.load();
     final built = buildBlockText(

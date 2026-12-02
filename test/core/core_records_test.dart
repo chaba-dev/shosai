@@ -352,47 +352,44 @@ void main() {
     },
   );
 
-  test(
-    'catalog save choices include folders and disambiguate equal display labels',
-    () async {
-      final target = Directory('${directory.path}/destinations')..createSync();
-      for (final (id, folder) in [
-        ('first', 'Personal'),
-        ('second', 'Shared'),
-        ('third', 'Shared'),
-        ('fourth', 'Shared (1)'),
-      ]) {
-        final account = Directory('${target.path}/$id')..createSync();
-        Directory('${account.path}/$folder').createSync();
-        await core.folders.add(
-          LibraryConnection(
-            id,
-            'My books',
-            'folder',
-            {'kind': 'path', 'grant': account.path},
-            directory: folder,
-            directoryLabel: folder,
-          ),
-        );
-      }
-      final options = await bridge.catalogSaveOptions();
-      expect(options.locations.map((g) => (id: g.id, label: g.label)), [
-        (id: 'first', label: 'My books — Personal'),
-        (id: 'second', label: 'My books — Shared (2)'),
-        (id: 'third', label: 'My books — Shared (3)'),
-        (id: 'fourth', label: 'My books — Shared (1)'),
-      ]);
-      expect(options.locations.map((g) => g.directory), [
-        'Personal',
-        'Shared',
-        'Shared',
-        'Shared (1)',
-      ]);
-      expect(options.locations.every((g) => g.generation > 0), true);
-      await bridge.selectCatalogSaveLocation('third');
-      expect((await bridge.catalogSaveOptions()).selected, 'third');
-    },
-  );
+  test('catalog save choices include folders and disambiguate equal display labels', () async {
+    final target = Directory('${directory.path}/destinations')..createSync();
+    for (final (id, folder) in [
+      ('first', 'Personal'),
+      ('second', 'Shared'),
+      ('third', 'Shared'),
+      ('fourth', 'Shared (1)'),
+    ]) {
+      final account = Directory('${target.path}/$id')..createSync();
+      Directory('${account.path}/$folder').createSync();
+      await core.folders.add(
+        LibraryConnection(
+          id,
+          'My books',
+          'folder',
+          {'kind': 'path', 'grant': account.path},
+          directory: folder,
+          directoryLabel: folder,
+        ),
+      );
+    }
+    final options = await bridge.catalogSaveOptions();
+    expect(options.locations.map((g) => (id: g.id, label: g.label)), [
+      (id: 'first', label: 'My books — Personal'),
+      (id: 'second', label: 'My books — Shared (2)'),
+      (id: 'third', label: 'My books — Shared (3)'),
+      (id: 'fourth', label: 'My books — Shared (1)'),
+    ]);
+    expect(options.locations.map((g) => g.directory), [
+      'Personal',
+      'Shared',
+      'Shared',
+      'Shared (1)',
+    ]);
+    expect(options.locations.every((g) => g.generation > 0), true);
+    await bridge.selectCatalogSaveLocation('third');
+    expect((await bridge.catalogSaveOptions()).selected, 'third');
+  });
 
   test(
     'an incomplete source scan preserves prior metadata and other sources',
@@ -538,91 +535,86 @@ void main() {
     },
   );
 
-  test(
-    'configured sources discover metadata, admit on open and preserve missing books',
-    () async {
-      final source = Directory('${directory.path}/source')..createSync();
-      final selected = Directory('${source.path}/Reading')..createSync();
-      final nested = Directory('${selected.path}/History')..createSync();
-      final chosen = File(_epubFixture).copySync('${nested.path}/chosen.epub');
-      // An unopened file need not even be parseable: scanning must not admit it.
-      File('${selected.path}/unopened.pdf').writeAsStringSync('not a PDF');
-      File(
-        '${source.path}/excluded.epub',
-      ).writeAsStringSync('outside selected root');
-      for (var i = 0; i < 110; i++) {
-        File('${selected.path}/ignore-$i.txt').writeAsStringSync('ignored');
-      }
-      await core.folders.add(
-        LibraryConnection('source', 'My books', 'folder', {
-          'kind': 'path',
-          'grant': source.path,
-        }),
-      );
-      final root = (await core.folders.browse(
-        'source',
-      )).entries.singleWhere((entry) => entry.isDirectory);
-      await core.folders.configure(
-        'source',
-        directory: root.key,
-        label: 'Reading',
-      );
-      var files = await core.folders.discover();
-      expect(files.map((file) => file.entry.name).toSet(), {
-        'chosen.epub',
-        'unopened.pdf',
-      });
-      expect((await core.library.page()).bookCount, 0);
-      final admitted = await bridge.admitSourceFile(
-        files.singleWhere((file) => file.entry.name == 'chosen.epub'),
-      );
-      expect(admitted.located, isTrue);
-      await core.annotations.createNote(
-        admitted.bookId,
-        const BookAnchor(),
-        'Retain this note',
-      );
-      files = await core.folders.discover();
-      expect(files.single.entry.name, 'unopened.pdf');
-      final opened = await bridge.openLibraryBook(
-        bookId: admitted.bookId,
-        cancellationId: bridge.createCancellation(),
-      );
-      bridge.releaseDocument(handle: opened.handle);
-      await core.close();
-      core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
-      bridge = ApplicationBridge(core);
-      expect((await core.folders.list()).single.directory, root.key);
-      expect((await core.folders.discover()).single.entry.name, 'unopened.pdf');
-      // A valid cached copy remains readable even if its source disappears.
-      // Evict that automatic copy to exercise source-only unavailability.
-      final identified = (await core.library.get(admitted.bookId))!;
-      await core.fileCache.discardUnkept(
-        identified.contentHash,
-        identified.format,
-      );
-      chosen.deleteSync();
-      await core.folders.discover(refresh: true);
-      expect(
-        (await core.library.get(admitted.bookId))!.locationFailure?.name,
-        'missing',
-      );
-      expect(
-        (await core.annotations.summary(admitted.bookId)).latest,
-        'Retain this note',
-      );
-      await core.folders.remove('source');
-      expect(await core.folders.discover(), isEmpty);
-      expect(
-        (await core.library.get(admitted.bookId))!.locationFailure?.name,
-        'revoked',
-      );
-      expect(
-        (await core.annotations.summary(admitted.bookId)).latest,
-        'Retain this note',
-      );
-    },
-  );
+  test('configured sources discover metadata, admit on open and preserve missing books', () async {
+    final source = Directory('${directory.path}/source')..createSync();
+    final selected = Directory('${source.path}/Reading')..createSync();
+    final nested = Directory('${selected.path}/History')..createSync();
+    final chosen = File(_epubFixture).copySync('${nested.path}/chosen.epub');
+    // An unopened file need not even be parseable: scanning must not admit it.
+    File('${selected.path}/unopened.pdf').writeAsStringSync('not a PDF');
+    File('${source.path}/excluded.epub')
+        .writeAsStringSync('outside selected root');
+    for (var i = 0; i < 110; i++) {
+      File('${selected.path}/ignore-$i.txt').writeAsStringSync('ignored');
+    }
+    await core.folders.add(
+      LibraryConnection('source', 'My books', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    final root = (await core.folders.browse('source')).entries
+        .singleWhere((entry) => entry.isDirectory);
+    await core.folders.configure(
+      'source',
+      directory: root.key,
+      label: 'Reading',
+    );
+    var files = await core.folders.discover();
+    expect(files.map((file) => file.entry.name).toSet(), {
+      'chosen.epub',
+      'unopened.pdf',
+    });
+    expect((await core.library.page()).bookCount, 0);
+    final admitted = await bridge.admitSourceFile(
+      files.singleWhere((file) => file.entry.name == 'chosen.epub'),
+    );
+    expect(admitted.located, isTrue);
+    await core.annotations.createNote(
+      admitted.bookId,
+      const BookAnchor(),
+      'Retain this note',
+    );
+    files = await core.folders.discover();
+    expect(files.single.entry.name, 'unopened.pdf');
+    final opened = await bridge.openLibraryBook(
+      bookId: admitted.bookId,
+      cancellationId: bridge.createCancellation(),
+    );
+    bridge.releaseDocument(handle: opened.handle);
+    await core.close();
+    core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
+    bridge = ApplicationBridge(core);
+    expect((await core.folders.list()).single.directory, root.key);
+    expect((await core.folders.discover()).single.entry.name, 'unopened.pdf');
+    // A valid cached copy remains readable even if its source disappears.
+    // Evict that automatic copy to exercise source-only unavailability.
+    final identified = (await core.library.get(admitted.bookId))!;
+    await core.fileCache.discardUnkept(
+      identified.contentHash,
+      identified.format,
+    );
+    chosen.deleteSync();
+    await core.folders.discover(refresh: true);
+    expect(
+      (await core.library.get(admitted.bookId))!.locationFailure?.name,
+      'missing',
+    );
+    expect(
+      (await core.annotations.summary(admitted.bookId)).latest,
+      'Retain this note',
+    );
+    await core.folders.remove('source');
+    expect(await core.folders.discover(), isEmpty);
+    expect(
+      (await core.library.get(admitted.bookId))!.locationFailure?.name,
+      'revoked',
+    );
+    expect(
+      (await core.annotations.summary(admitted.bookId)).latest,
+      'Retain this note',
+    );
+  });
 
   for (final atCapacity in [false, true]) {
     test(
@@ -642,15 +634,12 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         final source = Directory('${directory.path}/legacy')..createSync();
         final selected = Directory('${source.path}/Reading')..createSync();
-        final chosen = File(
-          _epubFixture,
-        ).copySync('${selected.path}/chosen.epub');
-        File(
-          '${selected.path}/unopened.pdf',
-        ).writeAsStringSync('metadata only');
-        File(
-          '${source.path}/excluded.pdf',
-        ).writeAsStringSync('outside selection');
+        final chosen = File(_epubFixture)
+            .copySync('${selected.path}/chosen.epub');
+        File('${selected.path}/unopened.pdf')
+            .writeAsStringSync('metadata only');
+        File('${source.path}/excluded.pdf')
+            .writeAsStringSync('outside selection');
         final adapter = await FolderLocation.open(
           'folder-original',
           source.path,
@@ -802,20 +791,15 @@ void main() {
         expect(
           (await core.library.get(book.id))!.locationFailure,
           isNull,
-          reason:
-              'a kept copy remains readable despite the retained offline locator',
+          reason: 'a kept copy remains readable despite the retained offline locator',
         );
         expect(
           (await core.annotations.summary(book.id)).latest,
           'Pre-upgrade note',
         );
-        final persisted =
-            jsonDecode(
-                  (await Preferences(
-                    core.store,
-                  ).get('device.library.folders'))!,
-                )
-                as List;
+        final persisted = jsonDecode(
+          (await Preferences(core.store).get('device.library.folders'))!,
+        ) as List;
         expect(persisted, [
           for (final connection in connections) connection.toJson(),
         ]);
@@ -900,199 +884,196 @@ void main() {
     });
   }
 
-  test(
-    'folder books open on demand after restart and reconnect without losing notes',
-    () async {
-      final source = Directory('${directory.path}/source')..createSync();
-      final chosen = File(_epubFixture).copySync('${source.path}/chosen.epub');
-      File(_pdfFixture).copySync('${source.path}/unopened.pdf');
-      final original = chosen.readAsBytesSync();
-      await core.folders.add(
-        LibraryConnection('device-folder', 'My books', 'folder', {
-          'kind': 'path',
-          'grant': source.path,
-        }),
-      );
-      final entries = await core.folders.browse('device-folder');
-      expect(
-        entries.entries.map((entry) => entry.name),
-        containsAll(['chosen.epub', 'unopened.pdf']),
-      );
-      expect(
-        (await core.library.page()).bookCount,
-        0,
-        reason: 'listing never imports an entire library',
-      );
-      final selected = entries.entries.singleWhere(
-        (entry) => entry.name == 'chosen.epub',
-      );
-      final book = await core.folders.importEntry('device-folder', selected);
-      expect((await core.library.page()).bookCount, 1);
-      expect(
-        File(book.path).existsSync(),
-        isFalse,
-        reason: 'the transient staging file is released',
-      );
-      expect(chosen.existsSync(), isTrue);
-      await core.annotations.createNote(
-        book.id,
-        const BookAnchor(),
-        'These notes follow content, not its grant.',
-      );
+  test('folder books open on demand after restart and reconnect without losing notes', () async {
+    final source = Directory('${directory.path}/source')..createSync();
+    final chosen = File(_epubFixture).copySync('${source.path}/chosen.epub');
+    File(_pdfFixture).copySync('${source.path}/unopened.pdf');
+    final original = chosen.readAsBytesSync();
+    await core.folders.add(
+      LibraryConnection('device-folder', 'My books', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    final entries = await core.folders.browse('device-folder');
+    expect(
+      entries.entries.map((entry) => entry.name),
+      containsAll(['chosen.epub', 'unopened.pdf']),
+    );
+    expect(
+      (await core.library.page()).bookCount,
+      0,
+      reason: 'listing never imports an entire library',
+    );
+    final selected = entries.entries.singleWhere(
+      (entry) => entry.name == 'chosen.epub',
+    );
+    final book = await core.folders.importEntry('device-folder', selected);
+    expect((await core.library.page()).bookCount, 1);
+    expect(
+      File(book.path).existsSync(),
+      isFalse,
+      reason: 'the transient staging file is released',
+    );
+    expect(chosen.existsSync(), isTrue);
+    await core.annotations.createNote(
+      book.id,
+      const BookAnchor(),
+      'These notes follow content, not its grant.',
+    );
 
-      bridge.dispose();
-      await bridge.drain();
-      await core.close();
-      core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
-      bridge = ApplicationBridge(core);
-      final opened = await bridge.openLibraryBook(
+    bridge.dispose();
+    await bridge.drain();
+    await core.close();
+    core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
+    bridge = ApplicationBridge(core);
+    final opened = await bridge.openLibraryBook(
+      bookId: book.id,
+      cancellationId: bridge.createCancellation(),
+    );
+    expect(opened.bookId, book.id);
+    expect(opened.logicalUnitCount, greaterThan(BigInt.zero));
+    expect(bridge.releaseDocument(handle: opened.handle), isTrue);
+
+    chosen.deleteSync();
+    final cached = await bridge.openLibraryBook(
+      bookId: book.id,
+      cancellationId: bridge.createCancellation(),
+    );
+    expect(
+      cached.bookId,
+      book.id,
+      reason: 'a cached book opens without its source',
+    );
+    bridge.releaseDocument(handle: cached.handle);
+    await core.fileCache.discardUnkept(book.contentHash, book.format);
+    await expectLater(
+      bridge.openLibraryBook(
         bookId: book.id,
         cancellationId: bridge.createCancellation(),
-      );
-      expect(opened.bookId, book.id);
-      expect(opened.logicalUnitCount, greaterThan(BigInt.zero));
-      expect(bridge.releaseDocument(handle: opened.handle), isTrue);
+      ),
+      throwsA(
+        isA<FlutterBridgeError>().having(
+          (error) => error.kind,
+          'kind',
+          FlutterBridgeErrorKind.locationMissing,
+        ),
+      ),
+    );
+    expect(
+      (await bridge.libraryPage(
+        limit: 10,
+        offset: 0,
+        cancellationId: bridge.createCancellation(),
+      )).books.single.unavailable,
+      isTrue,
+    );
+    chosen.writeAsBytesSync(original);
+    final restored = await bridge.openLibraryBook(
+      bookId: book.id,
+      cancellationId: bridge.createCancellation(),
+    );
+    bridge.releaseDocument(handle: restored.handle);
+    expect(
+      (await bridge.libraryPage(
+        limit: 10,
+        offset: 0,
+        cancellationId: bridge.createCancellation(),
+      )).books.single.unavailable,
+      isFalse,
+    );
 
-      chosen.deleteSync();
-      final cached = await bridge.openLibraryBook(
+    chosen.writeAsBytesSync([...original, 11]);
+    await core.fileCache.discardUnkept(book.contentHash, book.format);
+    await expectLater(
+      bridge.openLibraryBook(
         bookId: book.id,
         cancellationId: bridge.createCancellation(),
-      );
-      expect(
-        cached.bookId,
-        book.id,
-        reason: 'a cached book opens without its source',
-      );
-      bridge.releaseDocument(handle: cached.handle);
-      await core.fileCache.discardUnkept(book.contentHash, book.format);
-      await expectLater(
-        bridge.openLibraryBook(
-          bookId: book.id,
-          cancellationId: bridge.createCancellation(),
-        ),
-        throwsA(
-          isA<FlutterBridgeError>().having(
-            (error) => error.kind,
-            'kind',
-            FlutterBridgeErrorKind.locationMissing,
-          ),
-        ),
-      );
-      expect(
-        (await bridge.libraryPage(
-          limit: 10,
-          offset: 0,
-          cancellationId: bridge.createCancellation(),
-        )).books.single.unavailable,
-        isTrue,
-      );
-      chosen.writeAsBytesSync(original);
-      final restored = await bridge.openLibraryBook(
+      ),
+      throwsA(isA<FlutterBridgeError>()),
+    );
+    expect(
+      (await bridge.libraryPage(
+        limit: 10,
+        offset: 0,
+        cancellationId: bridge.createCancellation(),
+      )).books.single.unavailable,
+      isTrue,
+      reason: 'replacement bytes are not the old content identity',
+    );
+    chosen.writeAsBytesSync(original);
+    await core.folders.remove('device-folder');
+    await expectLater(
+      bridge.openLibraryBook(
         bookId: book.id,
         cancellationId: bridge.createCancellation(),
-      );
-      bridge.releaseDocument(handle: restored.handle);
-      expect(
-        (await bridge.libraryPage(
-          limit: 10,
-          offset: 0,
-          cancellationId: bridge.createCancellation(),
-        )).books.single.unavailable,
-        isFalse,
-      );
+      ),
+      throwsA(isA<FlutterBridgeError>()),
+    );
+    expect(
+      chosen.existsSync(),
+      isTrue,
+      reason: 'disconnect never deletes a source book',
+    );
+    await core.folders.add(
+      LibraryConnection('new-device-grant', 'Reconnected', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    // Restoring the bytes changed the provider revision. An old listing
+    // cannot carry a preview choice across that change; fresh discovery
+    // still recognizes the original content and its notes.
+    await expectLater(
+      core.folders.importEntry('new-device-grant', selected),
+      throwsA(EditionAdmissionConflict.sourceChanged),
+    );
+    final refreshed = await core.folders.browse('new-device-grant');
+    final same = await core.folders.importEntry(
+      'new-device-grant',
+      refreshed.entries.singleWhere((entry) => entry.name == 'chosen.epub'),
+    );
+    expect(same.id, book.id);
+    expect(
+      (await core.annotations.summary(book.id)).latest,
+      'These notes follow content, not its grant.',
+    );
+    expect((await core.library.page()).bookCount, 1);
 
-      chosen.writeAsBytesSync([...original, 11]);
-      await core.fileCache.discardUnkept(book.contentHash, book.format);
-      await expectLater(
-        bridge.openLibraryBook(
-          bookId: book.id,
-          cancellationId: bridge.createCancellation(),
-        ),
-        throwsA(isA<FlutterBridgeError>()),
-      );
-      expect(
-        (await bridge.libraryPage(
-          limit: 10,
-          offset: 0,
-          cancellationId: bridge.createCancellation(),
-        )).books.single.unavailable,
-        isTrue,
-        reason: 'replacement bytes are not the old content identity',
-      );
-      chosen.writeAsBytesSync(original);
-      await core.folders.remove('device-folder');
-      await expectLater(
-        bridge.openLibraryBook(
-          bookId: book.id,
-          cancellationId: bridge.createCancellation(),
-        ),
-        throwsA(isA<FlutterBridgeError>()),
-      );
-      expect(
-        chosen.existsSync(),
-        isTrue,
-        reason: 'disconnect never deletes a source book',
-      );
-      await core.folders.add(
-        LibraryConnection('new-device-grant', 'Reconnected', 'folder', {
-          'kind': 'path',
-          'grant': source.path,
-        }),
-      );
-      // Restoring the bytes changed the provider revision. An old listing
-      // cannot carry a preview choice across that change; fresh discovery
-      // still recognizes the original content and its notes.
-      await expectLater(
-        core.folders.importEntry('new-device-grant', selected),
-        throwsA(EditionAdmissionConflict.sourceChanged),
-      );
-      final refreshed = await core.folders.browse('new-device-grant');
-      final same = await core.folders.importEntry(
-        'new-device-grant',
-        refreshed.entries.singleWhere((entry) => entry.name == 'chosen.epub'),
-      );
-      expect(same.id, book.id);
-      expect(
-        (await core.annotations.summary(book.id)).latest,
-        'These notes follow content, not its grant.',
-      );
-      expect((await core.library.page()).bookCount, 1);
-
-      await core.folders.setKept(book.id, true);
-      expect((await core.library.get(book.id))!.keptOnDevice, isTrue);
-      await core.folders.remove('new-device-grant');
-      chosen.deleteSync();
-      bridge.dispose();
-      await bridge.drain();
-      await core.close();
-      core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
-      bridge = ApplicationBridge(core);
-      final offline = await bridge.openLibraryBook(
+    await core.folders.setKept(book.id, true);
+    expect((await core.library.get(book.id))!.keptOnDevice, isTrue);
+    await core.folders.remove('new-device-grant');
+    chosen.deleteSync();
+    bridge.dispose();
+    await bridge.drain();
+    await core.close();
+    core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
+    bridge = ApplicationBridge(core);
+    final offline = await bridge.openLibraryBook(
+      bookId: book.id,
+      cancellationId: bridge.createCancellation(),
+    );
+    expect(
+      offline.bookId,
+      book.id,
+      reason: 'an explicitly kept copy survives disconnect and restart',
+    );
+    bridge.releaseDocument(handle: offline.handle);
+    await core.folders.setKept(book.id, false);
+    expect((await core.library.get(book.id))!.keptOnDevice, isFalse);
+    expect((await core.library.get(book.id))!.locationFailure, isNotNull);
+    await expectLater(
+      bridge.openLibraryBook(
         bookId: book.id,
         cancellationId: bridge.createCancellation(),
-      );
-      expect(
-        offline.bookId,
-        book.id,
-        reason: 'an explicitly kept copy survives disconnect and restart',
-      );
-      bridge.releaseDocument(handle: offline.handle);
-      await core.folders.setKept(book.id, false);
-      expect((await core.library.get(book.id))!.keptOnDevice, isFalse);
-      expect((await core.library.get(book.id))!.locationFailure, isNotNull);
-      await expectLater(
-        bridge.openLibraryBook(
-          bookId: book.id,
-          cancellationId: bridge.createCancellation(),
-        ),
-        throwsA(isA<FlutterBridgeError>()),
-      );
-      expect(
-        (await core.annotations.summary(book.id)).latest,
-        'These notes follow content, not its grant.',
-      );
-    },
-  );
+      ),
+      throwsA(isA<FlutterBridgeError>()),
+    );
+    expect(
+      (await core.annotations.summary(book.id)).latest,
+      'These notes follow content, not its grant.',
+    );
+  });
 
   test(
     'a removed location retains its book and notes as unavailable',
@@ -1998,9 +1979,8 @@ void main() {
     final first = firstOwner.bridge();
     final books = <FlutterLibraryBook>[];
     for (final fixture in [_epubFixture, _pdfFixture]) {
-      final source = File(
-        fixture,
-      ).copySync('${parent.path}/${fixture.split('/').last}');
+      final source = File(fixture)
+          .copySync('${parent.path}/${fixture.split('/').last}');
       final report = await first.importPaths(
         pathKeys: [source.path],
         managed: true,

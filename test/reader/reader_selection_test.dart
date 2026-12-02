@@ -1,7 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1271,70 +1271,71 @@ void main() {
       expect(surfaceAfter.bottom, lessThanOrEqualTo(viewport.bottom + 0.5));
     });
 
-    testWidgets('the surface follows the range when a resize clamps the scroll', (
-      tester,
-    ) async {
-      // A page only slightly taller than the viewport, so a selected range stays
-      // visible at the scroll's end and the clamp is observable. Leave enough
-      // width beside the 44px edges for the toolbar to stay on the same side
-      // of the range; a narrower toolbar can legitimately flip above it.
-      _setView(tester, const Size(430, 500));
-      await _open(
-        tester,
-        _reader(
-          bridge: _SelectionBridge(pageWidth: 336, pageHeight: 700),
-          initialPath: '/books/atlas.pdf',
-          settings: _pdfFitWidth,
-        ),
-      );
-      final pointer = TestPointer(1, ui.PointerDeviceKind.mouse);
-      pointer.hover(
-        tester.getCenter(
-          find.byKey(const ValueKey('reader-selection-surface')),
-        ),
-      );
-      // Scroll to the end of the content, then select a range that stays
-      // visible there.
-      await tester.sendEventToBinding(pointer.scroll(const Offset(0, 400)));
-      await settleReaderSelection(tester);
-      await dragFixtureSelection(tester, from: 18, to: 30);
-      await settleReaderSelection(tester);
-      final surfaceBefore = tester.getRect(
-        find.byKey(const ValueKey('selection-actions')),
-      );
-      final rangeBefore = renderedFixtureOffset(tester, 18);
+    testWidgets(
+      'the surface follows the range when a resize clamps the scroll',
+      (tester) async {
+        // A page only slightly taller than the viewport, so a selected range stays
+        // visible at the scroll's end and the clamp is observable. Leave enough
+        // width beside the 44px edges for the toolbar to stay on the same side
+        // of the range; a narrower toolbar can legitimately flip above it.
+        _setView(tester, const Size(430, 500));
+        await _open(
+          tester,
+          _reader(
+            bridge: _SelectionBridge(pageWidth: 336, pageHeight: 700),
+            initialPath: '/books/atlas.pdf',
+            settings: _pdfFitWidth,
+          ),
+        );
+        final pointer = TestPointer(1, ui.PointerDeviceKind.mouse);
+        pointer.hover(
+          tester.getCenter(
+            find.byKey(const ValueKey('reader-selection-surface')),
+          ),
+        );
+        // Scroll to the end of the content, then select a range that stays
+        // visible there.
+        await tester.sendEventToBinding(pointer.scroll(const Offset(0, 400)));
+        await settleReaderSelection(tester);
+        await dragFixtureSelection(tester, from: 18, to: 30);
+        await settleReaderSelection(tester);
+        final surfaceBefore = tester.getRect(
+          find.byKey(const ValueKey('selection-actions')),
+        );
+        final rangeBefore = renderedFixtureOffset(tester, 18);
 
-      // Growing the viewport height reduces the maximum scroll offset, so the
-      // layout clamps it: the content (and the range) moves without a scroll
-      // update notification, and the overlay must re-read the geometry.
-      tester.view.physicalSize = const Size(430, 620);
-      await settleReaderSelection(tester, rounds: 8);
-      final surfaceAfter = tester.getRect(
-        find.byKey(const ValueKey('selection-actions')),
-      );
-      final rangeAfter = renderedFixtureOffset(tester, 18);
-      expect(
-        rangeAfter.dy - rangeBefore.dy,
-        greaterThan(20),
-        reason: 'the resize clamped the scroll offset and moved the range',
-      );
-      // The one-row capsule is short enough to flip above the range once
-      // the range moves down, so it is held to the range by its distance
-      // from the nearer edge rather than by its top.
-      double gap(Rect surface, Offset range) => surface.top > range.dy
-          ? surface.top - range.dy
-          : range.dy - surface.bottom;
-      expect(
-        gap(surfaceAfter, rangeAfter),
-        closeTo(gap(surfaceBefore, rangeBefore), 8),
-        reason: 'the action surface followed the range across the resize',
-      );
-      final viewport = tester.getRect(
-        find.byKey(const ValueKey('reader-document-semantics')),
-      );
-      expect(surfaceAfter.top, greaterThanOrEqualTo(viewport.top - 0.5));
-      expect(surfaceAfter.bottom, lessThanOrEqualTo(viewport.bottom + 0.5));
-    });
+        // Growing the viewport height reduces the maximum scroll offset, so the
+        // layout clamps it: the content (and the range) moves without a scroll
+        // update notification, and the overlay must re-read the geometry.
+        tester.view.physicalSize = const Size(430, 620);
+        await settleReaderSelection(tester, rounds: 8);
+        final surfaceAfter = tester.getRect(
+          find.byKey(const ValueKey('selection-actions')),
+        );
+        final rangeAfter = renderedFixtureOffset(tester, 18);
+        expect(
+          rangeAfter.dy - rangeBefore.dy,
+          greaterThan(20),
+          reason: 'the resize clamped the scroll offset and moved the range',
+        );
+        // The one-row capsule is short enough to flip above the range once
+        // the range moves down, so it is held to the range by its distance
+        // from the nearer edge rather than by its top.
+        double gap(Rect surface, Offset range) => surface.top > range.dy
+            ? surface.top - range.dy
+            : range.dy - surface.bottom;
+        expect(
+          gap(surfaceAfter, rangeAfter),
+          closeTo(gap(surfaceBefore, rangeBefore), 8),
+          reason: 'the action surface followed the range across the resize',
+        );
+        final viewport = tester.getRect(
+          find.byKey(const ValueKey('reader-document-semantics')),
+        );
+        expect(surfaceAfter.top, greaterThanOrEqualTo(viewport.top - 0.5));
+        expect(surfaceAfter.bottom, lessThanOrEqualTo(viewport.bottom + 0.5));
+      },
+    );
   });
 
   group('selection notes', () {

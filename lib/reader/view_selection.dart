@@ -1750,12 +1750,10 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
             ? _PageContentPainter(
                 image: widget.image,
                 surface: widget.surface,
-                backgroundColor: pageColors(
-                  widget.model.typography.theme,
-                ).background,
-                foregroundColor: pageColors(
-                  widget.model.typography.theme,
-                ).foreground,
+                backgroundColor: pageColors(widget.model.typography.theme)
+                    .background,
+                foregroundColor: pageColors(widget.model.typography.theme)
+                    .foreground,
                 format: widget.model.typography.format,
                 fit: widget.fit,
               )
@@ -1951,12 +1949,10 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
                     painter: PagePainter(
                       image: widget.image,
                       surface: widget.surface,
-                      backgroundColor: pageColors(
-                        widget.model.typography.theme,
-                      ).background,
-                      foregroundColor: pageColors(
-                        widget.model.typography.theme,
-                      ).foreground,
+                      backgroundColor: pageColors(widget.model.typography.theme)
+                          .background,
+                      foregroundColor: pageColors(widget.model.typography.theme)
+                          .foreground,
                       format: widget.model.typography.format,
                       fit: widget.fit,
                       anchor: widget.model.anchor,

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -603,11 +603,12 @@ void main() {
       final pixels = await captureHarnessRgba(tester);
       final width = tester.getSize(find.byKey(harnessBoundaryKey)).width.ceil();
       final index = (point.dy.toInt() * width + point.dx.toInt()) * 4;
-      expect(
-        pixels.sublist(index, index + 4),
-        [255, 255, 255, 255],
-        reason: 'Night must not turn the comic fixture raster white to dark',
-      );
+      expect(pixels.sublist(index, index + 4), [
+        255,
+        255,
+        255,
+        255,
+      ], reason: 'Night must not turn the comic fixture raster white to dark');
     });
 
     testWidgets('a comic in Scroll mode scrolls down its pages on a phone', (
@@ -1252,9 +1253,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 5));
       }
       expect(
-        _pagePainter(
-          tester,
-        ).savedSelections.map((saved) => (saved.start, saved.end)),
+        _pagePainter(tester).savedSelections
+            .map((saved) => (saved.start, saved.end)),
         [(1, 4)],
       );
       await tester.pumpAndSettle();
@@ -1562,8 +1562,7 @@ void main() {
           pixels[index + 2],
         ),
         ShosaiTokens.readerDarkBackground,
-        reason:
-            'the white raster becomes Night paper even without selection geometry',
+        reason: 'the white raster becomes Night paper even without selection geometry',
       );
       final stage = tester.getRect(find.byKey(const ValueKey('reader-stage')));
       await tester.tapAt(
@@ -3122,9 +3121,8 @@ class _PushHostState extends State<_PushHost> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      Navigator.of(
-        context,
-      ).push(MaterialPageRoute<void>(builder: (_) => widget.reader));
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => widget.reader));
     });
   }
 

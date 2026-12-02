@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_flutter/theme_tokens.dart';
 
@@ -259,9 +259,8 @@ ShadInputTheme _shosaiInputTheme(ShadColorScheme colorScheme) => ShadInputTheme(
 /// renders (`small`, `muted`, `p`, `large`) already sat on the Iced scale, and
 /// they are now sourced from it instead of from the package default.
 ShadTextTheme _shosaiShadTextTheme() {
-  final base = ShadTextTheme(
-    family: shosaiInterfaceFontFamily,
-  ).apply(fontFamilyFallback: shosaiInterfaceFontFallback);
+  final base = ShadTextTheme(family: shosaiInterfaceFontFamily)
+      .apply(fontFamilyFallback: shosaiInterfaceFontFallback);
   return base.copyWith(
     h1: base.h1.copyWith(fontSize: ShosaiTokens.typeSize32),
     h2: base.h2.copyWith(fontSize: ShosaiTokens.typeSize26),
