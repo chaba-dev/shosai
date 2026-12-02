@@ -1555,6 +1555,7 @@ final class ApplicationBridge
       limit: limit,
       offset: offset,
       hideAdult: hideAdult,
+      includePossibleMatches: false,
     );
     cancellation.throwIfCancelled();
     final page = await snapshot();

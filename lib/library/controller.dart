@@ -1631,7 +1631,6 @@ class LibraryController implements Listenable {
       return;
     }
     if (_model.scanReadEnabled) _discoveryCancellation?.cancel();
-    // Only an accepted replacement load makes the pre-close page current.
     final visible = !_editionsStale && _model.loadError == null
         ? _model.editions
               ?.where((edition) => edition.id == requested.id)
@@ -1650,16 +1649,17 @@ class LibraryController implements Listenable {
       LibraryMessage? next;
       try {
         // Close refresh resets paging. A queued card can be outside that first
-        // page and carry a preference that Read as has since replaced.
-        final sourceLocations = visible == null && host is LibraryFoldersHost
+        // page and carry a preference that Read as has since replaced. Shelf
+        // rows omit suggestions; resolve them only for this requested edition.
+        final sourceLocations = host is LibraryFoldersHost
             ? await (host as LibraryFoldersHost).folders.sourceLocations()
             : <String>[];
-        final edition =
-            visible ??
-            await editions.find(
-              id: requested.id,
-              sourceLocations: sourceLocations,
-            );
+        cancellation.throwIfCancelled();
+        if (!_ownsAdapter(revision)) return;
+        final edition = await editions.find(
+          id: requested.id,
+          sourceLocations: sourceLocations,
+        );
         cancellation.throwIfCancelled();
         if (!_ownsAdapter(revision)) return;
         if (edition == null) {
@@ -1688,6 +1688,14 @@ class LibraryController implements Listenable {
                 ),
               );
             }
+          } else if (visible != null) {
+            if (visible.files.any((file) => file.book != null)) {
+              throw const FlutterBridgeError(
+                kind: FlutterBridgeErrorKind.notFound,
+                message: 'The book is not in the library.',
+              );
+            }
+            throw EditionAdmissionConflict.sourceChanged;
           }
           return;
         }
@@ -1695,6 +1703,23 @@ class LibraryController implements Listenable {
             .where((f) => filter == null || f.format.name == filter.name)
             .toList();
         final selected = edition.preferred;
+        final previous = visible?.preferred;
+        if (!choose &&
+            selected == null &&
+            previous != null &&
+            !previous.unavailable &&
+            (filter == null || previous.format.name == filter.name) &&
+            !edition.files.any((file) => file.key == previous.key)) {
+          // Read must not silently replace the preferred file when only
+          // another format survives. A fresh explicit preference still wins.
+          if (previous.book != null) {
+            throw const FlutterBridgeError(
+              kind: FlutterBridgeErrorKind.notFound,
+              message: 'The book is not in the library.',
+            );
+          }
+          throw EditionAdmissionConflict.sourceChanged;
+        }
         final resume =
             selected != null &&
                 !selected.unavailable &&
@@ -1765,6 +1790,7 @@ class LibraryController implements Listenable {
               sourceLocations: host is LibraryFoldersHost
                   ? await (host as LibraryFoldersHost).folders.sourceLocations()
                   : <String>[],
+              includePossibleMatches: false,
             );
             if (!_ownsAdapter(revision)) return;
             final target = await _groupEdition?.call(
