@@ -14,6 +14,8 @@ abstract interface class LibraryEditionsHost {
     required String query,
     required BookFormat? format,
     required LibrarySort sort,
+    bool groupSeries = false,
+    String? seriesId,
     required int limit,
     required int offset,
     required BigInt cancellationId,

@@ -381,7 +381,9 @@ final class CbzInspector implements BookInspector {
 /// metadata and cover; RAR buffers the source and has no preview if the
 /// archive exceeds that budget.
 final class CbzPreviewer implements BookPreviewer {
-  const CbzPreviewer();
+  const CbzPreviewer({this.includeCover = true});
+
+  final bool includeCover;
 
   @override
   Future<BookMetadata> preview(
@@ -411,6 +413,7 @@ final class CbzPreviewer implements BookPreviewer {
         _RangedComic(ranges),
         const CbzLimits(),
         cancellation,
+        includeCover: includeCover,
       );
     } on CoreException {
       if (ranges.failure case final failure?) throw failure;
@@ -435,8 +438,9 @@ final class _RangedComic implements CbzSource {
 Future<BookMetadata> _inspectComic(
   CbzSource source,
   CbzLimits limits,
-  CancellationToken? cancellation,
-) async {
+  CancellationToken? cancellation, {
+  bool includeCover = true,
+}) async {
   CbzArchive? archive;
   try {
     archive = await CbzArchive.open(source, limits: limits);
@@ -444,10 +448,12 @@ Future<BookMetadata> _inspectComic(
     final info = await archive.comicInfo();
     cancellation.throwIfCancelled();
     Uint8List? cover;
-    try {
-      cover = await _thumbnailOffIsolate(await archive.pageBytes(0));
-    } on CbzFormatError {
-      cover = null; // A damaged first page leaves the comic without a cover.
+    if (includeCover) {
+      try {
+        cover = await _thumbnailOffIsolate(await archive.pageBytes(0));
+      } on CbzFormatError {
+        cover = null; // A damaged first page leaves the comic without a cover.
+      }
     }
     cancellation.throwIfCancelled();
     return BookMetadata(
@@ -458,6 +464,8 @@ Future<BookMetadata> _inspectComic(
         contributors: info.writers,
         language: info.language,
         volume: info.volume,
+        comicSeries: info.series,
+        comicNumber: info.number,
         genreStrings: genreStrings(
           genre: info.genre,
           tags: info.tags,

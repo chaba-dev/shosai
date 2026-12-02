@@ -15,6 +15,7 @@ import 'locations.dart';
 import 'records.dart' show bookColumns, bookFromRow;
 
 part 'edition_paging.dart';
+part 'series_paging.dart';
 
 /// Publication facts, never inferred from a folder or an arbitrary UUID.
 final class PublicationMetadata {
@@ -25,6 +26,8 @@ final class PublicationMetadata {
     this.language,
     this.edition,
     this.volume,
+    this.comicSeries,
+    this.comicNumber,
     this.genreStrings,
     this.genres,
     this.otherGenres = const [],
@@ -36,6 +39,8 @@ final class PublicationMetadata {
   final String? language;
   final String? edition;
   final String? volume;
+  final String? comicSeries;
+  final String? comicNumber;
 
   /// The file's own genre metadata (RFD 25), as [genreStrings] keeps it, or
   /// null when the file was read before genre metadata was kept.
@@ -77,6 +82,8 @@ final class PublicationMetadata {
     language: language,
     edition: edition,
     volume: volume,
+    comicSeries: comicSeries,
+    comicNumber: comicNumber,
     genreStrings: genreStrings,
     genres: genres,
     otherGenres: otherGenres,
@@ -91,6 +98,8 @@ final class PublicationMetadata {
     'language': language,
     'edition': edition,
     'volume': volume,
+    if (comicSeries != null) 'comic_series': comicSeries,
+    if (comicNumber != null) 'comic_number': comicNumber,
     if (genreStrings case final strings?)
       'genre_strings': [
         for (final s in strings) {'field': s.field.name, 'value': s.value},
@@ -146,6 +155,8 @@ final class PublicationMetadata {
       language: value['language'] as String?,
       edition: value['edition'] as String?,
       volume: value['volume'] as String?,
+      comicSeries: value['comic_series'] as String?,
+      comicNumber: value['comic_number'] as String?,
       genreStrings: switch (value['genre_strings']) {
         final List strings => [
           for (final s in strings)
@@ -363,10 +374,17 @@ final class EditionPage {
     required this.hasMore,
     required this.bookCount,
     this.snapshot,
+    this.series = const {},
+    this.chapterPositions = const {},
   });
   final List<BookEdition> editions;
   final bool hasMore;
   final int bookCount;
+
+  /// Series cards keyed by their representative edition. Only that edition,
+  /// not its sibling chapters, is included in [editions].
+  final Map<String, SeriesSummary> series;
+  final Map<String, String> chapterPositions;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.
@@ -452,6 +470,8 @@ final class LibraryEditions {
     String query = '',
     BookFormat? format,
     LibrarySort sort = LibrarySort.recent,
+    bool groupSeries = false,
+    String? seriesId,
     int limit = 50,
     int offset = 0,
   }) {
@@ -475,9 +495,51 @@ final class LibraryEditions {
         sort,
         limit,
         offset,
+        groupSeries: groupSeries,
+        seriesId: seriesId,
       ),
     );
   }
+
+  /// Explicitly merge two evidenced identities. Flatten existing aliases so
+  /// refreshes and later imports resolve directly to the chosen identity.
+  Future<void> aliasSeries(String identity, String target) =>
+      _store.transaction((db) {
+        String canonical(String key) =>
+            db
+                    .select(
+                      'SELECT target FROM series_aliases WHERE identity = ?',
+                      [key],
+                    )
+                    .firstOrNull
+                    ?.columnAt(0)
+                as String? ??
+            key;
+        final source = canonical(identity);
+        final destination = canonical(target);
+        if (source == destination) return;
+        for (final key in [source, destination]) {
+          if (db
+              .select(
+                '''SELECT 1 FROM series_evidence e
+              LEFT JOIN series_aliases a USING (identity)
+              WHERE coalesce(a.target, e.identity) = ? LIMIT 1''',
+                [key],
+              )
+              .isEmpty) {
+            throw const CoreException.notFound('Series not found.');
+          }
+        }
+        db.execute('UPDATE series_aliases SET target = ? WHERE target = ?', [
+          destination,
+          source,
+        ]);
+        db.execute('INSERT INTO series_aliases VALUES (?, ?)', [
+          source,
+          destination,
+        ]);
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+      });
 
   Future<void> prefer(String editionId, String fileKey) =>
       _store.transaction((db) {
@@ -884,6 +946,7 @@ bool _conflicts(EditionFile a, EditionFile b) {
   final status = r'\b(?:abridged|unabridged|draft|final|early access|meap)\b';
   return different(_edition(a), _edition(b)) ||
       different(_volume(a), _volume(b)) ||
+      _differentComicIssues(a.publication, b.publication) ||
       different(_revision(a), _revision(b)) ||
       different(a.publication.language, b.publication.language) ||
       (_qualifier('${a.title} ${a.name}', status) !=

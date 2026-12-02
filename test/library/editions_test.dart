@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -71,6 +72,8 @@ final class _InterleavingBridge extends Fake
     required String query,
     required core.BookFormat? format,
     required core.LibrarySort sort,
+    bool groupSeries = false,
+    String? seriesId,
     required int limit,
     required int offset,
     required BigInt cancellationId,
@@ -81,6 +84,8 @@ final class _InterleavingBridge extends Fake
       query: query,
       format: format,
       sort: sort,
+      groupSeries: groupSeries,
+      seriesId: seriesId,
       limit: limit,
       offset: offset,
       cancellationId: cancellationId,
@@ -178,6 +183,111 @@ void main() {
     if (!dataClosed) await data.close();
     directory.deleteSync(recursive: true);
   });
+
+  for (final dark in [false, true]) {
+    testWidgets('ComicInfo series opens a separate shelf (dark=$dark)', (
+      tester,
+    ) async {
+      HarnessView(size: Size(dark ? 390 : 1024, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final source = Directory('${directory.path}/series')..createSync();
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        for (final number in ['2', '1.10', '1.02', 'Annual', '3', '4']) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Title>Trail $number</Title><Series>Mountain Trails</Series>
+              <Number>$number</Number><Volume>1</Volume><Writer>Ada Lee</Writer>
+              </ComicInfo>'''),
+            );
+          File(
+            '${source.path}/$number.cbz',
+          ).writeAsBytesSync(ZipEncoder().encode(archive));
+        }
+        await data.folders.add(
+          LibraryConnection('test', 'Test', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+        final files = await data.folders.discover();
+        await data.folders.previewSourceFiles(files, onPreviewed: (_) {});
+        final previews = await data.locations.previews();
+        expect(previews, hasLength(6));
+        expect(
+          previews.values.every((p) => p.coverPending && !p.hasCover),
+          isTrue,
+        );
+      });
+      final name = find.text('Mountain Trails');
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => name.evaluate().isNotEmpty,
+      );
+      expect(find.text('0 of 6 read'), findsOneWidget);
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitForModel(bool Function() ready) async {
+        for (var i = 0; i < 30 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      expect(model().sourceFiles, hasLength(1));
+      await waitForModel(
+        () => model().sourceCovers.values.any((cover) => cover.isNotEmpty),
+      );
+      await tester.runAsync(() async {
+        final previews = await data.locations.previews();
+        expect(previews.values.where((p) => p.hasCover), hasLength(1));
+      });
+      await captureHarnessArtifact(
+        tester,
+        'series-all-books-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(name);
+        await tester.pump();
+      });
+      await waitForModel(() => model().chapterPositions.length == 6);
+      expect(find.text('Book 1.02 · Trail 1.02'), findsOneWidget);
+      expect(model().chapterPositions.values, [
+        '1.02',
+        '1.10',
+        '2',
+        '3',
+        '4',
+        'Annual',
+      ]);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-chapters-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
 
   test(
     'source pages retain only loaded files and preview appended pages',

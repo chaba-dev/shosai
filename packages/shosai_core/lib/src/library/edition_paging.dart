@@ -84,8 +84,10 @@ EditionPage _indexedPage(
   BookFormat? format,
   LibrarySort sort,
   int limit,
-  int offset,
-) {
+  int offset, {
+  required bool groupSeries,
+  required String? seriesId,
+}) {
   _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
   final conditions = <String>[];
@@ -107,28 +109,84 @@ EditionPage _indexedPage(
     LibrarySort.author => 'missing_author, author, title, id',
     LibrarySort.title => 'title, id',
   };
-  final rows = db.select(
-    '''SELECT payload FROM edition_pages
-    ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
-    ORDER BY $order LIMIT ? OFFSET ?''',
-    [...arguments, limit + 1, offset],
-  );
+  final folds = groupSeries && needle.isEmpty && format == null;
+  if (folds || seriesId != null) _reconcileSeries(db);
+  if (needle.isNotEmpty) {
+    conditions[conditions.length - 1] = '''(${conditions.last} OR
+      id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0))''';
+    arguments.add(needle);
+  }
+  if (folds && seriesId == null) {
+    conditions.add('id NOT IN (SELECT edition_id FROM series_folded_editions)');
+  }
+  final rows = seriesId != null
+      ? db.select(
+          '''SELECT p.payload, c.position, NULL AS series_id
+          FROM series_chapters c JOIN edition_pages p ON p.id = c.edition_id
+          WHERE c.series_id = ? ${conditions.isEmpty ? '' : 'AND ${conditions.join(' AND ')}'}
+          ORDER BY c.missing_position, c.position_key, c.title, c.content_key, c.edition_id
+          LIMIT ? OFFSET ?''',
+          [seriesId, ...arguments, limit + 1, offset],
+        )
+      : db.select(
+          '''WITH visible AS MATERIALIZED (
+      SELECT id AS edition_id, NULL AS series_id, title, author, missing_author, recent, id
+      FROM edition_pages ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
+      ${folds ? '''UNION ALL
+        SELECT representative, id, title, author, missing_author, recent, id FROM series_cards''' : ''}
+      ORDER BY $order LIMIT ? OFFSET ?
+    ) SELECT p.payload, NULL AS position, v.series_id, s.name,
+        s.assigned_count, s.member_count, s.finished
+      FROM visible v JOIN edition_pages p ON p.id = v.edition_id
+      LEFT JOIN series_cards s ON s.id = v.series_id
+      ORDER BY v.${order.replaceAll(', ', ', v.')}''',
+          [...arguments, limit + 1, offset],
+        );
+  final editions = <BookEdition>[];
+  final summaries = <String, SeriesSummary>{};
+  final positions = <String, String>{};
+  for (final row in rows.take(limit)) {
+    final edition = _decodeEdition(row['payload'] as String);
+    if (row['series_id'] case final String id) {
+      editions.add(BookEdition(edition.id, [edition.displayFile]));
+      summaries[edition.id] = SeriesSummary(
+        id,
+        row['name'] as String,
+        row['assigned_count'] as int,
+        row['member_count'] as int,
+        row['finished'] as int,
+      );
+    } else {
+      editions.add(edition);
+    }
+    if (row['position'] case final String position) {
+      positions[edition.id] = position;
+    }
+  }
   return EditionPage(
-    List.unmodifiable(
-      rows.take(limit).map((r) => _decodeEdition(r['payload'] as String)),
-    ),
+    List.unmodifiable(editions),
+    series: Map.unmodifiable(summaries),
+    chapterPositions: Map.unmodifiable(positions),
     hasMore: rows.length > limit,
     snapshot: db
         .select('SELECT generation FROM edition_page_state')
         .single
         .columnAt(0)
         .toString(),
-    bookCount:
-        db
-                .select('SELECT book_count FROM edition_page_state')
-                .single
-                .columnAt(0)
-            as int,
+    bookCount: seriesId != null
+        ? db
+                  .select(
+                    'SELECT count(*) FROM series_chapters WHERE series_id = ?',
+                    [seriesId],
+                  )
+                  .single
+                  .columnAt(0)
+              as int
+        : db
+                  .select('SELECT book_count FROM edition_page_state')
+                  .single
+                  .columnAt(0)
+              as int,
   );
 }
 
@@ -324,6 +382,7 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
         edition.formats.fold<int>(0, (bits, f) => bits | (1 << f.index)),
         _encodeEdition(edition),
       ]);
+      _saveSeriesEvidence(db, edition, keys.title);
       for (final file in edition.files) {
         if (file.locator case final locator?) {
           locatorRow.execute([locator.locationId, locator.key, edition.id]);

@@ -9,6 +9,19 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get librarySeriesBadge => 'Series';
+
+  @override
+  String librarySeriesProgress(int read, int total) {
+    return '$read of $total read';
+  }
+
+  @override
+  String librarySeriesPosition(String number) {
+    return 'Book $number';
+  }
+
+  @override
   String get libraryTitle => 'Library';
 
   @override

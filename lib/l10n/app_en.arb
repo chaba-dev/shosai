@@ -1,5 +1,14 @@
 {
   "@@locale": "en",
+  "librarySeriesBadge": "Series",
+  "librarySeriesProgress": "{read} of {total} read",
+  "@librarySeriesProgress": {
+    "placeholders": {"read": {"type": "int"}, "total": {"type": "int"}}
+  },
+  "librarySeriesPosition": "Book {number}",
+  "@librarySeriesPosition": {
+    "placeholders": {"number": {"type": "String"}}
+  },
   "libraryTitle": "Library",
   "@libraryTitle": {
     "description": "Iced reference key: library (crates/shosai-app/locales/en-US/main.ftl)."

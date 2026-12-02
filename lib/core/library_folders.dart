@@ -59,7 +59,12 @@ final class LibrarySourceFile {
       BookFormat.fromExtension(entry.name.split('.').last.toLowerCase());
 
   /// Whether a preview may still be read: a book, reachable, not yet read.
-  bool get previewable => preview == null && failure == null && format != null;
+  bool get previewable =>
+      failure == null &&
+      format != null &&
+      (preview == null || (_comic && preview!.comicPreview == 0));
+
+  bool get _comic => format == BookFormat.cbz || format == BookFormat.cbr;
 
   LibrarySourceFile _withSource(String source) => LibrarySourceFile(
     locationId,
@@ -1136,8 +1141,22 @@ final class LibraryFolders {
   }
 
   /// The preview cover of the unopened file at [locator], or null.
-  Future<Uint8List?> sourceCover(BookLocator locator) =>
-      _locations.previewCover(locator);
+  Future<Uint8List?> sourceCover(
+    BookLocator locator, {
+    LibrarySourceFile? file,
+  }) async {
+    final stored = await _locations.previewCover(locator);
+    if (stored != null || file == null || file.preview?.coverPending != true) {
+      return stored;
+    }
+    await previewSourceFiles(
+      [file],
+      onPreviewed: (_) {},
+      coverOnly: true,
+      concurrency: 1,
+    );
+    return _locations.previewCover(locator);
+  }
 
   /// Read the title, author and cover of each [LibrarySourceFile.previewable]
   /// file among [files] through its connection's byte ranges, without
@@ -1160,10 +1179,15 @@ final class LibraryFolders {
     void Function(LibrarySourceFile file)? onAttempted,
     CancellationToken? cancellation,
     int concurrency = sourcePreviewConcurrency,
+    bool coverOnly = false,
   }) async {
     final pending = [
       for (final file in files)
-        if (file.previewable && _previewers.containsKey(file.format)) file,
+        if ((coverOnly
+                ? file.preview?.coverPending == true
+                : file.previewable) &&
+            _previewers.containsKey(file.format))
+          file,
     ];
     final locations = <String, Future<LibraryLocation>>{};
     // One token per connection in this pass, stopped by the pass or by the
@@ -1190,13 +1214,15 @@ final class LibraryFolders {
           id,
           () => _provider(grant.provider).open(grant),
         );
-        metadata = await _previewers[file.format]!.preview(
-          location,
-          file.entry,
-          cancellation: token,
-        );
+        final previewer = _previewers[file.format]!;
+        metadata =
+            await (previewer is CbzPreviewer && !coverOnly
+                    ? const CbzPreviewer(includeCover: false)
+                    : previewer)
+                .preview(location, file.entry, cancellation: token);
       } on CoreException catch (error) {
         if (error.kind == CoreErrorKind.cancelled || token.isCancelled) return;
+        if (coverOnly || file.preview != null) return;
         metadata = const BookMetadata();
       } catch (_) {
         // Unreachable now (offline, revoked) or failing in its adapter: left
@@ -1211,6 +1237,7 @@ final class LibraryFolders {
         generation,
         file.entry,
         metadata,
+        comicPreview: file._comic ? (coverOnly ? 2 : 1) : 0,
       );
       if (saved == null) return;
       final previewed = file._withSource(_grant(id).label)._withPreview(saved);

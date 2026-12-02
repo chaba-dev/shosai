@@ -1,5 +1,10 @@
 part of 'controller.dart';
 
+final class LibrarySeriesSelected extends LibraryMessage {
+  const LibrarySeriesSelected(this.series);
+  final SeriesSummary? series;
+}
+
 sealed class LibraryMessage {
   const LibraryMessage();
 }
@@ -183,6 +188,8 @@ final class _LibraryLoaded extends LibraryMessage {
     this.sourceFiles, {
     this.cached = false,
     this.editions,
+    this.series = const {},
+    this.chapterPositions = const {},
     this.editionSnapshot,
     this.discoveryError,
     this.sourceWarning,
@@ -199,6 +206,8 @@ final class _LibraryLoaded extends LibraryMessage {
   final List<LibrarySourceFile> sourceFiles;
   final bool cached;
   final List<BookEdition>? editions;
+  final Map<String, SeriesSummary> series;
+  final Map<String, String> chapterPositions;
   final String? editionSnapshot;
   final String? discoveryError;
   final String? sourceWarning;

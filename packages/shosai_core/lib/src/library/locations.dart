@@ -27,6 +27,7 @@ final class SourcePreview {
     this.title,
     this.author,
     this.hasCover = false,
+    this.comicPreview = 0,
     this.protection = BookProtection.none,
   });
 
@@ -34,6 +35,10 @@ final class SourcePreview {
   final String? title;
   final String? author;
   final bool hasCover;
+  // 0: legacy/other format, 1: ComicInfo read, 2: cover attempted too.
+  final int comicPreview;
+  bool get coverPending =>
+      comicPreview == 1 && !hasCover && protection == BookProtection.none;
 }
 
 /// Location records are independent of notes and reading state. Removing a
@@ -145,7 +150,9 @@ final class LibraryLocations {
         AND NOT ($_unreadRemovedSuspect)
         AND NOT EXISTS (SELECT 1 FROM library_source_previews p
           WHERE p.location_id = f.location_id AND p.locator_key = f.locator_key
-            AND p.size IS f.size AND p.revision IS f.revision)
+            AND p.size IS f.size AND p.revision IS f.revision
+            AND (p.comic_preview != 0 OR (lower(f.name) NOT LIKE '%.cbz'
+              AND lower(f.name) NOT LIKE '%.cbr')))
         ${after == null ? '' : 'AND (f.location_id, f.locator_key) > (?, ?)'}
       ORDER BY f.location_id, f.locator_key LIMIT 50''',
         [
@@ -201,7 +208,7 @@ final class LibraryLocations {
   }) => _store.read(
     (db) => {
       for (final row in db.select(
-        '''SELECT location_id, locator_key, title, author, cover IS NOT NULL, protection
+        '''SELECT location_id, locator_key, title, author, cover IS NOT NULL, protection, comic_preview
            FROM library_source_previews
            ${locators == null ? '' : '''WHERE (location_id, locator_key) IN (
              SELECT json_extract(value, '\$[0]'), json_extract(value, '\$[1]')
@@ -222,6 +229,7 @@ final class LibraryLocations {
           author: row.columnAt(3) as String?,
           hasCover: row.columnAt(4) == 1,
           protection: BookProtection.values.byName(row.columnAt(5) as String),
+          comicPreview: row.columnAt(6) as int,
         ),
     },
   );
@@ -249,8 +257,9 @@ final class LibraryLocations {
     String id,
     int generation,
     LocationEntry entry,
-    BookMetadata metadata,
-  ) {
+    BookMetadata metadata, {
+    int comicPreview = 0,
+  }) {
     String? text(String? value) {
       final collapsed = value?.trim().replaceAll(RegExp(r'\s+'), ' ');
       return collapsed == null ||
@@ -279,31 +288,44 @@ final class LibraryLocations {
           .isEmpty) {
         return null;
       }
-      db.execute(
-        '''INSERT INTO library_source_previews
-             (location_id, locator_key, size, revision, title, author, cover, publication_metadata, protection)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      final saved = db
+          .select(
+            '''INSERT INTO library_source_previews
+             (location_id, locator_key, size, revision, title, author, cover, publication_metadata, protection, comic_preview)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(location_id, locator_key) DO UPDATE SET
              size = excluded.size, revision = excluded.revision,
              title = excluded.title, author = excluded.author,
-             cover = excluded.cover, publication_metadata = excluded.publication_metadata,
-             protection = excluded.protection''',
-        [
-          id,
-          entry.key,
-          entry.size,
-          entry.revision,
-          title,
-          author,
-          cover,
-          publication,
-          metadata.protection.name,
-        ],
-      );
+             cover = CASE WHEN excluded.comic_preview = 1
+                           AND library_source_previews.size IS excluded.size
+                           AND library_source_previews.revision IS excluded.revision
+                          THEN library_source_previews.cover ELSE excluded.cover END,
+             publication_metadata = excluded.publication_metadata,
+             protection = excluded.protection,
+             comic_preview = CASE WHEN library_source_previews.size IS excluded.size
+                           AND library_source_previews.revision IS excluded.revision
+                          THEN max(library_source_previews.comic_preview, excluded.comic_preview)
+                          ELSE excluded.comic_preview END
+           RETURNING cover IS NOT NULL, comic_preview''',
+            [
+              id,
+              entry.key,
+              entry.size,
+              entry.revision,
+              title,
+              author,
+              cover,
+              publication,
+              metadata.protection.name,
+              comicPreview,
+            ],
+          )
+          .single;
       return SourcePreview(
         title: title,
         author: author,
-        hasCover: cover != null,
+        hasCover: saved.columnAt(0) == 1,
+        comicPreview: saved.columnAt(1) as int,
         protection: metadata.protection,
       );
     });

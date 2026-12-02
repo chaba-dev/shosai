@@ -8,6 +8,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookLocator,
         BookEdition,
         EditionPage,
+        SeriesSummary,
         sourceEditionKey,
         BookFormat,
         LibrarySort,
@@ -447,6 +448,22 @@ class LibraryController implements Listenable {
         _open(message.book, place: message.place);
       case LibraryEditionOpened():
         _openEdition(message.edition, choose: message.choose);
+      case LibrarySeriesSelected(:final series):
+        if (_model.busy || _model.activeSeries?.id == series?.id) break;
+        _emit(
+          _model.copyWith(
+            activeSeries: series,
+            editions: const <BookEdition>[],
+            books: const [],
+            sourceFiles: const [],
+            series: const {},
+            chapterPositions: const {},
+            continueReading: null,
+            bookCount: null,
+            hasMore: false,
+          ),
+        );
+        _load();
       case LibrarySourceFileOpened():
         _openSource(message.file);
       case _LibrarySourceFileAdmitted():
@@ -543,6 +560,14 @@ class LibraryController implements Listenable {
                           ? [...?_model.editions, ...message.editions!]
                           : message.editions!,
                     ),
+              series: Map.unmodifiable({
+                if (message.append) ..._model.series,
+                ...message.series,
+              }),
+              chapterPositions: Map.unmodifiable({
+                if (message.append) ..._model.chapterPositions,
+                ...message.chapterPositions,
+              }),
               // An order chosen while the settings loaded is the one kept.
               settings: (_model.settings ?? message.settings)?.copyWith(
                 librarySort: message.sort,
@@ -887,11 +912,14 @@ class LibraryController implements Listenable {
   void _loadSourceCover(BookLocator locator) {
     if (!_canLoadSourceCover(locator)) return;
     final folders = (_bridge as LibraryFoldersHost).folders;
+    final file = _model.sourceFiles
+        .where((file) => file.locator == locator)
+        .firstOrNull;
     _sourceCoverRequests.add(locator);
     _activeEffects += 1;
     unawaited(() async {
       try {
-        final cover = await folders.sourceCover(locator);
+        final cover = await folders.sourceCover(locator, file: file);
         dispatch(_LibrarySourceCoverLoaded(locator, cover));
       } catch (_) {
         dispatch(_LibrarySourceCoverFailed(locator));
@@ -1058,6 +1086,7 @@ class LibraryController implements Listenable {
     final query = _model.query;
     final format = _model.format;
     final sort = _model.sort;
+    final activeSeries = _model.activeSeries;
     final sortChosen = _sortChosen;
     final offset = append ? _model.shelfLength : 0;
     final visibleCount = preserveVisible && _model.shelfLength > libraryPageSize
@@ -1144,6 +1173,8 @@ class LibraryController implements Listenable {
             cancellationId: cancellation,
           );
           List<BookEdition>? editions;
+          final series = <String, SeriesSummary>{};
+          final chapterPositions = <String, String>{};
           String? editionSnapshot;
           var appendPage = append;
           if (host is LibraryEditionsHost) {
@@ -1153,6 +1184,8 @@ class LibraryController implements Listenable {
             var wanted = visibleCount;
             for (var attempt = 0; ; attempt++) {
               editions = <BookEdition>[];
+              series.clear();
+              chapterPositions.clear();
               editionSnapshot = null;
               var changed = false;
               do {
@@ -1163,6 +1196,8 @@ class LibraryController implements Listenable {
                       ? null
                       : BookFormat.values.byName(format.name),
                   sort: LibrarySort.values.byName(pageSort.name),
+                  groupSeries: true,
+                  seriesId: activeSeries?.id,
                   limit: libraryPageSize,
                   offset: pageOffset + editions.length,
                   cancellationId: cancellation,
@@ -1175,6 +1210,8 @@ class LibraryController implements Listenable {
                 if (changed) break;
                 editionSnapshot = grouped.snapshot;
                 editions.addAll(grouped.editions);
+                series.addAll(grouped.series);
+                chapterPositions.addAll(grouped.chapterPositions);
               } while (grouped.hasMore &&
                   grouped.editions.isNotEmpty &&
                   editions.length < wanted);
@@ -1219,8 +1256,12 @@ class LibraryController implements Listenable {
               ],
               hasMore: grouped.hasMore,
               bookCount: grouped.bookCount,
-              continueReading: page.continueReading,
-              continueReadingNotes: page.continueReadingNotes,
+              continueReading: activeSeries == null
+                  ? page.continueReading
+                  : null,
+              continueReadingNotes: activeSeries == null
+                  ? page.continueReadingNotes
+                  : null,
             );
           }
           discovery.throwIfCancelled();
@@ -1235,6 +1276,8 @@ class LibraryController implements Listenable {
               List.unmodifiable(sourceFiles),
               cached: cached,
               editions: editions,
+              series: series,
+              chapterPositions: chapterPositions,
               editionSnapshot: editionSnapshot,
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,

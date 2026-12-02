@@ -1535,6 +1535,8 @@ final class ApplicationBridge
     required String query,
     required BookFormat? format,
     required LibrarySort sort,
+    bool groupSeries = false,
+    String? seriesId,
     required int limit,
     required int offset,
     required BigInt cancellationId,
@@ -1546,6 +1548,8 @@ final class ApplicationBridge
       query: query,
       format: format,
       sort: sort,
+      groupSeries: groupSeries,
+      seriesId: seriesId,
       limit: limit,
       offset: offset,
     );
