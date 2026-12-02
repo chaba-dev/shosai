@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
 import '../tool/archive_catalog_sources.dart';
+import '../tool/backfill_catalog_text.dart';
 import '../tool/catalog_source_archive.dart';
 import 'support/temp_store.dart';
 
@@ -155,6 +156,234 @@ void main() {
       expect(records.map((r) => r['id']), ['1007', '7']);
       expect(records.map((r) => r['data']['text']), ['replacement', 'kept']);
       expect(archive.length, 2);
+    },
+  );
+
+  test(
+    'Gutenberg text keeps complete text and resumes despite RDF blank-node changes',
+    () async {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync('Text#,Type\n7,Text\n1007,Text\n8,Sound\n');
+      final rdf = File('${root.path}/feed.rdf');
+      String feed(String node) =>
+          '''
+<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:p="http://www.gutenberg.org/2009/pgterms/" xmlns:d="http://purl.org/dc/terms/">
+ <p:ebook r:about="ebooks/7">
+ <d:hasFormat><p:file r:about="https://www.gutenberg.org/files/7/7-h.htm">
+  <d:format><r:Description><r:value>text/html</r:value></r:Description></d:format>
+ </p:file></d:hasFormat>
+ <d:hasFormat><p:file r:about="https://www.gutenberg.org/ebooks/7.txt.utf-8">
+  <d:extent>30</d:extent><d:modified>2026-01-01</d:modified>
+  <d:format><r:Description r:nodeID="$node"><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+ </p:file></d:hasFormat></p:ebook>
+ <p:ebook r:about="ebooks/1007">
+ <d:hasFormat><p:file r:about="https://www.gutenberg.org/files/1007/1007.txt">
+  <d:format><r:Description><r:value>text/plain; charset=iso-8859-1</r:value></r:Description></d:format>
+ </p:file></d:hasFormat></p:ebook>
+</r:RDF>''';
+      rdf.writeAsStringSync(feed('before'));
+      final metadata = Directory('${root.path}/metadata');
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      final output = Directory('${root.path}/text');
+      final work = Directory('${root.path}/work');
+      final result = await backfillGutenbergText(metadata, work, output, (
+        module,
+        paths,
+        destination,
+      ) async {
+        for (final path in paths) {
+          final file = File('${destination.path}/$path')
+            ..parent.createSync(recursive: true);
+          if (module == 'gutenberg-epub') {
+            expect(path, '7/pg7.txt');
+            file.writeAsStringSync('Header\r\n\r\n日本語\r\n\r\nLicense footer');
+          } else {
+            expect(path, '1/0/0/1007/1007.txt');
+            file.writeAsBytesSync(latin1.encode('Café'));
+          }
+        }
+      });
+      expect(result, (
+        kept: 2,
+        reused: 0,
+        missing: 0,
+        unsupported: 0,
+        failed: 0,
+      ));
+      final archive = CatalogSourceArchive(output);
+      await archive.open();
+      expect(
+        (await archive.read('7'))!['data']['text'],
+        'Header\n\n日本語\n\nLicense footer',
+      );
+      expect((await archive.read('1007'))!['data']['text'], 'Café');
+      expect(work.listSync(recursive: true).whereType<File>(), isEmpty);
+      rdf.writeAsStringSync(feed('changed-node-id'));
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      expect(
+        await backfillGutenbergText(
+          metadata,
+          work,
+          output,
+          (_, _, _) async => throw StateError('Must work offline'),
+        ),
+        (kept: 0, reused: 2, missing: 0, unsupported: 0, failed: 0),
+      );
+    },
+  );
+
+  test(
+    'Gutenberg text reports missing, unsupported, and corrupt texts without caching them',
+    () async {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync('Text#,Type\n1,Text\n2,Text\n3,Text\n4,Text\n');
+      final rdf = File('${root.path}/feed.rdf')
+        ..writeAsStringSync('''
+<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:p="http://www.gutenberg.org/2009/pgterms/" xmlns:d="http://purl.org/dc/terms/">
+ <p:ebook r:about="ebooks/1"><d:hasFormat><p:file r:about="https://www.gutenberg.org/files/1/1.txt">
+ <d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+ </p:file></d:hasFormat></p:ebook>
+ <p:ebook r:about="ebooks/2"><d:hasFormat><p:file r:about="https://www.gutenberg.org/files/2/2.txt">
+ <d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+ </p:file></d:hasFormat></p:ebook>
+ <p:ebook r:about="ebooks/3"><d:hasFormat><p:file r:about="https://www.gutenberg.org/files/3/3.txt">
+ <d:format><r:Description><r:value>text/plain; charset=unknown</r:value></r:Description></d:format>
+ </p:file></d:hasFormat></p:ebook>
+</r:RDF>''');
+      final metadata = Directory('${root.path}/metadata');
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      final output = Directory('${root.path}/text');
+      expect(
+        await backfillGutenbergText(
+          metadata,
+          Directory('${root.path}/work'),
+          output,
+          (_, paths, destination) async {
+            expect(paths, contains('0/1/1.txt'));
+            final bad = File('${destination.path}/0/1/1.txt')
+              ..parent.createSync(recursive: true);
+            bad.writeAsBytesSync([0xff]);
+          },
+        ),
+        (kept: 0, reused: 0, missing: 2, unsupported: 1, failed: 1),
+      );
+      final archive = CatalogSourceArchive(output);
+      await archive.open();
+      expect(archive.length, 0);
+    },
+  );
+
+  test(
+    'Standard Ebooks text preserves spine order, notes, and unchanged blobs',
+    () async {
+      final root = tempDataDirectory();
+      final opf = Uint8List.fromList(
+        utf8.encode(
+          '''
+<package xmlns="http://www.idpf.org/2007/opf"><manifest>
+ <item id="first" href="text/z.xhtml" media-type="application/xhtml+xml"/>
+ <item id="second" href="text/a.xhtml" media-type="application/xhtml+xml"/>
+ <item id="notes" href="text/notes.xhtml" media-type="application/xhtml+xml"/>
+</manifest><spine><itemref idref="first"/><itemref idref="second"/></spine></package>''',
+        ),
+      );
+      final repo = (
+        name: 'author_book',
+        commit: 'a' * 40,
+        opf: _blob(opf),
+        cover: null as String?,
+      );
+      await archiveStandardEbooksMetadata(root, [repo], (_) async => opf);
+      final files = <String, Uint8List>{
+        for (final name in ['z', 'a', 'notes'])
+          'src/epub/text/$name.xhtml': Uint8List.fromList(
+            utf8.encode(
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><section><h2>$name</h2><p>日本語 &amp; text.</p></section></body></html>',
+            ),
+          ),
+      };
+      Future<Uint8List> fetch(Uri uri) async {
+        if (uri.host == 'api.github.com') {
+          return Uint8List.fromList(
+            utf8.encode(
+              jsonEncode({
+                'truncated': false,
+                'tree': [
+                  for (final entry in files.entries)
+                    {
+                      'type': 'blob',
+                      'path': entry.key,
+                      'sha': _blob(entry.value),
+                    },
+                ],
+              }),
+            ),
+          );
+        }
+        return files[uri.path.split('/').skip(4).join('/')] ??
+            (throw StateError('$uri'));
+      }
+
+      final output = Directory('${root.path}/text');
+      expect(await backfillStandardEbooksText(root, output, fetch), 1);
+      final archive = CatalogSourceArchive(output);
+      await archive.open();
+      final data = (await archive.read(repo.name))!['data'];
+      expect(data['reading_order'], [
+        'src/epub/text/z.xhtml',
+        'src/epub/text/a.xhtml',
+      ]);
+      expect((data['files'] as List).map((f) => f['text']), [
+        'a\n\n日本語 & text.',
+        'notes\n\n日本語 & text.',
+        'z\n\n日本語 & text.',
+      ]);
+      expect(
+        await backfillStandardEbooksText(
+          root,
+          output,
+          (_) async => throw StateError('offline'),
+        ),
+        1,
+      );
+      final next = (
+        name: repo.name,
+        commit: 'b' * 40,
+        opf: repo.opf,
+        cover: repo.cover,
+      );
+      await archiveStandardEbooksMetadata(root, [
+        next,
+      ], (_) async => throw StateError('same OPF'));
+      await backfillStandardEbooksText(
+        root,
+        output,
+        (uri) => uri.host == 'api.github.com'
+            ? fetch(uri)
+            : throw StateError('unchanged blob fetched'),
+      );
+      expect((await archive.read(repo.name))!['data']['commit'], 'b' * 40);
+      files['src/epub/text/z.xhtml'] = Uint8List.fromList(
+        utf8.encode('<html><body>new text</body></html>'),
+      );
+      await archiveStandardEbooksMetadata(root, [
+        (name: repo.name, commit: 'c' * 40, opf: repo.opf, cover: repo.cover),
+      ], (_) async => throw StateError('same OPF'));
+      await expectLater(
+        backfillStandardEbooksText(
+          root,
+          output,
+          (uri) => uri.host == 'api.github.com'
+              ? fetch(uri)
+              : Future.value(Uint8List.fromList([0])),
+        ),
+        throwsFormatException,
+      );
+      expect((await archive.read(repo.name))!['data']['commit'], 'b' * 40);
     },
   );
 }
