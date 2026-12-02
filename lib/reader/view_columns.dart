@@ -62,7 +62,11 @@ class _ReaderColumnsState extends State<_ReaderColumns> {
     final label = first == last
         ? l10n.readerQuietPageOf(first, total)
         : l10n.readerQuietPagesOf(first, last, total);
-    final filter = _pdfPageColorFilter(colors.background, colors.foreground);
+    final filter = _pageColorFilter(
+      model.typography.format,
+      colors.background,
+      colors.foreground,
+    );
     final raster = RawImage(
       key: const ValueKey('reader-columns-raster'),
       image: image,
@@ -73,7 +77,7 @@ class _ReaderColumnsState extends State<_ReaderColumns> {
     );
     final detail = screen.strip != null;
     return ColoredBox(
-      color: _pdfSheetColor(model.typography.theme),
+      color: _rasterSheetColor(model.typography.theme, model.typography.format),
       child: Column(
         children: [
           Container(
@@ -145,7 +149,10 @@ class _ReaderColumnsState extends State<_ReaderColumns> {
                   foregroundPainter: _ColumnsOverflowPainter(
                     screen,
                     _pan,
-                    _pdfSheetColor(model.typography.theme),
+                    _rasterSheetColor(
+                      model.typography.theme,
+                      model.typography.format,
+                    ),
                   ),
                   child: NotificationListener<ScrollNotification>(
                     onNotification: (notification) {

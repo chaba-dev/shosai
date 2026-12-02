@@ -575,7 +575,12 @@ void main() {
       );
       await _open(
         tester,
-        _reader(bridge: bridge, initialPath: manga, initialBookId: 7001),
+        _reader(
+          bridge: bridge,
+          initialPath: manga,
+          initialBookId: 7001,
+          settings: _epub.copyWith(theme: 'dark'),
+        ),
       );
       // The archive opens on the real event loop.
       for (var round = 0; round < 200; round += 1) {
@@ -591,6 +596,18 @@ void main() {
       expect(_button(tester, 'reader-header-typography').enabled, isTrue);
       expect(find.byKey(const ValueKey('reader-header-search')), findsNothing);
       expect(find.byKey(const ValueKey('reader-header-notes')), findsNothing);
+      final page = find.byKey(const ValueKey('reader-page-paint'));
+      final point =
+          tester.getCenter(page) -
+          tester.getTopLeft(find.byKey(harnessBoundaryKey));
+      final pixels = await captureHarnessRgba(tester);
+      final width = tester.getSize(find.byKey(harnessBoundaryKey)).width.ceil();
+      final index = (point.dy.toInt() * width + point.dx.toInt()) * 4;
+      expect(
+        pixels.sublist(index, index + 4),
+        [255, 255, 255, 255],
+        reason: 'Night must not turn the comic fixture raster white to dark',
+      );
     });
 
     testWidgets('a comic in Scroll mode scrolls down its pages on a phone', (

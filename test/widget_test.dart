@@ -154,7 +154,7 @@ void main() {
         ),
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
-        recolorImage: false,
+        format: FlutterBookFormat.pdf,
         anchor: null,
         focus: null,
         savedSelections: const [],
@@ -218,7 +218,7 @@ void main() {
       ),
       backgroundColor: Colors.white,
       foregroundColor: Colors.black,
-      recolorImage: false,
+      format: FlutterBookFormat.pdf,
       anchor: 0,
       focus: 1,
       savedSelections: const [],
@@ -5015,7 +5015,7 @@ void main() {
                 .painter!
             as PagePainter;
     expect(painter.image, same(page));
-    expect(painter.recolorImage, isFalse);
+    expect(painter.format, FlutterBookFormat.pdf);
     expect(painter.paintContent, isFalse);
 
     await tester.pumpWidget(const SizedBox());

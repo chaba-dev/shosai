@@ -411,7 +411,7 @@ void main() {
         surface: page.surface,
         backgroundColor: page.backgroundColor,
         foregroundColor: page.foregroundColor,
-        recolorImage: false,
+        format: FlutterBookFormat.pdf,
         anchor: null,
         focus: null,
         savedSelections: const [],

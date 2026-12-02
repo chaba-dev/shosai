@@ -279,7 +279,8 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
         Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
         target,
         Paint()
-          ..colorFilter = _pdfPageColorFilter(
+          ..colorFilter = _pageColorFilter(
+            widget.model.typography.format,
             colors.background,
             colors.foreground,
           ),
