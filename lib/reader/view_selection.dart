@@ -1627,9 +1627,12 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
     // Keyboard selection may have started while this single tap waited for
     // a possible second tap. It must not dismiss or navigate that selection.
     if (widget.model.selectionPhase != ReaderSelectionPhase.idle) return;
+    // The zone is where the finger went down, as for double-tap zoom, so a
+    // tap that drifts across a zone edge is not routed one way at down (zoom
+    // or not) and the other way at up.
     final pageTap = _ReaderPageTapScope.tap(
       context,
-      details.globalPosition,
+      details.globalPosition + (origin - position),
       details.kind,
     );
     final source = transform.toSource(position);
@@ -2267,11 +2270,31 @@ class _SelectionHandlesPainter extends CustomPainter {
 /// Keep the recognizer installed while selection changes. Disposing a pending
 /// double tap during a build would release its held single tap during build.
 class _ReaderPdfDoubleTap extends DoubleTapGestureRecognizer {
-  _ReaderPdfDoubleTap({super.supportedDevices});
+  _ReaderPdfDoubleTap({Set<ui.PointerDeviceKind>? supportedDevices})
+    : this._(_PressAdmission(), supportedDevices);
 
+  // A refused press must go through the base class's own refusal, which ends
+  // any pending first tap, so a later tap cannot pair with a tap made before
+  // it. The base class refuses presses through its button filter.
+  _ReaderPdfDoubleTap._(
+    this._admission,
+    Set<ui.PointerDeviceKind>? supportedDevices,
+  ) : super(
+        supportedDevices: supportedDevices,
+        allowedButtonsFilter: (buttons) =>
+            _admission.allowed && buttons == kPrimaryButton,
+      );
+
+  final _PressAdmission _admission;
   bool Function(PointerDownEvent)? enabled;
 
   @override
-  bool isPointerAllowed(PointerDownEvent event) =>
-      super.isPointerAllowed(event) && (enabled?.call(event) ?? false);
+  bool isPointerAllowed(PointerDownEvent event) {
+    _admission.allowed = enabled?.call(event) ?? false;
+    return super.isPointerAllowed(event);
+  }
+}
+
+final class _PressAdmission {
+  bool allowed = false;
 }

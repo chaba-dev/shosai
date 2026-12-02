@@ -350,8 +350,9 @@ second text layout. The saved place is the visible original page and x+y point,
 including detail panning over a textless figure; switching fits or reopening
 keeps it. A double tap on a fitted column opens
 Columns there; a double tap in Columns returns to Fit page. On PDFs and comics,
-double tap belongs to the middle half of the page: a touch tap in the outer
-quarters turns at once, so quick taps there turn as many pages. Phones without a
+double tap belongs to the middle half of the page wherever the outer quarters
+turn pages: a touch tap there turns at once, so quick taps turn as many pages.
+Where edge taps do not turn (such as Columns detail), double tap works anywhere. Phones without a
 saved fit choice sample the first three pages: two or more columns opens
 Columns, otherwise Fit width. Tablets and desktops keep Fit page unless the
 reader chooses otherwise. A paper's saved Aa choice wins over the Settings default;

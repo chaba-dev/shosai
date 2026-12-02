@@ -1284,6 +1284,69 @@ void main() {
       });
     }
 
+    testWidgets('a turn-zone tap between two middle taps is no double tap', (
+      tester,
+    ) async {
+      _setView(tester, const Size(390, 800));
+      await _open(
+        tester,
+        _reader(bridge: _ChromeBridge(), initialPath: '/books/atlas.pdf'),
+      );
+      await tester.pumpAndSettle();
+      final area = tester.getRect(
+        find.byKey(const ValueKey('reader-page-tap-area')),
+      );
+      final boundary = area.left + area.width * .25;
+      // Middle, previous-page edge, middle: within double-tap time and
+      // distance of each other, but no two middle taps in a row.
+      for (final x in [boundary + 4, boundary - 4, boundary + 4]) {
+        await tester.tapAt(Offset(x, area.center.dy));
+        await tester.pump(const Duration(milliseconds: 70));
+      }
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reader-fit-contain')), findsOneWidget);
+    });
+
+    for (final fromEdge in [true, false]) {
+      testWidgets('a tap is routed by where it went down '
+          '(${fromEdge ? 'edge to middle' : 'middle to edge'})', (
+        tester,
+      ) async {
+        _setView(tester, const Size(390, 800));
+        await _open(
+          tester,
+          _reader(bridge: _ChromeBridge(), initialPath: '/books/atlas.pdf'),
+        );
+        await tester.pumpAndSettle();
+        String folio() => tester
+            .widget<Text>(find.byKey(const ValueKey('reader-folio')))
+            .data!;
+        final area = tester.getRect(
+          find.byKey(const ValueKey('reader-page-tap-area')),
+        );
+        final boundary = area.left + area.width * .75;
+        // Within tap slop, across the next-page zone's edge.
+        final edge = Offset(boundary + 1, area.center.dy);
+        final middle = Offset(boundary - 1, area.center.dy);
+        final gesture = await tester.startGesture(fromEdge ? edge : middle);
+        await gesture.moveTo(fromEdge ? middle : edge);
+        await gesture.up();
+        for (var frame = 0; frame < 6; frame++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        // A press that began at the edge turns at once; one that began in
+        // the middle never turns, even after the double-tap timeout.
+        expect(folio(), fromEdge ? 'page 2 of 3' : 'page 1 of 3');
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+        expect(folio(), fromEdge ? 'page 2 of 3' : 'page 1 of 3');
+      });
+    }
+
     for (final rtl in [false, true]) {
       testWidgets('phone PDF swipes turn in book order (RTL: $rtl)', (
         tester,
