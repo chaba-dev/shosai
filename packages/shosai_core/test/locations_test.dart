@@ -9,6 +9,53 @@ import 'support/temp_store.dart';
 
 void main() {
   test(
+    'unpreviewed batches respect scope and advance past unread failures',
+    () async {
+      final t = await TempLibrary.create();
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('allowed', 'Allowed');
+      await locations.connect('other', 'Other');
+      final entries = [
+        for (var i = 0; i < 121; i++)
+          LocationEntry(
+            key: '$i'.padLeft(3, '0'),
+            name: '$i.cbz',
+            isDirectory: false,
+            size: i + 1,
+            revision: 'v1',
+          ),
+      ];
+      await locations.scan('allowed', generation, entries);
+      await locations.scan('other', 1, [entries.first]);
+      await locations.savePreview(
+        'allowed',
+        generation,
+        entries.first,
+        const BookMetadata(),
+      );
+      final first = await locations.unpreviewedFiles(['allowed']);
+      expect(first, hasLength(50));
+      expect(first.first, (locationId: 'allowed', key: '001'));
+      // None of this batch acquired a preview; a cursor must still progress.
+      final second = await locations.unpreviewedFiles([
+        'allowed',
+      ], after: first.last);
+      final last = await locations.unpreviewedFiles([
+        'allowed',
+      ], after: second.last);
+      expect(second, hasLength(50));
+      expect(last, hasLength(20));
+      expect({...first, ...second, ...last}, hasLength(120));
+      expect(last.last, (locationId: 'allowed', key: '120'));
+      expect(
+        await locations.unpreviewedFiles(['allowed'], after: last.last),
+        isEmpty,
+      );
+      expect(await locations.unpreviewedFiles([]), isEmpty);
+    },
+  );
+
+  test(
     'revalidation clears only failed links with identical full contents',
     () async {
       final t = await TempLibrary.create();

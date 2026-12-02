@@ -140,7 +140,6 @@ final class LibraryFolders {
   final Map<String, int> _generations = {};
   List<LibraryConnection> _grants = const [];
   List<LibraryConnection> _releases = const [];
-  List<LibrarySourceFile> _catalog = const [];
   Map<String, LocationFailure?> _scanFailures = const {};
   Map<String, LocationFailure?> _refreshFailures = const {};
 
@@ -239,17 +238,26 @@ final class LibraryFolders {
       )
       .toList();
 
-  Future<List<LibrarySourceFile>> _savedCatalog(
-    List<LibraryConnection> grants,
-  ) async {
+  Future<List<LibrarySourceFile>> _storedFiles(
+    List<LibraryConnection> grants, {
+    List<BookLocator>? locators,
+  }) async {
     final labels = {
       for (final grant in grants.where(_scans)) grant.id: grant.label,
     };
-    return _withPreviews([
-      for (final file in await _locations.catalog())
+    final previews = await _locations.previews(locators: locators);
+    return [
+      for (final file in await _locations.catalog(locators: locators))
         if (labels[file.locationId] case final label?)
-          LibrarySourceFile(file.locationId, label, file.entry),
-    ]);
+          LibrarySourceFile(
+            file.locationId,
+            label,
+            file.entry,
+            failure: _scanFailures[file.locationId],
+            preview:
+                previews[(locationId: file.locationId, key: file.entry.key)],
+          ),
+    ];
   }
 
   Future<void> _refresh(
@@ -644,13 +652,6 @@ final class LibraryFolders {
     );
     final book = item.book;
     await _cache.withFile(book, () => File(path).openRead(), (_) async {});
-    _catalog = List.unmodifiable(
-      _catalog.where(
-        (file) =>
-            file.locationId != locationId ||
-            !matches.any((e) => e.key == file.entry.key),
-      ),
-    );
     return (book: (await _library.get(book.id))!, existing: item.existing);
   }
 
@@ -933,10 +934,6 @@ final class LibraryFolders {
       },
     );
     _grants = List.unmodifiable(grants);
-    _catalog = List.unmodifiable([
-      for (final file in _catalog)
-        file.locationId == id ? file._withSource(name) : file,
-    ]);
   });
 
   Future<void> configure(String id, {String? directory, String? label}) =>
@@ -949,9 +946,6 @@ final class LibraryFolders {
           for (final item in _grants) item.id == id ? next : item,
         ]);
         _cancelPreviews(id);
-        _catalog = List.unmodifiable(
-          _catalog.where((file) => file.locationId != id),
-        );
         await _locations.clearCatalog(id);
         _discovered = false;
       });
@@ -977,14 +971,71 @@ final class LibraryFolders {
     )?
     onBatch,
   }) => _serial(() async {
+    await _discover(
+      refresh: refresh,
+      cancellation: cancellation,
+      onProgress: onProgress,
+      onCached: onCached == null
+          ? null
+          : (_) async => onCached(await sourceFiles(null)),
+      onBatch: onBatch,
+    );
+    return _storedFiles(_grants);
+  });
+
+  /// Scan into SQLite and return connection IDs, not the entire catalog.
+  /// The cached callback may read [sourceFiles], which never joins this queue.
+  Future<List<String>> discoverLocations({
+    bool refresh = false,
+    CancellationToken? cancellation,
+    void Function(LibraryDiscoveryProgress progress)? onProgress,
+    Future<void> Function(List<String>)? onCached,
+    void Function(String, List<String>, List<LibrarySourceFile>)? onBatch,
+  }) => _serial(() async {
+    await _discover(
+      refresh: refresh,
+      cancellation: cancellation,
+      onProgress: onProgress,
+      onCached: onCached,
+      onBatch: onBatch,
+    );
+    return List.unmodifiable(_scanned.map((grant) => grant.id));
+  });
+
+  /// The permitted source scope, without opening providers or joining a scan.
+  Future<List<String>> sourceLocations() async {
+    final raw = await _preferences.get('device.library.folders');
+    return [
+      if (raw != null)
+        for (final grant in _decodeGrants(raw).where(_scans)) grant.id,
+    ];
+  }
+
+  /// Read only requested, currently permitted source records without opening
+  /// providers or re-entering the serialized scan that requested a cached page.
+  Future<List<LibrarySourceFile>> sourceFiles(
+    List<BookLocator>? locators,
+  ) async {
+    final raw = await _preferences.get('device.library.folders');
+    return _storedFiles(
+      raw == null ? [] : _decodeGrants(raw),
+      locators: locators,
+    );
+  }
+
+  Future<void> _discover({
+    required bool refresh,
+    CancellationToken? cancellation,
+    void Function(LibraryDiscoveryProgress progress)? onProgress,
+    Future<void> Function(List<String>)? onCached,
+    void Function(String, List<String>, List<LibrarySourceFile>)? onBatch,
+  }) async {
     cancellation.throwIfCancelled();
-    List<LibrarySourceFile>? saved;
     if (onCached != null && (!_discovered || refresh)) {
       final raw = await _preferences.get('device.library.folders');
       final grants = raw == null ? <LibraryConnection>[] : _decodeGrants(raw);
       if (grants.any(_scans)) {
-        saved = await _savedCatalog(grants);
-        await onCached(saved);
+        await onCached([for (final grant in grants.where(_scans)) grant.id]);
         cancellation.throwIfCancelled();
       }
     }
@@ -993,14 +1044,9 @@ final class LibraryFolders {
     if (refresh && wasLoaded) {
       await _refresh(_grants, cancellation: cancellation);
     }
-    if (_discovered && !refresh) {
-      // A removal since the last scan can hide a file listed then.
-      _catalog = List.unmodifiable(await _listed(_catalog));
-      return _catalog;
-    }
+    if (_discovered && !refresh) return;
     _discovered = false;
-    final baseline = saved ?? await _savedCatalog(_grants);
-    final next = <LibrarySourceFile>[];
+    final baseline = await _locations.catalogLocations();
     final failures = <String, LocationFailure?>{};
     final scanned = _scanned;
     for (final grant in scanned) {
@@ -1018,8 +1064,7 @@ final class LibraryFolders {
       report();
       try {
         final location = await _provider(grant.provider).open(grant);
-        final provisional =
-            onBatch != null && !baseline.any((f) => f.locationId == grant.id);
+        final provisional = onBatch != null && !baseline.contains(grant.id);
         var count = 0;
         await for (final page in _discoveryPages(
           location,
@@ -1066,81 +1111,28 @@ final class LibraryFolders {
           report();
         }
         cancellation.throwIfCancelled();
-        final known = await _locations.scan(
-          grant.id,
+        await _locations.scan(grant.id, generation, entries.values.toList());
+        await _locations.hideRemovedCopies(
+          location,
           generation,
-          entries.values.toList(),
+          cancellation: cancellation,
         );
-        known.addAll(
-          await _locations.hideRemovedCopies(
-            location,
-            generation,
-            cancellation: cancellation,
-          ),
-        );
-        next.addAll([
-          for (final entry in entries.values)
-            if (!known.contains(entry.key))
-              LibrarySourceFile(grant.id, grant.label, entry),
-        ]);
       } on LocationException catch (error) {
         onBatch?.call(grant.id, const [], const []);
         failures[grant.id] = error.failure;
         await _locations.unavailable(grant.id, generation, error.failure);
-        next.addAll([
-          for (final file in baseline)
-            if (file.locationId == grant.id)
-              LibrarySourceFile(
-                file.locationId,
-                file.source,
-                file.entry,
-                failure: error.failure,
-              ),
-        ]);
       } on CoreException catch (error) {
         if (error.kind == CoreErrorKind.cancelled) rethrow;
         onBatch?.call(grant.id, const [], const []);
         failures[grant.id] = null;
         // An invalid or over-limit source must not hide other connections or
-        // local books, nor reconcile unseen files as missing.
-        next.addAll(baseline.where((file) => file.locationId == grant.id));
+        // local books, nor reconcile unseen files as missing. SQLite retains
+        // the last complete listing.
       }
     }
     cancellation.throwIfCancelled();
-    _catalog = List.unmodifiable(await _withPreviews(await _listed(next)));
     _scanFailures = Map.unmodifiable(failures);
     _discovered = true;
-    return _catalog;
-  });
-
-  /// The files among [files] still offered in the stored catalog, at the size
-  /// and revision they were listed with: hidden files, and ones that may be
-  /// removed content not yet read, are left out.
-  Future<List<LibrarySourceFile>> _listed(List<LibrarySourceFile> files) async {
-    final offered = {
-      for (final file in await _locations.catalog())
-        (file.locationId, file.entry.key, file.entry.size, file.entry.revision),
-    };
-    return [
-      for (final file in files)
-        if (offered.contains((
-          file.locationId,
-          file.entry.key,
-          file.entry.size,
-          file.entry.revision,
-        )))
-          file,
-    ];
-  }
-
-  /// [files] with the previews stored for them.
-  Future<List<LibrarySourceFile>> _withPreviews(
-    List<LibrarySourceFile> files,
-  ) async {
-    final previews = await _locations.previews();
-    return [
-      for (final file in files) file._withPreview(previews[file.locator]),
-    ];
   }
 
   /// The preview cover of the unopened file at [locator], or null.
@@ -1164,6 +1156,8 @@ final class LibraryFolders {
   Future<void> previewSourceFiles(
     List<LibrarySourceFile> files, {
     required void Function(LibrarySourceFile file) onPreviewed,
+    bool Function(LibrarySourceFile file)? shouldPreview,
+    void Function(LibrarySourceFile file)? onAttempted,
     CancellationToken? cancellation,
     int concurrency = sourcePreviewConcurrency,
   }) async {
@@ -1189,6 +1183,7 @@ final class LibraryFolders {
       if (generation == null || grant == null || !_scans(grant)) return;
       final token = tokenFor(id);
       if (token.isCancelled) return;
+      if (!(shouldPreview?.call(file) ?? true)) return;
       BookMetadata metadata;
       try {
         final location = await locations.putIfAbsent(
@@ -1206,9 +1201,11 @@ final class LibraryFolders {
       } catch (_) {
         // Unreachable now (offline, revoked) or failing in its adapter: left
         // for a later pass, and the other files still get theirs.
+        if (!token.isCancelled) onAttempted?.call(file);
         return;
       }
       if (token.isCancelled) return;
+      onAttempted?.call(file);
       final saved = await _locations.savePreview(
         id,
         generation,
@@ -1216,17 +1213,7 @@ final class LibraryFolders {
         metadata,
       );
       if (saved == null) return;
-      // Merged into the current entry, which may carry a name the source
-      // was given while this preview was read.
-      var previewed = file._withPreview(saved);
-      _catalog = List.unmodifiable([
-        for (final known in _catalog)
-          known.locator == file.locator &&
-                  known.entry.size == file.entry.size &&
-                  known.entry.revision == file.entry.revision
-              ? previewed = known._withPreview(saved)
-              : known,
-      ]);
+      final previewed = file._withSource(_grant(id).label)._withPreview(saved);
       if (!token.isCancelled) onPreviewed(previewed);
     }
 
@@ -1248,6 +1235,35 @@ final class LibraryFolders {
         }
       }
     }
+  }
+
+  /// Continue metadata discovery beyond displayed pages, retaining at most one
+  /// keyset batch. A failed file is revisited on the next pass, not in a loop.
+  Future<BookLocator?> previewCatalogBatch({
+    BookLocator? after,
+    required void Function(LibrarySourceFile file) onPreviewed,
+    bool Function(LibrarySourceFile file)? shouldPreview,
+    void Function(LibrarySourceFile file)? onAttempted,
+    required CancellationToken cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final keys = await _locations.unpreviewedFiles(
+      await sourceLocations(),
+      after: after,
+    );
+    cancellation.throwIfCancelled();
+    if (keys.isEmpty) return null;
+    final files = await sourceFiles(keys);
+    cancellation.throwIfCancelled();
+    await previewSourceFiles(
+      files,
+      onPreviewed: onPreviewed,
+      shouldPreview: shouldPreview,
+      onAttempted: onAttempted,
+      cancellation: cancellation,
+    );
+    cancellation.throwIfCancelled();
+    return keys.last;
   }
 
   /// Optimized providers own server pagination; others retain the bounded
@@ -1546,11 +1562,6 @@ final class LibraryFolders {
       },
       name: entry.name,
       cancellation: cancellation,
-    );
-    _catalog = List.unmodifiable(
-      _catalog.where(
-        (file) => file.locationId != id || file.entry.key != entry.key,
-      ),
     );
     if (!grouped) throw EditionAdmissionConflict.addedSeparately;
     return book;

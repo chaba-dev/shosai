@@ -687,6 +687,31 @@ DROP TABLE book_file_cache;
 ALTER TABLE book_file_cache_v23 RENAME TO book_file_cache;
 CREATE INDEX book_file_cache_lru_idx ON book_file_cache(kept, accessed);
 ''', rebuildsReferencedTables: true),
+  Migration(24, 'persistent edition paging prototype', '''
+-- Derived, rebuildable state; source records and manual decisions stay owners.
+CREATE TABLE edition_page_state (
+    dirty INTEGER NOT NULL, scope TEXT NOT NULL, all_visible INTEGER NOT NULL,
+    book_count INTEGER NOT NULL);
+INSERT INTO edition_page_state VALUES(1, '', 0, 0);
+CREATE TABLE edition_pages (
+    id TEXT PRIMARY KEY, title BLOB, author BLOB, missing_author INTEGER,
+    recent TEXT, formats INTEGER, payload TEXT);
+CREATE INDEX edition_pages_title ON edition_pages(title, id);
+CREATE INDEX edition_pages_author ON edition_pages(missing_author, author, title, id);
+CREATE INDEX edition_pages_recent ON edition_pages(recent DESC, title, id);
+CREATE TABLE edition_page_files(location TEXT, locator TEXT, id TEXT,
+    PRIMARY KEY(location, locator));
+CREATE INDEX edition_page_files_id ON edition_page_files(id);
+CREATE TABLE edition_page_keys(key TEXT, id TEXT, PRIMARY KEY(key, id));
+CREATE INDEX edition_page_keys_id ON edition_page_keys(id);
+CREATE TABLE edition_page_search(id TEXT, text TEXT);
+CREATE INDEX edition_page_search_id ON edition_page_search(id);
+CREATE TABLE edition_page_dirty(location TEXT, locator TEXT,
+    PRIMARY KEY(location, locator));
+'''),
+  Migration(25, 'edition page snapshot generation', '''
+ALTER TABLE edition_page_state ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

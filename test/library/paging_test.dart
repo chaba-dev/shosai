@@ -220,6 +220,16 @@ void main() {
     position.jumpTo(position.maxScrollExtent);
     await tester.pump();
     expect(bridge.offsets, [0, 50]);
+
+    // A different query starts at its first result even when it finishes
+    // before a loading skeleton can replace the previous scrolled grid.
+    bridge.serve = (_, _) =>
+        FlutterLibraryPage(books: _books(201, 50), hasMore: false);
+    await tester.enterText(find.byType(ShadInput), 'Book');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(scrollable()).position.pixels, 0);
+    expect(_cardTitle('Book 201'), findsOneWidget);
   });
 
   testWidgets('exhaustion stops the paging trigger', (tester) async {
