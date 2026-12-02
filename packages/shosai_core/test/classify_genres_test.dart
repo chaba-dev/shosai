@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:shosai_core/catalog.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -484,10 +487,13 @@ void main() {
   test('Aozora evidence is fetched once per card and text', () async {
     final cache = Directory('${tempDataDirectory().path}/aozora');
     var fetches = 0;
-    final fetch = cachedAozora(cache, (card, xhtml) async {
+    Future<Map<String, Object?>> source(Uri card, Uri xhtml) async {
       fetches++;
       return {'opening_text': 'Spring rain $fetches.'};
-    });
+    }
+
+    final evidence = AozoraEvidence(cache);
+    final fetch = evidence.through(source);
     final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
     final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
     expect(await fetch(card, text), {'opening_text': 'Spring rain 1.'});
@@ -496,6 +502,243 @@ void main() {
     // A moved text is new evidence.
     await fetch(card, text.replace(path: '/cards/1/files/4_2.html'));
     expect(fetches, 2);
+
+    // Kept as sorted JSON lines a later run reads back, even when the run
+    // stopped before writing them in order or mid-line.
+    final lines = [
+      for (final file in cache.listSync().whereType<File>())
+        ...file.readAsLinesSync(),
+    ];
+    expect(lines, hasLength(2));
+    final shard = cache.listSync().whereType<File>().first;
+    shard.writeAsStringSync('{"card":', mode: FileMode.append);
+    final reread = AozoraEvidence(cache).through(source);
+    expect(await reread(card, text), {'opening_text': 'Spring rain 1.'});
+    expect(fetches, 2);
+    evidence.write();
+    final names = [
+      for (final file in cache.listSync().whereType<File>())
+        file.uri.pathSegments.last,
+    ]..sort();
+    expect(names, hasLength(16));
+    expect(names.first, '0.jsonl');
+    for (final name in names) {
+      final keys = [
+        for (final line in File('${cache.path}/$name').readAsLinesSync())
+          (jsonDecode(line) as Map)['card'] as String,
+      ];
+      expect(keys.every((key) => key.isNotEmpty), isTrue);
+    }
+  });
+
+  test('Retry-After holds every Aozora worker', () async {
+    final gate = AozoraGate(interval: const Duration(milliseconds: 10));
+    final sent = <(DateTime, Uri)>[];
+    DateTime? limited;
+    final fetch = aozoraFetcher(gate, (uri) async {
+      sent.add((DateTime.now(), uri));
+      if (limited == null) {
+        limited = DateTime.now();
+        throw HttpStatusException(429, uri, const Duration(seconds: 1));
+      }
+      return Uint8List.fromList(utf8.encode('<html></html>'));
+    }, retryBase: const Duration(milliseconds: 10));
+    Uri card(int i) =>
+        Uri.parse('https://www.aozora.gr.jp/cards/1/card$i.html');
+    Uri text(int i) =>
+        Uri.parse('https://www.aozora.gr.jp/cards/1/files/$i.html');
+    await Future.wait([for (var i = 0; i < 3; i++) fetch(card(i), text(i))]);
+    // Nothing, from any worker, until the second Aozora asked for is over.
+    final after = [for (final (at, _) in sent.skip(1)) at.difference(limited!)];
+    expect(after, hasLength(6));
+    expect(
+      after.every((wait) => wait >= const Duration(milliseconds: 990)),
+      isTrue,
+      reason: '$after',
+    );
+  });
+
+  test('a long Retry-After stops Aozora, but kept evidence stays', () async {
+    final cache = Directory('${tempDataDirectory().path}/aozora');
+    final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
+    await AozoraEvidence(cache).through((_, _) async => {'opening_text': 'A'})(
+      card,
+      text,
+    );
+    final gate = AozoraGate(interval: Duration.zero);
+    var requests = 0;
+    final fetch = AozoraEvidence(cache).through(
+      aozoraFetcher(gate, (uri) async {
+        requests++;
+        throw HttpStatusException(503, uri, const Duration(minutes: 5));
+      }),
+    );
+    final other = card.replace(path: '/cards/1/card5.html');
+    await expectLater(fetch(other, text), throwsA(isA<HttpStatusException>()));
+    expect(gate.stopped, isNotNull);
+    await expectLater(fetch(other, text), throwsA(isA<AozoraStopped>()));
+    expect(requests, 1);
+    expect(await fetch(card, text), {'opening_text': 'A'});
+  });
+
+  test('a cut inside a character is dropped before the next append', () async {
+    final cache = Directory('${tempDataDirectory().path}/aozora')
+      ..createSync(recursive: true);
+    final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
+    await AozoraEvidence(cache).through((_, _) async => {'opening_text': '春雨'})(
+      card,
+      text,
+    );
+    final shard = cache.listSync().whereType<File>().singleWhere(
+      (file) => file.lengthSync() > 0,
+    );
+    final whole = utf8.encode('{"card":"x","xhtml":"y","context":{"o":"メロス"}}');
+    // Cut in the middle of a three-byte character.
+    shard.writeAsBytesSync(
+      whole.sublist(0, whole.length - 8),
+      mode: FileMode.append,
+    );
+    final evidence = AozoraEvidence(cache);
+    expect(shard.readAsStringSync().endsWith('\n'), isTrue);
+    // Find a second work in the same shard, so the append lands there.
+    var other = card;
+    for (var i = 0; ; i++) {
+      other = card.replace(path: '/cards/1/card9$i.html');
+      final key = sha256.convert(utf8.encode('$other\n$text')).toString();
+      if (shard.path.endsWith('${key[0]}.jsonl')) break;
+    }
+    await evidence.through((_, _) async => {'opening_text': '勇者'})(other, text);
+    final reread = AozoraEvidence(
+      cache,
+    ).through((_, _) async => throw StateError('fetched again'));
+    expect(await reread(card, text), {'opening_text': '春雨'});
+    expect(await reread(other, text), {'opening_text': '勇者'});
+
+    // A complete line that is not valid evidence is refused.
+    shard.writeAsStringSync('not json\n', mode: FileMode.append);
+    expect(() => AozoraEvidence(cache), throwsFormatException);
+  });
+
+  test('a last failed try still holds every worker', () async {
+    final gate = AozoraGate(interval: Duration.zero);
+    final sent = <DateTime>[];
+    final fetch = aozoraFetcher(gate, (uri) async {
+      sent.add(DateTime.now());
+      if (uri.path.contains('card1')) {
+        throw HttpStatusException(500, uri, const Duration(seconds: 1));
+      }
+      return Uint8List.fromList(utf8.encode('<html></html>'));
+    }, retryBase: Duration.zero);
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/1.html');
+    await expectLater(
+      fetch(Uri.parse('https://www.aozora.gr.jp/cards/1/card1.html'), text),
+      throwsA(isA<HttpStatusException>()),
+    );
+    final failedAt = sent.last;
+    // The run waits out the cooldown before it exits, so the next batch's
+    // process does not start inside it.
+    await gate.cooldown();
+    expect(
+      DateTime.now().difference(failedAt),
+      greaterThanOrEqualTo(const Duration(milliseconds: 990)),
+    );
+    await fetch(Uri.parse('https://www.aozora.gr.jp/cards/1/card2.html'), text);
+    expect(
+      sent.last.difference(failedAt),
+      greaterThanOrEqualTo(const Duration(milliseconds: 990)),
+    );
+  });
+
+  test('failures in a row stop live fetches but never kept ones', () async {
+    final cache = Directory('${tempDataDirectory().path}/aozora');
+    final kept = Uri.parse('https://www.aozora.gr.jp/cards/1/card0.html');
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/1.html');
+    await AozoraEvidence(cache).through((_, _) async => {'opening_text': 'A'})(
+      kept,
+      text,
+    );
+    final gate = AozoraGate(interval: Duration.zero);
+    var requests = 0;
+    final fetch = AozoraEvidence(cache).through(
+      aozoraFetcher(gate, (uri) async {
+        requests++;
+        throw HttpStatusException(404, uri, null);
+      }),
+    );
+    for (var i = 1; i <= 10; i++) {
+      await expectLater(
+        fetch(Uri.parse('https://www.aozora.gr.jp/cards/1/card$i.html'), text),
+        throwsA(isA<HttpStatusException>()),
+      );
+    }
+    expect(gate.stopped, isNotNull);
+    await expectLater(
+      fetch(Uri.parse('https://www.aozora.gr.jp/cards/1/card11.html'), text),
+      throwsA(isA<AozoraStopped>()),
+    );
+    expect(requests, 10);
+    expect(await fetch(kept, text), {'opening_text': 'A'});
+  });
+
+  test('texts that do not decode count as failed works', () async {
+    final gate = AozoraGate(interval: Duration.zero);
+    var requests = 0;
+    final fetch = aozoraFetcher(gate, (uri) async {
+      requests++;
+      return uri.path.contains('files')
+          ? Uint8List.fromList([0x81])
+          : Uint8List.fromList(utf8.encode('<html></html>'));
+    });
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/1.html');
+    for (var i = 1; i <= 10; i++) {
+      await expectLater(
+        fetch(Uri.parse('https://www.aozora.gr.jp/cards/1/card$i.html'), text),
+        throwsA(isNot(isA<AozoraStopped>())),
+      );
+    }
+    expect(gate.stopped, isNotNull);
+    expect(requests, 20);
+  });
+
+  test('evidence rows need both URLs and nothing else', () {
+    final cache = Directory('${tempDataDirectory().path}/aozora')
+      ..createSync(recursive: true);
+    for (final row in [
+      {'card': '', 'xhtml': '', 'context': {}},
+      {'card': 'a', 'xhtml': 'b', 'context': {}, 'extra': 1},
+    ]) {
+      final card = row['card'] as String, xhtml = row['xhtml'] as String;
+      final part = sha256.convert(utf8.encode('$card\n$xhtml')).toString()[0];
+      File(
+        '${cache.path}/$part.jsonl',
+      ).writeAsStringSync('${jsonEncode(row)}\n');
+      expect(() => AozoraEvidence(cache), throwsFormatException);
+      File('${cache.path}/$part.jsonl').deleteSync();
+    }
+  });
+
+  test('workers missing the same work share one fetch', () async {
+    final cache = Directory('${tempDataDirectory().path}/aozora');
+    var fetches = 0;
+    final release = Completer<void>();
+    final fetch = AozoraEvidence(cache).through((_, _) async {
+      fetches++;
+      await release.future;
+      return {'opening_text': 'A'};
+    });
+    final card = Uri.parse('https://www.aozora.gr.jp/cards/1/card4.html');
+    final text = Uri.parse('https://www.aozora.gr.jp/cards/1/files/4.html');
+    final both = Future.wait([fetch(card, text), fetch(card, text)]);
+    release.complete();
+    await both;
+    expect(fetches, 1);
+    final lines = [
+      for (final file in cache.listSync().whereType<File>())
+        ...file.readAsLinesSync(),
+    ];
+    expect(lines, hasLength(1));
   });
 
   test('a Jev reply without an answers object is a failed ask', () {
