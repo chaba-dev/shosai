@@ -1,5 +1,25 @@
 {
   "@@locale": "en",
+  "librarySeriesBadge": "Series",
+  "librarySeriesProgress": "{read} of {total} read",
+  "@librarySeriesProgress": {
+    "placeholders": {"read": {"type": "int"}, "total": {"type": "int"}}
+  },
+  "librarySeriesCandidatesHint": "These books share a series name but list no author. Group them to read them as one series.",
+  "librarySeriesCandidateBooks": "{count, plural, =1{1 book} other{{count} books}}",
+  "@librarySeriesCandidateBooks": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "librarySeriesCandidateRunBooks": "Volume {run} · {count, plural, =1{1 book} other{{count} books}}",
+  "@librarySeriesCandidateRunBooks": {
+    "description": "A series candidate's ComicInfo Volume, which tells runs with one name apart, and its book count.",
+    "placeholders": {"run": {"type": "String"}, "count": {"type": "int"}}
+  },
+  "librarySeriesGroupAction": "Group as series",
+  "librarySeriesPosition": "Book {number}",
+  "@librarySeriesPosition": {
+    "placeholders": {"number": {"type": "String"}}
+  },
   "libraryTitle": "Library",
   "@libraryTitle": {
     "description": "Iced reference key: library (crates/shosai-app/locales/en-US/main.ftl)."

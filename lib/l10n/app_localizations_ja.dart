@@ -9,6 +9,36 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
+  String get librarySeriesBadge => 'シリーズ';
+
+  @override
+  String librarySeriesProgress(int read, int total) {
+    return '$total冊中$read冊読了';
+  }
+
+  @override
+  String get librarySeriesCandidatesHint =>
+      'これらの本はシリーズ名が同じですが、著者がありません。まとめると1つのシリーズとして読めます。';
+
+  @override
+  String librarySeriesCandidateBooks(int count) {
+    return '$count冊';
+  }
+
+  @override
+  String librarySeriesCandidateRunBooks(String run, int count) {
+    return 'ボリューム $run・$count冊';
+  }
+
+  @override
+  String get librarySeriesGroupAction => 'シリーズにまとめる';
+
+  @override
+  String librarySeriesPosition(String number) {
+    return '第$number巻';
+  }
+
+  @override
   String get libraryTitle => 'ライブラリ';
 
   @override

@@ -1,5 +1,12 @@
 {
   "@@locale": "ja",
+  "librarySeriesBadge": "シリーズ",
+  "librarySeriesProgress": "{total}冊中{read}冊読了",
+  "librarySeriesCandidatesHint": "これらの本はシリーズ名が同じですが、著者がありません。まとめると1つのシリーズとして読めます。",
+  "librarySeriesCandidateBooks": "{count}冊",
+  "librarySeriesCandidateRunBooks": "ボリューム {run}・{count}冊",
+  "librarySeriesGroupAction": "シリーズにまとめる",
+  "librarySeriesPosition": "第{number}巻",
   "libraryTitle": "ライブラリ",
   "libraryCheckingSource": "{source}を確認中",
   "libraryDiscoveryCount": "接続先 {index}/{total} · {books}冊を検出",

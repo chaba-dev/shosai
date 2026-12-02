@@ -303,6 +303,8 @@ class LibraryCollection extends StatelessWidget {
     required this.openBook,
     this.openSourceFile,
     this.openEdition,
+    this.openSeries,
+    this.acceptSeries,
     required this.openNotes,
     required this.removeBook,
     this.keepBook,
@@ -328,6 +330,10 @@ class LibraryCollection extends StatelessWidget {
   final ValueChanged<FlutterLibraryBook> openBook;
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
+  final ValueChanged<SeriesSummary>? openSeries;
+
+  /// Groups a creator-less ComicInfo series; null hides the offer.
+  final ValueChanged<SeriesCandidate>? acceptSeries;
 
   /// The hero's Notes action: the Notes place.
   final VoidCallback openNotes;
@@ -373,7 +379,12 @@ class LibraryCollection extends StatelessWidget {
       cancelImport: cancelImport,
     ),
     LibraryCollectionState.ready => _LibraryGrid(
-      key: ValueKey((model.query, model.format, model.sort)),
+      key: ValueKey((
+        model.query,
+        model.format,
+        model.sort,
+        model.activeSeries?.id,
+      )),
       model: model,
       openBookIds: openBookIds,
       sortBooks: sortBooks,
@@ -381,6 +392,8 @@ class LibraryCollection extends StatelessWidget {
       openBook: openBook,
       openSourceFile: openSourceFile,
       openEdition: openEdition,
+      openSeries: openSeries,
+      acceptSeries: acceptSeries,
       openNotes: openNotes,
       removeBook: removeBook,
       keepBook: keepBook,
@@ -572,6 +585,87 @@ double _textWidth(BuildContext context, String text, TextStyle style) {
 /// The reference draws the alert bar without an action; the retry is the
 /// retained recovery path for the same failure, so it keeps the shared control
 /// height instead of shrinking to the bar.
+/// Creator-less ComicInfo series the shelf leaves as separate books until the
+/// reader groups them (RFD 24): one row per series name, with its book count
+/// and **Group as series**.
+class _SeriesCandidates extends StatelessWidget {
+  const _SeriesCandidates({
+    required this.candidates,
+    required this.enabled,
+    required this.accept,
+  });
+
+  final List<SeriesCandidate> candidates;
+  final bool enabled;
+  final ValueChanged<SeriesCandidate> accept;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    return Semantics(
+      container: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.librarySeriesCandidatesHint,
+            style: shellInterfaceStyle(
+              13,
+              18,
+            ).copyWith(color: palette.inkMuted),
+          ),
+          for (final candidate in candidates)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: palette.line)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            candidate.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: shellEditorialStyle(
+                              14,
+                              19,
+                            ).copyWith(color: palette.ink),
+                          ),
+                          Text(switch (candidate.run) {
+                            final String run =>
+                              l10n.librarySeriesCandidateRunBooks(
+                                run,
+                                candidate.bookCount,
+                              ),
+                            null => l10n.librarySeriesCandidateBooks(
+                              candidate.bookCount,
+                            ),
+                          }, style: _cardMetaStyle(context)),
+                        ],
+                      ),
+                    ),
+                    ShadButton.outline(
+                      height: shosaiShadButtonHeight(context),
+                      onPressed: enabled ? () => accept(candidate) : null,
+                      child: Text(l10n.librarySeriesGroupAction),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CollectionAlert extends StatelessWidget {
   const _CollectionAlert({
     required this.message,
@@ -655,6 +749,8 @@ class _LibraryGrid extends StatefulWidget {
     required this.openBook,
     required this.openSourceFile,
     required this.openEdition,
+    required this.openSeries,
+    required this.acceptSeries,
     required this.openNotes,
     required this.removeBook,
     required this.keepBook,
@@ -672,6 +768,10 @@ class _LibraryGrid extends StatefulWidget {
   final ValueChanged<FlutterLibraryBook> openBook;
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
+  final ValueChanged<SeriesSummary>? openSeries;
+
+  /// Groups a creator-less ComicInfo series; null hides the offer.
+  final ValueChanged<SeriesCandidate>? acceptSeries;
   final VoidCallback openNotes;
   final ValueChanged<FlutterLibraryBook> removeBook;
   final ValueChanged<FlutterLibraryBook>? keepBook;
@@ -824,6 +924,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
       final source = _editionSources[coverFile.locator];
       final reading = item.readingFile;
       final progress = reading.book?.progress ?? 0.0;
+      final series = model.series[item.id];
       return _LibraryListRow(
         key: ValueKey('edition-${item.id}'),
         wide: wide,
@@ -848,8 +949,10 @@ class _LibraryGridState extends State<_LibraryGrid> {
                 ),
               )
             : const SizedBox.shrink(),
-        title: item.displayFile.title,
-        author: item.displayFile.author,
+        title: series?.name ?? item.displayFile.title,
+        author: series != null
+            ? l10n.librarySeriesBadge
+            : model.chapterPositions[item.id] ?? item.displayFile.author,
         formats: [
           for (final format in [
             BookFormat.epub,
@@ -860,8 +963,14 @@ class _LibraryGridState extends State<_LibraryGrid> {
             if (item.formats.contains(format))
               FlutterBookFormat.values.byName(format.name),
         ],
-        status:
-            !reading.unavailable && reading.protection != BookProtection.none
+        status: series != null
+            ? statusText(
+                l10n.librarySeriesProgress(
+                  series.finishedCount,
+                  series.assignedCount,
+                ),
+              )
+            : !reading.unavailable && reading.protection != BookProtection.none
             ? const _LockedBookStatus()
             : statusText(
                 reading.unavailable
@@ -879,29 +988,33 @@ class _LibraryGridState extends State<_LibraryGrid> {
         ),
         onPressed: model.busy && !model.savingReader && !model.scanReadEnabled
             ? null
+            : series != null
+            ? () => widget.openSeries?.call(series)
             : () => widget.openEdition?.call(item, false),
-        action: ShadTooltip(
-          builder: (_) => Text(l10n.editionReadAs),
-          // The tooltip's popup is not the button's accessible name.
-          child: Semantics(
-            button: true,
-            label: l10n.editionReadAs,
-            excludeSemantics: true,
-            onTap: model.busy
-                ? null
-                : () => widget.openEdition?.call(item, true),
-            child: ShadButton.ghost(
-              key: ValueKey('edition-read-as-${item.id}'),
-              onPressed: model.busy
-                  ? null
-                  : () => widget.openEdition?.call(item, true),
-              width: 40,
-              height: 40,
-              padding: EdgeInsets.zero,
-              child: const _CardTriggerSurface(active: false, flat: true),
-            ),
-          ),
-        ),
+        action: series != null
+            ? null
+            : ShadTooltip(
+                builder: (_) => Text(l10n.editionReadAs),
+                // The tooltip's popup is not the button's accessible name.
+                child: Semantics(
+                  button: true,
+                  label: l10n.editionReadAs,
+                  excludeSemantics: true,
+                  onTap: model.busy
+                      ? null
+                      : () => widget.openEdition?.call(item, true),
+                  child: ShadButton.ghost(
+                    key: ValueKey('edition-read-as-${item.id}'),
+                    onPressed: model.busy
+                        ? null
+                        : () => widget.openEdition?.call(item, true),
+                    width: 40,
+                    height: 40,
+                    padding: EdgeInsets.zero,
+                    child: const _CardTriggerSurface(active: false, flat: true),
+                  ),
+                ),
+              ),
       );
     }
     if (item is LibrarySourceFile) {
@@ -1091,17 +1204,32 @@ class _LibraryGridState extends State<_LibraryGrid> {
                         ),
                       ),
                     ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.only(bottom: spacing),
-                      child: _CollectionSectionTitle(
-                        model: widget.model,
-                        layout: layout,
-                        sortBooks: widget.sortBooks,
-                        layoutBooks: widget.layoutBooks,
+                  if (widget.model.activeSeries == null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: spacing),
+                        child: _CollectionSectionTitle(
+                          model: widget.model,
+                          layout: layout,
+                          sortBooks: widget.sortBooks,
+                          layoutBooks: widget.layoutBooks,
+                        ),
                       ),
                     ),
-                  ),
+                  if (widget.acceptSeries case final accept?
+                      when widget.model.activeSeries == null &&
+                          widget.model.query.isEmpty &&
+                          widget.model.seriesCandidates.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: spacing),
+                        child: _SeriesCandidates(
+                          candidates: widget.model.seriesCandidates,
+                          enabled: !widget.model.busy,
+                          accept: accept,
+                        ),
+                      ),
+                    ),
                   if (widget.model.layout == FlutterLibraryLayout.list) ...[
                     if (_listIsWide(available))
                       const SliverToBoxAdapter(child: _LibraryListHeader()),
@@ -1121,8 +1249,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
                         final item = items[index];
                         if (item is BookEdition) {
                           final coverFile = _editionCoverFiles[item]!;
+                          final series = widget.model.series[item.id];
                           return _EditionCard(
-                            key: ValueKey('edition-${item.id}'),
+                            key: ValueKey(series?.id ?? 'edition-${item.id}'),
                             edition: item,
                             book: _editionBooks[coverFile.book?.id],
                             source: _editionSources[coverFile.locator],
@@ -1135,13 +1264,18 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             ),
                             loadCover: widget.loadCover,
                             loadSourceCover: widget.loadSourceCover,
+                            series: series,
+                            chapterPosition:
+                                widget.model.chapterPositions[item.id],
                             onOpen:
                                 widget.model.busy &&
                                     !widget.model.savingReader &&
                                     !widget.model.scanReadEnabled
                                 ? null
+                                : series != null
+                                ? () => widget.openSeries?.call(series)
                                 : () => widget.openEdition?.call(item, false),
-                            onChoose: widget.model.busy
+                            onChoose: widget.model.busy || series != null
                                 ? null
                                 : () => widget.openEdition?.call(item, true),
                           );
@@ -1879,7 +2013,9 @@ class _SourceFileCover extends StatefulWidget {
 class _SourceFileCoverState extends State<_SourceFileCover> {
   late bool _requested;
 
-  bool get _wanted => widget.file.preview?.hasCover ?? false;
+  bool get _wanted =>
+      widget.file.preview?.hasCover == true ||
+      widget.file.preview?.coverPending == true;
 
   @override
   void initState() {
@@ -1891,7 +2027,11 @@ class _SourceFileCoverState extends State<_SourceFileCover> {
   void didUpdateWidget(_SourceFileCover oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.file.locator != widget.file.locator ||
+        oldWidget.file.entry.size != widget.file.entry.size ||
+        oldWidget.file.entry.revision != widget.file.entry.revision ||
         oldWidget.file.preview?.hasCover != widget.file.preview?.hasCover ||
+        oldWidget.file.preview?.coverPending !=
+            widget.file.preview?.coverPending ||
         oldWidget.demandRevision != widget.demandRevision) {
       _requested = widget.cover != null;
     } else if (widget.cover != null) {

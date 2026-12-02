@@ -712,6 +712,56 @@ CREATE TABLE edition_page_dirty(location TEXT, locator TEXT,
   Migration(25, 'edition page snapshot generation', '''
 ALTER TABLE edition_page_state ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
 '''),
+  Migration(26, 'series membership and shelf summaries', '''
+ALTER TABLE library_source_previews ADD COLUMN comic_preview INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE series_evidence (
+    edition_id TEXT NOT NULL, identity TEXT NOT NULL, name TEXT NOT NULL,
+    search_name TEXT NOT NULL,
+    position TEXT, position_key TEXT, first_title BLOB NOT NULL,
+    content_key TEXT NOT NULL, last_read TEXT, finished INTEGER NOT NULL,
+    PRIMARY KEY(edition_id, identity)
+);
+CREATE TABLE series_aliases (identity TEXT PRIMARY KEY, target TEXT NOT NULL);
+CREATE TABLE series_chapters (
+    series_id TEXT NOT NULL, edition_id TEXT NOT NULL, position TEXT,
+    position_key TEXT, missing_position INTEGER NOT NULL, title BLOB NOT NULL,
+    content_key TEXT NOT NULL, last_read TEXT, finished INTEGER NOT NULL,
+    PRIMARY KEY(series_id, edition_id)
+);
+CREATE INDEX series_chapters_order ON series_chapters(
+    series_id, missing_position, position_key, title, content_key, edition_id);
+CREATE TABLE series_cards (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, representative TEXT NOT NULL,
+    assigned_count INTEGER NOT NULL, member_count INTEGER NOT NULL,
+    finished INTEGER NOT NULL, title BLOB NOT NULL, author BLOB NOT NULL,
+    missing_author INTEGER NOT NULL, recent TEXT NOT NULL
+);
+CREATE INDEX series_cards_title ON series_cards(title, id);
+CREATE INDEX series_cards_author ON series_cards(missing_author, author, title, id);
+CREATE INDEX series_cards_recent ON series_cards(recent DESC, title, id);
+CREATE TABLE series_standalone (
+    id TEXT PRIMARY KEY, title BLOB, author BLOB, missing_author INTEGER, recent TEXT
+);
+CREATE INDEX series_standalone_title ON series_standalone(title, id);
+CREATE INDEX series_standalone_author ON series_standalone(missing_author, author, title, id);
+CREATE INDEX series_standalone_recent ON series_standalone(recent DESC, title, id);
+CREATE TABLE series_generation (value INTEGER NOT NULL);
+INSERT INTO series_generation VALUES (-1);
+CREATE TRIGGER series_evidence_delete AFTER DELETE ON edition_pages BEGIN
+    DELETE FROM series_evidence WHERE edition_id = old.id;
+END;
+UPDATE edition_page_state SET dirty = 1;
+'''),
+  Migration(27, 'accepted creator-less series', '''
+-- The reader's decisions to group a ComicInfo series name asserted without
+-- creators (RFD 24). Kept across rebuilds of the derived series tables.
+CREATE TABLE series_accepted (
+    identity    TEXT PRIMARY KEY NOT NULL,
+    accepted_at TEXT NOT NULL
+) STRICT;
+-- Rebuild so creator-less evidence, not recorded before, is materialized.
+UPDATE edition_page_state SET dirty = 1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

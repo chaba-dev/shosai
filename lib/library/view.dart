@@ -12,6 +12,8 @@ import 'package:shosai_core/shosai_core.dart'
     show
         BookLocator,
         BookEdition,
+        SeriesSummary,
+        SeriesCandidate,
         EditionFile,
         BookFormat,
         BookProtection,
@@ -1724,6 +1726,22 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (model.activeSeries case final series?)
+          Row(
+            children: [
+              ShadButton.ghost(
+                onPressed: model.busy
+                    ? null
+                    : () => controller.dispatch(
+                        const LibrarySeriesSelected(null),
+                      ),
+                child: Text(l10n.filterAllBooks),
+              ),
+              Expanded(
+                child: Text(series.name, style: shellEditorialStyle(22, 26)),
+              ),
+            ],
+          ),
         if (model.providerCleanupPending)
           LibraryBanner(
             message: l10n.libraryCleanupPending,
@@ -1755,6 +1773,10 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               openEdition: (edition, choose) => controller.dispatch(
                 LibraryEditionOpened(edition, choose: choose),
               ),
+              openSeries: (series) =>
+                  controller.dispatch(LibrarySeriesSelected(series)),
+              acceptSeries: (candidate) =>
+                  controller.dispatch(LibrarySeriesAccepted(candidate)),
               openNotes: () =>
                   _shell.dispatch(const ShellPlaceSelected(ShellPlace.notes)),
               removeBook: (book) =>

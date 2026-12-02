@@ -15,6 +15,7 @@ import 'locations.dart';
 import 'records.dart' show bookColumns, bookFromRow;
 
 part 'edition_paging.dart';
+part 'series_paging.dart';
 
 /// Publication facts, never inferred from a folder or an arbitrary UUID.
 final class PublicationMetadata {
@@ -25,6 +26,9 @@ final class PublicationMetadata {
     this.language,
     this.edition,
     this.volume,
+    this.comicSeries,
+    this.comicNumber,
+    this.comicInspected = false,
     this.genreStrings,
     this.genres,
     this.otherGenres = const [],
@@ -36,6 +40,52 @@ final class PublicationMetadata {
   final String? language;
   final String? edition;
   final String? volume;
+  final String? comicSeries;
+  final String? comicNumber;
+  final bool comicInspected;
+
+  PublicationMetadata withComicInfo(PublicationMetadata comic) =>
+      PublicationMetadata(
+        title: title,
+        contributors: comic.contributors,
+        identifiers: identifiers,
+        language: language,
+        edition: edition,
+        volume: comic.volume,
+        comicSeries: comic.comicSeries,
+        comicNumber: comic.comicNumber,
+        comicInspected: true,
+        genreStrings: genreStrings,
+        genres: genres,
+        otherGenres: otherGenres,
+      ).fitComicInfo();
+
+  /// Optional ComicInfo evidence must not crowd out existing facts. Omit
+  /// whole fields rather than inventing a truncated identity or position.
+  PublicationMetadata fitComicInfo() {
+    bool fits(PublicationMetadata facts) =>
+        (facts.genres == null ? facts._withGenres(null, null) : facts)._fits;
+    if ((comicSeries == null && comicNumber == null) || fits(this)) return this;
+    PublicationMetadata withEvidence(String? series, String? number) =>
+        PublicationMetadata(
+          title: title,
+          contributors: contributors,
+          identifiers: identifiers,
+          language: language,
+          edition: edition,
+          volume: volume,
+          comicSeries: series,
+          comicNumber: number,
+          comicInspected: comicInspected,
+          genreStrings: genreStrings,
+          genres: genres,
+          otherGenres: otherGenres,
+        );
+    final seriesOnly = withEvidence(comicSeries, null);
+    if (fits(seriesOnly)) return seriesOnly;
+    final numberOnly = withEvidence(null, comicNumber);
+    return fits(numberOnly) ? numberOnly : withEvidence(null, null);
+  }
 
   /// The file's own genre metadata (RFD 25), as [genreStrings] keeps it, or
   /// null when the file was read before genre metadata was kept.
@@ -85,6 +135,9 @@ final class PublicationMetadata {
     language: language,
     edition: edition,
     volume: volume,
+    comicSeries: comicSeries,
+    comicNumber: comicNumber,
+    comicInspected: comicInspected,
     genreStrings: genreStrings,
     genres: genres,
     otherGenres: otherGenres,
@@ -99,6 +152,9 @@ final class PublicationMetadata {
     'language': language,
     'edition': edition,
     'volume': volume,
+    if (comicSeries != null) 'comic_series': comicSeries,
+    if (comicNumber != null) 'comic_number': comicNumber,
+    if (comicInspected) 'comic_inspected': true,
     if (genreStrings case final strings?)
       'genre_strings': [
         for (final s in strings) {'field': s.field.name, 'value': s.value},
@@ -154,6 +210,9 @@ final class PublicationMetadata {
       language: value['language'] as String?,
       edition: value['edition'] as String?,
       volume: value['volume'] as String?,
+      comicSeries: value['comic_series'] as String?,
+      comicNumber: value['comic_number'] as String?,
+      comicInspected: value['comic_inspected'] == true,
       genreStrings: switch (value['genre_strings']) {
         final List strings => [
           for (final s in strings)
@@ -371,10 +430,22 @@ final class EditionPage {
     required this.hasMore,
     required this.bookCount,
     this.snapshot,
+    this.series = const {},
+    this.chapterPositions = const {},
+    this.seriesCandidates = const [],
   });
   final List<BookEdition> editions;
   final bool hasMore;
   final int bookCount;
+
+  /// Series cards keyed by their representative edition. Only that edition,
+  /// not its sibling chapters, is included in [editions].
+  final Map<String, SeriesSummary> series;
+  final Map<String, String> chapterPositions;
+
+  /// Creator-less ComicInfo series the reader may accept, on the first page of
+  /// the folded shelf only. Accepting one is [LibraryEditions.acceptSeries].
+  final List<SeriesCandidate> seriesCandidates;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.
@@ -467,6 +538,8 @@ final class LibraryEditions {
     String query = '',
     BookFormat? format,
     LibrarySort sort = LibrarySort.recent,
+    bool groupSeries = false,
+    String? seriesId,
     int limit = 50,
     int offset = 0,
     bool hideAdult = false,
@@ -494,9 +567,72 @@ final class LibraryEditions {
         offset,
         hideAdult,
         includePossibleMatches,
+        groupSeries: groupSeries,
+        seriesId: seriesId,
       ),
     );
   }
+
+  /// Explicitly merge two evidenced identities. Flatten existing aliases so
+  /// refreshes and later imports resolve directly to the chosen identity.
+  Future<void> aliasSeries(String identity, String target) =>
+      _store.transaction((db) {
+        String canonical(String key) =>
+            db
+                    .select(
+                      'SELECT target FROM series_aliases WHERE identity = ?',
+                      [key],
+                    )
+                    .firstOrNull
+                    ?.columnAt(0)
+                as String? ??
+            key;
+        final source = canonical(identity);
+        final destination = canonical(target);
+        if (source == destination) return;
+        for (final key in [source, destination]) {
+          if (db
+              .select(
+                '''SELECT 1 FROM series_evidence e
+              LEFT JOIN series_aliases a USING (identity)
+              WHERE coalesce(a.target, e.identity) = ? LIMIT 1''',
+                [key],
+              )
+              .isEmpty) {
+            throw const CoreException.notFound('Series not found.');
+          }
+        }
+        db.execute('UPDATE series_aliases SET target = ? WHERE target = ?', [
+          destination,
+          source,
+        ]);
+        db.execute('INSERT INTO series_aliases VALUES (?, ?)', [
+          source,
+          destination,
+        ]);
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+      });
+
+  /// Group the books asserting candidate [identity] into one series. Their
+  /// files and annotations are unchanged; later books asserting the same name
+  /// and run without creators join it. Accepting an identity that already
+  /// forms a series changes nothing.
+  Future<void> acceptSeries(String identity) => _store.transaction((db) {
+    final resolved = db.select(
+      '''SELECT $_resolvedEvidence FROM series_evidence e
+      LEFT JOIN series_aliases a USING (identity) WHERE e.identity = ? LIMIT 1''',
+      [identity],
+    );
+    if (resolved.isEmpty) {
+      throw const CoreException.notFound('Series not found.');
+    }
+    if (resolved.single.columnAt(0) == 1) return;
+    db.execute(
+      'INSERT INTO series_accepted VALUES (?, ?) ON CONFLICT DO NOTHING',
+      [identity, DateTime.now().toUtc().toIso8601String()],
+    );
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
 
   Future<void> prefer(String editionId, String fileKey) =>
       _store.transaction((db) {
@@ -905,6 +1041,7 @@ bool _conflicts(EditionFile a, EditionFile b) {
   final status = r'\b(?:abridged|unabridged|draft|final|early access|meap)\b';
   return different(_edition(a), _edition(b)) ||
       different(_volume(a), _volume(b)) ||
+      _differentComicIssues(a.publication, b.publication) ||
       different(_revision(a), _revision(b)) ||
       different(a.publication.language, b.publication.language) ||
       (_qualifier('${a.title} ${a.name}', status) !=
