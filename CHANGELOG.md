@@ -235,6 +235,7 @@ All notable changes to this project will be documented in this file.
 - *(rar)* Read Huffman lookahead a word at a time (#426)
 - *(genres)* Keep Aozora fetches from holding up other classification asks (#427)
 - *(library)* Page connected editions from persistent indexes (#430)
+- *(epub)* Reduce whitespace normalization overhead (#431)
 
 ### 🎨 Styling
 
@@ -267,6 +268,7 @@ All notable changes to this project will be documented in this file.
 - Use client-id for GitHub App tokens (#344)
 - *(website)* Remove migrated Hugo site from application repository (#345)
 - *(android)* Verify Play federation without uploading (#348)
+- Parallelize full test suites within standard runners (#419)
 
 ### 🛡️ Security
 
