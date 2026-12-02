@@ -10,6 +10,7 @@ import 'package:shosai_core/shosai_core.dart'
         EditionPage,
         sourceEditionKey,
         BookFormat,
+        CoreException,
         LibrarySort,
         CancellationToken,
         CancellationCheck,
@@ -1688,8 +1689,12 @@ class LibraryController implements Listenable {
                 ),
               );
             }
-          } else if (visible?.files.any((file) => file.locator != null) ??
-              false) {
+          } else if (visible != null) {
+            if (visible.files.any((file) => file.book != null)) {
+              throw const CoreException.notFound(
+                'The book is not in the library.',
+              );
+            }
             throw EditionAdmissionConflict.sourceChanged;
           }
           return;
@@ -1702,12 +1707,16 @@ class LibraryController implements Listenable {
         if (!choose &&
             selected == null &&
             previous != null &&
-            previous.locator != null &&
             !previous.unavailable &&
             (filter == null || previous.format.name == filter.name) &&
             !edition.files.any((file) => file.key == previous.key)) {
-          // Read must not silently replace the preferred source when only
+          // Read must not silently replace the preferred file when only
           // another format survives. A fresh explicit preference still wins.
+          if (previous.book != null) {
+            throw const CoreException.notFound(
+              'The book is not in the library.',
+            );
+          }
           throw EditionAdmissionConflict.sourceChanged;
         }
         final resume =

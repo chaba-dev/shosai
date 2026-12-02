@@ -593,6 +593,62 @@ void main() {
     },
   );
 
+  for (final grouped in [false, true]) {
+    test('Read reports a removed imported file: grouped=$grouped', () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final epub = (await data.library.importFile(
+        'packages/shosai_core/test/fixtures/sample.epub',
+        managed: false,
+      )).book!;
+      final cbz = (await data.library.importFile(
+        'fixtures/cbz/sample-comic.cbz',
+        managed: false,
+      )).book!;
+      final a = (await shelf.find(bookId: epub.id, sourceLocations: []))!;
+      final b = (await shelf.find(bookId: cbz.id, sourceLocations: []))!;
+      if (grouped) await shelf.group(b.id, a.id, sources: []);
+      final id = grouped ? a.id : b.id;
+      await shelf.prefer(id, b.files.single.key);
+      final bridge = ApplicationBridge(data);
+      final opened = <int>[];
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (book) async => opened.add(book.bookId),
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final card = controller.model.editions!.singleWhere((e) => e.id == id);
+      expect(card.preferred!.book!.id, cbz.id);
+      final other = await core.Store.open(data.store.path);
+      try {
+        final library = core.Library(
+          other,
+          managedDirectory: '${directory.path}/books',
+        );
+        expect((await library.remove(cbz.id)).removed, isTrue);
+      } finally {
+        await other.close();
+      }
+      controller.dispatch(LibraryEditionOpened(card));
+      await _until(() => !controller.model.busy);
+      expect(opened, isEmpty);
+      expect(controller.model.error, isNotNull);
+      final after = await shelf.find(id: id, sourceLocations: []);
+      if (grouped) {
+        expect(after!.preferredKey, card.preferredKey);
+      } else {
+        expect(after, isNull);
+      }
+    });
+  }
+
   test(
     'append reconciles preview reordering and finishes all loaded previews',
     () async {
