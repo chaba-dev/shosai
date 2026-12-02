@@ -11,7 +11,10 @@ import '../search/case_fold.dart';
 import '../store/store.dart';
 import 'book.dart';
 import 'location.dart';
+import 'locations.dart';
 import 'records.dart' show bookColumns, bookFromRow;
+
+part 'edition_paging.dart';
 
 /// Publication facts, never inferred from a folder or an arbitrary UUID.
 final class PublicationMetadata {
@@ -359,82 +362,121 @@ final class EditionPage {
     this.editions, {
     required this.hasMore,
     required this.bookCount,
+    this.snapshot,
   });
   final List<BookEdition> editions;
   final bool hasMore;
   final int bookCount;
+
+  /// Opaque materialized-page generation within this library. Unrelated writes
+  /// do not change it; callers must not combine different generations.
+  final String? snapshot;
 }
 
-/// Queries all candidates before filtering/paging. Decisions and the selected
-/// file live in normalized tables, not a bounded preferences blob. Originals,
-/// content hashes, positions and annotation documents are never merged.
+/// Builds membership from all candidates, then serves indexed pages. Decisions
+/// and the selected file live in normalized tables, not a bounded preferences
+/// blob. Originals, content hashes, positions and annotation documents are
+/// never merged.
 final class LibraryEditions {
   const LibraryEditions(this._store);
   final Store _store;
 
+  /// Resolve one edition, or the edition containing an admitted book, on the
+  /// worker. Reconcile the same permitted scope as paging before looking it up.
+  Future<BookEdition?> find({
+    String? id,
+    int? bookId,
+    required List<String> sourceLocations,
+  }) {
+    if ((id == null) == (bookId == null)) {
+      throw const CoreException.invalidRequest('Select one edition or book.');
+    }
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      final key =
+          id ??
+          db
+              .select(
+                '''SELECT m.edition_id FROM shelf_members m
+        JOIN books b ON m.file_key = 'hash:' || b.content_hash WHERE b.id = ?''',
+                [bookId],
+              )
+              .firstOrNull
+              ?.columnAt(0);
+      final payload =
+          db
+                  .select('SELECT payload FROM edition_pages WHERE id = ?', [
+                    key,
+                  ])
+                  .firstOrNull
+                  ?.columnAt(0)
+              as String?;
+      return payload == null ? null : _decodeEdition(payload);
+    });
+  }
+
   /// The local catalog for the searchable, explicit Group with… chooser.
-  Future<List<BookEdition>> all({required List<BookLocator> sources}) {
+  Future<List<BookEdition>> all({
+    List<BookLocator>? sources,
+    List<String>? sourceLocations,
+  }) {
+    if ((sources == null) == (sourceLocations == null)) {
+      throw const CoreException.invalidRequest('Invalid edition scope.');
+    }
     final allowed = sources
-        .map((s) => jsonEncode([s.locationId, s.key]))
+        ?.map((s) => jsonEncode([s.locationId, s.key]))
         .toSet();
     return _store.transaction(
-      (db) => List.unmodifiable(_snapshot(db, allowed)),
+      (db) => List.unmodifiable(
+        _snapshot(
+          db,
+          allowed ??
+              {
+                for (final source in LibraryLocations.catalogKeysInTransaction(
+                  db,
+                  sourceLocations!,
+                ))
+                  jsonEncode([source.locationId, source.key]),
+              },
+        ),
+      ),
     );
   }
 
+  /// Supply either an explicit file scope or connection IDs. Connection scopes
+  /// resolve persisted visibility on the worker, without transferring all files.
   Future<EditionPage> page({
-    required List<BookLocator> sources,
+    List<BookLocator>? sources,
+    List<String>? sourceLocations,
     String query = '',
     BookFormat? format,
     LibrarySort sort = LibrarySort.recent,
     int limit = 50,
     int offset = 0,
   }) {
-    if (limit < 1 || limit > 500 || offset < 0) {
+    if (limit < 1 ||
+        limit > 500 ||
+        offset < 0 ||
+        (sources == null) == (sourceLocations == null)) {
       throw const CoreException.invalidRequest('Invalid edition page.');
     }
     final allowed = sources
-        .map((s) => jsonEncode([s.locationId, s.key]))
+        ?.map((s) => jsonEncode([s.locationId, s.key]))
         .toSet();
-    return _store.transaction((db) {
-      final all = _snapshot(db, allowed);
-      final needle = _normalized(query);
-      final found = all
-          .where(
-            (edition) =>
-                (format == null || edition.formats.contains(format)) &&
-                (needle.isEmpty ||
-                    edition.files.any(
-                      (file) => _normalized(
-                        '${file.title}\n${file.author ?? ''}\n${file.name}',
-                      ).contains(needle),
-                    )),
-          )
-          .map(_EditionSortKeys.new)
-          .toList();
-      found.sort((a, b) {
-        final left = a.displayFile;
-        final right = b.displayFile;
-        if (sort == LibrarySort.recent) {
-          final order = b.recent.compareTo(a.recent);
-          if (order != 0) return order;
-        }
-        if (sort == LibrarySort.author) {
-          final leftMissing = (left.author ?? '').isEmpty;
-          final rightMissing = (right.author ?? '').isEmpty;
-          if (leftMissing != rightMissing) return leftMissing ? 1 : -1;
-          final order = a.author.compareTo(b.author);
-          if (order != 0) return order;
-        }
-        final order = a.title.compareTo(b.title);
-        return order == 0 ? a.edition.id.compareTo(b.edition.id) : order;
-      });
-      return EditionPage(
-        List.unmodifiable(found.skip(offset).take(limit).map((e) => e.edition)),
-        hasMore: found.length > offset + limit,
-        bookCount: all.length,
-      );
-    });
+    final locations = sourceLocations?.toSet().toList()?..sort();
+    return _store.transaction(
+      (db) => _indexedPage(
+        db,
+        allowed,
+        locations,
+        query,
+        format,
+        sort,
+        limit,
+        offset,
+      ),
+    );
   }
 
   Future<void> prefer(String editionId, String fileKey) =>
@@ -535,8 +577,7 @@ final class LibraryEditions {
   });
 }
 
-// Each key lives for one page calculation. Keep them lazy so a sort never
-// normalizes a field that its comparisons do not use.
+// Normalize sort fields once while materializing an edition's read-model row.
 final class _EditionSortKeys {
   _EditionSortKeys(this.edition);
   final BookEdition edition;
@@ -548,89 +589,63 @@ final class _EditionSortKeys {
       .fold('', (a, b) => a.compareTo(b) > 0 ? a : b);
 }
 
-List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
-  final files = <EditionFile>[];
-  for (final row in db.select(
-    'SELECT $bookColumns, publication_metadata, display_name, source_folder FROM books',
-  )) {
-    final book = bookFromRow(row);
-    final locations = [
-      for (final copy in db.select(
-        '''SELECT l.label, b.locator_key, b.failure, l.removed
+List<BookEdition> _snapshot(
+  Database db,
+  Set<String>? allowed, {
+  List<EditionFile>? componentFiles,
+  Set<String>? componentIds,
+}) {
+  final files = componentFiles ?? <EditionFile>[];
+  if (componentFiles == null) {
+    for (final row in db.select(
+      'SELECT $bookColumns, publication_metadata, display_name, source_folder FROM books',
+    )) {
+      final book = bookFromRow(row);
+      final locations = [
+        for (final copy in db.select(
+          '''SELECT l.label, b.locator_key, b.failure, l.removed
       FROM book_locators b JOIN library_locations l ON l.id = b.location_id
       WHERE b.content_hash = ? ORDER BY l.label, b.locator_key''',
-        [book.contentHash],
-      ))
-        (
-          label: copy.columnAt(0) as String,
-          key: copy.columnAt(1) as String,
-          unavailable: copy.columnAt(2) != null || copy.columnAt(3) == 1,
+          [book.contentHash],
+        ))
+          (
+            label: copy.columnAt(0) as String,
+            key: copy.columnAt(1) as String,
+            unavailable: copy.columnAt(2) != null || copy.columnAt(3) == 1,
+          ),
+      ];
+      files.add(
+        EditionFile(
+          key: contentEditionKey(book.contentHash),
+          book: book,
+          protection: book.protection,
+          title: book.title,
+          author: book.author,
+          format: book.format,
+          name:
+              row['display_name'] as String? ??
+              book.originalPath.replaceAll('\\', '/').split('/').last,
+          source: locations.isEmpty ? 'On this device' : locations.first.label,
+          size: book.fileSize,
+          hasCover: book.hasCover,
+          unavailable: book.locationFailure != null,
+          locations: List.unmodifiable(locations),
+          publication: publicationOf(
+            row['publication_metadata'] as String?,
+            book,
+          ),
+          folderName: row['source_folder'] as String?,
         ),
-    ];
-    files.add(
-      EditionFile(
-        key: contentEditionKey(book.contentHash),
-        book: book,
-        protection: book.protection,
-        title: book.title,
-        author: book.author,
-        format: book.format,
-        name:
-            row['display_name'] as String? ??
-            book.originalPath.replaceAll('\\', '/').split('/').last,
-        source: locations.isEmpty ? 'On this device' : locations.first.label,
-        size: book.fileSize,
-        hasCover: book.hasCover,
-        unavailable: book.locationFailure != null,
-        locations: List.unmodifiable(locations),
-        publication: publicationOf(
-          row['publication_metadata'] as String?,
-          book,
-        ),
-        folderName: row['source_folder'] as String?,
-      ),
-    );
-  }
-  for (final row in db.select(
-    '''SELECT f.location_id, f.locator_key, f.name, f.size, f.revision,
-      p.title, p.author, p.cover IS NOT NULL, p.publication_metadata, l.label, f.folder_name, p.protection
-    FROM library_source_files f JOIN library_locations l ON l.id = f.location_id
-    LEFT JOIN library_source_previews p ON p.location_id = f.location_id AND p.locator_key = f.locator_key
-    WHERE l.removed = 0''',
-  )) {
-    final locator = (
-      locationId: row.columnAt(0) as String,
-      key: row.columnAt(1) as String,
-    );
-    final name = row.columnAt(2) as String;
-    final format = BookFormat.fromExtension(name.split('.').last);
-    if (format == null) continue;
-    final size = row.columnAt(3) as int?;
-    files.add(
-      EditionFile(
-        key: sourceEditionKey(locator, size, row.columnAt(4) as String?),
-        locator: locator,
-        title:
-            row.columnAt(5) as String? ??
-            name.replaceFirst(RegExp(r'\.[^.]+$'), '').replaceAll('_', ' '),
-        author: row.columnAt(6) as String?,
-        format: format,
-        name: name,
-        source: row.columnAt(9) as String,
-        size: size,
-        hasCover: row.columnAt(7) == 1,
-        publication: PublicationMetadata.decode(row.columnAt(8) as String?),
-        folderName: row.columnAt(10) as String?,
-        protection: BookProtection.values.byName(
-          row.columnAt(11) as String? ?? 'none',
-        ),
-      ),
-    );
+      );
+    }
+    files.addAll(_sourceFiles(db));
   }
   files.sort((a, b) => a.key.compareTo(b.key));
   final existing = {
     for (final row in db.select(
-      'SELECT file_key, edition_id, manual FROM shelf_members',
+      '''SELECT file_key, edition_id, manual FROM shelf_members
+      ${componentIds == null ? '' : 'WHERE edition_id IN (SELECT value FROM json_each(?))'}''',
+      componentIds == null ? const [] : [jsonEncode(componentIds.toList())],
     ))
       row.columnAt(0) as String: (
         id: row.columnAt(1) as String,
@@ -638,7 +653,11 @@ List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
       ),
   };
   final preferred = {
-    for (final row in db.select('SELECT id, preferred_key FROM shelf_editions'))
+    for (final row in db.select(
+      '''SELECT id, preferred_key FROM shelf_editions
+      ${componentIds == null ? '' : 'WHERE id IN (SELECT value FROM json_each(?))'}''',
+      componentIds == null ? const [] : [jsonEncode(componentIds.toList())],
+    ))
       row.columnAt(0) as String: row.columnAt(1) as String?,
   };
   final known = {for (final file in files) file.key};
@@ -663,46 +682,55 @@ List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
       }
     }
   }
-  for (final file in files.where((file) => !anchored(file))) {
-    final keys = _evidence(file);
-    final candidates = <String>[];
-    for (final id in <String>{for (final key in keys) ...?evidence[key]}) {
-      if (incomplete.contains(id) ||
-          !groups[id]!.every((other) => _autoMatch(file, other))) {
-        continue;
-      }
-      try {
-        checkAnnotationSnapshot(db, [
-          for (final member in [file, ...groups[id]!])
-            if (member.book case final book?) book.contentHash,
-        ]);
-        candidates.add(id);
-      } on CoreException catch (error) {
-        if (error.kind != CoreErrorKind.limitExceeded &&
-            error.kind != CoreErrorKind.unsupported) {
-          rethrow;
+  final insertGroup = db.prepare(
+    'INSERT OR IGNORE INTO shelf_editions(id) VALUES (?)',
+  );
+  final assignMember = db.prepare(
+    '''INSERT INTO shelf_members(file_key, edition_id)
+    VALUES (?, ?) ON CONFLICT(file_key) DO UPDATE SET edition_id = excluded.edition_id
+    WHERE edition_id != excluded.edition_id''',
+  );
+  try {
+    for (final file in files.where((file) => !anchored(file))) {
+      final keys = _evidence(file);
+      final candidates = <String>[];
+      for (final id in <String>{for (final key in keys) ...?evidence[key]}) {
+        if (incomplete.contains(id) ||
+            !groups[id]!.every((other) => _autoMatch(file, other))) {
+          continue;
         }
-        // A matching edition must not make its existing notes unloadable,
-        // nor join notes saved with a fingerprint this core does not read.
+        try {
+          checkAnnotationSnapshot(db, [
+            for (final member in [file, ...groups[id]!])
+              if (member.book case final book?) book.contentHash,
+          ]);
+          candidates.add(id);
+        } on CoreException catch (error) {
+          if (error.kind != CoreErrorKind.limitExceeded &&
+              error.kind != CoreErrorKind.unsupported) {
+            rethrow;
+          }
+          // A matching edition must not make its existing notes unloadable,
+          // nor join notes saved with a fingerprint this core does not read.
+        }
+      }
+      // More than one compatible group is ambiguous, not a transitive bridge.
+      var id = candidates.length == 1 ? candidates.single : null;
+      if (id == null) {
+        final old = existing[file.key]?.id;
+        id = old != null && !groups.containsKey(old) ? old : newUuid();
+        groups[id] = [];
+        insertGroup.execute([id]);
+      }
+      groups[id]!.add(file);
+      assignMember.execute([file.key, id]);
+      for (final key in keys) {
+        (evidence[key] ??= {}).add(id);
       }
     }
-    // More than one compatible group is ambiguous, not a transitive bridge.
-    var id = candidates.length == 1 ? candidates.single : null;
-    if (id == null) {
-      final old = existing[file.key]?.id;
-      id = old != null && !groups.containsKey(old) ? old : newUuid();
-      groups[id] = [];
-      db.execute('INSERT OR IGNORE INTO shelf_editions(id) VALUES (?)', [id]);
-    }
-    groups[id]!.add(file);
-    db.execute(
-      '''INSERT INTO shelf_members(file_key, edition_id) VALUES (?, ?)
-      ON CONFLICT(file_key) DO UPDATE SET edition_id = excluded.edition_id''',
-      [file.key, id],
-    );
-    for (final key in keys) {
-      (evidence[key] ??= {}).add(id);
-    }
+  } finally {
+    insertGroup.close();
+    assignMember.close();
   }
   final result = <BookEdition>[];
   for (final entry in groups.entries) {
@@ -718,10 +746,12 @@ List<BookEdition> _snapshot(Database db, Set<String>? allowed) {
                   (!known.contains(key) && existing[key]?.id == entry.key),
             )
             .firstOrNull;
-    db.execute('UPDATE shelf_editions SET preferred_key = ? WHERE id = ?', [
-      selected,
-      entry.key,
-    ]);
+    if (selected != preferred[entry.key]) {
+      db.execute('UPDATE shelf_editions SET preferred_key = ? WHERE id = ?', [
+        selected,
+        entry.key,
+      ]);
+    }
     result.add(
       BookEdition(
         entry.key,

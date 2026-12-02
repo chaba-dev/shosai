@@ -183,6 +183,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.sourceFiles, {
     this.cached = false,
     this.editions,
+    this.editionSnapshot,
     this.discoveryError,
     this.sourceWarning,
     this.sourcesRequireReconnect = false,
@@ -198,6 +199,7 @@ final class _LibraryLoaded extends LibraryMessage {
   final List<LibrarySourceFile> sourceFiles;
   final bool cached;
   final List<BookEdition>? editions;
+  final String? editionSnapshot;
   final String? discoveryError;
   final String? sourceWarning;
   final bool sourcesRequireReconnect;
@@ -378,10 +380,23 @@ final class _LibrarySourcePreviewed extends LibraryMessage {
   final LibrarySourceFile file;
 }
 
+final class _LibrarySourcePreviewAttempted extends LibraryMessage {
+  const _LibrarySourcePreviewAttempted(this.pass, this.file);
+  final int pass;
+  final LibrarySourceFile file;
+}
+
 final class _LibrarySourcePreviewsFinished extends LibraryMessage {
-  const _LibrarySourcePreviewsFinished(this.pass, this.changed);
+  const _LibrarySourcePreviewsFinished(
+    this.pass,
+    this.changed,
+    this.after,
+    this.catalogFinished,
+  );
   final int pass;
   final bool changed;
+  final BookLocator? after;
+  final bool catalogFinished;
 }
 
 final class _LibraryCleanupStatusChanged extends LibraryMessage {

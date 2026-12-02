@@ -9,7 +9,8 @@ abstract interface class LibraryEditionsHost {
   FlutterLibraryBook editionBook(Book book);
 
   Future<EditionPage> editionPage({
-    required List<BookLocator> sources,
+    List<BookLocator>? sources,
+    List<String>? sourceLocations,
     required String query,
     required BookFormat? format,
     required LibrarySort sort,

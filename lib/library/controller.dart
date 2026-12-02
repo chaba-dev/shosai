@@ -7,6 +7,8 @@ import 'package:shosai_core/shosai_core.dart'
         maxSelectedImportPaths,
         BookLocator,
         BookEdition,
+        EditionPage,
+        sourceEditionKey,
         BookFormat,
         LibrarySort,
         CancellationToken,
@@ -123,6 +125,12 @@ class LibraryController implements Listenable {
   /// number: a completion from a replaced pass is ignored.
   CancellationToken? _previewCancellation;
   int _previewPass = 0;
+  BookLocator? _backgroundPreviewAfter;
+  bool _backgroundPreviewsFinished = false;
+  int? _pendingPreviewRefresh;
+  // Retained files get priority without retrying failures on every batch's
+  // page refresh. Off-page attempts are bounded by the keyset cursor instead.
+  final Set<(BookLocator, int?, String?)> _previewAttempts = {};
 
   /// Includes source admission and save draining, not just the reader route.
   /// PDF previews share the reader's PDFium worker and must yield to it.
@@ -130,6 +138,7 @@ class LibraryController implements Listenable {
   LibraryMessage? _pendingRead;
   (String, FlutterLibraryBook)? _admittedEdition;
   bool _editionsStale = false;
+  String? _editionSnapshot;
   Timer? _searchTimer;
   int _loadRevision = 0;
   int _queryRevision = 0;
@@ -494,6 +503,7 @@ class LibraryController implements Listenable {
         // A closed controller drains its effects but owns no model state: a
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
+          _editionSnapshot = message.editionSnapshot;
           if (!message.append) {
             _editionsStale = false;
             _displayedQuery = _model.query;
@@ -521,7 +531,11 @@ class LibraryController implements Listenable {
                       ]
                     : message.page.books.map(_withoutCover).toList(),
               ),
-              sourceFiles: message.sourceFiles,
+              sourceFiles: List.unmodifiable(
+                message.append && message.editions != null
+                    ? [..._model.sourceFiles, ...message.sourceFiles]
+                    : message.sourceFiles,
+              ),
               editions: message.editions == null
                   ? null
                   : List<BookEdition>.unmodifiable(
@@ -564,8 +578,8 @@ class LibraryController implements Listenable {
               when loaded.librarySort != message.sort) {
             _saveSettings();
           }
-          if (!message.append && !message.cached) {
-            _previewSources(message.sourceFiles);
+          if (!message.cached) {
+            _previewSources(_model.sourceFiles, background: true);
           }
         }
       case _LibraryFailed():
@@ -710,6 +724,14 @@ class LibraryController implements Listenable {
         _activeEffects -= 1;
         if (!_closing) _emit(_model);
         _disposeBridgeIfIdle();
+      case _LibrarySourcePreviewAttempted(:final file):
+        if (!_closing && message.pass == _previewPass) {
+          _previewAttempts.add((
+            file.locator,
+            file.entry.size,
+            file.entry.revision,
+          ));
+        }
       case _LibrarySourcePreviewed(:final file):
         if (_closing || message.pass != _previewPass) break;
         // A cover asked for before the file was read was not there yet.
@@ -735,13 +757,12 @@ class LibraryController implements Listenable {
         );
       case _LibrarySourcePreviewsFinished():
         _activeEffects -= 1;
-        if (!_closing &&
-            message.pass == _previewPass &&
-            message.changed &&
-            _bridge is LibraryEditionsHost &&
-            !_readerActive &&
-            !_model.busy) {
-          _load();
+        if (!_closing && message.pass == _previewPass) {
+          _backgroundPreviewAfter = message.after;
+          _backgroundPreviewsFinished = message.catalogFinished;
+          if (message.changed && _bridge is LibraryEditionsHost) {
+            _pendingPreviewRefresh = message.pass;
+          }
         }
         _disposeBridgeIfIdle();
       case _LibraryCleanupStatusChanged():
@@ -761,6 +782,15 @@ class LibraryController implements Listenable {
       dispatch(read);
     }
     _importOpenedDocuments();
+    // A picker or mutation may still own busy when previews finish. Keep the
+    // continuation until idle, unless a newer load/reader cancelled its pass.
+    if (_pendingPreviewRefresh == _previewPass &&
+        !_closing &&
+        !_readerActive &&
+        !_model.busy) {
+      _pendingPreviewRefresh = null;
+      _load(preserveVisible: true);
+    }
   }
 
   /// Intake is controller-owned work, not widget state. A reader or a load
@@ -910,35 +940,84 @@ class LibraryController implements Listenable {
   /// Cancelling the pass also cancels its ranged I/O, releasing PDFium's
   /// worker if it is waiting for cloud bytes. A native call already executing
   /// finishes cooperatively; no further previews are admitted while reading.
-  void _previewSources(List<LibrarySourceFile> files) {
+  void _previewSources(
+    List<LibrarySourceFile> files, {
+    bool background = false,
+  }) {
     _previewCancellation?.cancel();
     _previewCancellation = null;
+    _pendingPreviewRefresh = null;
     final pass = ++_previewPass;
     final host = _bridge;
     if (_closing ||
         _readerActive ||
         host is! LibraryFoldersHost ||
-        !files.any((file) => file.previewable)) {
+        (!files.any((file) => file.previewable) &&
+            (!background || _backgroundPreviewsFinished))) {
       return;
     }
     final folders = (host as LibraryFoldersHost).folders;
     final cancellation = _previewCancellation = CancellationToken();
     var changed = false;
+    var after = _backgroundPreviewAfter;
+    var finished = _backgroundPreviewsFinished;
+    final retained = {
+      for (final file in files)
+        (file.locator, file.entry.size, file.entry.revision),
+    };
+    _previewAttempts.retainWhere(retained.contains);
+    final attempted = {..._previewAttempts};
     _activeEffects += 1;
     unawaited(() async {
       try {
+        bool shouldPreview(LibrarySourceFile file) => !attempted.contains((
+          file.locator,
+          file.entry.size,
+          file.entry.revision,
+        ));
+
+        void onAttempted(LibrarySourceFile file) {
+          final key = (file.locator, file.entry.size, file.entry.revision);
+          if (retained.contains(key)) {
+            attempted.add(key);
+            dispatch(_LibrarySourcePreviewAttempted(pass, file));
+          }
+        }
+
+        void previewed(LibrarySourceFile file) {
+          changed = true;
+          dispatch(_LibrarySourcePreviewed(pass, file));
+        }
+
         await folders.previewSourceFiles(
           files,
           cancellation: cancellation,
-          onPreviewed: (file) {
-            changed = true;
-            dispatch(_LibrarySourcePreviewed(pass, file));
-          },
+          onPreviewed: previewed,
+          shouldPreview: shouldPreview,
+          onAttempted: onAttempted,
         );
+        // Publish visible changes first. Subsequent passes discover off-page
+        // metadata in bounded batches and refresh the active query after each.
+        while (!changed && background && !finished) {
+          final last = await folders.previewCatalogBatch(
+            after: after,
+            onPreviewed: previewed,
+            shouldPreview: shouldPreview,
+            onAttempted: onAttempted,
+            cancellation: cancellation,
+          );
+          if (last == null) {
+            finished = true;
+          } else {
+            after = last;
+          }
+        }
       } catch (_) {
         // A preview is optional: the shelf keeps the generated covers.
       } finally {
-        dispatch(_LibrarySourcePreviewsFinished(pass, changed));
+        dispatch(
+          _LibrarySourcePreviewsFinished(pass, changed, after, finished),
+        );
       }
     }());
   }
@@ -961,8 +1040,17 @@ class LibraryController implements Listenable {
         protection: book.protection,
       );
 
-  void _load({bool append = false, bool refreshSources = false}) {
+  void _load({
+    bool append = false,
+    bool refreshSources = false,
+    bool preserveVisible = false,
+  }) {
     if (_closing) return;
+    if (refreshSources) {
+      _backgroundPreviewAfter = null;
+      _backgroundPreviewsFinished = false;
+      _previewAttempts.clear();
+    }
     for (final cancellation in _loadCancellations) {
       _bridge.cancel(id: cancellation);
     }
@@ -972,6 +1060,9 @@ class LibraryController implements Listenable {
     final sort = _model.sort;
     final sortChosen = _sortChosen;
     final offset = append ? _model.shelfLength : 0;
+    final visibleCount = preserveVisible && _model.shelfLength > libraryPageSize
+        ? _model.shelfLength
+        : libraryPageSize;
     late final BigInt cancellation;
     try {
       cancellation = _bridge.createCancellation();
@@ -996,21 +1087,19 @@ class LibraryController implements Listenable {
     _foregroundCancellations.add(cancellation);
     _loadCancellations.add(cancellation);
     _beginEffect(loading: true);
-    // The load effect owns the collection's loading state: the skeleton shows
-    // for a first-page load and the grid stays for an appended page, exactly as
-    // the reference's `library_loading && library_offset == 0` branch does.
+    // Regrouping loaded previews must not unmount the scrolled shelf.
     _emit(
       _model.copyWith(
         loading: true,
         provisional: const [],
         showingScanShelf: false,
-        loadingMore: append,
+        loadingMore: append || preserveVisible,
         discoveryProgress: null,
       ),
     );
     _discoveryCancellation?.cancel();
     // A rescan can change the files; the next load starts a new pass.
-    _previewCancellation?.cancel();
+    _previewSources(const []);
     final discovery = _discoveryCancellation = CancellationToken();
     unawaited(() async {
       try {
@@ -1027,6 +1116,7 @@ class LibraryController implements Listenable {
             : sort;
         final host = _bridge;
         var sourceFiles = <LibrarySourceFile>[];
+        var sourceLocations = <String>[];
         String? discoveryError;
         String? sourceWarning;
         var sourcesRequireReconnect = false;
@@ -1039,7 +1129,7 @@ class LibraryController implements Listenable {
           List<LibrarySourceFile> files, {
           bool cached = false,
         }) async {
-          final sourceFiles = files
+          var sourceFiles = files
               .where((f) => host is LibraryEditionsHost || matches(f))
               .toList();
           sourceFiles.sort(
@@ -1054,21 +1144,72 @@ class LibraryController implements Listenable {
             cancellationId: cancellation,
           );
           List<BookEdition>? editions;
+          String? editionSnapshot;
+          var appendPage = append;
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
-            final grouped = await (host as LibraryEditionsHost).editionPage(
-              sources: [for (final file in sourceFiles) file.locator],
-              query: query,
-              format: format == null
-                  ? null
-                  : BookFormat.values.byName(format.name),
-              sort: LibrarySort.values.byName(pageSort.name),
-              limit: libraryPageSize,
-              offset: offset,
-              cancellationId: cancellation,
-            );
-            discovery.throwIfCancelled();
-            editions = grouped.editions;
+            late EditionPage grouped;
+            var pageOffset = offset;
+            var wanted = visibleCount;
+            for (var attempt = 0; ; attempt++) {
+              editions = <BookEdition>[];
+              editionSnapshot = null;
+              var changed = false;
+              do {
+                grouped = await (host as LibraryEditionsHost).editionPage(
+                  sourceLocations: sourceLocations,
+                  query: query,
+                  format: format == null
+                      ? null
+                      : BookFormat.values.byName(format.name),
+                  sort: LibrarySort.values.byName(pageSort.name),
+                  limit: libraryPageSize,
+                  offset: pageOffset + editions.length,
+                  cancellationId: cancellation,
+                );
+                discovery.throwIfCancelled();
+                changed =
+                    (appendPage && grouped.snapshot != _editionSnapshot) ||
+                    (editions.isNotEmpty &&
+                        grouped.snapshot != editionSnapshot);
+                if (changed) break;
+                editionSnapshot = grouped.snapshot;
+                editions.addAll(grouped.editions);
+              } while (grouped.hasMore &&
+                  grouped.editions.isNotEmpty &&
+                  editions.length < wanted);
+              if (!changed) break;
+              if (attempt == 2) {
+                throw EditionAdmissionConflict.sourceChanged;
+              }
+              // OFFSET is meaningful only within one snapshot. Replace the
+              // loaded prefix and next page together after previews reorder it.
+              appendPage = false;
+              pageOffset = 0;
+              wanted = append ? offset + libraryPageSize : visibleCount;
+            }
+            if (host is LibraryFoldersHost) {
+              final keys = {
+                for (final edition in editions)
+                  for (final file in edition.files) file.key,
+              };
+              sourceFiles =
+                  (await (host as LibraryFoldersHost).folders.sourceFiles([
+                        for (final edition in editions)
+                          for (final file in edition.files) ?file.locator,
+                      ]))
+                      .where(
+                        (file) => keys.contains(
+                          sourceEditionKey(
+                            file.locator,
+                            file.entry.size,
+                            file.entry.revision,
+                          ),
+                        ),
+                      )
+                      .toList();
+              discovery.throwIfCancelled();
+            }
             page = FlutterLibraryPage(
               books: [
                 for (final e in editions)
@@ -1088,12 +1229,13 @@ class LibraryController implements Listenable {
               revision,
               page,
               settings,
-              append,
+              appendPage,
               cancellation,
               pageSort,
               List.unmodifiable(sourceFiles),
               cached: cached,
               editions: editions,
+              editionSnapshot: editionSnapshot,
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,
               sourcesRequireReconnect: sourcesRequireReconnect,
@@ -1105,42 +1247,60 @@ class LibraryController implements Listenable {
           final folders = (host as LibraryFoldersHost).folders;
           final provisional = <BookLocator, LibrarySourceFile>{};
           try {
-            sourceFiles = await folders.discover(
-              refresh: refreshSources,
-              cancellation: discovery,
-              onCached: append
-                  ? null
-                  : (files) async {
-                      sourceFiles = files;
-                      await publishPage(files, cached: true);
-                    },
-              onBatch: append
-                  ? null
-                  : (id, changed, files) {
-                      if (changed.isEmpty) {
-                        provisional.removeWhere(
-                          (key, _) => key.locationId == id,
-                        );
-                      } else {
-                        for (final key in changed) {
-                          provisional.remove((locationId: id, key: key));
-                        }
-                        for (final f in files.where(matches)) {
-                          if (provisional.length < libraryPageSize) {
-                            provisional[f.locator] = f;
-                          }
-                        }
-                      }
-                      dispatch(
-                        _LibraryProvisional(
-                          revision,
-                          List.unmodifiable(provisional.values),
-                        ),
-                      );
-                    },
-              onProgress: (progress) =>
-                  dispatch(_LibraryDiscoveryProgressed(revision, progress)),
-            );
+            void batch(
+              String id,
+              List<String> changed,
+              List<LibrarySourceFile> files,
+            ) {
+              if (changed.isEmpty) {
+                provisional.removeWhere((key, _) => key.locationId == id);
+              } else {
+                for (final key in changed) {
+                  provisional.remove((locationId: id, key: key));
+                }
+                for (final f in files.where(matches)) {
+                  if (provisional.length < libraryPageSize) {
+                    provisional[f.locator] = f;
+                  }
+                }
+              }
+              dispatch(
+                _LibraryProvisional(
+                  revision,
+                  List.unmodifiable(provisional.values),
+                ),
+              );
+            }
+
+            void progress(LibraryDiscoveryProgress value) =>
+                dispatch(_LibraryDiscoveryProgressed(revision, value));
+            if (host is LibraryEditionsHost) {
+              sourceLocations = await folders.discoverLocations(
+                refresh: refreshSources,
+                cancellation: discovery,
+                onCached: append
+                    ? null
+                    : (locations) async {
+                        sourceLocations = locations;
+                        await publishPage(const [], cached: true);
+                      },
+                onBatch: append ? null : batch,
+                onProgress: progress,
+              );
+            } else {
+              sourceFiles = await folders.discover(
+                refresh: refreshSources,
+                cancellation: discovery,
+                onCached: append
+                    ? null
+                    : (files) async {
+                        sourceFiles = files;
+                        await publishPage(files, cached: true);
+                      },
+                onBatch: append ? null : batch,
+                onProgress: progress,
+              );
+            }
             final warnings = folders.scanWarnings;
             if (warnings.isNotEmpty) {
               sourcesRequireReconnect = warnings.any(
@@ -1430,18 +1590,17 @@ class LibraryController implements Listenable {
       try {
         // Close refresh resets paging. A queued card can be outside that first
         // page and carry a preference that Read as has since replaced.
-        final catalog = visible == null
-            ? await editions.all(
-                sources: [
-                  for (final source in _model.sourceFiles) source.locator,
-                ],
-              )
-            : const <BookEdition>[];
-        cancellation.throwIfCancelled();
-        if (!_ownsAdapter(revision)) return;
+        final sourceLocations = visible == null && host is LibraryFoldersHost
+            ? await (host as LibraryFoldersHost).folders.sourceLocations()
+            : <String>[];
         final edition =
             visible ??
-            catalog.where((edition) => edition.id == requested.id).firstOrNull;
+            await editions.find(
+              id: requested.id,
+              sourceLocations: sourceLocations,
+            );
+        cancellation.throwIfCancelled();
+        if (!_ownsAdapter(revision)) return;
         if (edition == null) {
           // Only a vanished provisional edition can use the admission mapping.
           // Resolve its admitted file again rather than reopening stale state.
@@ -1449,8 +1608,13 @@ class LibraryController implements Listenable {
             final id,
             final book,
           ) when !choose && id == requested.id) {
-            final admitted = catalog
-                .expand((edition) => edition.files)
+            final resolved = await editions.find(
+              bookId: book.bookId,
+              sourceLocations: sourceLocations,
+            );
+            cancellation.throwIfCancelled();
+            if (!_ownsAdapter(revision)) return;
+            final admitted = resolved?.files
                 .where((file) => file.book?.id == book.bookId)
                 .firstOrNull;
             if (admitted?.book case final current?
@@ -1491,18 +1655,35 @@ class LibraryController implements Listenable {
         switch (choice.action) {
           case EditionAction.read:
             if (file == null) return;
+            LibrarySourceFile? source;
+            if (file.book == null) {
+              if (host is! LibraryFoldersHost || file.locator == null) return;
+              source =
+                  (await (host as LibraryFoldersHost).folders.sourceFiles([
+                        file.locator!,
+                      ]))
+                      .where(
+                        (source) =>
+                            sourceEditionKey(
+                              source.locator,
+                              source.entry.size,
+                              source.entry.revision,
+                            ) ==
+                            file.key,
+                      )
+                      .firstOrNull;
+              cancellation.throwIfCancelled();
+              if (!_ownsAdapter(revision)) return;
+              if (source == null) throw EditionAdmissionConflict.sourceChanged;
+            }
             await editions.prefer(edition.id, file.key);
             cancellation.throwIfCancelled();
             FlutterLibraryBook book;
             if (file.book case final admitted?) {
               book = (host as LibraryEditionsHost).editionBook(admitted);
             } else {
-              final source = _model.sourceFiles
-                  .where((f) => f.locator == file.locator)
-                  .firstOrNull;
-              if (source == null || host is! LibraryFoldersHost) return;
               book = await (host as LibraryFoldersHost).admitSourceFile(
-                source,
+                source!,
                 cancellation: cancellation,
               );
             }
@@ -1519,10 +1700,11 @@ class LibraryController implements Listenable {
           case EditionAction.separate:
             if (file != null) await editions.separate(edition.id, file.key);
           case EditionAction.group:
-            final sources = [
-              for (final source in _model.sourceFiles) source.locator,
-            ];
-            final choices = await editions.all(sources: sources);
+            final choices = await editions.all(
+              sourceLocations: host is LibraryFoldersHost
+                  ? await (host as LibraryFoldersHost).folders.sourceLocations()
+                  : <String>[],
+            );
             if (!_ownsAdapter(revision)) return;
             final target = await _groupEdition?.call(
               edition,
@@ -1530,7 +1712,14 @@ class LibraryController implements Listenable {
             );
             if (!_ownsAdapter(revision) || target == null) return;
             cancellation.throwIfCancelled();
-            await editions.group(edition.id, target, sources: sources);
+            await editions.group(
+              edition.id,
+              target,
+              sources: [
+                for (final choice in choices)
+                  for (final file in choice.files) ?file.locator,
+              ],
+            );
           case EditionAction.remove:
             if (file?.book case final admitted?) {
               next = LibraryBookRemovalRequested(
