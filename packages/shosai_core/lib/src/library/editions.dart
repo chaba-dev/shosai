@@ -391,6 +391,7 @@ final class LibraryEditions {
 
   /// Resolve one edition, or the edition containing an admitted book, on the
   /// worker. Reconcile the same permitted scope as paging before looking it up.
+  /// Suggestions are computed for this edition, including hidden-member checks.
   Future<BookEdition?> find({
     String? id,
     int? bookId,
@@ -420,7 +421,9 @@ final class LibraryEditions {
                   .firstOrNull
                   ?.columnAt(0)
               as String?;
-      return payload == null ? null : _decodeEdition(payload);
+      return payload == null
+          ? null
+          : _withPossibleMatches(db, _decodeEdition(payload));
     });
   }
 
@@ -428,6 +431,7 @@ final class LibraryEditions {
   Future<List<BookEdition>> all({
     List<BookLocator>? sources,
     List<String>? sourceLocations,
+    bool includePossibleMatches = true,
   }) {
     if ((sources == null) == (sourceLocations == null)) {
       throw const CoreException.invalidRequest('Invalid edition scope.');
@@ -447,6 +451,7 @@ final class LibraryEditions {
                 ))
                   jsonEncode([source.locationId, source.key]),
               },
+          includePossibleMatches: includePossibleMatches,
         ),
       ),
     );
@@ -454,6 +459,8 @@ final class LibraryEditions {
 
   /// Supply either an explicit file scope or connection IDs. Connection scopes
   /// resolve persisted visibility on the worker, without transferring all files.
+  /// Shelves can omit suggestions and use [find] when an edition is opened.
+  /// The default retains the detailed page contract for explicit callers.
   Future<EditionPage> page({
     List<BookLocator>? sources,
     List<String>? sourceLocations,
@@ -463,6 +470,7 @@ final class LibraryEditions {
     int limit = 50,
     int offset = 0,
     bool hideAdult = false,
+    bool includePossibleMatches = true,
   }) {
     if (limit < 1 ||
         limit > 500 ||
@@ -485,6 +493,7 @@ final class LibraryEditions {
         limit,
         offset,
         hideAdult,
+        includePossibleMatches,
       ),
     );
   }
@@ -514,7 +523,7 @@ final class LibraryEditions {
   }) {
     return _store.transaction((db) {
       // Visibility cannot shrink the membership this whole-entry edit moves.
-      final entries = _snapshot(db, null);
+      final entries = _snapshot(db, null, includePossibleMatches: false);
       final a = entries.where((e) => e.id == from).firstOrNull;
       final b = entries.where((e) => e.id == into).firstOrNull;
       if (a == null || b == null || a.id == b.id) {
@@ -604,6 +613,7 @@ List<BookEdition> _snapshot(
   Set<String>? allowed, {
   List<EditionFile>? componentFiles,
   Set<String>? componentIds,
+  bool includePossibleMatches = true,
 }) {
   final files = componentFiles ?? <EditionFile>[];
   if (componentFiles == null) {
@@ -789,6 +799,7 @@ List<BookEdition> _snapshot(
         preferredKey: edition.preferredKey,
       ),
   ].where((edition) => edition.files.isNotEmpty).toList();
+  if (!includePossibleMatches) return visible;
   // Index candidate names too: weak evidence suggests, but never joins groups.
   final byId = {for (final edition in result) edition.id: edition};
   final candidateIndex = <String, Set<String>>{};
@@ -1145,7 +1156,7 @@ bool admitEditionFile(
   ]).isEmpty) {
     return true;
   }
-  final entries = _snapshot(db, null);
+  final entries = _snapshot(db, null, includePossibleMatches: false);
   final key = contentEditionKey(hash);
   final source = db.select(
     'SELECT edition_id, manual FROM shelf_members WHERE file_key = ?',

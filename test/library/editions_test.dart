@@ -29,6 +29,22 @@ Future<void> _until(bool Function() done) async {
   expect(done(), isTrue);
 }
 
+Future<void> _waitForPicker(WidgetTester tester) async {
+  // The selected edition's matches now arrive from the SQLite worker; pumping
+  // fake frames alone cannot complete that real isolate request.
+  for (
+    var i = 0;
+    i < 40 && find.byType(LibraryQuickPicker).evaluate().isEmpty;
+    i++
+  ) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await pumpHarnessFrames(tester, frames: 4);
+  }
+  expect(find.byType(LibraryQuickPicker), findsOneWidget);
+}
+
 /// A real controller bridge with a writer interposed after one page read.
 final class _InterleavingBridge extends Fake
     implements
@@ -1380,6 +1396,7 @@ void main() {
       find.byKey(ValueKey('edition-read-as-${grouped.id}')),
     );
     node.owner!.performAction(node.id, ui.SemanticsAction.tap);
+    await _waitForPicker(tester);
     await pumpHarnessFrames(tester);
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(LibraryQuickPicker), findsOneWidget);
@@ -1455,6 +1472,7 @@ void main() {
       await tester.tap(find.byKey(ValueKey('edition-read-as-${grouped.id}')));
       // The library deliberately keeps its busy indicator while its owned
       // picker is open, so this state has no animation-free settle point.
+      await _waitForPicker(tester);
       await pumpHarnessFrames(tester);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(LibraryQuickPicker), findsOneWidget);
@@ -1692,8 +1710,16 @@ void main() {
                 .length ==
             3,
       );
-      // A normal first open surfaces uncertainty; reading remains an option.
+      final shelfModel = tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      expect(
+        shelfModel.editions!.every((e) => e.possibleMatches.isEmpty),
+        isTrue,
+      );
+      // A normal first open still surfaces uncertainty from lazy lookup.
       await tester.tap(find.text('Elixir in Action').last);
+      await _waitForPicker(tester);
       await pumpHarnessFrames(tester);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(LibraryQuickPicker), findsOneWidget);

@@ -1631,7 +1631,6 @@ class LibraryController implements Listenable {
       return;
     }
     if (_model.scanReadEnabled) _discoveryCancellation?.cancel();
-    // Only an accepted replacement load makes the pre-close page current.
     final visible = !_editionsStale && _model.loadError == null
         ? _model.editions
               ?.where((edition) => edition.id == requested.id)
@@ -1650,16 +1649,17 @@ class LibraryController implements Listenable {
       LibraryMessage? next;
       try {
         // Close refresh resets paging. A queued card can be outside that first
-        // page and carry a preference that Read as has since replaced.
-        final sourceLocations = visible == null && host is LibraryFoldersHost
+        // page and carry a preference that Read as has since replaced. Shelf
+        // rows omit suggestions; resolve them only for this requested edition.
+        final sourceLocations = host is LibraryFoldersHost
             ? await (host as LibraryFoldersHost).folders.sourceLocations()
             : <String>[];
-        final edition =
-            visible ??
-            await editions.find(
-              id: requested.id,
-              sourceLocations: sourceLocations,
-            );
+        cancellation.throwIfCancelled();
+        if (!_ownsAdapter(revision)) return;
+        final edition = await editions.find(
+          id: requested.id,
+          sourceLocations: sourceLocations,
+        );
         cancellation.throwIfCancelled();
         if (!_ownsAdapter(revision)) return;
         if (edition == null) {
@@ -1688,6 +1688,9 @@ class LibraryController implements Listenable {
                 ),
               );
             }
+          } else if (visible?.files.any((file) => file.locator != null) ??
+              false) {
+            throw EditionAdmissionConflict.sourceChanged;
           }
           return;
         }
@@ -1765,6 +1768,7 @@ class LibraryController implements Listenable {
               sourceLocations: host is LibraryFoldersHost
                   ? await (host as LibraryFoldersHost).folders.sourceLocations()
                   : <String>[],
+              includePossibleMatches: false,
             );
             if (!_ownsAdapter(revision)) return;
             final target = await _groupEdition?.call(
