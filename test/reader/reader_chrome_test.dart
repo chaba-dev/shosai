@@ -1260,7 +1260,48 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('a PDF turn-zone tap waits for a possible Columns double tap', (
+    for (final turn in FlutterPageTurn.values) {
+      testWidgets('quick PDF turn-zone taps each turn a page (${turn.name})', (
+        tester,
+      ) async {
+        _setView(tester, const Size(390, 800));
+        await _open(
+          tester,
+          _reader(
+            bridge: _ChromeBridge(),
+            initialPath: '/books/atlas.pdf',
+            settings: _epub.copyWith(pageTurn: turn),
+          ),
+        );
+        String folio() => tester
+            .widget<Text>(find.byKey(const ValueKey('reader-folio')))
+            .data!;
+        expect(folio(), 'page 1 of 3');
+        final surface = tester.getRect(
+          find.byKey(const ValueKey('reader-selection-surface')),
+        );
+        // Two taps on one spot, well inside the 300 ms double-tap timeout,
+        // are two page turns at the edge, not a double-tap zoom.
+        final edge = Offset(surface.right - 20, surface.center.dy);
+        await tester.tapAt(edge);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(edge);
+        for (var frame = 0; frame < 40 && folio() != 'page 3 of 3'; frame++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(folio(), 'page 3 of 3');
+        expect(
+          find.byKey(const ValueKey('reader-fit-contain')),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+      });
+    }
+
+    testWidgets('a turn-zone tap between two middle taps is no double tap', (
       tester,
     ) async {
       _setView(tester, const Size(390, 800));
@@ -1268,25 +1309,87 @@ void main() {
         tester,
         _reader(bridge: _ChromeBridge(), initialPath: '/books/atlas.pdf'),
       );
+      await tester.pumpAndSettle();
+      final area = tester.getRect(
+        find.byKey(const ValueKey('reader-page-tap-area')),
+      );
+      final boundary = area.left + area.width * .25;
+      // Middle, previous-page edge, middle: within double-tap time and
+      // distance of each other, but no two middle taps in a row.
+      for (final x in [boundary + 4, boundary - 4, boundary + 4]) {
+        await tester.tapAt(Offset(x, area.center.dy));
+        await tester.pump(const Duration(milliseconds: 70));
+      }
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reader-fit-contain')), findsOneWidget);
+    });
+
+    for (final fromEdge in [true, false]) {
+      testWidgets('a tap is routed by where it went down '
+          '(${fromEdge ? 'edge to middle' : 'middle to edge'})', (
+        tester,
+      ) async {
+        _setView(tester, const Size(390, 800));
+        await _open(
+          tester,
+          _reader(bridge: _ChromeBridge(), initialPath: '/books/atlas.pdf'),
+        );
+        await tester.pumpAndSettle();
+        String folio() => tester
+            .widget<Text>(find.byKey(const ValueKey('reader-folio')))
+            .data!;
+        final area = tester.getRect(
+          find.byKey(const ValueKey('reader-page-tap-area')),
+        );
+        final boundary = area.left + area.width * .75;
+        // Within tap slop, across the next-page zone's edge.
+        final edge = Offset(boundary + 1, area.center.dy);
+        final middle = Offset(boundary - 1, area.center.dy);
+        final gesture = await tester.startGesture(fromEdge ? edge : middle);
+        await gesture.moveTo(fromEdge ? middle : edge);
+        await gesture.up();
+        for (var frame = 0; frame < 6; frame++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        // A press that began at the edge turns at once; one that began in
+        // the middle never turns, even after the double-tap timeout.
+        expect(folio(), fromEdge ? 'page 2 of 3' : 'page 1 of 3');
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+        expect(folio(), fromEdge ? 'page 2 of 3' : 'page 1 of 3');
+      });
+    }
+
+    testWidgets('an EPUB tap is still routed by where it lifts', (
+      tester,
+    ) async {
+      _setView(tester, const Size(390, 800));
+      await _open(tester, _reader(bridge: _ChromeBridge()));
+      await tester.pumpAndSettle();
       String folio() =>
           tester.widget<Text>(find.byKey(const ValueKey('reader-folio'))).data!;
-      expect(folio(), 'page 1 of 3');
-      final surface = tester.getRect(
-        find.byKey(const ValueKey('reader-selection-surface')),
+      final before = folio();
+      final area = tester.getRect(
+        find.byKey(const ValueKey('reader-page-tap-area')),
       );
-      await tester.tapAt(Offset(surface.right - 20, surface.center.dy));
-      // Well inside the 300 ms double-tap timeout.
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(folio(), 'page 1 of 3');
-      await tester.pump(const Duration(milliseconds: 300));
-      for (var frame = 0; frame < 20 && folio() != 'page 2 of 3'; frame++) {
+      final boundary = area.left + area.width * .75;
+      // Down 1 px inside the middle, up 1 px inside the next-page zone.
+      final gesture = await tester.startGesture(
+        Offset(boundary - 1, area.center.dy),
+      );
+      await gesture.moveTo(Offset(boundary + 1, area.center.dy));
+      await gesture.up();
+      for (var frame = 0; frame < 20 && folio() == before; frame++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 5)),
         );
-        await tester.pump(const Duration(milliseconds: 5));
+        await tester.pump(const Duration(milliseconds: 20));
       }
-      expect(folio(), 'page 2 of 3');
-      expect(find.byKey(const ValueKey('reader-fit-contain')), findsOneWidget);
+      expect(folio(), isNot(before));
       await tester.pumpAndSettle();
     });
 
