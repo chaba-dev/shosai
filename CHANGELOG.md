@@ -113,6 +113,8 @@ All notable changes to this project will be documented in this file.
 - *(genres)* Read and map genre metadata for personal books (#423)
 - *(genres)* Keep Aozora evidence as sharded JSON lines and back off when Aozora asks (#428)
 - *(genres)* Publish the adult audience only at 0.8 or more (#432)
+- *(settings)* Keep 18+ books out of sight until the reader chooses (#434)
+- *(settings)* Show Settings as one page with a desktop section index (#435)
 
 ### 🐛 Bug Fixes
 
