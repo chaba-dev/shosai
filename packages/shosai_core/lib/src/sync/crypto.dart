@@ -478,11 +478,11 @@ bool _samePublic(List<int> a, List<int> b) =>
 // Dart's UTF-8 encoder replaces isolated surrogates. Reject those rather than
 // signing identical bytes for two distinct accepted identifier strings.
 List<int> _identity(String text) {
-  final encoded = utf8.encode(text);
-  if (text.isEmpty || utf8.decode(encoded) != text) {
+  if (text.isEmpty ||
+      text.runes.any((rune) => rune >= 0xd800 && rune <= 0xdfff)) {
     throw ArgumentError('Identity must be nonempty Unicode scalar text');
   }
-  return encoded;
+  return utf8.encode(text);
 }
 
 void _key(List<int> key) {

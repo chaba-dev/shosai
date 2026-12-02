@@ -626,6 +626,21 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
         _throws<ArgumentError>(() => pairing(receiver: bad));
         _throws<ArgumentError>(() => pairing(sender: bad));
       }
+      for (final identity in ['\uFEFFid', 'id\uFEFF']) {
+        final marked = SyncCrypto.enrollmentMessage(
+          SyncKeyContext(identity),
+          'phone-A',
+          'session-42',
+          _seq(160),
+        );
+        final unmarked = SyncCrypto.enrollmentMessage(
+          SyncKeyContext('id'),
+          'phone-A',
+          'session-42',
+          _seq(160),
+        );
+        _check(base64.encode(marked) != base64.encode(unmarked));
+      }
       final scalar = SyncKeyContext('account-😀', generation: 7);
       final message = SyncCrypto.enrollmentMessage(
         scalar,
