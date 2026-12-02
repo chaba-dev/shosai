@@ -8,7 +8,6 @@ import 'package:xml/xml.dart';
 import 'archive_catalog_sources.dart'
     show SourceFetch, sourceRequest, verifySourceBlob;
 import 'catalog_source_archive.dart';
-import 'import_standard_ebooks.dart' show plainDescription;
 
 const _pg = 'http://www.gutenberg.org/2009/pgterms/';
 const _dc = 'http://purl.org/dc/terms/';
@@ -258,9 +257,16 @@ backfillGutenbergText(
             ? latin1.decode(bytes)
             : utf8.decode(bytes);
         if (file.mime.startsWith('text/html')) {
-          text =
-              plainDescription(text) ??
-              (throw const FormatException('Invalid HTML text'));
+          try {
+            text = _sourceText(
+              XmlDocument.parse(
+                text,
+                entityMapping: const XmlDefaultEntityMapping.html5(),
+              ).rootElement,
+            );
+          } on XmlException catch (error) {
+            throw FormatException('Invalid HTML source: $error');
+          }
         }
         if (text.trim().isEmpty) throw const FormatException('Empty text');
         texts.put(file.id, file.input, {
@@ -432,11 +438,10 @@ Future<int> backfillStandardEbooksText(
       final body = document.rootElement.childElements
           .where((e) => e.localName == 'body')
           .single;
-      final text = plainDescription(body.toXmlString());
       files.add({
         'path': path,
         'blob': blob,
-        'text': text ?? '',
+        'text': _sourceText(body),
         'headings': [
           for (final element in body.descendants.whereType<XmlElement>())
             if (RegExp(r'^h[1-6]$').hasMatch(element.localName))
@@ -458,4 +463,71 @@ Future<int> backfillStandardEbooksText(
   }
   if (count == 0) throw const FormatException('No Standard Ebooks metadata');
   return count;
+}
+
+/// Extract source text without applying reader layout or CSS visibility.
+/// Keep explicit verse breaks and preformatted text, not just paragraphs.
+String _sourceText(XmlElement root) {
+  const blocks = {
+    'p',
+    'div',
+    'section',
+    'blockquote',
+    'li',
+    'ul',
+    'ol',
+    'dl',
+    'dt',
+    'dd',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'table',
+    'tr',
+    'td',
+    'th',
+    'figure',
+    'figcaption',
+    'hr',
+  };
+  final paragraphs = <String>[];
+  final current = StringBuffer();
+  void flush() {
+    final text = current
+        .toString()
+        .split('\n')
+        .map((line) => line.replaceAll(RegExp(r'[ \t\r]+'), ' ').trim())
+        .join('\n')
+        .trim();
+    if (text.isNotEmpty) paragraphs.add(text);
+    current.clear();
+  }
+
+  void walk(XmlNode node) {
+    if (node is XmlText || node is XmlCDATA) {
+      current.write(node.value!.replaceAll(RegExp(r'[ \t\r\n]+'), ' '));
+    } else if (node is XmlElement) {
+      final tag = node.localName.toLowerCase();
+      if (const {'head', 'script', 'style'}.contains(tag)) return;
+      if (tag == 'br') {
+        current.write('\n');
+      } else if (tag == 'pre') {
+        flush();
+        paragraphs.add(node.innerText.replaceAll('\r\n', '\n'));
+      } else if (tag == 'img') {
+        current.write(node.getAttribute('alt') ?? '');
+      } else {
+        if (blocks.contains(tag)) flush();
+        node.children.forEach(walk);
+        if (blocks.contains(tag)) flush();
+      }
+    }
+  }
+
+  walk(root);
+  flush();
+  return paragraphs.join('\n\n');
 }

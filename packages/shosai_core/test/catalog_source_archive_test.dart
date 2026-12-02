@@ -302,7 +302,9 @@ void main() {
         for (final name in ['z', 'a', 'notes'])
           'src/epub/text/$name.xhtml': Uint8List.fromList(
             utf8.encode(
-              '<html xmlns="http://www.w3.org/1999/xhtml"><body><section><h2>$name</h2><p>日本語 &amp; text.</p></section></body></html>',
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><section><h2 id="$name">$name</h2>'
+              '<p>日本語 &amp; text.</p><p>First verse<br/>Second verse</p>'
+              '<pre>One\n  Two</pre></section></body></html>',
             ),
           ),
       };
@@ -338,9 +340,9 @@ void main() {
         'src/epub/text/a.xhtml',
       ]);
       expect((data['files'] as List).map((f) => f['text']), [
-        'a\n\n日本語 & text.',
-        'notes\n\n日本語 & text.',
-        'z\n\n日本語 & text.',
+        'a\n\n日本語 & text.\n\nFirst verse\nSecond verse\n\nOne\n  Two',
+        'notes\n\n日本語 & text.\n\nFirst verse\nSecond verse\n\nOne\n  Two',
+        'z\n\n日本語 & text.\n\nFirst verse\nSecond verse\n\nOne\n  Two',
       ]);
       expect(
         await backfillStandardEbooksText(
