@@ -1823,11 +1823,22 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
                       supportedDevices: const {ui.PointerDeviceKind.touch},
                     ),
                     (recognizer) => recognizer
-                      ..enabled = () {
-                        return (widget.model.document?.format.fixedPages ??
-                                false) &&
-                            widget.model.selectionPhase ==
-                                ReaderSelectionPhase.idle;
+                      ..enabled = (event) {
+                        final model = widget.model;
+                        if (!(model.document?.format.fixedPages ?? false) ||
+                            model.selectionPhase != ReaderSelectionPhase.idle) {
+                          return false;
+                        }
+                        // A tap that turns the page turns it at once, so quick
+                        // taps on an edge turn as many pages. Double-tap zoom
+                        // stays with the middle of the page.
+                        final pageTap = _ReaderPageTapScope.tap(
+                          context,
+                          event.position,
+                          event.kind,
+                        );
+                        return pageTap == null ||
+                            !readerTapTurns(model, pageTap);
                       }
                       ..onDoubleTapDown = (details) {
                         _doubleTap = transform.toSource(details.localPosition);
@@ -2258,9 +2269,9 @@ class _SelectionHandlesPainter extends CustomPainter {
 class _ReaderPdfDoubleTap extends DoubleTapGestureRecognizer {
   _ReaderPdfDoubleTap({super.supportedDevices});
 
-  bool Function()? enabled;
+  bool Function(PointerDownEvent)? enabled;
 
   @override
   bool isPointerAllowed(PointerDownEvent event) =>
-      super.isPointerAllowed(event) && (enabled?.call() ?? false);
+      super.isPointerAllowed(event) && (enabled?.call(event) ?? false);
 }

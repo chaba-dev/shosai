@@ -1243,35 +1243,46 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('a PDF turn-zone tap waits for a possible Columns double tap', (
-      tester,
-    ) async {
-      _setView(tester, const Size(390, 800));
-      await _open(
+    for (final turn in FlutterPageTurn.values) {
+      testWidgets('quick PDF turn-zone taps each turn a page (${turn.name})', (
         tester,
-        _reader(bridge: _ChromeBridge(), initialPath: '/books/atlas.pdf'),
-      );
-      String folio() =>
-          tester.widget<Text>(find.byKey(const ValueKey('reader-folio'))).data!;
-      expect(folio(), 'page 1 of 3');
-      final surface = tester.getRect(
-        find.byKey(const ValueKey('reader-selection-surface')),
-      );
-      await tester.tapAt(Offset(surface.right - 20, surface.center.dy));
-      // Well inside the 300 ms double-tap timeout.
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(folio(), 'page 1 of 3');
-      await tester.pump(const Duration(milliseconds: 300));
-      for (var frame = 0; frame < 20 && folio() != 'page 2 of 3'; frame++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      ) async {
+        _setView(tester, const Size(390, 800));
+        await _open(
+          tester,
+          _reader(
+            bridge: _ChromeBridge(),
+            initialPath: '/books/atlas.pdf',
+            settings: _epub.copyWith(pageTurn: turn),
+          ),
         );
-        await tester.pump(const Duration(milliseconds: 5));
-      }
-      expect(folio(), 'page 2 of 3');
-      expect(find.byKey(const ValueKey('reader-fit-contain')), findsOneWidget);
-      await tester.pumpAndSettle();
-    });
+        String folio() => tester
+            .widget<Text>(find.byKey(const ValueKey('reader-folio')))
+            .data!;
+        expect(folio(), 'page 1 of 3');
+        final surface = tester.getRect(
+          find.byKey(const ValueKey('reader-selection-surface')),
+        );
+        // Two taps on one spot, well inside the 300 ms double-tap timeout,
+        // are two page turns at the edge, not a double-tap zoom.
+        final edge = Offset(surface.right - 20, surface.center.dy);
+        await tester.tapAt(edge);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(edge);
+        for (var frame = 0; frame < 40 && folio() != 'page 3 of 3'; frame++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(folio(), 'page 3 of 3');
+        expect(
+          find.byKey(const ValueKey('reader-fit-contain')),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+      });
+    }
 
     for (final rtl in [false, true]) {
       testWidgets('phone PDF swipes turn in book order (RTL: $rtl)', (

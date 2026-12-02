@@ -162,6 +162,9 @@ retain the page contract: outer quarters turn, middle half reveals chrome,
 including all-figure screens. In-text links in touch turn zones no longer
 intercept page turns, for both EPUB and PDF; middle text links and mouse clicks
 still follow links. Non-figure double-tap fit/Columns switching is unchanged.
+Double tap is recognized only where a touch tap would not turn the page, so a
+figure or fit double tap must land in the middle half; outer-quarter taps turn
+at once without waiting for a possible second tap.
 Detail scale is bounded by the existing 40-million-pixel / 16384px edge
 admission, for both the outward-rounded source crop and composed canvas at
 device density. `detailZoom` stores
