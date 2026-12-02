@@ -276,6 +276,67 @@ void main() {
     expect((await mapping.page()).bookCount, 1);
   });
 
+  test('a near-limit import keeps the string that marks it adult', () async {
+    final t = await TempLibrary.create();
+    final pages = ZipDecoder().decodeBytes(
+      File(
+        p.join('..', '..', 'fixtures', 'cbz', 'sample-manga.cbz'),
+      ).readAsBytesSync(),
+    );
+    String write(String name, String volume) {
+      final archive = Archive();
+      for (final file in pages.files) {
+        if (file.name != 'ComicInfo.xml') archive.addFile(file);
+      }
+      archive.addFile(
+        ArchiveFile.string(
+          'ComicInfo.xml',
+          '<ComicInfo><Title>G</Title><Volume>$volume</Volume>'
+              '<Genre>Action &amp; Adventure</Genre>'
+              '<AgeRating>Adults Only 18+</AgeRating></ComicInfo>',
+        ),
+      );
+      final path = t.path(name);
+      File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      return path;
+    }
+
+    final mapping = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      inspectors: const {BookFormat.cbz: CbzInspector()},
+      genreAliases: _table(),
+    );
+    Future<String> stored(int id) async =>
+        (await t.select('SELECT publication_metadata FROM books WHERE id = ?', [
+              id,
+            ])).single['publication_metadata']
+            as String;
+    final probe = (await mapping.importFile(
+      write('probe.cbz', 'V'),
+      managed: false,
+    )).book!;
+    final room = utf8.encode(await stored(probe.id)).length;
+    expect(PublicationMetadata.decode(await stored(probe.id)).genres?.ids, [
+      'adventure',
+      'adult',
+      'comic',
+    ]);
+
+    // One byte past the limit with both strings.
+    final near = (await mapping.importFile(
+      write('near.cbz', 'V' * (16384 - room + 2)),
+      managed: false,
+    )).book!;
+    final kept = PublicationMetadata.decode(await stored(near.id));
+    expect(kept.genreStrings, [
+      (field: GenreField.ageRating, value: 'Adults Only 18+'),
+    ]);
+    expect(kept.genres?.ids, ['adult', 'comic']);
+    expect((await mapping.page(hideAdult: true)).bookCount, 0);
+    expect((await mapping.page()).bookCount, 2);
+  });
+
   test('keeps genre assertions from other sources', () {
     final stored = jsonEncode({
       'title': 'T',
