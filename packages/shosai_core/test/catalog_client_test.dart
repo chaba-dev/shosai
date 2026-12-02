@@ -650,6 +650,46 @@ void main() {
     ));
   });
 
+  test('adult books are left out unless asked for', () async {
+    expect(await client.refresh(), CatalogRefresh.installed);
+    final db = sqlite3.open('${root.path}/device/catalog/catalog.sqlite3');
+    db.execute('''INSERT INTO genres VALUES
+        ('adult', 'audience', 'Adult', '成人向け', 5);
+      INSERT INTO book_genres VALUES ('cat', 'adult', 0)''');
+    db.close();
+    Future<List<String>> ids({bool adult = false, String query = ''}) async => [
+      for (final book in await client.search(query: query, adult: adult))
+        book.id,
+    ];
+    expect(await ids(), ['symbols', 'pride']);
+    expect(await ids(query: '吾輩'), isEmpty);
+    expect(await ids(adult: true), ['symbols', 'pride', 'cat']);
+    final hidden = await client.facets();
+    expect(hidden.books, 2);
+    expect([
+      for (final value in hidden.values) value.id,
+    ], isNot(contains('adult')));
+    expect(
+      [
+        for (final value in (await client.facets(adult: true)).values)
+          if (value.id == 'adult') value.books,
+      ],
+      [1],
+    );
+    expect((await client.categories()).single.books, 1);
+    expect((await client.categories(adult: true)).single.books, 2);
+    expect(
+      (await client.categoryPreviews(
+        categoryIds: ['fiction'],
+      ))['fiction']!.map((book) => book.id),
+      ['pride'],
+    );
+    expect(await client.authors(query: '夏目'), isEmpty);
+    expect((await client.authors(query: '夏目', adult: true)).single.books, 1);
+    // A link names the book, so its page opens either way.
+    expect((await client.book('cat'))!.book.id, 'cat');
+  });
+
   test(
     'a catalog from an earlier database version is replaced without waiting a day',
     () async {

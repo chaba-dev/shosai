@@ -1226,6 +1226,164 @@ void main() {
   );
 
   test(
+    'one connection accepts 100000 books and preserves them after incomplete scans',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('shosai-100k-');
+      final store = await Store.open('${directory.path}/library.sqlite3');
+      final provider = _FixtureProvider(directory.path);
+      final location = _RecursiveLocation('single');
+      provider.locations['single'] = location;
+      final locations = LibraryLocations(store);
+      final folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        locations,
+        () async => '${directory.path}/unused',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [provider],
+      );
+      addTearDown(() async {
+        await folders.close();
+        await store.close();
+        await directory.delete(recursive: true);
+      });
+      await folders.add(
+        LibraryConnection('single', 'Synthetic', 'fixture', {'root': 'single'}),
+      );
+      LocationEntry book(int i, {String? name}) => LocationEntry(
+        key: 'book-$i',
+        name: name ?? 'Book ${i.toString().padLeft(5, '0')}.cbz',
+        isDirectory: false,
+        size: i + 100,
+        revision: 'revision-$i',
+      );
+      final complete = [
+        for (var start = 0; start < 100000; start += 500)
+          <LocationTreeEntry>[
+            for (var i = start; i < start + 500; i++) ...[
+              (
+                entry: LocationEntry(
+                  key: 'directory-$i',
+                  name: 'Directory $i',
+                  isDirectory: true,
+                ),
+                depth: 0,
+              ),
+              (entry: book(i), depth: 1),
+            ],
+          ],
+      ];
+      // Exactly 100k books among 200k total entries, all in one connection.
+      location.tree = complete;
+      var files = await folders.discover();
+      expect(folders.scanWarnings, isEmpty);
+      expect(files.length, 100000);
+      expect(files.map((f) => f.locationId).toSet(), {'single'});
+      expect(files.map((f) => f.entry.key).toSet().length, 100000);
+      expect(
+        files.singleWhere((f) => f.entry.key == 'book-99999').entry.name,
+        'Book 99999.cbz',
+      );
+
+      Future<void> retained() async {
+        final catalog = await locations.catalog();
+        expect(catalog.length, 100000);
+        expect(
+          catalog
+              .singleWhere((f) => f.entry.key == 'book-99999')
+              .entry
+              .revision,
+          'revision-99999',
+        );
+        expect(
+          catalog.singleWhere((f) => f.entry.key == 'book-0').entry.name,
+          'Book 00000.cbz',
+        );
+      }
+
+      // Exceed the book budget without exceeding the traversal budget.
+      location.tree = [
+        [
+          for (var i = 0; i <= 100000; i++)
+            (
+              entry: book(i, name: i == 0 ? 'Overflow rename.cbz' : null),
+              depth: 0,
+            ),
+        ],
+      ];
+      await folders.discover(refresh: true);
+      expect(folders.scanWarnings, [(source: 'Synthetic', failure: null)]);
+      await retained();
+      location.tree = [
+        for (final page in complete)
+          [
+            for (final item in page)
+              if (item.entry.key == 'book-0')
+                (entry: book(0, name: 'Overflow rename.cbz'), depth: item.depth)
+              else
+                item,
+          ],
+        [
+          (
+            entry: const LocationEntry(
+              key: 'notes',
+              name: 'Notes.txt',
+              isDirectory: false,
+            ),
+            depth: 0,
+          ),
+        ],
+      ];
+      await folders.discover(refresh: true);
+      expect(folders.scanWarnings, [(source: 'Synthetic', failure: null)]);
+      await retained();
+
+      location.tree = [
+        [
+          (
+            entry: const LocationEntry(
+              key: 'book-0',
+              name: 'Incomplete rename.cbz',
+              isDirectory: false,
+            ),
+            depth: 0,
+          ),
+        ],
+      ];
+      location.failure = const LocationException(LocationFailure.offline);
+      await folders.discover(refresh: true);
+      expect(folders.scanWarnings, [
+        (source: 'Synthetic', failure: LocationFailure.offline),
+      ]);
+      await retained();
+      location.failure = null;
+      final token = CancellationToken();
+      location.afterPage = () async => token.cancel();
+      await expectLater(
+        folders.discover(refresh: true, cancellation: token),
+        throwsA(
+          isA<CoreException>().having(
+            (error) => error.kind,
+            'kind',
+            CoreErrorKind.cancelled,
+          ),
+        ),
+      );
+      await retained();
+
+      // Recovery can publish a genuinely complete smaller catalog.
+      location.afterPage = null;
+      location.tree = [
+        [(entry: book(99999), depth: 0)],
+      ];
+      files = await folders.discover(refresh: true);
+      expect(folders.scanWarnings, isEmpty);
+      expect(files.single.entry.key, 'book-99999');
+      expect(files.single.entry.name, 'Book 99999.cbz');
+    },
+  );
+
+  test(
     'recursive scan progress deduplicates books and incomplete scans retain catalog per source',
     () async {
       final directory = await Directory.systemTemp.createTemp(
@@ -1877,12 +2035,23 @@ void main() {
     // Settings opens on its sources, listed in place.
     expect(find.text('Books one'), findsOneWidget);
     expect(find.text('Books two'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('settings-tab-reading')));
+    await tester.tap(find.byKey(const ValueKey('settings-index-reading')));
     await settle();
-    final continuous = find.byType(ShadSwitch).last;
+    // Settings is one page, so the switch is found by its row's label.
+    final continuous = find.descendant(
+      of: find
+          .ancestor(
+            of: find.text('Continuous reading'),
+            matching: find.byType(InkWell),
+          )
+          .first,
+      matching: find.byType(ShadSwitch),
+    );
+    await tester.ensureVisible(continuous);
+    await settle();
     final before = tester.widget<ShadSwitch>(continuous).value;
     await tester.tap(continuous);
-    await tester.tap(find.byKey(const ValueKey('settings-tab-sources')));
+    await tester.tap(find.byKey(const ValueKey('settings-index-sources')));
     await settle();
     await captureHarnessArtifact(tester, 'dropbox-connections');
     await tester.tap(find.byKey(const ValueKey('settings-add-dropbox')));
@@ -1960,7 +2129,7 @@ void main() {
     expect(find.text('Old shelf'), findsNothing);
     expect(find.text('Books two'), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-source-panel')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('settings-tab-reading')));
+    await tester.tap(find.byKey(const ValueKey('settings-index-reading')));
     await settle();
     expect(
       tester.widget<ShadSwitch>(continuous).value,
@@ -2953,9 +3122,21 @@ void main() {
         controller.dispose();
         await controller.drain();
       });
+      // The abandoned sign-in never returns, so drain() cannot be awaited.
+      // Wait for the model to leave busy instead: the store's writes run on
+      // another isolate and take a varying number of event-loop turns.
       Future<void> settle() async {
-        for (var turn = 0; turn < 50 && controller.model.busy; turn++) {
-          await Future<void>.delayed(Duration.zero);
+        if (!controller.model.busy) return;
+        final idle = Completer<void>();
+        void check() {
+          if (!controller.model.busy && !idle.isCompleted) idle.complete();
+        }
+
+        controller.addListener(check);
+        try {
+          await idle.future.timeout(const Duration(seconds: 10));
+        } finally {
+          controller.removeListener(check);
         }
       }
 
@@ -3001,13 +3182,16 @@ void main() {
       while (provider.releaseCalls['again'] == null) {
         await Future<void>.delayed(Duration.zero);
       }
-      provider.beforeOpen = () => held.future;
+      final browseEntered = Completer<void>();
+      provider.beforeOpen = () {
+        if (!browseEntered.isCompleted) browseEntered.complete();
+        return held.future;
+      };
       final browse = folders.browse('keep');
       release2.complete();
       provider.releaseGate = null;
-      for (var turn = 0; turn < 20; turn++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      // Close only once the other library work holds the refreshed list.
+      await browseEntered.future.timeout(const Duration(seconds: 10));
       controller.dispatch(const FoldersClosed());
       provider.beforeOpen = null;
       held.complete();

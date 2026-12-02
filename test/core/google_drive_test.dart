@@ -228,6 +228,99 @@ void main() {
   );
 
   test(
+    'Drive traversal counts filtered rows across folders before publishing',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('drive-budget-');
+      final store = await Store.open('${directory.path}/library.sqlite3');
+      final provider = GoogleDriveConnectionProvider(
+        credentials: _Credentials(),
+        authorize: () async => {'access_token': 'synthetic'},
+        renew: (value, {bool force = false}) async => value,
+      );
+      final locations = LibraryLocations(store);
+      final folders = LibraryFolders(
+        Preferences(store),
+        Library(store, managedDirectory: '${directory.path}/books'),
+        locations,
+        () async => '${directory.path}/stage',
+        BookFileCache(store, '${directory.path}/cache'),
+        providers: [provider],
+      );
+      addTearDown(() async {
+        await folders.close();
+        await store.close();
+        await directory.delete(recursive: true);
+      });
+      var total = 0;
+      handler = (request) async {
+        if (request.uri.path != '/drive/v3/files') {
+          _json(request, _file('child', mime: GoogleDriveLocation.folderMime));
+          return;
+        }
+        if (total == 0) {
+          _json(request, {
+            'files': [_file('baseline')],
+          });
+          return;
+        }
+        final child = request.uri.queryParameters['q']!.startsWith("'child'");
+        final count = child ? total - 100000 : 100000;
+        final offset = int.parse(
+          request.uri.queryParameters['pageToken'] ?? '0',
+        );
+        final limit = int.parse(request.uri.queryParameters['pageSize']!);
+        final end = (offset + limit).clamp(0, count);
+        _json(request, {
+          'files': [
+            for (var i = offset; i < end; i++)
+              if (i == 0)
+                child
+                    ? (_file('new')
+                        ..['name'] = total == 200000
+                            ? 'Original.epub'
+                            : 'Partial rename.epub')
+                    : _file('child', mime: GoogleDriveLocation.folderMime)
+              else if (i % 2 == 0)
+                _file('doc-$i', mime: 'application/vnd.google-apps.document')
+              else
+                (_file('text-$i', mime: 'text/plain')..['name'] = 'notes.txt'),
+          ],
+          if (end < count) 'nextPageToken': '$end',
+        });
+      };
+      await HttpOverrides.runZoned(
+        () async {
+          await folders.add((await provider.setup('drive'))!);
+          expect((await folders.discover()).single.entry.key, 'baseline');
+
+          // Root + child exactly fill the budget, including filtered Docs.
+          total = 200000;
+          await folders.discoverLocations(refresh: true);
+          expect(folders.scanWarnings, isEmpty);
+          expect(
+            (await locations.catalog()).single.entry.name,
+            'Original.epub',
+          );
+
+          // Only one more raw row, a filtered Doc, must retain the saved name.
+          total = 200001;
+          await folders.discoverLocations(refresh: true);
+          expect(folders.scanWarnings, [
+            (source: 'Google Drive', failure: null),
+          ]);
+          expect(
+            (await locations.catalog()).single.entry.name,
+            'Original.epub',
+          );
+        },
+        createHttpClient: (context) =>
+            _RedirectClient(native.createHttpClient(context), server.port),
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
     'whole and exclusive-end ranges stream bytes; EOF never fetches media',
     () async {
       var media = 0;

@@ -4,6 +4,10 @@ typedef LibraryRemovalConfirmer =
     Future<bool> Function(FlutterLibraryBook book);
 typedef LibraryImportPicker = Future<LibraryImportSelection?> Function();
 
+/// Asks the reader to confirm they are 18 or older before adult free books
+/// are shown; true only when they confirm.
+typedef LibraryAdultConfirmer = Future<bool> Function();
+
 /// A storage connection Add books or Settings can start: device folders on
 /// desktop, and storage accounts everywhere.
 enum LibraryConnectionKind { folder, dropbox, googleDrive }
@@ -24,6 +28,8 @@ typedef LibraryProviderCleanupRetrier = Future<bool> Function();
 void _ignoreImportAdapterCancellation() {}
 void _ignoreCoverEviction(Uint8List _) {}
 Future<bool> _ignoreProviderCleanupRetry() async => false;
+
+Future<bool> _declineAdult() async => false;
 
 /// The number of books one library page holds.
 ///

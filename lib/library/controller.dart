@@ -41,11 +41,13 @@ class LibraryController implements Listenable {
     required LibraryBookOpener openBook,
     required LibraryReaderSaveDrainer drainReaderSaves,
     void Function(int bookId)? onBookRemoved,
+    VoidCallback? onHideAdultSaved,
     PdfPasswordPrompt? passwordPrompt,
     Future<void> Function()? showLockedBook,
     LibraryEditionPicker? pickEdition,
     LibraryEditionGrouper? groupEdition,
     LibraryConnectionsManager? manageConnections,
+    LibraryAdultConfirmer confirmAdult = _declineAdult,
     LibraryProviderCleanupRetrier retryProviderCleanup =
         _ignoreProviderCleanupRetry,
     LibraryImportAdapterCanceller cancelImportAdapter =
@@ -59,10 +61,12 @@ class LibraryController implements Listenable {
        _now = now,
        _records = recordsOf(bridge),
        _confirmRemoval = confirmRemoval,
+       _confirmAdult = confirmAdult,
        _pickImport = pickImport,
        _openBook = openBook,
        _drainReaderSaves = drainReaderSaves,
        _onBookRemoved = onBookRemoved,
+       _onHideAdultSaved = onHideAdultSaved,
        _passwordPrompt = passwordPrompt,
        _showLockedBook = showLockedBook,
        _pickEdition = pickEdition,
@@ -88,10 +92,15 @@ class LibraryController implements Listenable {
   /// The library's books and settings, served beside [_bridge].
   final ShosaiRecords _records;
   final LibraryRemovalConfirmer _confirmRemoval;
+  final LibraryAdultConfirmer _confirmAdult;
   final LibraryImportPicker _pickImport;
   final LibraryBookOpener _openBook;
   final LibraryReaderSaveDrainer _drainReaderSaves;
   final void Function(int bookId)? _onBookRemoved;
+
+  /// Called once a changed Hide 18+ choice is saved, so lists kept outside
+  /// the library, such as Search's title matches, are read again.
+  final VoidCallback? _onHideAdultSaved;
   final PdfPasswordPrompt? _passwordPrompt;
   final Future<void> Function()? _showLockedBook;
   final LibraryEditionPicker? _pickEdition;
@@ -166,6 +175,10 @@ class LibraryController implements Listenable {
   /// whether a written change came from the settings dialog.
   bool _settingsWriting = false;
   bool _settingsQueued = false;
+
+  /// The Hide 18+ value last saved; null until a settings edit is made. The
+  /// shelf reloads whenever a write changes it, whatever later writes do.
+  bool? _savedHideAdult;
   bool _settingsNotify = false;
   int? _stalledAppendOffset;
   CancellationToken? _keepCancellation;
@@ -215,6 +228,7 @@ class LibraryController implements Listenable {
         message is! _LibrarySourceCoverEffectFinished &&
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
+        message is! _LibraryAdultConfirmed &&
         message is! _LibraryCleanupStatusChanged) {
       return;
     }
@@ -395,6 +409,7 @@ class LibraryController implements Listenable {
         // Preserve the shelf order and reader-only settings when applying
         // the fields exposed by the settings page.
         final edited = message.settings;
+        _savedHideAdult ??= _model.settings!.hideAdultBooks;
         _emit(
           _model.copyWith(
             settings: _model.settings!.copyWith(
@@ -408,13 +423,59 @@ class LibraryController implements Listenable {
               twoPages: edited.twoPages,
               progress: edited.progress,
               animations: edited.animations,
+              hideAdultBooks: edited.hideAdultBooks,
             ),
           ),
         );
         _saveSettings(notify: true);
+      case _LibraryShowAdultSet(:final show):
+        final settings = _model.settings;
+        if (_closing || settings == null) return;
+        _savedHideAdult ??= settings.hideAdultBooks;
+        _emit(
+          _model.copyWith(settings: settings.copyWith(showAdultBooks: show)),
+        );
+        _saveSettings(notify: true);
+      case LibraryShowAdultRequested(:final show):
+        final settings = _model.settings;
+        if (_closing || settings == null || settings.showAdultBooks == show) {
+          return;
+        }
+        if (!show) {
+          dispatch(const _LibraryShowAdultSet(false));
+          return;
+        }
+        _activeEffects += 1;
+        unawaited(() async {
+          var confirmed = false;
+          try {
+            confirmed = await _confirmAdult();
+          } catch (_) {
+            // A dialog that could not be shown confirms nothing.
+          }
+          dispatch(_LibraryAdultConfirmed(confirmed));
+        }());
+      case _LibraryAdultConfirmed(:final confirmed):
+        _activeEffects -= 1;
+        if (confirmed && !_closing) {
+          dispatch(const _LibraryShowAdultSet(true));
+        }
+        _disposeBridgeIfIdle();
       case _LibrarySettingsSaved():
         _activeEffects -= 1;
         _settingsWriting = false;
+        // The library lists what the saved setting says, so a write that
+        // changed it reloads the shelf even if a later write fails.
+        if (message.error == null &&
+            _savedHideAdult != null &&
+            message.hideAdult != _savedHideAdult) {
+          _savedHideAdult = message.hideAdult;
+          if (!_closing) {
+            _loadRevision += 1;
+            _load();
+            _onHideAdultSaved?.call();
+          }
+        }
         if (_settingsQueued) {
           // The next write saves a newer change and reports for both.
           _settingsNotify = _settingsNotify || message.notify;
@@ -2012,7 +2073,13 @@ class LibraryController implements Listenable {
       } catch (caught) {
         error = safeError(caught, _localizations());
       }
-      dispatch(_LibrarySettingsSaved(error, notify: reports));
+      dispatch(
+        _LibrarySettingsSaved(
+          error,
+          notify: reports,
+          hideAdult: settings.hideAdultBooks,
+        ),
+      );
     }());
   }
 

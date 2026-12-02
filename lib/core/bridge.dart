@@ -954,6 +954,14 @@ class FlutterReaderSettings {
   final FlutterLibrarySort librarySort;
   final FlutterLibraryLayout libraryLayout;
 
+  /// Show free books for adults only (RFD 25); set only after the reader
+  /// confirms they are 18 or older.
+  final bool showAdultBooks;
+
+  /// Leave the reader's own books whose file marks them adult out of the
+  /// library.
+  final bool hideAdultBooks;
+
   const FlutterReaderSettings({
     required this.continuous,
     required this.theme,
@@ -968,6 +976,8 @@ class FlutterReaderSettings {
     this.zonesHintDismissed = false,
     this.librarySort = FlutterLibrarySort.recent,
     this.libraryLayout = FlutterLibraryLayout.grid,
+    this.showAdultBooks = false,
+    this.hideAdultBooks = false,
   });
 
   static const _samePdfFit = Object();
@@ -987,6 +997,8 @@ class FlutterReaderSettings {
     bool? zonesHintDismissed,
     FlutterLibrarySort? librarySort,
     FlutterLibraryLayout? libraryLayout,
+    bool? showAdultBooks,
+    bool? hideAdultBooks,
   }) => FlutterReaderSettings(
     continuous: continuous ?? this.continuous,
     theme: theme ?? this.theme,
@@ -1003,6 +1015,8 @@ class FlutterReaderSettings {
     zonesHintDismissed: zonesHintDismissed ?? this.zonesHintDismissed,
     librarySort: librarySort ?? this.librarySort,
     libraryLayout: libraryLayout ?? this.libraryLayout,
+    showAdultBooks: showAdultBooks ?? this.showAdultBooks,
+    hideAdultBooks: hideAdultBooks ?? this.hideAdultBooks,
   );
 
   @override
@@ -1019,7 +1033,9 @@ class FlutterReaderSettings {
       progress.hashCode ^
       zonesHintDismissed.hashCode ^
       librarySort.hashCode ^
-      libraryLayout.hashCode;
+      libraryLayout.hashCode ^
+      showAdultBooks.hashCode ^
+      (hideAdultBooks.hashCode * 31);
 
   @override
   bool operator ==(Object other) =>
@@ -1038,7 +1054,9 @@ class FlutterReaderSettings {
           progress == other.progress &&
           zonesHintDismissed == other.zonesHintDismissed &&
           librarySort == other.librarySort &&
-          libraryLayout == other.libraryLayout;
+          libraryLayout == other.libraryLayout &&
+          showAdultBooks == other.showAdultBooks &&
+          hideAdultBooks == other.hideAdultBooks;
 }
 
 class FlutterReadingState {

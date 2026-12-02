@@ -84,13 +84,24 @@ EditionPage _indexedPage(
   BookFormat? format,
   LibrarySort sort,
   int limit,
-  int offset, {
+  int offset,
+  bool hideAdult, {
   required bool groupSeries,
   required String? seriesId,
 }) {
   _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
-  final conditions = <String>[];
+  // An edition is adult when any of its files, opened or not, maps to adult
+  // through its own genre metadata (each file's publication is element 8).
+  // Series tables carry no payload, so every shelf filters by edition id. A
+  // series is hidden whole when any of its chapters is adult.
+  const adultIds = '''SELECT id FROM edition_pages WHERE EXISTS (
+      SELECT 1 FROM json_each(payload, '\$[3]') f,
+      json_each(json(f.value ->> '\$[8]'), '\$.genres') g,
+      json_each(g.value, '\$.ids') i
+      WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+  const notAdult = 'id NOT IN ($adultIds)';
+  final conditions = <String>[if (hideAdult) notAdult];
   final arguments = <Object?>[];
   if (format != null) {
     conditions.add('(formats & ?) != 0');
@@ -135,7 +146,8 @@ EditionPage _indexedPage(
       FROM ${folds ? 'series_standalone' : 'edition_pages'}
       ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
       ${folds ? '''UNION ALL
-        SELECT representative, id, title, author, missing_author, recent, id FROM series_cards''' : ''}
+        SELECT representative, id, title, author, missing_author, recent, id FROM series_cards
+        ${hideAdult ? 'WHERE id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($adultIds))' : ''}''' : ''}
       ORDER BY $order LIMIT ? OFFSET ?
     ) SELECT p.payload, NULL AS position, v.series_id, s.name,
         s.assigned_count, s.member_count, s.finished
@@ -175,20 +187,30 @@ EditionPage _indexedPage(
         .single
         .columnAt(0)
         .toString(),
-    bookCount: seriesId != null
-        ? db
-                  .select(
-                    'SELECT count(*) FROM series_chapters WHERE series_id = ?',
-                    [seriesId],
-                  )
-                  .single
-                  .columnAt(0)
-              as int
-        : db
-                  .select('SELECT book_count FROM edition_page_state')
-                  .single
-                  .columnAt(0)
-              as int,
+    bookCount: switch ((seriesId, hideAdult)) {
+      (final String id, _) =>
+        db
+                .select(
+                  'SELECT count(*) FROM series_chapters WHERE series_id = ?'
+                  '${hideAdult ? ' AND edition_id NOT IN ($adultIds)' : ''}',
+                  [id],
+                )
+                .single
+                .columnAt(0)
+            as int,
+      (null, true) =>
+        db
+                .select('SELECT count(*) FROM edition_pages WHERE $notAdult')
+                .single
+                .columnAt(0)
+            as int,
+      (null, false) =>
+        db
+                .select('SELECT book_count FROM edition_page_state')
+                .single
+                .columnAt(0)
+            as int,
+    },
   );
 }
 

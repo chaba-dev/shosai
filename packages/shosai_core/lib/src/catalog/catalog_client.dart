@@ -24,6 +24,7 @@ export 'catalog_database.dart'
         CatalogTaxonomyValue,
         CatalogAuthor,
         catalogMoreByAuthorLimit,
+        catalogAdultAudience,
         CatalogFilters;
 
 enum CatalogRefresh { notDue, unchanged, installed }
@@ -157,7 +158,8 @@ final class CatalogClient {
   /// Title/author substring search. Empty queries browse locally; filters and
   /// paging never contact a source. Query syntax is literal, not FTS syntax.
   /// [genres] are taxonomy value IDs: a book matches any chosen value of a
-  /// kind and every kind chosen (RFD 25).
+  /// kind and every kind chosen (RFD 25). Each query leaves adult books out
+  /// unless [adult] is true, as the reader's setting asks.
   Future<List<CatalogBook>> search({
     String query = '',
     String? category,
@@ -167,6 +169,7 @@ final class CatalogClient {
     List<String> genres = const [],
     int limit = 30,
     int offset = 0,
+    bool adult = false,
     CancellationToken? cancellation,
   }) {
     _checkOpen();
@@ -185,6 +188,7 @@ final class CatalogClient {
         genres,
         limit,
         offset,
+        adult: adult,
       ),
       cancellation: cancellation,
     );
@@ -211,6 +215,7 @@ final class CatalogClient {
     String? source,
     String? author,
     List<String> genres = const [],
+    bool adult = false,
     CancellationToken? cancellation,
   }) {
     _checkOpen();
@@ -224,29 +229,34 @@ final class CatalogClient {
         source,
         author,
         genres,
+        adult: adult,
       ),
       cancellation: cancellation,
     );
   }
 
-  Future<List<CatalogCategory>> categories({CancellationToken? cancellation}) {
+  Future<List<CatalogCategory>> categories({
+    bool adult = false,
+    CancellationToken? cancellation,
+  }) {
     _checkOpen();
     final database = _database;
     return runCancellable(
-      () => catalogCategories(database),
+      () => catalogCategories(database, adult: adult),
       cancellation: cancellation,
     );
   }
 
   Future<Map<String, List<CatalogBook>>> categoryPreviews({
     required List<String> categoryIds,
+    bool adult = false,
     CancellationToken? cancellation,
   }) {
     _checkOpen();
     if (categoryIds.isEmpty) return Future.value(const {});
     final database = _database;
     return runCancellable(
-      () => catalogCategoryPreviews(database, categoryIds),
+      () => catalogCategoryPreviews(database, categoryIds, adult: adult),
       cancellation: cancellation,
     );
   }
@@ -255,6 +265,7 @@ final class CatalogClient {
     String query = '',
     int limit = 30,
     int offset = 0,
+    bool adult = false,
     CancellationToken? cancellation,
   }) {
     _checkOpen();
@@ -263,7 +274,7 @@ final class CatalogClient {
     }
     final database = _database;
     return runCancellable(
-      () => catalogAuthors(database, query, limit, offset),
+      () => catalogAuthors(database, query, limit, offset, adult: adult),
       cancellation: cancellation,
     );
   }
@@ -279,12 +290,13 @@ final class CatalogClient {
 
   Future<CatalogBookDetails?> book(
     String id, {
+    bool adult = false,
     CancellationToken? cancellation,
   }) {
     _checkOpen();
     final database = _database;
     return runCancellable(
-      () => catalogBook(database, id),
+      () => catalogBook(database, id, adult: adult),
       cancellation: cancellation,
     );
   }

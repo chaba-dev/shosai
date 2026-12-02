@@ -324,6 +324,55 @@ class _PersistingSettingsBridge extends HarnessBridge {
   }) async => savedSettings ?? settings;
 }
 
+/// A library whose saved Hide setting leaves its one adult book out of
+/// every page, as the core does.
+class _HidingBridge extends HarnessBridge {
+  _HidingBridge()
+    : super(
+        books: [
+          ...harnessLibraryBooks(),
+          const FlutterLibraryBook(
+            bookId: 99,
+            title: 'Adult Fixture Book',
+            format: FlutterBookFormat.epub,
+            pathKey: '/books/adult-fixture.epub',
+            managed: true,
+            progress: 0,
+            dateAdded: '2026-12-01',
+          ),
+        ],
+        covers: harnessCovers(),
+      );
+
+  @override
+  Future<FlutterLibraryPage> libraryPage({
+    String? query,
+    FlutterBookFormat? format,
+    FlutterLibrarySort sort = FlutterLibrarySort.recent,
+    required int limit,
+    required int offset,
+    required BigInt cancellationId,
+  }) async {
+    final page = await super.libraryPage(
+      query: query,
+      format: format,
+      sort: sort,
+      limit: limit,
+      offset: offset,
+      cancellationId: cancellationId,
+    );
+    if (savedSettings?.hideAdultBooks != true) return page;
+    return FlutterLibraryPage(
+      books: [
+        for (final book in page.books)
+          if (book.bookId != 99) book,
+      ],
+      hasMore: page.hasMore,
+      bookCount: page.bookCount,
+    );
+  }
+}
+
 class _RemovingBridge extends HarnessBridge {
   _RemovingBridge()
     : super(books: [...harnessLibraryBooks()], covers: harnessCovers());
@@ -2023,5 +2072,41 @@ void main() {
       expect(target.height, greaterThanOrEqualTo(44), reason: option);
       expect(target.width, greaterThanOrEqualTo(44), reason: option);
     }
+  });
+
+  testWidgets('saving Hide updates the title matches already on Search', (
+    tester,
+  ) async {
+    await _pump(tester, const Size(1440, 900), bridge: _HidingBridge());
+    Finder sidebar(String label) => find.descendant(
+      of: find.byType(ShellSidebar),
+      matching: find.text(label),
+    );
+    Future<void> toggleHide() async {
+      await tester.tap(sidebar('Settings'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Hide 18+ books in my library'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hide 18+ books in my library'));
+      await tester.pumpAndSettle();
+      await tester.tap(sidebar('Search').first);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(sidebar('Search').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('browse-search-field')),
+      'Adult',
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(find.text('Adult Fixture Book'), findsOneWidget);
+
+    await toggleHide();
+    expect(find.text('Adult Fixture Book'), findsNothing);
+
+    await toggleHide();
+    expect(find.text('Adult Fixture Book'), findsOneWidget);
   });
 }

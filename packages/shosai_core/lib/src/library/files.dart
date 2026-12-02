@@ -23,11 +23,12 @@ const maxBookInputBytes = 512 * 1024 * 1024;
 /// Longest path the library stores, in UTF-8 bytes.
 const maxBookPathBytes = 16 * 1024;
 
-/// Discovery stops after visiting this many file-system entries.
-const maxDiscoveryEntries = 50000;
+/// Discovery stops after this many provider or file-system entries, including
+/// directories and unsupported files as well as books.
+const maxDiscoveryEntries = 200000;
 
-/// Discovery admits at most this many books from one directory.
-const maxDiscoveredBooks = 10000;
+/// Discovery admits at most this many books from one connection or directory.
+const maxDiscoveredBooks = 100000;
 
 const _chunkBytes = 64 * 1024;
 // Amortize worker I/O and native calls without buffering the whole book.

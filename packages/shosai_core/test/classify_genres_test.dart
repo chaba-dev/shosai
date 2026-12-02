@@ -33,7 +33,8 @@ final _replies = <String, Map<String, Object>>{
     'genre_romance': 0.7,
     'genre_essays': 0.6,
     'genre_poetry': 0.8,
-    'audience_adult': 0.5,
+    // The adult audience needs 0.8; any other audience 0.5.
+    'audience_adult': 0.8,
     'audience_children': 0.49,
     'primary': 'romance',
     'form': 'novel',
@@ -41,6 +42,8 @@ final _replies = <String, Map<String, Object>>{
   // The primary choice is not tagged, so the book has no primary.
   'Untagged primary': {
     'genre_essays': 0.8,
+    'audience_adult': 0.79,
+    'audience_children': 0.5,
     'primary': 'horror',
     'form': 'other',
   },
@@ -142,6 +145,7 @@ void main() {
       'gutenberg:1 adult',
       'gutenberg:1 novel',
       'gutenberg:2 essays',
+      'gutenberg:2 children',
       'gutenberg:2 other',
     ]);
     expect(db.select('SELECT * FROM genres WHERE id = ?', ['adult']).single, {

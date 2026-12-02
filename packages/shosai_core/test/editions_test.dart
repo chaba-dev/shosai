@@ -25,6 +25,7 @@ void main() {
     bool embedded = true,
     String? name,
     String? folder,
+    List<String>? genres,
   }) async {
     final hash = (++sequence).toRadixString(16).padLeft(64, '0');
     final path = '/books/$hash.$format';
@@ -49,6 +50,9 @@ void main() {
           volume: volume,
           comicSeries: comicSeries,
           comicNumber: comicNumber,
+          genres: genres == null
+              ? null
+              : (taxonomyVersion: 1, aliases: 'h', ids: genres),
         ).encode(),
         name,
         folder,
@@ -56,6 +60,59 @@ void main() {
     );
     return (await t.library.get(id))!;
   }
+
+  test('hiding adult books drops a whole edition before paging', () async {
+    // The adult PDF groups with an untagged EPUB; either file hides it.
+    await book();
+    await book(format: 'pdf', genres: ['romance', 'adult']);
+    final other = await book(title: 'Zoology', genres: ['romance']);
+    final all = await shelf.page(sources: [], sort: LibrarySort.title);
+    expect(all.bookCount, 2);
+    final hidden = await shelf.page(
+      sources: [],
+      sort: LibrarySort.title,
+      limit: 1,
+      hideAdult: true,
+    );
+    expect(hidden.bookCount, 1);
+    expect(hidden.hasMore, isFalse);
+    expect(hidden.editions.single.files.single.book!.id, other.id);
+  });
+
+  test('hiding adult books hides a series with an adult chapter', () async {
+    for (final (run, issue, genres) in [
+      ('Clear', '1', null),
+      ('Clear', '2', null),
+      ('Mixed', '1', null),
+      ('Mixed', '2', ['adult']),
+    ]) {
+      await book(
+        title: '$run $issue',
+        format: 'cbz',
+        comicSeries: run,
+        comicNumber: issue,
+        genres: genres,
+      );
+    }
+    final all = await shelf.page(sources: [], groupSeries: true);
+    expect(all.series.values.map((s) => s.name).toSet(), {'Clear', 'Mixed'});
+    final hidden = await shelf.page(
+      sources: [],
+      groupSeries: true,
+      hideAdult: true,
+    );
+    expect(hidden.series.values.single.name, 'Clear');
+    expect(hidden.editions, hasLength(1));
+    expect(hidden.bookCount, 3);
+    final mixed = all.series.values.firstWhere((s) => s.name == 'Mixed').id;
+    final chapters = await shelf.page(
+      sources: [],
+      seriesId: mixed,
+      hideAdult: true,
+    );
+    expect(chapters.chapterPositions.values, ['1']);
+    expect(chapters.bookCount, 1);
+  });
 
   test(
     'groups all files before pagination, search, filters and counts',

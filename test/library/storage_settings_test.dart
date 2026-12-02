@@ -322,11 +322,11 @@ void main() {
       await tester.tap(find.text('Settings').last);
       await settle();
       if (name == 'desktop') {
-        await tester.tap(find.byKey(const ValueKey('settings-tab-storage')));
+        await tester.tap(find.byKey(const ValueKey('settings-index-storage')));
         await settle();
       } else {
         expect(
-          find.byKey(const ValueKey('settings-tab-storage')),
+          find.byKey(const ValueKey('settings-index-storage')),
           findsNothing,
         );
       }

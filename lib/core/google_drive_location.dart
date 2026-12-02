@@ -311,13 +311,19 @@ final class GoogleDriveLocation
       );
       throw const LocationException(LocationFailure.offline);
     }
-    return LocationPage([
-      for (final file in (result['files'] as List? ?? []).cast<Map>())
+    final files = (result['files'] as List? ?? []).cast<Map>();
+    final entries = [
+      for (final file in files)
         if (includeUnsupported ||
             (file['ownedByMe'] == true &&
                 _supported(file.cast<String, dynamic>())))
           _entry(file.cast<String, dynamic>()),
-    ], nextCursor: result['nextPageToken'] as String?);
+    ];
+    return LocationPage(
+      entries,
+      nextCursor: result['nextPageToken'] as String?,
+      omittedEntries: files.length - entries.length,
+    );
   }
 
   Future<Map<String, dynamic>> _metadata(

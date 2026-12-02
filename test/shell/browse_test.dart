@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/src/catalog/catalog_database.dart'
     show importCatalog;
+import 'package:sqlite3/sqlite3.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/catalog.dart';
 import 'package:shosai_flutter/library/view.dart';
@@ -388,6 +389,85 @@ void main() {
       findsNothing,
     );
     await capture(tester, 'catalog-unregistered-collision');
+  });
+
+  test('adult free books show only while Settings allows them', () async {
+    final db = sqlite3.open('${root.path}/catalog.sqlite3');
+    db.execute('''INSERT INTO genres VALUES
+        ('adult', 'audience', 'Adult', '成人向け', 50);
+      INSERT INTO book_genres VALUES ('1', 'adult', 0)''');
+    db.close();
+    final controller = BrowseController(
+      bridge: CatalogHarnessBridge(catalog),
+      openLink: (_) async {},
+    );
+    addTearDown(controller.dispose);
+    Future<List<String>> shown() async {
+      for (var i = 0; i < 100 && controller.model.busy; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      return [for (final book in controller.model.books) book.id];
+    }
+
+    controller.dispatch(
+      const BrowseChanged((
+        query: '吾輩',
+        filter: BrowseFilter.freeBooks,
+        category: null,
+        language: null,
+        source: null,
+        author: null,
+        genres: ['adult'],
+      )),
+    );
+    expect(await shown(), isEmpty);
+    controller.dispatch(const BrowseAdultChanged(true));
+    expect(await shown(), ['1']);
+    // Hiding them again drops Adult from the chosen filters.
+    controller.dispatch(const BrowseAdultChanged(false));
+    expect(await shown(), isEmpty);
+    expect(controller.model.criteria.genres, isEmpty);
+  });
+
+  test('hiding adult books refreshes only what the open book shows', () async {
+    final db = sqlite3.open('${root.path}/catalog.sqlite3');
+    db.execute('''INSERT INTO genres VALUES
+        ('adult', 'audience', 'Adult', '成人向け', 50);
+      INSERT INTO book_genres VALUES ('2', 'adult', 0)''');
+    db.close();
+    final bridge = _HeldOptionsBridge(catalog);
+    final controller = BrowseController(bridge: bridge, openLink: (_) async {});
+    addTearDown(controller.dispose);
+    Future<void> until(bool Function() ready) async {
+      for (var i = 0; i < 200 && !ready(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(ready(), isTrue);
+    }
+
+    List<String> more() => [
+      for (final book in controller.model.details!.moreByAuthor) book.id,
+    ];
+    controller.dispatch(const BrowseAdultChanged(true));
+    controller.dispatch(const BrowseBookRequested('0'));
+    await until(() => controller.model.details != null);
+    expect(more(), contains('2'));
+    controller.dispatch(const BrowseEditionSelected(1));
+    // A save-options read is still out when the setting changes.
+    final options = bridge.held = Completer<void>();
+    controller.dispatch(const BrowseSaveOptionsRequested());
+    await Future<void>.delayed(Duration.zero);
+
+    controller.dispatch(const BrowseAdultChanged(false));
+    // The old adult recommendations go before the new ones are read.
+    expect(controller.model.details!.moreByAuthor, isEmpty);
+    await until(() => controller.model.details!.moreByAuthor.isNotEmpty);
+    expect(more(), isNot(contains('2')));
+    expect(controller.model.details!.book.id, '0');
+    expect(controller.model.edition, 1);
+    options.complete();
+    await until(() => !controller.model.optionsBusy);
+    expect(controller.model.saveOptions, isNotNull);
   });
 
   test(
@@ -2751,6 +2831,17 @@ void main() {
         }
       },
     );
+  }
+}
+
+/// Holds each save-options read while [held] is set.
+class _HeldOptionsBridge extends CatalogHarnessBridge {
+  _HeldOptionsBridge(super.catalog);
+  Completer<void>? held;
+  @override
+  Future<CatalogSaveOptions> catalogSaveOptions() async {
+    await held?.future;
+    return super.catalogSaveOptions();
   }
 }
 

@@ -836,6 +836,58 @@ void main() {
     },
   );
 
+  test('saving keeps its 100k-entry budget independent of discovery', () async {
+    final target = await connect();
+    final adapter = _LargeSaveInventory(
+      await FolderLocation.open('folder', target.path),
+    );
+    await folders.close();
+    folders = LibraryFolders(
+      Preferences(store),
+      library,
+      LibraryLocations(store),
+      () async => '${root.path}/stage',
+      BookFileCache(store, '${root.path}/cache'),
+      providers: [_SaveProvider(adapter)],
+    );
+    Future<({Book book, bool existing})> save() async =>
+        folders.saveDownloadedBook(
+          'packages/shosai_core/test/fixtures/sample.epub',
+          locationId: 'folder',
+          destination: (
+            generation:
+                (await folders.saveOptions()).locations.single.generation,
+            directory: null,
+          ),
+          source: 'Project Gutenberg',
+          title: 'Pride and Prejudice',
+          author: 'Jane Austen',
+          format: BookFormat.epub,
+        );
+    await expectLater(
+      save(),
+      throwsA(
+        isA<CoreException>().having(
+          (error) => error.kind,
+          'budget',
+          CoreErrorKind.limitExceeded,
+        ),
+      ),
+    );
+    expect(target.listSync(), isEmpty);
+    expect((await library.page()).books, isEmpty);
+
+    adapter.count = 100000;
+    final saved = await save();
+    expect(
+      await folders.withBookFile(
+        saved.book,
+        (path) => File(path).readAsBytes(),
+      ),
+      bytes,
+    );
+  });
+
   for (final lateCancel in [false, true]) {
     test(
       'save ${lateCancel ? 'finishes association after late cancellation' : 'adopts a concurrent identical publication without a suffix'}',
@@ -1322,4 +1374,29 @@ class _InterceptSave implements LibrarySaveLocation, LibrarySaveInventory {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _LargeSaveInventory extends _InterceptSave {
+  _LargeSaveInventory(LibrarySaveLocation location) : super(location, true);
+  var count = 100001;
+
+  @override
+  Future<LocationPage> listForSave({
+    String? directory,
+    String? cursor,
+    int limit = 100,
+    CancellationToken? cancellation,
+  }) async {
+    final start = int.parse(cursor ?? '0');
+    final end = (start + limit).clamp(0, count);
+    return LocationPage([
+      for (var i = start; i < end; i++)
+        LocationEntry(
+          key: 'reserved-$i',
+          name: 'reserved-$i.txt',
+          isDirectory: false,
+          readable: false,
+        ),
+    ], nextCursor: end < count ? '$end' : null);
+  }
 }
