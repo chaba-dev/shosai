@@ -19,6 +19,8 @@ void main() {
     String? edition = '2',
     String? language = 'en',
     String? volume,
+    String? comicSeries,
+    String? comicNumber,
     List<String> identifiers = const [],
     bool embedded = true,
     String? name,
@@ -46,6 +48,8 @@ void main() {
           edition: edition,
           language: language,
           volume: volume,
+          comicSeries: comicSeries,
+          comicNumber: comicNumber,
           genres: genres == null
               ? null
               : (taxonomyVersion: 1, aliases: 'h', ids: genres),
@@ -73,6 +77,41 @@ void main() {
     expect(hidden.bookCount, 1);
     expect(hidden.hasMore, isFalse);
     expect(hidden.editions.single.files.single.book!.id, other.id);
+  });
+
+  test('hiding adult books hides a series with an adult chapter', () async {
+    for (final (run, issue, genres) in [
+      ('Clear', '1', null),
+      ('Clear', '2', null),
+      ('Mixed', '1', null),
+      ('Mixed', '2', ['adult']),
+    ]) {
+      await book(
+        title: '$run $issue',
+        format: 'cbz',
+        comicSeries: run,
+        comicNumber: issue,
+        genres: genres,
+      );
+    }
+    final all = await shelf.page(sources: [], groupSeries: true);
+    expect(all.series.values.map((s) => s.name).toSet(), {'Clear', 'Mixed'});
+    final hidden = await shelf.page(
+      sources: [],
+      groupSeries: true,
+      hideAdult: true,
+    );
+    expect(hidden.series.values.single.name, 'Clear');
+    expect(hidden.editions, hasLength(1));
+    expect(hidden.bookCount, 3);
+    final mixed = all.series.values.firstWhere((s) => s.name == 'Mixed').id;
+    final chapters = await shelf.page(
+      sources: [],
+      seriesId: mixed,
+      hideAdult: true,
+    );
+    expect(chapters.chapterPositions.values, ['1']);
+    expect(chapters.bookCount, 1);
   });
 
   test(
@@ -121,6 +160,159 @@ void main() {
       await t.library.updateProgress(pdf.id, .71);
       expect((await t.library.get(epub.id))!.progress, .23);
       expect((await t.library.get(pdf.id))!.progress, .71);
+    },
+  );
+
+  test('four large comic series transfer only the requested shelf members', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('series', 'Series');
+    final sizes = [800, 800, 800, 4800];
+    final entries = [
+      for (var run = 0; run < sizes.length; run++)
+        for (var chapter = 0; chapter < sizes[run]; chapter++)
+          LocationEntry(
+            key: '$run/$chapter',
+            name: 'Work $run chapter $chapter.cbz',
+            isDirectory: false,
+            size: 42,
+            revision: '1',
+          ),
+    ];
+    await locations.scan('series', generation, entries);
+    await t.executeMany(
+      '''INSERT INTO library_source_previews
+        (location_id, locator_key, size, revision, title, author, publication_metadata, comic_preview)
+        VALUES ('series', ?, 42, '1', ?, 'Creator', ?, 1)''',
+      [
+        for (final entry in entries)
+          [
+            entry.key,
+            entry.name,
+            PublicationMetadata(
+              title: entry.name,
+              contributors: ['Creator'],
+              comicSeries: 'Synthetic ${entry.key.split('/')[0]}',
+              comicNumber: switch (entry.key.split('/')[1]) {
+                '0' => '1.10',
+                '1' => '1.02',
+                '2' => 'Annual',
+                final n => n,
+              },
+            ).encode(),
+          ],
+      ],
+    );
+    final watch = Stopwatch()..start();
+    final first = await shelf.page(
+      sourceLocations: ['series'],
+      groupSeries: true,
+      sort: LibrarySort.title,
+    );
+    final build = watch.elapsedMilliseconds;
+    expect(first.series.values.map((s) => s.memberCount), sizes);
+    expect(first.editions.expand((e) => e.files), hasLength(4));
+    expect(first.bookCount, 7200);
+    expect(first.hasMore, isFalse);
+    final biggest = first.series.values.last.id;
+    watch.reset();
+    final chapterPage = await shelf.page(
+      sourceLocations: ['series'],
+      seriesId: biggest,
+    );
+    final chapterMs = watch.elapsedMilliseconds;
+    expect(chapterPage.editions.expand((e) => e.files), hasLength(50));
+    expect(chapterPage.bookCount, 4800);
+    expect(chapterPage.chapterPositions.values.take(3), ['1.02', '1.10', '3']);
+    final visible = chapterPage.editions.first.displayFile.locator!;
+    expect(await locations.previewCover(visible), isNull);
+    // Persisting a demanded thumbnail must not make the next page reload
+    // the prefix it already has.
+    await t.execute(
+      "UPDATE library_source_previews SET cover = x'01', comic_preview = 2 WHERE location_id = ? AND locator_key = ?",
+      [visible.locationId, visible.key],
+    );
+    final next = await shelf.page(
+      sourceLocations: ['series'],
+      seriesId: biggest,
+      offset: 50,
+    );
+    expect(next.snapshot, chapterPage.snapshot);
+    expect(
+      chapterPage.chapterPositions.keys.toSet().intersection(
+        next.chapterPositions.keys.toSet(),
+      ),
+      isEmpty,
+    );
+    final tail = await shelf.page(
+      sourceLocations: ['series'],
+      seriesId: biggest,
+      offset: 4750,
+    );
+    expect(tail.editions.expand((e) => e.files), hasLength(50));
+    expect(tail.chapterPositions.values.last, 'Annual');
+    expect(tail.hasMore, isFalse);
+    final filtered = await shelf.page(
+      sourceLocations: ['series'],
+      groupSeries: true,
+      query: 'synthetic 1',
+    );
+    expect(filtered.series, isEmpty);
+    expect(filtered.editions, hasLength(50));
+    expect(
+      (await t.select(
+        'SELECT count(*) AS covers FROM library_source_previews WHERE cover IS NOT NULL',
+      )).single['covers'],
+      1,
+    );
+    print(
+      '7,200 indexed chapters: cold shelf ${build}ms (4 files); warm chapters ${chapterMs}ms (50 files)',
+    );
+  });
+
+  test(
+    'comic runs and creators require evidence; explicit aliases survive restart',
+    () async {
+      for (final (writer, run) in [('Ada', '1'), ('Ada', '2'), ('', '1')]) {
+        for (final issue in ['2.10', '2.02']) {
+          await book(
+            title: 'The same chapter title',
+            author: writer.isEmpty ? 'Display only' : writer,
+            embedded: writer.isNotEmpty,
+            format: 'cbz',
+            volume: run,
+            comicSeries: run == '2' ? 'Voyage' : 'Field Notes',
+            comicNumber: issue,
+          );
+        }
+      }
+      final initial = await shelf.page(sources: [], groupSeries: true);
+      expect(initial.series.values.map((s) => s.memberCount), [2, 2]);
+      expect(initial.editions.length, 4);
+      final ids = initial.series.values.map((s) => s.id).toList();
+      await shelf.aliasSeries(ids.last, ids.first);
+      final reopened = await Store.open(t.store.path);
+      addTearDown(reopened.close);
+      final other = LibraryEditions(reopened);
+      final merged = await other.page(sources: [], groupSeries: true);
+      expect(merged.series.values.single.id, ids.first);
+      expect(merged.series.values.single.memberCount, 4);
+      for (final name in ['Voyage', 'Field Notes']) {
+        expect(
+          (await other.page(sources: [], query: name)).editions,
+          hasLength(4),
+        );
+      }
+      final chapters = await other.page(sources: [], seriesId: ids.first);
+      expect(chapters.chapterPositions.values, [
+        '2.02',
+        '2.02',
+        '2.10',
+        '2.10',
+      ]);
+      expect(
+        chapters.editions.map((e) => e.files.single.book!.id).toSet(),
+        hasLength(4),
+      );
     },
   );
 
@@ -176,6 +368,25 @@ void main() {
       expect(
         await shelf.find(id: source.id, sourceLocations: ['test']),
         isNull,
+      );
+    },
+  );
+
+  test(
+    'known ComicInfo issue numbers prevent edition grouping without a series',
+    () async {
+      final first = await book(format: 'cbz', comicNumber: '1.10');
+      final second = await book(format: 'cbz', comicNumber: '1.02');
+      await book(format: 'pdf');
+      final page = await shelf.page(sources: [], groupSeries: true);
+      expect(page.series, isEmpty);
+      expect(
+        page.editions.where(
+          (edition) => edition.files.any(
+            (file) => file.book?.id == first.id || file.book?.id == second.id,
+          ),
+        ),
+        hasLength(2),
       );
     },
   );

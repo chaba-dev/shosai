@@ -98,6 +98,24 @@ abstract class AppLocalizations {
     Locale('ja'),
   ];
 
+  /// No description provided for @librarySeriesBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Series'**
+  String get librarySeriesBadge;
+
+  /// No description provided for @librarySeriesProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{read} of {total} read'**
+  String librarySeriesProgress(int read, int total);
+
+  /// No description provided for @librarySeriesPosition.
+  ///
+  /// In en, this message translates to:
+  /// **'Book {number}'**
+  String librarySeriesPosition(String number);
+
   /// Iced reference key: library (crates/shosai-app/locales/en-US/main.ftl).
   ///
   /// In en, this message translates to:

@@ -11,6 +11,8 @@ class _EditionCard extends StatelessWidget {
     required this.open,
     required this.loadCover,
     required this.loadSourceCover,
+    this.series,
+    this.chapterPosition,
     this.onOpen,
     this.onChoose,
   });
@@ -22,6 +24,8 @@ class _EditionCard extends StatelessWidget {
   final bool open;
   final bool Function(int) loadCover;
   final bool Function(BookLocator)? loadSourceCover;
+  final SeriesSummary? series;
+  final String? chapterPosition;
   final VoidCallback? onOpen;
   final VoidCallback? onChoose;
 
@@ -34,7 +38,10 @@ class _EditionCard extends StatelessWidget {
     final progress = readingFile.book?.progress ?? 0.0;
     final palette = ShellPalette.of(context);
     final l10n = AppLocalizations.of(context);
-    final status = readingFile.unavailable
+    final series = this.series;
+    final status = series != null
+        ? l10n.librarySeriesProgress(series.finishedCount, series.assignedCount)
+        : readingFile.unavailable
         ? l10n.libraryBookUnavailable
         : readingFile.protection != BookProtection.none
         ? l10n.bookLocked
@@ -58,30 +65,52 @@ class _EditionCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: _cardSpacing,
               children: [
-                if (book != null)
-                  LibraryBookCover(
-                    book: book,
-                    cover: model.covers[book.bookId],
-                    demandRevision: model.coverRevision,
-                    loadCover: loadCover,
-                    type: shelf.coverType,
-                    shadow: palette.shelfCoverShadow,
-                  )
-                else if (source != null)
-                  SizedBox(
-                    height: shelf.columnWidth * 1.5,
-                    child: _SourceFileCover(
-                      file: source,
-                      cover: model.sourceCovers[source.locator],
-                      demandRevision: model.coverRevision,
-                      loadCover: loadSourceCover,
-                      type: shelf.coverType,
-                    ),
+                if (book != null || source != null)
+                  DecoratedBox(
+                    decoration: series == null
+                        ? const BoxDecoration()
+                        : BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              ShellGeneratedCover.radius,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: palette.ink.withValues(alpha: .18),
+                                offset: const Offset(6, 0),
+                              ),
+                              BoxShadow(
+                                color: palette.ink.withValues(alpha: .12),
+                                offset: const Offset(3, 0),
+                              ),
+                            ],
+                          ),
+                    child: book != null
+                        ? LibraryBookCover(
+                            book: book,
+                            cover: model.covers[book.bookId],
+                            demandRevision: model.coverRevision,
+                            loadCover: loadCover,
+                            type: shelf.coverType,
+                            shadow: palette.shelfCoverShadow,
+                          )
+                        : SizedBox(
+                            height: shelf.columnWidth * 1.5,
+                            child: _SourceFileCover(
+                              file: source!,
+                              cover: model.sourceCovers[source.locator],
+                              demandRevision: model.coverRevision,
+                              loadCover: loadSourceCover,
+                              type: shelf.coverType,
+                            ),
+                          ),
                   ),
                 SizedBox(
                   height: _cardTitleBox(context, shelf),
                   child: Text(
-                    file.title,
+                    series?.name ??
+                        (chapterPosition == null
+                            ? file.title
+                            : '${l10n.librarySeriesPosition(chapterPosition!)} · ${file.title}'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.start,
@@ -96,25 +125,32 @@ class _EditionCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       spacing: _cardMetadataRunSpacing,
                       children: [
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: _cardMetadataRunSpacing,
-                          children: [
-                            for (final format in [
-                              BookFormat.epub,
-                              BookFormat.pdf,
-                              BookFormat.cbz,
-                              BookFormat.cbr,
-                            ])
-                              if (edition.formats.contains(format))
-                                ShellFormatBadge(
-                                  format: FlutterBookFormat.values.byName(
-                                    format.name,
+                        if (series != null)
+                          Text(
+                            l10n.librarySeriesBadge,
+                            style: _cardMetaStyle(context),
+                          )
+                        else
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: _cardMetadataRunSpacing,
+                            children: [
+                              for (final format in [
+                                BookFormat.epub,
+                                BookFormat.pdf,
+                                BookFormat.cbz,
+                                BookFormat.cbr,
+                              ])
+                                if (edition.formats.contains(format))
+                                  ShellFormatBadge(
+                                    format: FlutterBookFormat.values.byName(
+                                      format.name,
+                                    ),
                                   ),
-                                ),
-                          ],
-                        ),
-                        if (!readingFile.unavailable &&
+                            ],
+                          ),
+                        if (series == null &&
+                            !readingFile.unavailable &&
                             readingFile.protection != BookProtection.none)
                           const _LockedBookStatus()
                         else
@@ -129,7 +165,7 @@ class _EditionCard extends StatelessWidget {
                               status,
                             ),
                           ),
-                        if (open)
+                        if (series == null && open)
                           Text(
                             l10n.cardOpenTag,
                             maxLines: 1,
@@ -145,7 +181,7 @@ class _EditionCard extends StatelessWidget {
                 ),
                 SizedBox(
                   height: _cardProgressHeight,
-                  child: progress > 0 && progress < 1
+                  child: series == null && progress > 0 && progress < 1
                       ? ShellProgressBar(
                           value: progress,
                           height: _cardProgressHeight,
@@ -156,21 +192,22 @@ class _EditionCard extends StatelessWidget {
             ),
           ),
         ),
-        Positioned(
-          top: 0,
-          right: 0,
-          child: ShadTooltip(
-            builder: (_) => Text(AppLocalizations.of(context).editionReadAs),
-            child: ShadButton.ghost(
-              key: ValueKey('edition-read-as-${edition.id}'),
-              onPressed: onChoose,
-              width: 40,
-              height: 40,
-              padding: EdgeInsets.zero,
-              child: const _CardTriggerSurface(active: false),
+        if (series == null)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: ShadTooltip(
+              builder: (_) => Text(AppLocalizations.of(context).editionReadAs),
+              child: ShadButton.ghost(
+                key: ValueKey('edition-read-as-${edition.id}'),
+                onPressed: onChoose,
+                width: 40,
+                height: 40,
+                padding: EdgeInsets.zero,
+                child: const _CardTriggerSurface(active: false),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

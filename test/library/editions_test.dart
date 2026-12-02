@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -22,6 +23,17 @@ final class _UnusedPdf implements PdfEngine {
   @override
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
+
+Future<void> _recordOfflineLocator(
+  core.Store store,
+  String hash,
+  String key,
+) => store.transaction(
+  (db) => db.execute(
+    "INSERT INTO book_locators (content_hash, location_id, locator_key) VALUES (?, 'offline', ?)",
+    [hash, key],
+  ),
+);
 
 Future<void> _until(bool Function() done) async {
   for (var i = 0; i < 200 && !done(); i++) {
@@ -88,6 +100,8 @@ final class _InterleavingBridge extends Fake
     required String query,
     required core.BookFormat? format,
     required core.LibrarySort sort,
+    bool groupSeries = false,
+    String? seriesId,
     required int limit,
     required int offset,
     required BigInt cancellationId,
@@ -98,6 +112,8 @@ final class _InterleavingBridge extends Fake
       query: query,
       format: format,
       sort: sort,
+      groupSeries: groupSeries,
+      seriesId: seriesId,
       limit: limit,
       offset: offset,
       cancellationId: cancellationId,
@@ -195,6 +211,203 @@ void main() {
     if (!dataClosed) await data.close();
     directory.deleteSync(recursive: true);
   });
+
+  test(
+    'startup backfills admitted and kept offline comics with pre-series metadata',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final sample = ZipDecoder().decodeBytes(
+        File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+      );
+      final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+      await data.locations.connect('offline', 'Offline');
+      for (final issue in [1, 2, 3, 4]) {
+        final archive = Archive()
+          ..addFile(ArchiveFile('01.png', image.size, image.content))
+          ..addFile(
+            ArchiveFile.string(
+              'ComicInfo.xml',
+              '<ComicInfo><Series>${issue <= 2 ? 'Legacy Trails' : 'Offline Trails'}</Series>'
+                  '<Number>$issue</Number><Writer>Ada Lee</Writer></ComicInfo>',
+            ),
+          );
+        final file = File('${directory.path}/$issue.cbz')
+          ..writeAsBytesSync(ZipEncoder().encode(archive));
+        final book = (await data.library.importFile(
+          file.path,
+          managed: false,
+        )).book!;
+        if (issue > 2) {
+          await _recordOfflineLocator(
+            data.store,
+            book.contentHash,
+            '$issue.cbz',
+          );
+          await data.fileCache.withFile(
+            book,
+            file.openRead,
+            (_) async {},
+            keep: true,
+          );
+          await file.delete();
+        }
+      }
+      await data.store.transaction(
+        (db) => db.execute(
+          '''UPDATE books SET publication_metadata =
+      json_remove(publication_metadata, '\$.comic_series', '\$.comic_number', '\$.comic_inspected')''',
+        ),
+      );
+      expect(
+        (await shelf.page(sources: [], groupSeries: true)).series,
+        isEmpty,
+      );
+      await data.close();
+      dataClosed = true;
+      data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
+      dataClosed = false;
+      final bridge = ApplicationBridge(data);
+      await bridge.seriesBackfill;
+      final page = await bridge.editions.page(sources: [], groupSeries: true);
+      expect(
+        {
+          for (final series in page.series.values)
+            series.name: series.memberCount,
+        },
+        {'Legacy Trails': 2, 'Offline Trails': 2},
+      );
+      bridge.dispose();
+      await bridge.drain();
+    },
+  );
+
+  test('oversized series evidence does not make a comic unreadable', () async {
+    final sample = ZipDecoder().decodeBytes(
+      File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+    );
+    final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+    for (final title in ['', '<Title>Short title</Title>']) {
+      final archive = Archive()
+        ..addFile(ArchiveFile('01.png', image.size, image.content))
+        ..addFile(
+          ArchiveFile.string(
+            'ComicInfo.xml',
+            '<ComicInfo>$title<Series>${'A' * 16400}</Series>'
+                '<Number>1.02</Number><Writer>Ada Lee</Writer></ComicInfo>',
+          ),
+        );
+      final file = File(
+        '${directory.path}/${title.isEmpty ? 'fallback' : 'titled'}.cbz',
+      )..writeAsBytesSync(ZipEncoder().encode(archive));
+      final result = await data.library.importFile(file.path, managed: false);
+      expect(result.error, isNull);
+      final book = result.book!;
+      expect(book.title, title.isEmpty ? 'fallback' : 'Short title');
+      expect(book.author, 'Ada Lee');
+      final page = await shelf.page(sources: [], query: book.title);
+      final facts = page.editions.single.files.single.publication;
+      expect(facts.comicSeries, isNull);
+      expect(facts.comicNumber, '1.02');
+    }
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets('ComicInfo series opens a separate shelf (dark=$dark)', (
+      tester,
+    ) async {
+      HarnessView(size: Size(dark ? 390 : 1024, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final source = Directory('${directory.path}/series')..createSync();
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        for (final number in ['2', '1.10', '1.02', 'Annual', '3', '4']) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Title>Trail $number</Title><Series>Mountain Trails</Series>
+              <Number>$number</Number><Volume>1</Volume><Writer>Ada Lee</Writer>
+              </ComicInfo>'''),
+            );
+          File(
+            '${source.path}/$number.cbz',
+          ).writeAsBytesSync(ZipEncoder().encode(archive));
+        }
+        await data.folders.add(
+          LibraryConnection('test', 'Test', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+        expect(await data.locations.previews(), isEmpty);
+      });
+      final name = find.text('Mountain Trails');
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => name.evaluate().isNotEmpty,
+      );
+      expect(find.text('0 of 6 read'), findsOneWidget);
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitForModel(bool Function() ready) async {
+        for (var i = 0; i < 30 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      expect(model().sourceFiles, hasLength(1));
+      await waitForModel(
+        () => model().sourceCovers.values.any((cover) => cover.isNotEmpty),
+      );
+      await tester.runAsync(() async {
+        final previews = await data.locations.previews();
+        expect(previews.values.where((p) => p.hasCover), hasLength(1));
+      });
+      await captureHarnessArtifact(
+        tester,
+        'series-all-books-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(name);
+        await tester.pump();
+      });
+      await waitForModel(() => model().chapterPositions.length == 6);
+      expect(find.text('Book 1.02 · Trail 1.02'), findsOneWidget);
+      expect(model().chapterPositions.values, [
+        '1.02',
+        '1.10',
+        '2',
+        '3',
+        '4',
+        'Annual',
+      ]);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-chapters-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
 
   test(
     'source pages retain only loaded files and preview appended pages',
@@ -538,6 +751,9 @@ void main() {
         1,
         item.entry,
         const core.BookMetadata(title: 'Print'),
+        // A comic preview already read: a legacy one (0) is read again in the
+        // background, which would hold the shelf busy when Read is sent.
+        comicPreview: 1,
       );
       final entries = await shelf.all(sourceLocations: ['test']);
       final print = entries.singleWhere((e) => e.files.single.locator != null);
@@ -1381,6 +1597,48 @@ void main() {
       },
     );
   }
+
+  test('the Continue reading hero respects Hide 18+', () async {
+    await data.store.transaction((db) {
+      db.execute('DELETE FROM books');
+      for (final (i, title, genres, read) in [
+        (1, 'Safe', <String>[], '2026-11-01T00:00:00Z'),
+        (2, 'Hidden', ['adult'], '2026-11-02T00:00:00Z'),
+      ]) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind,
+          original_path, content_hash, file_size, publication_metadata,
+          protection_checked, progress, last_read)
+          VALUES (?, 'epub', ?, 'referenced', ?, ?, 20, ?, 1, 0.3, ?)''',
+          [
+            title,
+            '/books/hero-$i.epub',
+            '/books/hero-$i.epub',
+            (200 + i).toRadixString(16).padLeft(64, '0'),
+            core.PublicationMetadata(
+              genres: (taxonomyVersion: 1, aliases: 'h', ids: genres),
+            ).encode(),
+            read,
+          ],
+        );
+      }
+    });
+    await data.librarySettings.saveHideAdult(true);
+    final controller = LibraryController(
+      bridge: ApplicationBridge(data),
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(controller.dispose);
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(controller.model.editions!.map((e) => e.displayFile.title), [
+      'Safe',
+    ]);
+    expect(controller.model.continueReading?.title, 'Safe');
+  });
 
   test(
     'cancelled edition opening reloads committed changes without navigation',
