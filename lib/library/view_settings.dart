@@ -118,6 +118,17 @@ class _SettingsPageState extends State<_SettingsPage> {
     _target = null;
   }
 
+  /// The reader's own scroll, drag or tap on the page ends a jump in
+  /// progress: the index then follows wherever the page comes to rest.
+  void _interrupt() {
+    if (_target == null) return;
+    _scrollRevision++;
+    _target = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _track();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final folders = widget.folders;
@@ -238,22 +249,27 @@ class _SettingsPageState extends State<_SettingsPage> {
                     _track();
                     return false;
                   },
-                  child: SingleChildScrollView(
-                    key: const ValueKey('settings-page'),
-                    controller: _scroll,
-                    padding: EdgeInsetsDirectional.fromSTEB(
-                      gutter,
-                      gutter * .75,
-                      indexed
-                          ? gutter + _settingsIndexWidth + ShosaiTokens.space6
-                          : gutter,
-                      gutter,
-                    ),
-                    child: Align(
-                      alignment: AlignmentDirectional.topStart,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 760),
-                        child: column,
+                  child: Listener(
+                    onPointerDown: (_) => _interrupt(),
+                    onPointerSignal: (_) => _interrupt(),
+                    onPointerPanZoomStart: (_) => _interrupt(),
+                    child: SingleChildScrollView(
+                      key: const ValueKey('settings-page'),
+                      controller: _scroll,
+                      padding: EdgeInsetsDirectional.fromSTEB(
+                        gutter,
+                        gutter * .75,
+                        indexed
+                            ? gutter + _settingsIndexWidth + ShosaiTokens.space6
+                            : gutter,
+                        gutter,
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.topStart,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: column,
+                        ),
                       ),
                     ),
                   ),

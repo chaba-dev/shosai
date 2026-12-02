@@ -1578,6 +1578,33 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
+      final scroll = find
+          .descendant(
+            of: find.byKey(const ValueKey('settings-page')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      // The reader's wheel interrupts a jump: the mark follows the page.
+      tester.state<ScrollableState>(scroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.tap(entry('content'));
+      await tester.pump(const Duration(milliseconds: 16));
+      final wheel = TestPointer(9, PointerDeviceKind.mouse);
+      final page = tester.getTopLeft(
+        find.byKey(const ValueKey('settings-page')),
+      );
+      await tester.sendEventToBinding(
+        wheel.hover(page + const Offset(40, 300)),
+      );
+      await tester.sendEventToBinding(wheel.scroll(const Offset(0, 20)));
+      await tester.pumpAndSettle();
+      final resting = tester.state<ScrollableState>(scroll).position;
+      expect(resting.pixels, lessThan(resting.maxScrollExtent - 1));
+      expect(
+        tester.getSemantics(entry('content')),
+        isNot(isSemantics(isSelected: true)),
+      );
 
       // Reduced motion jumps at once.
       tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -1585,12 +1612,6 @@ void main() {
       addTearDown(
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
-      final scroll = find
-          .descendant(
-            of: find.byKey(const ValueKey('settings-page')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
       await tester.tap(entry('reading'));
       await tester.pump();
       final jumped = tester.state<ScrollableState>(scroll).position.pixels;
