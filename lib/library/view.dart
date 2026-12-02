@@ -202,6 +202,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     pickImport: _pickImport,
     openBook: _openBook,
     onBookRemoved: (id) => _shell.dispatch(ShellBookClosed(id)),
+    onHideAdultSaved: () => _search.dispatch(const ShellSearchRefreshed()),
     passwordPrompt: (request) =>
         _showOwnedDialog<String>((_) => PdfPasswordDialog(request: request)),
     showLockedBook: () async {
