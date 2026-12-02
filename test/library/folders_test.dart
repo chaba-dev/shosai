@@ -3122,9 +3122,24 @@ void main() {
         controller.dispose();
         await controller.drain();
       });
+      // The abandoned sign-in never returns, so drain() cannot be awaited.
+      // Wait for the model to leave busy instead: the store's writes run on
+      // another isolate and take a varying number of event-loop turns.
       Future<void> settle() async {
-        for (var turn = 0; turn < 50 && controller.model.busy; turn++) {
-          await Future<void>.delayed(Duration.zero);
+        if (!controller.model.busy) return;
+        final idle = Completer<void>();
+        void check() {
+          if (!controller.model.busy && !idle.isCompleted) idle.complete();
+        }
+
+        controller.addListener(check);
+        try {
+          await idle.future.timeout(
+            const Duration(seconds: 10),
+            onTimeout: () {},
+          );
+        } finally {
+          controller.removeListener(check);
         }
       }
 
