@@ -15,6 +15,18 @@
       "id": "adventure"
     },
     {
+      "match": "action & adventure",
+      "id": "adventure"
+    },
+    {
+      "match": "action adventure",
+      "id": "adventure"
+    },
+    {
+      "match": "action and adventure",
+      "id": "adventure"
+    },
+    {
       "match": "adults only 18+",
       "id": "adult"
     },
@@ -387,6 +399,14 @@
       "id": "adventure"
     },
     {
+      "match": "アクションファンタジー",
+      "id": "adventure"
+    },
+    {
+      "match": "アクションファンタジー",
+      "id": "fantasy"
+    },
+    {
       "match": "ギャグ",
       "id": "humor"
     },
@@ -419,11 +439,35 @@
       "id": "thriller"
     },
     {
+      "match": "ダークファンタジー",
+      "id": "fantasy"
+    },
+    {
+      "match": "バトル アクション",
+      "id": "adventure"
+    },
+    {
+      "match": "バトル 格闘 アクション",
+      "id": "adventure"
+    },
+    {
       "match": "ヒューマンドラマ",
       "id": "human_drama"
     },
     {
+      "match": "ヒロイック ファンタジー",
+      "id": "fantasy"
+    },
+    {
       "match": "ファンタジー",
+      "id": "fantasy"
+    },
+    {
+      "match": "ファンタジーアクション",
+      "id": "adventure"
+    },
+    {
+      "match": "ファンタジーアクション",
       "id": "fantasy"
     },
     {
@@ -467,6 +511,10 @@
       "id": "romance"
     },
     {
+      "match": "人間ドラマ",
+      "id": "human_drama"
+    },
+    {
       "match": "伝記",
       "id": "biography"
     },
@@ -489,6 +537,14 @@
     {
       "match": "冒険 アクション",
       "id": "adventure"
+    },
+    {
+      "match": "冒険ファンタジー",
+      "id": "adventure"
+    },
+    {
+      "match": "冒険ファンタジー",
+      "id": "fantasy"
     },
     {
       "match": "医学 健康",
@@ -692,6 +748,10 @@
     },
     {
       "match": "青年",
+      "id": "seinen"
+    },
+    {
+      "match": "青年コミック",
       "id": "seinen"
     },
     {

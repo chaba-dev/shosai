@@ -53,13 +53,21 @@ final class PublicationMetadata {
   /// strings are dropped from the end and the rest mapped again; when none
   /// fit, the facts keep an empty list and no file assertion, so the file
   /// is not read again for them, or, when even that does not fit, no genre
-  /// metadata of the file at all.
+  /// metadata of the file at all. A string that marks the file adult is
+  /// kept ahead of the strings after it, so a lack of room never shows a
+  /// book that should be hidden.
   PublicationMetadata withFileGenres(
     List<GenreString> strings,
     FileGenres Function(List<GenreString> strings) assign,
   ) {
+    bool adult(List<GenreString> kept) => assign(kept).ids.contains('adult');
+    final reserved = adult(strings)
+        ? strings.indexWhere((string) => adult([string]))
+        : -1;
     for (var length = strings.length; length >= 0; length--) {
-      final kept = strings.sublist(0, length);
+      final kept = reserved < length
+          ? strings.sublist(0, length)
+          : [...strings.sublist(0, length), strings[reserved]];
       final candidate = _withGenres(kept, assign(kept));
       if (candidate._fits) return candidate;
     }
