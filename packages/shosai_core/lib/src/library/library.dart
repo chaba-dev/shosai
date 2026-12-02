@@ -150,13 +150,15 @@ final class Library {
   /// A page of books in [sort] order.
   ///
   /// [query] matches title or author as a case-insensitive substring;
-  /// [limit] is capped at [maxLibraryPageSize].
+  /// [limit] is capped at [maxLibraryPageSize]. With [hideAdult], books
+  /// whose file maps to the adult audience are left out.
   Future<LibraryPage> page({
     String? query,
     BookFormat? format,
     LibrarySort sort = LibrarySort.recent,
     int limit = 100,
     int offset = 0,
+    bool hideAdult = false,
   }) async {
     if (query != null && utf8.encode(query).length > maxLibraryQueryBytes) {
       throw const CoreException.invalidRequest(
@@ -169,7 +171,7 @@ final class Library {
       );
     }
     final pageSize = limit > maxLibraryPageSize ? maxLibraryPageSize : limit;
-    return _records.page(query, format, sort, pageSize, offset);
+    return _records.page(query, format, sort, pageSize, offset, hideAdult);
   }
 
   /// Import each of [paths], continuing past failures.
