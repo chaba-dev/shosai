@@ -10,7 +10,9 @@ void _reconcilePages(
   _preparePages(db);
   final state = db.select('SELECT * FROM edition_page_state').single;
   final scope = jsonEncode(
-    locations == null ? ['files', allowed!.toList()] : ['locations', locations],
+    locations == null
+        ? ['lazy-files', allowed!.toList()]
+        : ['lazy-locations', locations],
   );
   final dirty = db.select(
     'SELECT location, locator FROM edition_page_dirty LIMIT 501',
@@ -18,7 +20,7 @@ void _reconcilePages(
   var rebuild = state['dirty'] == 1;
   if (!rebuild && state['scope'] != scope) {
     final old = jsonDecode(state['scope'] as String) as List;
-    if (locations != null || old[0] != 'files') {
+    if (locations != null || old[0] != 'lazy-files') {
       rebuild = true;
     } else {
       final previous = (old[1] as List).cast<String>().toSet();
@@ -44,7 +46,7 @@ void _reconcilePages(
       ))
         jsonEncode([source.locationId, source.key]),
     };
-    final editions = _snapshot(db, allowed);
+    final editions = _snapshot(db, allowed, includePossibleMatches: false);
     db.execute(
       'DELETE FROM edition_pages; DELETE FROM edition_page_files; '
       'DELETE FROM edition_page_keys; DELETE FROM edition_page_search;',
@@ -86,6 +88,7 @@ EditionPage _indexedPage(
   int limit,
   int offset,
   bool hideAdult,
+  bool includePossibleMatches,
 ) {
   _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
@@ -122,7 +125,12 @@ EditionPage _indexedPage(
   );
   return EditionPage(
     List.unmodifiable(
-      rows.take(limit).map((r) => _decodeEdition(r['payload'] as String)),
+      rows.take(limit).map((r) {
+        final edition = _decodeEdition(r['payload'] as String);
+        return includePossibleMatches
+            ? _withPossibleMatches(db, edition)
+            : edition;
+      }),
     ),
     hasMore: rows.length > limit,
     snapshot: db
@@ -140,6 +148,78 @@ EditionPage _indexedPage(
                 .single
                 .columnAt(0)
             as int,
+  );
+}
+
+// Candidate keys are indexed, but suggestion edges are not materialized. Only
+// the edition being inspected pays for its candidate comparisons and result.
+BookEdition _withPossibleMatches(Database db, BookEdition edition) {
+  final keys = {for (final file in edition.files) ..._candidateKeys(file)};
+  final candidates = [
+    for (final row in db.select(
+      '''SELECT payload FROM edition_pages WHERE id != ? AND id IN (
+        SELECT id FROM edition_page_keys
+        WHERE key IN (SELECT value FROM json_each(?)))''',
+      [edition.id, jsonEncode(keys.toList())],
+    ))
+      _decodeEdition(row['payload'] as String),
+  ];
+  if (candidates.isEmpty) return edition;
+  final members = <String, Map<String, bool>>{};
+  for (final row in db.select(
+    '''SELECT edition_id, file_key, manual FROM shelf_members
+      WHERE edition_id IN (SELECT value FROM json_each(?))''',
+    [
+      jsonEncode([
+        edition.id,
+        for (final candidate in candidates) candidate.id,
+      ]),
+    ],
+  )) {
+    (members[row['edition_id'] as String] ??= {})[row['file_key'] as String] =
+        row['manual'] == 1;
+  }
+
+  // Hidden members still constrain grouping. A missing/replaced original
+  // suppresses suggestions rather than weakening the known conflicts.
+  BookEdition? complete(BookEdition visible) {
+    final files = {for (final file in visible.files) file.key: file};
+    for (final key in members[visible.id]!.keys) {
+      if (files.containsKey(key)) continue;
+      if (!key.startsWith('source:')) return null;
+      final locator = jsonDecode(key.substring('source:'.length)) as List;
+      final hidden = _sourceFiles(
+        db,
+        location: locator[0] as String,
+        locatorKey: locator[1] as String,
+      ).where((file) => file.key == key).firstOrNull;
+      if (hidden == null) return null;
+      files[key] = hidden;
+    }
+    return BookEdition(visible.id, files.values.toList());
+  }
+
+  final full = complete(edition);
+  if (full == null) return edition;
+  final manual = edition.files.every((f) => members[edition.id]![f.key]!);
+  final matches = <String, Set<EditionMatchEvidence>>{};
+  for (final candidate in candidates) {
+    final other = complete(candidate);
+    if (other == null ||
+        !full.canGroupWith(other) ||
+        (manual && members[other.id]!.values.every((value) => value))) {
+      continue;
+    }
+    matches[other.id] = Set.unmodifiable({
+      for (final a in edition.files)
+        for (final b in other.files) ..._matchEvidence(a, b),
+    });
+  }
+  return BookEdition(
+    edition.id,
+    edition.files,
+    preferredKey: edition.preferredKey,
+    possibleMatches: Map.unmodifiable(matches),
   );
 }
 
@@ -235,7 +315,7 @@ bool _updateSourceComponents(
       }
       final file = files.single;
       replacements.add(file);
-      keys.addAll({..._evidence(file), ..._candidateKeys(file)});
+      keys.addAll(_evidence(file));
       final membership = db.select(
         'SELECT edition_id FROM shelf_members WHERE file_key = ?',
         [file.key],
@@ -253,7 +333,8 @@ bool _updateSourceComponents(
         .map((row) => row['id'] as String),
   );
 
-  // Follow both strong matches and suggestions before changing membership.
+  // Only strong evidence can change membership. Weak suggestions are queried
+  // when requested, so their neighbors need no rewritten page payloads.
   // A large connected component falls back to the complete inference path.
   final visited = <String>{};
   final previous = <BookEdition>[];
@@ -277,7 +358,8 @@ bool _updateSourceComponents(
           .select(
             '''SELECT DISTINCT b.id FROM edition_page_keys a
          JOIN edition_page_keys b ON b.key = a.key
-         WHERE a.id IN (SELECT value FROM json_each(?)) LIMIT 501''',
+         WHERE a.id IN (SELECT value FROM json_each(?))
+           AND a.key NOT LIKE 'name:%' LIMIT 501''',
             [encoded],
           )
           .map((row) => row['id'] as String),
@@ -293,6 +375,7 @@ bool _updateSourceComponents(
       ...replacements,
     ],
     componentIds: ids,
+    includePossibleMatches: false,
   );
   for (final table in [
     'edition_pages',

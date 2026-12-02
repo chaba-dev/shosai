@@ -12,6 +12,7 @@ import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/records.dart';
+import 'package:shosai_flutter/l10n/app_localizations_en.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/reader/pdf/engine.dart';
 
@@ -27,6 +28,22 @@ Future<void> _until(bool Function() done) async {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
   expect(done(), isTrue);
+}
+
+Future<void> _waitForPicker(WidgetTester tester) async {
+  // The selected edition's matches now arrive from the SQLite worker; pumping
+  // fake frames alone cannot complete that real isolate request.
+  for (
+    var i = 0;
+    i < 40 && find.byType(LibraryQuickPicker).evaluate().isEmpty;
+    i++
+  ) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await pumpHarnessFrames(tester, frames: 4);
+  }
+  expect(find.byType(LibraryQuickPicker), findsOneWidget);
 }
 
 /// A real controller bridge with a writer interposed after one page read.
@@ -496,6 +513,142 @@ void main() {
       isNull,
     );
   });
+
+  test(
+    'Read does not replace a vanished preferred member of a group',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await data.library.importFile(
+        'packages/shosai_core/test/fixtures/sample.epub',
+        managed: false,
+      );
+      final source = Directory('${directory.path}/source')..createSync();
+      final sourceFile = File(
+        'fixtures/cbz/sample-comic.cbz',
+      ).copySync('${source.path}/Print.cbz');
+      await data.folders.add(
+        LibraryConnection('test', 'Test', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      final item = (await data.folders.discover()).single;
+      await data.locations.savePreview(
+        'test',
+        1,
+        item.entry,
+        const core.BookMetadata(title: 'Print'),
+      );
+      final entries = await shelf.all(sourceLocations: ['test']);
+      final print = entries.singleWhere((e) => e.files.single.locator != null);
+      final local = entries.singleWhere((e) => e.files.single.book != null);
+      await shelf.group(print.id, local.id, sources: [item.locator]);
+      await shelf.prefer(local.id, print.files.single.key);
+      final bridge = ApplicationBridge(data);
+      final opened = <FlutterBookFormat>[];
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        pickEdition: (edition, _) async =>
+            EditionChoice(EditionAction.read, edition.files.single.key),
+        openBook: (book) async => opened.add(book.format),
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final card = controller.model.editions!.single;
+      expect(card.files, hasLength(2));
+      expect(card.preferred!.format, core.BookFormat.cbz);
+      sourceFile.deleteSync();
+      await data.folders.discover(refresh: true);
+      controller.dispatch(LibraryEditionOpened(card));
+      await _until(() => !controller.model.busy);
+      expect(opened, isEmpty);
+      expect(controller.model.error, isNotNull);
+      expect(
+        (await shelf.find(
+          id: card.id,
+          sourceLocations: ['test'],
+        ))!.preferredKey,
+        card.preferredKey,
+      );
+
+      // Explicit Read as can select the surviving format after the refresh.
+      controller.dispatch(
+        LibraryEditionOpened(controller.model.editions!.single, choose: true),
+      );
+      await _until(() => !controller.model.busy);
+      expect(opened, [FlutterBookFormat.epub]);
+      expect(
+        (await shelf.find(
+          id: card.id,
+          sourceLocations: ['test'],
+        ))!.preferredKey,
+        local.files.single.key,
+      );
+    },
+  );
+
+  for (final grouped in [false, true]) {
+    test('Read reports a removed imported file: grouped=$grouped', () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final epub = (await data.library.importFile(
+        'packages/shosai_core/test/fixtures/sample.epub',
+        managed: false,
+      )).book!;
+      final cbz = (await data.library.importFile(
+        'fixtures/cbz/sample-comic.cbz',
+        managed: false,
+      )).book!;
+      final a = (await shelf.find(bookId: epub.id, sourceLocations: []))!;
+      final b = (await shelf.find(bookId: cbz.id, sourceLocations: []))!;
+      if (grouped) await shelf.group(b.id, a.id, sources: []);
+      final id = grouped ? a.id : b.id;
+      await shelf.prefer(id, b.files.single.key);
+      final bridge = ApplicationBridge(data);
+      final opened = <int>[];
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (book) async => opened.add(book.bookId),
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final card = controller.model.editions!.singleWhere((e) => e.id == id);
+      expect(card.preferred!.book!.id, cbz.id);
+      final other = await core.Store.open(data.store.path);
+      try {
+        final library = core.Library(
+          other,
+          managedDirectory: '${directory.path}/books',
+        );
+        expect((await library.remove(cbz.id)).removed, isTrue);
+      } finally {
+        await other.close();
+      }
+      controller.dispatch(LibraryEditionOpened(card));
+      await _until(() => !controller.model.busy);
+      expect(opened, isEmpty);
+      expect(controller.model.error, AppLocalizationsEn().errorNotFound);
+      final after = await shelf.find(id: id, sourceLocations: []);
+      if (grouped) {
+        expect(after!.preferredKey, card.preferredKey);
+      } else {
+        expect(after, isNull);
+      }
+    });
+  }
 
   test(
     'append reconciles preview reordering and finishes all loaded previews',
@@ -1380,6 +1533,7 @@ void main() {
       find.byKey(ValueKey('edition-read-as-${grouped.id}')),
     );
     node.owner!.performAction(node.id, ui.SemanticsAction.tap);
+    await _waitForPicker(tester);
     await pumpHarnessFrames(tester);
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(LibraryQuickPicker), findsOneWidget);
@@ -1455,6 +1609,7 @@ void main() {
       await tester.tap(find.byKey(ValueKey('edition-read-as-${grouped.id}')));
       // The library deliberately keeps its busy indicator while its owned
       // picker is open, so this state has no animation-free settle point.
+      await _waitForPicker(tester);
       await pumpHarnessFrames(tester);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(LibraryQuickPicker), findsOneWidget);
@@ -1692,8 +1847,16 @@ void main() {
                 .length ==
             3,
       );
-      // A normal first open surfaces uncertainty; reading remains an option.
+      final shelfModel = tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      expect(
+        shelfModel.editions!.every((e) => e.possibleMatches.isEmpty),
+        isTrue,
+      );
+      // A normal first open still surfaces uncertainty from lazy lookup.
       await tester.tap(find.text('Elixir in Action').last);
+      await _waitForPicker(tester);
       await pumpHarnessFrames(tester);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(LibraryQuickPicker), findsOneWidget);

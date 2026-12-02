@@ -497,6 +497,113 @@ void main() {
   );
 
   test(
+    'lazy matches retain hidden conflicts, deltas and missing members',
+    () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('synthetic', 'Synthetic');
+      const a = LocationEntry(
+        key: 'a/001',
+        name: '001.cbz',
+        isDirectory: false,
+        size: 12,
+      );
+      const b = LocationEntry(
+        key: 'b/001',
+        name: '001.cbz',
+        isDirectory: false,
+        size: 13,
+      );
+      const c = LocationEntry(
+        key: 'c/002',
+        name: '002.cbz',
+        isDirectory: false,
+        size: 14,
+      );
+      const visible = [
+        (locationId: 'synthetic', key: 'a/001'),
+        (locationId: 'synthetic', key: 'b/001'),
+      ];
+      await locations.scan('synthetic', generation, [a, b, c]);
+      await locations.savePreview(
+        'synthetic',
+        generation,
+        b,
+        const BookMetadata(publication: PublicationMetadata(volume: '2')),
+      );
+      await locations.savePreview(
+        'synthetic',
+        generation,
+        c,
+        const BookMetadata(publication: PublicationMetadata(volume: '1')),
+      );
+      final initial = await shelf.page(
+        sourceLocations: ['synthetic'],
+        includePossibleMatches: false,
+      );
+      BookEdition named(String key) => initial.editions.singleWhere(
+        (e) => e.files.single.locator!.key == key,
+      );
+      final selected = named(a.key).id;
+      final target = named(b.key).id;
+      await shelf.group(named(c.key).id, selected, sources: visible);
+
+      Future<void> compare({required bool suggested}) async {
+        final reference = await shelf.all(sources: visible);
+        final page = await shelf.page(
+          sources: visible,
+          includePossibleMatches: false,
+        );
+        expect(page.bookCount, 2);
+        expect(page.editions.every((e) => e.possibleMatches.isEmpty), isTrue);
+        final detailed = await shelf.page(sources: visible);
+        for (final edition in detailed.editions) {
+          expect(
+            edition.possibleMatches,
+            reference.singleWhere((e) => e.id == edition.id).possibleMatches,
+          );
+        }
+        expect(
+          detailed.editions
+              .singleWhere((e) => e.id == selected)
+              .possibleMatches
+              .containsKey(target),
+          suggested,
+        );
+        // find uses connection scope, including c; compare its directional
+        // evidence against the complete legacy snapshot as well.
+        final all = await shelf.all(sourceLocations: ['synthetic']);
+        final found = (await shelf.find(
+          id: selected,
+          sourceLocations: ['synthetic'],
+        ))!;
+        expect(
+          found.possibleMatches,
+          all.singleWhere((e) => e.id == selected).possibleMatches,
+        );
+        expect(found.possibleMatches.containsKey(target), suggested);
+      }
+
+      // The hidden member's volume, not the visible filename, blocks the match.
+      await compare(suggested: false);
+      await locations.savePreview(
+        'synthetic',
+        generation,
+        c,
+        const BookMetadata(publication: PublicationMetadata(volume: '2')),
+      );
+      await compare(suggested: true);
+      final other = await Store.open(t.store.path);
+      addTearDown(other.close);
+      final reopened = (await LibraryEditions(
+        other,
+      ).find(id: selected, sourceLocations: ['synthetic']))!;
+      expect(reopened.possibleMatches, contains(target));
+      await LibraryLocations(other).scan('synthetic', generation, [a, b]);
+      await compare(suggested: false);
+    },
+  );
+
+  test(
     'indexed orders retain Unicode, missing authors, recent and substring semantics',
     () async {
       final bmp = await book(
