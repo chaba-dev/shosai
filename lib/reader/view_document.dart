@@ -132,7 +132,11 @@ class _DocumentViewState extends State<_DocumentView> {
     }
     if (surface == null) {
       final colors = pageColors(model.typography.theme);
-      final filter = _pdfPageColorFilter(colors.background, colors.foreground);
+      final filter = _pageColorFilter(
+        document.format,
+        colors.background,
+        colors.foreground,
+      );
       final raster = RawImage(image: page, fit: BoxFit.contain);
       return CallbackShortcuts(
         bindings: readerPageKeys(model, dispatch, arrows: true),

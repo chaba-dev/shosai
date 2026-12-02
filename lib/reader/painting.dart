@@ -75,7 +75,7 @@ class PagePainter extends CustomPainter {
     required this.surface,
     required this.backgroundColor,
     required this.foregroundColor,
-    required this.recolorImage,
+    required this.format,
     this.fit = BoxFit.contain,
     required this.anchor,
     required this.focus,
@@ -91,7 +91,7 @@ class PagePainter extends CustomPainter {
   final FlutterSelectionSurface surface;
   final Color backgroundColor;
   final Color foregroundColor;
-  final bool recolorImage;
+  final FlutterBookFormat format;
   final BoxFit fit;
   final int? anchor;
   final int? focus;
@@ -118,7 +118,7 @@ class PagePainter extends CustomPainter {
         image,
         backgroundColor,
         foregroundColor,
-        recolorImage,
+        format,
       );
     }
     for (final saved in savedSelections) {
@@ -234,7 +234,7 @@ class PagePainter extends CustomPainter {
       oldDelegate.image != image ||
       oldDelegate.backgroundColor != backgroundColor ||
       oldDelegate.foregroundColor != foregroundColor ||
-      oldDelegate.recolorImage != recolorImage ||
+      oldDelegate.format != format ||
       oldDelegate.paintContent != paintContent ||
       oldDelegate.anchor != anchor ||
       oldDelegate.focus != focus ||
@@ -252,7 +252,7 @@ class _PageContentPainter extends CustomPainter {
     required this.surface,
     required this.backgroundColor,
     required this.foregroundColor,
-    required this.recolorImage,
+    required this.format,
     required this.fit,
   });
 
@@ -260,7 +260,7 @@ class _PageContentPainter extends CustomPainter {
   final FlutterSelectionSurface surface;
   final Color backgroundColor;
   final Color foregroundColor;
-  final bool recolorImage;
+  final FlutterBookFormat format;
   final BoxFit fit;
 
   @override
@@ -275,7 +275,7 @@ class _PageContentPainter extends CustomPainter {
       image,
       backgroundColor,
       foregroundColor,
-      recolorImage,
+      format,
     );
     canvas.restore();
   }
@@ -286,7 +286,7 @@ class _PageContentPainter extends CustomPainter {
       oldDelegate.surface != surface ||
       oldDelegate.backgroundColor != backgroundColor ||
       oldDelegate.foregroundColor != foregroundColor ||
-      oldDelegate.recolorImage != recolorImage ||
+      oldDelegate.format != format ||
       oldDelegate.fit != fit;
 }
 
@@ -296,7 +296,7 @@ void _paintPageContent(
   ui.Image? image,
   Color backgroundColor,
   Color foregroundColor,
-  bool recolorImage,
+  FlutterBookFormat format,
 ) {
   canvas.drawRect(source, Paint()..color = backgroundColor);
   if (image case final page?) {
@@ -305,21 +305,25 @@ void _paintPageContent(
       pageImageSource(page),
       source,
       Paint()
-        ..colorFilter = recolorImage
-            ? ColorFilter.mode(foregroundColor, BlendMode.srcIn)
-            : _pdfPageColorFilter(backgroundColor, foregroundColor),
+        ..colorFilter = _pageColorFilter(
+          format,
+          backgroundColor,
+          foregroundColor,
+        ),
     );
   }
 }
 
-// Paper preserves PDF white. The other sheets match the filter's white output.
-Color _pdfSheetColor(String? theme) {
+// PDF sheets match their filtered white. Comics keep the theme around the art.
+Color _rasterSheetColor(String? theme, FlutterBookFormat format) {
   final colors = pageColors(theme);
-  return _pdfPageColorFilter(colors.background, colors.foreground) == null
+  if (format.isComic) return colors.background;
+  return _pageColorFilter(format, colors.background, colors.foreground) == null
       ? ShosaiTokens.colorPagePdfWhite
       : colors.background;
 }
 
+/// Comics always keep their original colours; EPUB mask rasters use page ink.
 /// PDF pixels keep their geometry and alpha. Paper is the original raster;
 /// Sepia maps its RGB channels between the page ink and paper. Night reverses
 /// luminance while retaining chroma (rather than turning colours into their
@@ -328,7 +332,15 @@ Color _pdfSheetColor(String? theme) {
 ///
 /// This filter belongs on the raster paint, never on the canvas or widget:
 /// saved highlights, search hits and live selection must keep their own colours.
-ColorFilter? _pdfPageColorFilter(Color background, Color foreground) {
+ColorFilter? _pageColorFilter(
+  FlutterBookFormat format,
+  Color background,
+  Color foreground,
+) {
+  if (format.isComic) return null;
+  if (format == FlutterBookFormat.epub) {
+    return ColorFilter.mode(foreground, BlendMode.srcIn);
+  }
   if (background == ShosaiTokens.readerLightBackground &&
       foreground == ShosaiTokens.readerLightText) {
     return null;
