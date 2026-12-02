@@ -112,6 +112,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Show books while connections are scanned (#422)
 - *(genres)* Read and map genre metadata for personal books (#423)
 - *(genres)* Keep Aozora evidence as sharded JSON lines and back off when Aozora asks (#428)
+- *(genres)* Publish the adult audience only at 0.8 or more (#432)
 
 ### 🐛 Bug Fixes
 
