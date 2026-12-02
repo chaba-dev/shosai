@@ -65,7 +65,7 @@ void main() {
   });
 
   test(
-    'PDF themes transform only raster tones, not geometry or overlays',
+    'page themes preserve comic pixels and transform only PDF raster tones',
     () async {
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
@@ -109,14 +109,18 @@ void main() {
         wordBoundaries: Uint32List.fromList([0, 2]),
         visualLines: const [],
       );
-      Future<List<Color>> render(String theme, {bool overlays = false}) async {
+      Future<List<Color>> render(
+        String theme, {
+        bool overlays = false,
+        FlutterBookFormat format = FlutterBookFormat.pdf,
+      }) async {
         final colors = pageColors(theme);
         final painter = PagePainter(
           image: raster,
           surface: surface,
           backgroundColor: colors.background,
           foregroundColor: colors.foreground,
-          recolorImage: false,
+          format: format,
           anchor: overlays ? 1 : null,
           focus: overlays ? 2 : null,
           savedSelections: overlays
@@ -164,6 +168,13 @@ void main() {
 
       for (final theme in ['light', 'sepia', 'dark']) {
         final colors = pageColors(theme);
+        for (final format in [FlutterBookFormat.cbz, FlutterBookFormat.cbr]) {
+          final comic = await render(theme, format: format);
+          for (var i = 0; i < swatches.length; i += 1) {
+            closeColor(comic[i], swatches[i]);
+          }
+          closeColor(comic[5], colors.background);
+        }
         final plain = await render(theme);
         closeColor(
           plain[0],
@@ -221,7 +232,7 @@ void main() {
       surface: surface,
       backgroundColor: Colors.white,
       foregroundColor: Colors.black,
-      recolorImage: false,
+      format: FlutterBookFormat.pdf,
       anchor: null,
       focus: null,
       savedSelections: const [],
@@ -340,7 +351,7 @@ void main() {
         surface: surface,
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
-        recolorImage: false,
+        format: FlutterBookFormat.pdf,
         anchor: anchor,
         focus: anchor == null ? null : 6,
         savedSelections: saved,

@@ -1741,8 +1741,7 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
                 foregroundColor: pageColors(
                   widget.model.typography.theme,
                 ).foreground,
-                recolorImage:
-                    widget.model.document?.format == FlutterBookFormat.epub,
+                format: widget.model.typography.format,
                 fit: widget.fit,
               )
             : ReaderEpubPageContentPainter(page: epubPage, fit: widget.fit);
@@ -1932,9 +1931,7 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
                       foregroundColor: pageColors(
                         widget.model.typography.theme,
                       ).foreground,
-                      recolorImage:
-                          widget.model.document?.format ==
-                          FlutterBookFormat.epub,
+                      format: widget.model.typography.format,
                       fit: widget.fit,
                       anchor: widget.model.anchor,
                       focus: widget.model.focus,

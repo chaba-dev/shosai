@@ -497,15 +497,25 @@ PdfStripScreen layoutPdfColumnWindow({
     final top = math.max(from, piece.top);
     final bottom = math.min(to, piece.top + piece.height);
     if (top >= bottom) continue;
+    // Inverse-transform rounding must not put an edge outside its source.
+    final sourceTop = piece
+        .toPage(piece.left, top)
+        .y
+        .clamp(piece.source.top, piece.source.bottom);
+    final sourceBottom = piece
+        .toPage(piece.left, bottom)
+        .y
+        .clamp(piece.source.top, piece.source.bottom);
+    if (sourceTop >= sourceBottom) continue;
     pieces.add(
       PdfStripPiece(
         page: piece.page,
         region: piece.region,
         source: PdfRect(
           piece.source.left,
-          piece.toPage(piece.left, top).y,
+          sourceTop,
           piece.source.right,
-          piece.toPage(piece.left, bottom).y,
+          sourceBottom,
         ),
         left: piece.left,
         top: top - from,
