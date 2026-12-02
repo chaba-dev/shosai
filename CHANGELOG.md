@@ -213,6 +213,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Preserve page navigation through viewport changes (#425)
 - *(library)* Refresh Search title matches after Hide 18+ changes (#439)
 - *(reader)* Preserve comic colours and keep Scroll crops in bounds (#444)
+- *(reader)* Turn a page for every quick edge tap on PDFs and comics (#447)
 
 ### 🚜 Refactor
 
