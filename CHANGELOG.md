@@ -210,6 +210,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Keep generated cover titles clear of actions (#424)
 - *(reader)* Preserve page navigation through viewport changes (#425)
 - *(library)* Refresh Search title matches after Hide 18+ changes (#439)
+- *(reader)* Preserve comic colours and keep Scroll crops in bounds (#444)
 
 ### 🚜 Refactor
 
