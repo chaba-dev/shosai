@@ -642,27 +642,30 @@ void main() {
       // Hide is saved, then a queued unrelated write fails: the shelf still
       // reloads for the saved Hide.
       final pages = bridge.pages.length;
-      bridge.saveGate = Completer<void>();
+      final hideWrite = bridge.saveGate = Completer<void>();
       controller.dispatch(
         LibrarySettingsChanged(
           controller.model.settings!.copyWith(hideAdultBooks: true),
         ),
       );
       await _settle();
+      final themeWrite = bridge.saveGate = Completer<void>();
       controller.dispatch(
         LibrarySettingsChanged(
           controller.model.settings!.copyWith(theme: 'dark'),
         ),
       );
       await _settle();
-      final gate = bridge.saveGate!;
-      bridge.saveGate = null;
-      gate.complete();
-      await Future<void>.delayed(Duration.zero);
-      bridge.saveError = StateError('disk full');
+      hideWrite.complete();
       await _settle();
       expect(bridge.storedSettings.hideAdultBooks, isTrue);
+      bridge.saveError = StateError('disk full');
+      themeWrite.complete();
+      await _settle();
+      expect(controller.model.failure, LibraryFailure.settings);
+      expect(bridge.storedSettings.theme, isNot('dark'));
       expect(bridge.pages.length, pages + 1);
+      bridge.saveGate = null;
       bridge.saveError = null;
       bridge.pages.last.complete(
         FlutterLibraryPage(books: [_book(1, 'A Book')], hasMore: false),
