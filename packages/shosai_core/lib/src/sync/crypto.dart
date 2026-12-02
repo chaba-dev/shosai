@@ -27,14 +27,14 @@ final class SyncKeyContext {
   final int generation;
 
   SyncKeyContext(this.account, {this.version = 1, this.generation = 1}) {
-    if (account.isEmpty) throw ArgumentError('Empty account');
+    _identity(account);
     _u32(version);
     if (version == 0) throw ArgumentError('Key versions start at 1');
     _u64(generation);
   }
 
   List<List<int>> get _fields => [
-    utf8.encode(account),
+    _identity(account),
     _u32(version),
     _u64(generation),
   ];
@@ -65,19 +65,26 @@ abstract final class SyncCrypto {
     List<int> challenge,
   ) {
     _key(challenge);
-    if (device.isEmpty || session.isEmpty) {
-      throw ArgumentError('Empty enrollment identity');
-    }
     return _frame('enrollment', [
       ...context._fields,
-      utf8.encode(device),
-      utf8.encode(session),
+      _identity(device),
+      _identity(session),
       challenge,
     ]);
   }
 
-  static Uint8List enrollmentProof(List<int> libraryKey, List<int> message) =>
-      Ed25519.sign(purposeKey(libraryKey, 'enrollment'), message);
+  /// Build from locally held identities, never a relay-supplied message.
+  /// [session] is the public session ID, not its bearer credential.
+  static Uint8List enrollmentProof(
+    List<int> libraryKey,
+    SyncKeyContext context,
+    String device,
+    String session,
+    List<int> challenge,
+  ) => Ed25519.sign(
+    purposeKey(libraryKey, 'enrollment'),
+    enrollmentMessage(context, device, session, challenge),
+  );
 
   /// Recovery key is used for ONE locked copy. The public enrollment key is
   /// bound into its AAD; after opening, compare the derived public key too.
@@ -103,6 +110,7 @@ abstract final class SyncCrypto {
     List<int> publicKey,
   ) {
     _key(publicKey);
+    if (box.length != 48) throw const AuthenticationException();
     final libraryKey = _recoveryCipher(recoveryKey).open(
       nonce(0),
       SealedBox.fromCombined(box),
@@ -129,7 +137,8 @@ abstract final class SyncCrypto {
       Uint8List.fromList([..._u32(last ? 1 : 0), ..._u64(counter)]);
 }
 
-/// One fresh salt identifies one batch or snapshot. Not a transport parser.
+/// Read-only description of one batch or snapshot. Use [SyncEnvelopeWriter]
+/// to generate a fresh salt and own the sealing counter. Not a transport parser.
 /// Snapshot consumers must require contiguous indices and exactly one final
 /// mark before installing anything; authenticating individual chunks is not
 /// proof that a snapshot is complete.
@@ -148,7 +157,7 @@ final class SyncEnvelope {
     this.chunkSize,
   }) : salt = Uint8List.fromList(salt).asUnmodifiableView() {
     _key(salt);
-    if (device.isEmpty) throw ArgumentError('Empty device');
+    _identity(device);
     if ((cutoff == null) != (chunkSize == null)) {
       throw ArgumentError('Incomplete snapshot header');
     }
@@ -163,7 +172,7 @@ final class SyncEnvelope {
   String get _kind => isSnapshot ? 'snapshot' : 'batch';
   Uint8List get header => _frame(_kind, [
     ...context._fields,
-    utf8.encode(device),
+    _identity(device),
     salt,
     if (isSnapshot) ...[_u64(cutoff!), _u32(chunkSize!)],
   ]);
@@ -174,7 +183,7 @@ final class SyncEnvelope {
     salt: salt,
   );
 
-  Uint8List seal(
+  Uint8List _seal(
     List<int> libraryKey,
     List<int> plaintext, {
     int counter = 0,
@@ -202,15 +211,17 @@ final class SyncEnvelope {
   }) {
     if (context.version != heldVersion) throw const UnknownSyncKeyVersion();
     _chunk(counter, last);
+    if (box.length < 16 ||
+        (isSnapshot &&
+            (box.length > chunkSize! + 16 ||
+                (!last && box.length != chunkSize! + 16)))) {
+      throw const AuthenticationException();
+    }
     final plain = Aead.aes256Gcm(key(libraryKey)).open(
       SyncCrypto.nonce(counter, last: last),
       SealedBox.fromCombined(box),
       aad: header,
     );
-    if (isSnapshot &&
-        (plain.length > chunkSize! || (!last && plain.length != chunkSize))) {
-      throw const AuthenticationException();
-    }
     return plain;
   }
 
@@ -219,6 +230,63 @@ final class SyncEnvelope {
     if (!isSnapshot && (counter != 0 || last)) {
       throw ArgumentError('Batch has one message');
     }
+  }
+}
+
+/// One writer owns one fresh envelope and its counter; retain its ciphertext
+/// for retries rather than sealing again. Dispose an abandoned snapshot.
+final class SyncEnvelopeWriter {
+  final SyncEnvelope envelope;
+  final Uint8List _libraryKey;
+  int _next = 0;
+  bool _closed = false;
+
+  SyncEnvelopeWriter(
+    SyncKeyContext context,
+    String device,
+    List<int> libraryKey, {
+    int? cutoff,
+    int? chunkSize,
+  }) : this.forVector(
+         SyncEnvelope(
+           context,
+           device,
+           SyncCrypto.randomKey(),
+           cutoff: cutoff,
+           chunkSize: chunkSize,
+         ),
+         libraryKey,
+       );
+
+  /// Deterministic test inputs ONLY. Never reuse this salt with this library
+  /// key in another writer. Production uses the random-salt constructor.
+  SyncEnvelopeWriter.forVector(this.envelope, List<int> libraryKey)
+    : _libraryKey = Uint8List.fromList(libraryKey) {
+    _key(libraryKey);
+  }
+
+  Uint8List seal(List<int> plaintext, {bool last = false}) {
+    if (_closed) throw StateError('Envelope writer closed');
+    final counter = _next++;
+    _closed = !envelope.isSnapshot || last;
+    try {
+      return envelope._seal(
+        _libraryKey,
+        plaintext,
+        counter: counter,
+        last: last,
+      );
+    } catch (_) {
+      _closed = true;
+      rethrow;
+    } finally {
+      if (_closed) dispose();
+    }
+  }
+
+  void dispose() {
+    _closed = true;
+    _libraryKey.fillRange(0, _libraryKey.length, 0);
   }
 }
 
@@ -251,15 +319,17 @@ final class PairingTranscript {
     _key(receiverPublic);
     _key(senderPublic);
     _u64(expiresAt);
-    if (receiver.isEmpty || sender.isEmpty || receiver == sender) {
+    _identity(receiver);
+    _identity(sender);
+    if (receiver == sender) {
       throw ArgumentError('Invalid pairing devices');
     }
   }
 
   Uint8List get bytes => _frame('pairing', [
     ...context._fields,
-    utf8.encode(receiver),
-    utf8.encode(sender),
+    _identity(receiver),
+    _identity(sender),
     receiverPublic,
     senderPublic,
     _u64(expiresAt),
@@ -280,7 +350,17 @@ final class PairingTranscript {
       privateKey,
       receiving ? senderPublic : receiverPublic,
     );
-    return _derive(agreement, bytes, salt: qrSecret);
+    // Both fixed-length secrets belong in HKDF's secret input, not a salt
+    // that a native wrapper might treat as public. Salt is RFC 5869's zero salt.
+    final input = Uint8List(64)
+      ..setAll(0, agreement)
+      ..setAll(32, qrSecret);
+    try {
+      return _derive(input, bytes);
+    } finally {
+      input.fillRange(0, input.length, 0);
+      agreement.fillRange(0, agreement.length, 0);
+    }
   }
 
   /// Eight decimal digits (~26.6 bits), grouped 4–4. Derive 32 bits and
@@ -298,21 +378,45 @@ final class PairingTranscript {
       return '${code.substring(0, 4)}-${code.substring(4)}';
     }
   }
+}
+
+/// The immutable attempt whose short code was displayed. Confirmation must
+/// refer to this instance. Transfer (including a failed attempt) consumes it.
+final class PairingSender {
+  final PairingTranscript transcript;
+  final Uint8List _key;
+  bool _used = false;
+
+  PairingSender(this.transcript, List<int> senderPrivate, List<int> qrSecret)
+    : _key = transcript.key(senderPrivate, qrSecret, receiving: false);
+
+  String get shortCode {
+    if (_used) throw StateError('Pairing already used');
+    return PairingTranscript.shortCode(_key);
+  }
 
   Uint8List transfer(
-    List<int> libraryKey,
-    List<int> senderPrivate,
-    List<int> qrSecret, {
+    List<int> libraryKey, {
     required bool confirmed,
     required int now,
   }) {
-    _key(libraryKey);
-    if (!confirmed || now >= expiresAt) {
-      throw StateError('Pairing not confirmed or expired');
+    if (_used) throw StateError('Pairing already used');
+    try {
+      if (!confirmed || now >= transcript.expiresAt) {
+        throw StateError('Pairing not confirmed or expired');
+      }
+      if (libraryKey.length != 32) throw ArgumentError('Expected 32 bytes');
+      return Aead.aes256Gcm(
+        _key,
+      ).seal(SyncCrypto.nonce(0), libraryKey, aad: transcript.bytes).combined;
+    } finally {
+      dispose();
     }
-    return Aead.aes256Gcm(
-      key(senderPrivate, qrSecret, receiving: false),
-    ).seal(SyncCrypto.nonce(0), libraryKey, aad: bytes).combined;
+  }
+
+  void dispose() {
+    _used = true;
+    _key.fillRange(0, _key.length, 0);
   }
 }
 
@@ -337,6 +441,7 @@ final class PairingReceiver {
     }
     try {
       if (now >= transcript.expiresAt) throw StateError('Pairing expired');
+      if (box.length != 48) throw const AuthenticationException();
       final opened =
           Aead.aes256Gcm(
             transcript.key(privateKey, secret, receiving: true),
@@ -369,6 +474,16 @@ Uint8List _derive(
 // Only public keys are compared here; neither value is secret.
 bool _samePublic(List<int> a, List<int> b) =>
     a.length == b.length && a.indexed.every((entry) => entry.$2 == b[entry.$1]);
+
+// Dart's UTF-8 encoder replaces isolated surrogates. Reject those rather than
+// signing identical bytes for two distinct accepted identifier strings.
+List<int> _identity(String text) {
+  final encoded = utf8.encode(text);
+  if (text.isEmpty || utf8.decode(encoded) != text) {
+    throw ArgumentError('Identity must be nonempty Unicode scalar text');
+  }
+  return encoded;
+}
 
 void _key(List<int> key) {
   if (key.length != 32) throw ArgumentError('Expected 32 bytes');

@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-/// Proposed RFD 11 recovery text, NOT FROZEN: 256 bits in 52 Crockford Base32
+/// Accepted RFD 11 recovery text; vectors still NOT FROZEN: 256 bits in 52 Crockford Base32
 /// symbols, then 6 Bech32m checksum symbols. Thirteen groups of four data
 /// symbols, then one group of six. No secrets are removed to fit the text.
 ///
@@ -50,6 +50,9 @@ abstract final class RecoveryKeyText {
   /// Validates length, alphabet, checksum and padding before returning any key.
   /// A mistyped key is rejected locally, before trying the locked copy.
   static Uint8List decode(String text) {
+    if (text.codeUnits.any((c) => c > 127)) {
+      throw const FormatException('Recovery key must be ASCII');
+    }
     final compact = text
         .toUpperCase()
         .replaceAll(RegExp(r'[ \r\n\t-]'), '')

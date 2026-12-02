@@ -100,7 +100,16 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
       _seq(160),
     );
     _equal(message, _ref('enrollmentMessage'));
-    _equal(SyncCrypto.enrollmentProof(library, message), _ref('proof'));
+    _equal(
+      SyncCrypto.enrollmentProof(
+        library,
+        context,
+        'phone-A',
+        'session-42',
+        _seq(160),
+      ),
+      _ref('proof'),
+    );
     _check(Ed25519.verify(public, message, _ref('proof')));
     for (final altered in [
       SyncCrypto.enrollmentMessage(
@@ -192,7 +201,9 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
       final envelope = batch(device: device, salt: salt);
       _equal(envelope.header, _ref('${name}Header'));
       _equal(envelope.key(library), _ref('${name}Key'));
-      _equal(envelope.seal(library, plain), _ref('${name}Box'));
+      final writer = SyncEnvelopeWriter.forVector(envelope, library);
+      _equal(writer.seal(plain), _ref('${name}Box'));
+      _throws<StateError>(() => writer.seal(_changed(plain)));
       _equal(envelope.open(library, _ref('${name}Box'), heldVersion: 1), plain);
       keys.add(base64.encode(envelope.key(library)));
     }
@@ -221,7 +232,10 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
       final future = batch(
         ctx: SyncKeyContext('account-α', version: 2, generation: 7),
       );
-      final retained = future.seal(_seq(1), plain);
+      final retained = SyncEnvelopeWriter.forVector(
+        future,
+        _seq(1),
+      ).seal(plain);
       final copy = Uint8List.fromList(retained);
       _throws<UnknownSyncKeyVersion>(
         () => future.open(library, retained, heldVersion: 1),
@@ -232,7 +246,12 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
         () =>
             batch().open(library, _changed(_ref('batchABox')), heldVersion: 1),
       );
-      _throws<ArgumentError>(() => batch().seal(library, plain, counter: 1));
+      _throws<ArgumentError>(
+        () => SyncEnvelopeWriter.forVector(
+          batch(),
+          library,
+        ).seal(plain, last: true),
+      );
     },
   );
 
@@ -240,11 +259,10 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
     final s = snapshot();
     _equal(s.header, _ref('snapshotHeader'));
     _equal(s.key(library), _ref('snapshotKey'));
-    _equal(s.seal(library, utf8.encode('abcdefgh')), _ref('snapshot0'));
-    _equal(
-      s.seal(library, utf8.encode('ij'), counter: 1, last: true),
-      _ref('snapshot1'),
-    );
+    final writer = SyncEnvelopeWriter.forVector(s, library);
+    _equal(writer.seal(utf8.encode('abcdefgh')), _ref('snapshot0'));
+    _equal(writer.seal(utf8.encode('ij'), last: true), _ref('snapshot1'));
+    _throws<StateError>(() => writer.seal(utf8.encode('abcdefgh')));
     _equal(
       s.open(library, _ref('snapshot0'), heldVersion: 1),
       utf8.encode('abcdefgh'),
@@ -299,9 +317,14 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
     _throws<AuthenticationException>(
       () => s.open(library, _ref('batchABox'), heldVersion: 1),
     );
-    _throws<ArgumentError>(() => s.seal(library, [1], last: false));
+    final invalid = SyncEnvelopeWriter.forVector(s, library);
+    _throws<ArgumentError>(() => invalid.seal([1]));
+    _throws<StateError>(() => invalid.seal(utf8.encode('abcdefgh')));
     _throws<ArgumentError>(
-      () => s.seal(library, List.filled(9, 0), last: true),
+      () => SyncEnvelopeWriter.forVector(
+        s,
+        library,
+      ).seal(List.filled(9, 0), last: true),
     );
   });
 
@@ -337,19 +360,32 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
     _equal(tx, _ref('pairingKey'));
     _check(PairingTranscript.shortCode(rx) == syncKeyReference['shortCode']);
     _check(PairingTranscript.shortCode(tx) == syncKeyReference['shortCode']);
+    final sender = PairingSender(p, senderPrivate, qr);
+    _check(sender.shortCode == syncKeyReference['shortCode']);
     _equal(
-      p.transfer(library, senderPrivate, qr, confirmed: true, now: now),
+      sender.transfer(library, confirmed: true, now: now),
       _ref('transfer'),
     );
+    _throws<StateError>(
+      () => sender.transfer(_seq(1), confirmed: true, now: now),
+    );
+    _throws<StateError>(() => sender.shortCode);
     final receiver = PairingReceiver(p, receiverPrivate, qr);
     _equal(receiver.receive(_ref('transfer'), now: expiry - 1), library);
     _throws<StateError>(() => receiver.receive(_ref('transfer'), now: now));
+    final unconfirmed = PairingSender(p, senderPrivate, qr);
     _throws<StateError>(
-      () => p.transfer(library, senderPrivate, qr, confirmed: false, now: now),
+      () => unconfirmed.transfer(library, confirmed: false, now: now),
     );
     _throws<StateError>(
-      () =>
-          p.transfer(library, senderPrivate, qr, confirmed: true, now: expiry),
+      () => unconfirmed.transfer(library, confirmed: true, now: now),
+    );
+    final late = PairingSender(p, senderPrivate, qr);
+    _throws<StateError>(
+      () => late.transfer(library, confirmed: true, now: expiry),
+    );
+    _throws<StateError>(
+      () => late.transfer(library, confirmed: true, now: now),
     );
   });
 
@@ -431,6 +467,21 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
       _throws<FormatException>(
         () => RecoveryKeyText.decode('${syncKeyReference['zeroText']}0'),
       );
+      // These Unicode characters would otherwise uppercase to allowed ASCII.
+      _throws<FormatException>(
+        () => RecoveryKeyText.decode(
+          syncKeyReference['recoveryText']!.replaceFirst('S', 'ſ'),
+        ),
+      );
+      _throws<FormatException>(
+        () => RecoveryKeyText.decode(
+          syncKeyReference['recoveryText']!.replaceFirst('1', 'ı'),
+        ),
+      );
+      // Correct checksum, but four nonzero padding bits: not a second spelling.
+      _throws<FormatException>(
+        () => RecoveryKeyText.decode(syncKeyReference['noncanonicalRecovery']!),
+      );
     },
   );
 
@@ -473,6 +524,165 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
     );
     _throws<ArgumentError>(() => SyncCrypto.purposeKey(library, 'snapsh0ts'));
     _check(SyncCrypto.randomKey().length == 32);
+  });
+
+  test('HKDF RFC 5869 and every optional parameter combination', () {
+    _equal(
+      Hkdf.derive(
+        ikm: List.filled(22, 11),
+        length: 42,
+        salt: _hex('000102030405060708090a0b0c'),
+        info: _hex('f0f1f2f3f4f5f6f7f8f9'),
+      ),
+      _hex(
+        '3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865',
+      ),
+    );
+    for (final (name, salt, info) in [
+      ('hkdfEmpty', '', ''),
+      ('hkdfSalt', 'salt', ''),
+      ('hkdfInfo', '', 'info'),
+      ('hkdfBoth', 'salt', 'info'),
+    ]) {
+      _equal(
+        Hkdf.derive(
+          ikm: library,
+          length: 32,
+          salt: utf8.encode(salt),
+          info: utf8.encode(info),
+        ),
+        _ref(name),
+      );
+    }
+  });
+
+  test('fresh envelope writers own salt and counters until finalization', () {
+    final a = SyncEnvelopeWriter(context, 'phone-A', library);
+    final b = SyncEnvelopeWriter(context, 'phone-A', library);
+    _check(base64.encode(a.envelope.salt) != base64.encode(b.envelope.salt));
+    final box = a.seal(plain);
+    _equal(a.envelope.open(library, box, heldVersion: 1), plain);
+    _throws<StateError>(() => a.seal(_changed(plain)));
+    b.dispose();
+    _throws<StateError>(() => b.seal(plain));
+    final snapshotWriter = SyncEnvelopeWriter(
+      context,
+      'phone-A',
+      library,
+      cutoff: 420,
+      chunkSize: 8,
+    );
+    final first = snapshotWriter.seal(utf8.encode('abcdefgh'));
+    final second = snapshotWriter.seal(utf8.encode('ABCDEFGH'));
+    final end = snapshotWriter.seal([], last: true);
+    _equal(
+      snapshotWriter.envelope.open(library, first, heldVersion: 1),
+      utf8.encode('abcdefgh'),
+    );
+    _equal(
+      snapshotWriter.envelope.open(library, second, heldVersion: 1, counter: 1),
+      utf8.encode('ABCDEFGH'),
+    );
+    _equal(
+      snapshotWriter.envelope.open(
+        library,
+        end,
+        heldVersion: 1,
+        counter: 2,
+        last: true,
+      ),
+      [],
+    );
+    _throws<AuthenticationException>(
+      () => snapshotWriter.envelope.open(library, second, heldVersion: 1),
+    );
+    _throws<StateError>(() => snapshotWriter.seal([], last: true));
+  });
+
+  test(
+    'identities reject lossy Unicode without normalizing valid scalar text',
+    () {
+      for (final bad in ['\ud800', '\udfff']) {
+        _throws<ArgumentError>(() => SyncKeyContext(bad));
+        _throws<ArgumentError>(() => SyncEnvelope(context, bad, _seq(64)));
+        _throws<ArgumentError>(
+          () => SyncCrypto.enrollmentProof(
+            library,
+            context,
+            bad,
+            'session-42',
+            _seq(160),
+          ),
+        );
+        _throws<ArgumentError>(
+          () => SyncCrypto.enrollmentProof(
+            library,
+            context,
+            'phone-A',
+            bad,
+            _seq(160),
+          ),
+        );
+        _throws<ArgumentError>(() => pairing(receiver: bad));
+        _throws<ArgumentError>(() => pairing(sender: bad));
+      }
+      final scalar = SyncKeyContext('account-😀', generation: 7);
+      final message = SyncCrypto.enrollmentMessage(
+        scalar,
+        'phone-A',
+        'session-42',
+        _seq(160),
+      );
+      _check(
+        Ed25519.verify(
+          public,
+          message,
+          SyncCrypto.enrollmentProof(
+            library,
+            scalar,
+            'phone-A',
+            'session-42',
+            _seq(160),
+          ),
+        ),
+      );
+      final replacement = SyncCrypto.enrollmentMessage(
+        SyncKeyContext('account-�', generation: 7),
+        'phone-A',
+        'session-42',
+        _seq(160),
+      );
+      _check(base64.encode(message) != base64.encode(replacement));
+    },
+  );
+
+  test('impossible ciphertext sizes fail before cryptographic key admission', () {
+    // Empty keys intentionally distinguish early size rejection from HKDF/AEAD.
+    for (final length in [0, 15, 47, 49, 4096]) {
+      _throws<AuthenticationException>(
+        () => SyncCrypto.unlock(List.filled(length, 0), [], context, public),
+      );
+      final receiver = PairingReceiver(pairing(), receiverPrivate, qr);
+      _throws<AuthenticationException>(
+        () => receiver.receive(List.filled(length, 0), now: now),
+      );
+      _throws<StateError>(() => receiver.receive(_ref('transfer'), now: now));
+    }
+    for (final length in [0, 15, 23, 25, 4096]) {
+      _throws<AuthenticationException>(
+        () => snapshot().open([], List.filled(length, 0), heldVersion: 1),
+      );
+    }
+    for (final length in [0, 15, 25, 4096]) {
+      _throws<AuthenticationException>(
+        () => snapshot().open(
+          [],
+          List.filled(length, 0),
+          heldVersion: 1,
+          last: true,
+        ),
+      );
+    }
   });
 }
 

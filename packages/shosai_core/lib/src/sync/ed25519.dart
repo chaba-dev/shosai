@@ -68,8 +68,11 @@ abstract final class Ed25519 {
         message.length,
       );
       if (result == 1) return true;
-      ssl.ERR_clear_error();
-      return false;
+      if (result == 0) {
+        ssl.ERR_clear_error();
+        return false;
+      }
+      throw ssl.OpenSSLException.drain('EVP_DigestVerify(Ed25519)');
     });
   }
 
