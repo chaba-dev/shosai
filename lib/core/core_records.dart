@@ -516,6 +516,7 @@ final class CoreRecords implements ShosaiRecords {
       sort: LibrarySort.values.byName(sort.name),
       limit: limit,
       offset: offset,
+      hideAdult: await _core.librarySettings.loadHideAdult(),
     );
     final books = <Book>[];
     for (final book in page.books) {
@@ -661,6 +662,8 @@ final class CoreRecords implements ShosaiRecords {
       zonesHintDismissed: settings.zonesHintDismissed,
       librarySort: FlutterLibrarySort.values.byName(sort.name),
       libraryLayout: FlutterLibraryLayout.values.byName(layout.name),
+      showAdultBooks: await _core.librarySettings.loadShowAdult(),
+      hideAdultBooks: await _core.librarySettings.loadHideAdult(),
     );
   });
 
@@ -698,6 +701,8 @@ final class CoreRecords implements ShosaiRecords {
         await _core.librarySettings.saveLayout(
           LibraryLayout.values.byName(value.libraryLayout.name),
         );
+        await _core.librarySettings.saveShowAdult(value.showAdultBooks);
+        await _core.librarySettings.saveHideAdult(value.hideAdultBooks);
       });
 
   @override
@@ -1540,6 +1545,7 @@ final class ApplicationBridge
     required BigInt cancellationId,
   }) => records._guard(() async {
     final cancellation = records._token(cancellationId);
+    final hideAdult = await records._core.librarySettings.loadHideAdult();
     Future<EditionPage> snapshot() => editions.page(
       sources: sources,
       sourceLocations: sourceLocations,
@@ -1548,6 +1554,7 @@ final class ApplicationBridge
       sort: sort,
       limit: limit,
       offset: offset,
+      hideAdult: hideAdult,
     );
     cancellation.throwIfCancelled();
     final page = await snapshot();

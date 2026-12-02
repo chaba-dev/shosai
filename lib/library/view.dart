@@ -156,9 +156,6 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// fetches no books from sources.
   StorageController? _settingsStorage;
 
-  /// The Settings tab on tablets and desktop.
-  _SettingsSection _settingsSection = _SettingsSection.sources;
-
   /// The search palette's searches; its query carries over between openings.
   late final ShellSearchController _search = ShellSearchController(
     bridge: widget.bridgeFactory(),
@@ -178,6 +175,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     },
   );
   bool _browseShowing = false;
+  bool _browseAdult = false;
 
   /// The book a note or search hit was opened in and its place: the reader
   /// built next for that book opens there instead of where it was left.
@@ -200,6 +198,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   late final LibraryController controller = LibraryController(
     bridge: widget.bridgeFactory(),
     confirmRemoval: _confirmRemoval,
+    confirmAdult: _confirmAdult,
     pickImport: _pickImport,
     openBook: _openBook,
     onBookRemoved: (id) => _shell.dispatch(ShellBookClosed(id)),
@@ -256,6 +255,13 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     if (!identical(books, _listedBooks)) {
       _listedBooks = books;
       _shell.dispatch(ShellLibraryBooksChanged(books));
+    }
+    // Search shows adult free books only as Settings allows. Both start
+    // hidden, so Search is not built just to be told so.
+    final adult = controller.model.settings?.showAdultBooks ?? false;
+    if (adult != _browseAdult) {
+      _browseAdult = adult;
+      _browse.dispatch(BrowseAdultChanged(adult));
     }
     _scheduleRestoredOpen();
     _schedulePendingLibraryAction();
@@ -1315,7 +1321,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     );
   }
 
-  /// Opens the connections in Settings, on the Sources tab: [start] begins
+  /// Opens the connections in Settings: [start] begins
   /// adding that connection; without one, the first connection that must be
   /// reconnected opens.
   void _manageLocations([LibraryConnectionKind? start]) {
@@ -1327,7 +1333,6 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         const FoldersAddGoogleDriveRequested(),
       null => const FoldersAttentionRequested(),
     };
-    setState(() => _settingsSection = _SettingsSection.sources);
     final folders = _settingsFolders;
     if (folders == null) {
       _openSettingsFolders(then);
@@ -1437,6 +1442,28 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     }
   }
 
+  Future<bool> _confirmAdult() async =>
+      await _showOwnedDialog<bool>((context) {
+        final l10n = AppLocalizations.of(context);
+        return ShadDialog.alert(
+          title: Text(l10n.adultConfirmTitle),
+          description: Text(l10n.adultConfirmBody),
+          actions: [
+            ShadButton.outline(
+              height: shosaiShadButtonHeight(context),
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.locationCancel),
+            ),
+            ShadButton(
+              height: shosaiShadButtonHeight(context),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l10n.adultConfirmAction),
+            ),
+          ],
+        );
+      }) ??
+      false;
+
   Future<bool> _confirmRemoval(FlutterLibraryBook book) async {
     if (!book.managed) return true;
     return await _showOwnedDialog<bool>(
@@ -1532,11 +1559,10 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                       model: controller.model,
                       folders: _settingsFolders,
                       storage: _settingsStorage,
-                      section: _settingsSection,
-                      onSection: (section) =>
-                          setState(() => _settingsSection = section),
                       onChanged: (value) =>
                           controller.dispatch(LibrarySettingsChanged(value)),
+                      onShowAdult: (show) =>
+                          controller.dispatch(LibraryShowAdultRequested(show)),
                       onRetry: () => controller.dispatch(
                         const LibrarySettingsSaveRetried(),
                       ),

@@ -454,6 +454,7 @@ final class LibraryEditions {
     LibrarySort sort = LibrarySort.recent,
     int limit = 50,
     int offset = 0,
+    bool hideAdult = false,
   }) {
     if (limit < 1 ||
         limit > 500 ||
@@ -475,6 +476,7 @@ final class LibraryEditions {
         sort,
         limit,
         offset,
+        hideAdult,
       ),
     );
   }

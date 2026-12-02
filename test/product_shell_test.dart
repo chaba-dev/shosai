@@ -680,11 +680,16 @@ void main() {
     expect(find.text('Page theme'), findsNothing);
     await _openReaderSettings(tester);
     expect(find.text('Night'), findsOneWidget);
-    expect(
-      tester.widget<ShadSwitch>(find.byType(ShadSwitch).last).value,
-      isTrue,
-      reason: 'Continuous reading is the last switch',
+    final continuous = find.descendant(
+      of: find
+          .ancestor(
+            of: find.text('Continuous reading'),
+            matching: find.byType(InkWell),
+          )
+          .first,
+      matching: find.byType(ShadSwitch),
     );
+    expect(tester.widget<ShadSwitch>(continuous).value, isTrue);
   });
 
   testWidgets('reader settings accept a persisted custom PDF zoom', (
@@ -710,7 +715,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await _openReaderSettings(tester);
-    await tester.tap(find.byKey(const ValueKey('settings-tab-pdfComics')));
+    // Settings is one page; the PDF zoom row is further down it.
+    await tester.ensureVisible(find.text('275% (custom)'));
     await tester.pumpAndSettle();
 
     expect(find.text('275% (custom)'), findsOneWidget);

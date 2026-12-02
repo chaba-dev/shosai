@@ -223,10 +223,36 @@ final class LibrarySettingsChanged extends LibraryMessage {
   final FlutterReaderSettings settings;
 }
 
+/// Settings asked to show or hide adult free books. Showing them waits for
+/// the reader to confirm they are 18 or older.
+final class LibraryShowAdultRequested extends LibraryMessage {
+  const LibraryShowAdultRequested(this.show);
+  final bool show;
+}
+
+/// Show 18+ free books after its confirmation, or off; the only path that
+/// changes it, so a stale settings snapshot cannot turn it back on.
+final class _LibraryShowAdultSet extends LibraryMessage {
+  const _LibraryShowAdultSet(this.show);
+  final bool show;
+}
+
+final class _LibraryAdultConfirmed extends LibraryMessage {
+  const _LibraryAdultConfirmed(this.confirmed);
+  final bool confirmed;
+}
+
 /// A settings write finished, with its error if it failed.
 final class _LibrarySettingsSaved extends LibraryMessage {
-  const _LibrarySettingsSaved(this.error, {required this.notify});
+  const _LibrarySettingsSaved(
+    this.error, {
+    required this.notify,
+    required this.hideAdult,
+  });
   final String? error;
+
+  /// The Hide 18+ value this write carried.
+  final bool hideAdult;
 
   /// Whether the write carried a change from the settings page, whose
   /// success is reported.

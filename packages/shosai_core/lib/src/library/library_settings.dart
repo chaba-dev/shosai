@@ -7,6 +7,8 @@ import 'book.dart';
 
 const _sortKey = 'library.sort';
 const _layoutKey = 'library.layout';
+const _showAdultKey = 'catalog.show_adult';
+const _hideAdultKey = 'library.hide_adult';
 
 /// How the library shows its books: a shelf of covers, or rows.
 enum LibraryLayout { grid, list }
@@ -34,4 +36,38 @@ final class LibrarySettingsStore {
 
   Future<void> saveLayout(LibraryLayout layout) =>
       _preferences.set(_layoutKey, layout.name);
+
+  /// Whether free books for adults only appear in Browse and Search (RFD
+  /// 25). Off until the reader confirms they are 18 or older.
+  Future<bool> loadShowAdult() async =>
+      await _preferences.get(_showAdultKey) == 'true';
+
+  Future<void> saveShowAdult(bool show) =>
+      _preferences.set(_showAdultKey, '$show');
+
+  /// The saved Hide 18+ choice once read or written. Every library page
+  /// asks for it, and every bridge of a core shares this store, so it is
+  /// kept here rather than read from the database each time.
+  bool? _hideAdult;
+
+  /// Counts Hide 18+ writes, so a read that started before one cannot
+  /// replace what it saved.
+  int _hideAdultWrites = 0;
+
+  /// Whether the reader's own books whose file marks them adult are left
+  /// out of the library. Off unless chosen.
+  Future<bool> loadHideAdult() async {
+    if (_hideAdult case final hide?) return hide;
+    final writes = _hideAdultWrites;
+    final hide = await _preferences.get(_hideAdultKey) == 'true';
+    if (writes == _hideAdultWrites) _hideAdult ??= hide;
+    return _hideAdult ?? hide;
+  }
+
+  Future<void> saveHideAdult(bool hide) async {
+    _hideAdultWrites++;
+    _hideAdult = null;
+    await _preferences.set(_hideAdultKey, '$hide');
+    _hideAdult = hide;
+  }
 }
