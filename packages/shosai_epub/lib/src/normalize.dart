@@ -1975,7 +1975,9 @@ class _NormalizeContext {
         if (_isAsciiWhitespace(unit)) {
           if (atStartOrWhitespace || unit != 0x20) {
             normalized ??= StringBuffer();
-            normalized.write(text.substring(copyFrom, index));
+            if (copyFrom < index) {
+              normalized.write(text.substring(copyFrom, index));
+            }
             if (!atStartOrWhitespace) normalized.write(' ');
             copyFrom = index + 1;
           }

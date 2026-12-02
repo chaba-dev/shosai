@@ -48,6 +48,14 @@ void main() {
       expect(parsed.anchors.containsKey('hidden'), isFalse);
     });
 
+    test('whitespace collapse preserves astral text and scalar anchors', () {
+      final parsed = parse(
+        '<html><body><p>😀\t猫<b id="x">Z</b></p></body></html>',
+      );
+      expect(extractCanonicalText(parsed.nodes), '😀 猫Z\n');
+      expect(parsed.anchors['x'], 3);
+    });
+
     test('chapter anchors cover headings lists and table cells', () {
       final parsed = parse(
         '<html><body>\n'
