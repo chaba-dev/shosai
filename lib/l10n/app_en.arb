@@ -665,6 +665,10 @@
   "readerPageTurn": "Page turn",
   "readerFlip": "Flip",
   "readerSlide": "Slide",
+  "readerPageTurnNone": "None",
+  "@readerPageTurn": {
+    "description": "Display settings: how a page turns, a curl (Flip), a horizontal slide or at once (None)."
+  },
   "@readerPageTheme": {
     "description": "Display settings: the page theme section heading."
   },
@@ -700,10 +704,6 @@
     "description": "Iced reference key: fit-page."
   },
   "readerPages": "Pages",
-  "readerPageAnimations": "Page animations",
-  "@readerPageAnimations": {
-    "description": "Whether page turns are animated in the reader."
-  },
   "@readerPages": {
     "description": "NEW: no Iced string. The Display settings field that chooses one or two pages (RFD 12)."
   },

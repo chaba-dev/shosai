@@ -435,7 +435,11 @@ void main() {
       await _open(
         tester,
         const Size(390, 844),
-        settings: _settings.copyWith(animations: gate != 'setting'),
+        settings: _settings.copyWith(
+          pageTurn: gate == 'setting'
+              ? FlutterPageTurn.none
+              : FlutterPageTurn.flip,
+        ),
         reducedMotion: gate == 'system',
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
@@ -1401,6 +1405,11 @@ void main() {
     expect(style.fontFamilyFallback, ['Noto Sans JP']);
     await _tap(tester, .5);
     await tester.tap(find.byKey(const ValueKey('reader-header-typography')));
+    await tester.pumpAndSettle();
+    // The half-height sheet scrolls to Progress below Page turn.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('reader-progress-percent')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('reader-progress-percent')));
     await tester.pumpAndSettle();

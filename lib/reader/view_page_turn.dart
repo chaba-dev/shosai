@@ -45,8 +45,10 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
 
   bool get pastMidpoint => _dragFraction > .5;
 
+  bool get _slide => widget.model.typography.pageTurn == FlutterPageTurn.slide;
+
   bool get _motion =>
-      widget.model.typography.animations &&
+      widget.model.typography.pageTurn != FlutterPageTurn.none &&
       !widget.model.continuousPresentation &&
       !MediaQuery.disableAnimationsOf(context) &&
       !View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
@@ -322,15 +324,14 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
     final box = context.findRenderObject()! as RenderBox;
     // A PDF cover or unpaired last page occupies a whole fitted leaf, even
     // with Pages = two. Only an actual pair divides the raster at its spine.
-    final slide = model.typography.slidePages;
-    final width = slide
+    final width = _slide
         ? box.size.width
         : box.size.width * (_pageRect?.width ?? 1) / (_turnSpread ? 2 : 1);
     _dragFraction = dx.abs() / width;
     // Keep the lifted tip under the finger, rather than using an eased
     // animation fraction as a drag distance. Only the release is eased.
     setState(
-      () => _progress.value = slide
+      () => _progress.value = _slide
           ? _dragFraction.clamp(0, 1)
           : _turnSpread
           ? math.acos((1 - _dragFraction).clamp(-1, 1)) / math.pi
@@ -358,10 +359,7 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
 
   void _settle(double end) {
     final revision = ++_captureRevision;
-    final milliseconds =
-        widget.model.columnsPresentation || widget.model.typography.slidePages
-        ? 200
-        : 350;
+    final milliseconds = widget.model.columnsPresentation || _slide ? 200 : 350;
     final duration = Duration(
       milliseconds: (milliseconds * (end - _progress.value).abs())
           .round()
@@ -371,10 +369,7 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
     // ease-in-out curve. Lift it on the first animated frame, rather than
     // adding a perceptual pause after the page and its links are ready.
     final curve =
-        !widget.model.typography.slidePages &&
-            _pageRect != null &&
-            _progress.value == 0 &&
-            end == 1
+        !_slide && _pageRect != null && _progress.value == 0 && end == 1
         ? Curves.easeOutCubic
         : Curves.easeInOut;
     _progress
@@ -430,13 +425,11 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
                         key: ValueKey(
                           widget.model.columnsPresentation
                               ? 'reader-columns-slide'
-                              : widget.model.typography.slidePages
+                              : _slide
                               ? 'reader-page-slide'
                               : 'reader-page-curl',
                         ),
-                        painter:
-                            widget.model.columnsPresentation ||
-                                widget.model.typography.slidePages
+                        painter: widget.model.columnsPresentation || _slide
                             ? _PageSlidePainter(
                                 _outgoing!,
                                 _incoming,

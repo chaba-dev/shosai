@@ -502,8 +502,7 @@ void main() {
                       fontSize: null,
                       lineSpacing: null,
                       twoPages: false,
-                      animations: false,
-                      slidePages: null,
+                      pageTurn: FlutterPageTurn.none,
                       progress: null,
                       zonesHintDismissed: null,
                     )),
@@ -538,7 +537,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(failure), findsNothing);
     expect(bridge.savedSettings?.twoPages, isFalse);
-    expect(bridge.savedSettings?.animations, isFalse);
+    expect(bridge.savedSettings?.pageTurn, FlutterPageTurn.none);
     expect(_MountCounter.mounts, 1);
   });
 

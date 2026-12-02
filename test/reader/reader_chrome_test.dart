@@ -1342,8 +1342,11 @@ void main() {
                 bridge: _ChromeBridge(rightToLeft: rtl),
                 initialPath: '/books/atlas.pdf',
                 settings: _epub.copyWith(
-                  animations: motion != 'off',
-                  slidePages: slide,
+                  pageTurn: motion == 'off'
+                      ? FlutterPageTurn.none
+                      : slide
+                      ? FlutterPageTurn.slide
+                      : FlutterPageTurn.flip,
                 ),
               ),
             );
@@ -1902,9 +1905,9 @@ void main() {
       expect(saved, [false]);
     });
 
-    for (final animations in [true, false]) {
+    for (final opened in FlutterPageTurn.values) {
       testWidgets(
-        'page animations opens $animations and toggles without layout',
+        'Page turn opens on ${opened.name} and changes without layout',
         (tester) async {
           _setView(tester, const Size(1280, 800));
           final bridge = _ChromeBridge();
@@ -1914,7 +1917,7 @@ void main() {
             _reader(
               bridge: bridge,
               initialPath: '/books/atlas.pdf',
-              settings: animations ? _epub : _epub.copyWith(animations: false),
+              settings: _epub.copyWith(pageTurn: opened),
               onDisplayChanged: saved.add,
             ),
           );
@@ -1922,46 +1925,33 @@ void main() {
             find.byKey(const ValueKey('reader-header-typography')),
           );
           await tester.pumpAndSettle();
-          final toggle = find.byKey(
-            const ValueKey('reader-typography-animations'),
-          );
-          expect(find.text('Page animations'), findsOneWidget);
-          expect(tester.widget<ShadSwitch>(toggle).value, animations);
+          expect(find.text('Page turn'), findsOneWidget);
+          expect(find.text('Page animations'), findsNothing);
           final layouts = bridge.selectionLayouts.length;
           final pages = bridge.pageCalls;
-          await tester.tap(toggle);
-          await tester.pumpAndSettle();
-          expect(tester.widget<ShadSwitch>(toggle).value, !animations);
-          expect(saved, [
-            (
+          Future<void> choose(FlutterPageTurn turn) async {
+            await tester.tap(
+              find.byKey(ValueKey('reader-page-turn-${turn.name}')),
+            );
+            await tester.pumpAndSettle();
+          }
+
+          // The choice the book opened with is already chosen: nothing to save.
+          await choose(opened);
+          expect(saved, isEmpty);
+          for (final turn in FlutterPageTurn.values.where((t) => t != opened)) {
+            await choose(turn);
+            expect(saved.last, (
               theme: null,
               fontSize: null,
               lineSpacing: null,
               twoPages: null,
-              animations: !animations,
-              slidePages: null,
+              pageTurn: turn,
               progress: null,
               zonesHintDismissed: null,
-            ),
-          ]);
-          expect(bridge.selectionLayouts, hasLength(layouts));
-          expect(bridge.pageCalls, pages);
-          await tester.tap(
-            find.byKey(const ValueKey('reader-typography-slide')),
-          );
-          await tester.pumpAndSettle();
-          expect(saved.last.slidePages, isTrue);
-          final saves = saved.length;
-          await tester.tap(
-            find.byKey(const ValueKey('reader-typography-slide')),
-          );
-          await tester.pumpAndSettle();
-          expect(saved, hasLength(saves));
-          await tester.tap(
-            find.byKey(const ValueKey('reader-typography-flip')),
-          );
-          await tester.pumpAndSettle();
-          expect(saved.last.slidePages, isFalse);
+            ));
+          }
+          expect(saved, hasLength(2));
           expect(bridge.selectionLayouts, hasLength(layouts));
           expect(bridge.pageCalls, pages);
         },
@@ -1995,8 +1985,7 @@ void main() {
         fontSize: null,
         lineSpacing: null,
         twoPages: null,
-        animations: null,
-        slidePages: null,
+        pageTurn: null,
         progress: null,
         zonesHintDismissed: null,
       ));

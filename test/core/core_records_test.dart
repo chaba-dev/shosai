@@ -1350,8 +1350,8 @@ void main() {
     expect(
       (await bridge.loadReaderSettings(
         cancellationId: bridge.createCancellation(),
-      )).animations,
-      isTrue,
+      )).pageTurn,
+      FlutterPageTurn.flip,
     );
     const settings = FlutterReaderSettings(
       continuous: true,
@@ -1361,7 +1361,7 @@ void main() {
       pdfZoom: -1,
       pdfFit: FlutterPdfFit.columns,
       twoPages: false,
-      animations: false,
+      pageTurn: FlutterPageTurn.none,
       progress: FlutterReaderProgress.percent,
       zonesHintDismissed: true,
       librarySort: FlutterLibrarySort.title,

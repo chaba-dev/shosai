@@ -329,6 +329,14 @@ String readerThemeLabel(AppLocalizations l10n, String theme) => switch (theme) {
   _ => l10n.readerThemeLight,
 };
 
+/// The localized name of a Page turn choice.
+String readerPageTurnLabel(AppLocalizations l10n, FlutterPageTurn turn) =>
+    switch (turn) {
+      FlutterPageTurn.flip => l10n.readerFlip,
+      FlutterPageTurn.slide => l10n.readerSlide,
+      FlutterPageTurn.none => l10n.readerPageTurnNone,
+    };
+
 /// The reader open-failure alert (RD-17).
 ///
 /// The alert is a live region and stays visible until the failure is resolved

@@ -247,8 +247,7 @@ final class ReaderTypographyPresentation {
     required this.rasterFit,
     required this.rasterZoom,
     this.twoPages = true,
-    this.animations = true,
-    this.slidePages = false,
+    this.pageTurn = FlutterPageTurn.flip,
     this.progress = FlutterReaderProgress.page,
   });
 
@@ -268,9 +267,8 @@ final class ReaderTypographyPresentation {
   /// either way.
   final bool twoPages;
 
-  /// Animate page turns without affecting document layout.
-  final bool animations;
-  final bool slidePages;
+  /// How pages turn; it never affects document layout.
+  final FlutterPageTurn pageTurn;
   final FlutterReaderProgress progress;
 
   /// Whether the document is reflowable (EPUB), so the EPUB controls apply.
@@ -288,8 +286,7 @@ final class ReaderTypographyPresentation {
     ReaderRasterFit? rasterFit,
     double? rasterZoom,
     bool? twoPages,
-    bool? animations,
-    bool? slidePages,
+    FlutterPageTurn? pageTurn,
     FlutterReaderProgress? progress,
   }) => ReaderTypographyPresentation(
     format: format ?? this.format,
@@ -300,8 +297,7 @@ final class ReaderTypographyPresentation {
     rasterFit: rasterFit ?? this.rasterFit,
     rasterZoom: rasterZoom ?? this.rasterZoom,
     twoPages: twoPages ?? this.twoPages,
-    animations: animations ?? this.animations,
-    slidePages: slidePages ?? this.slidePages,
+    pageTurn: pageTurn ?? this.pageTurn,
     progress: progress ?? this.progress,
   );
 
@@ -316,8 +312,7 @@ final class ReaderTypographyPresentation {
       other.rasterFit == rasterFit &&
       other.rasterZoom == rasterZoom &&
       other.twoPages == twoPages &&
-      other.animations == animations &&
-      other.slidePages == slidePages &&
+      other.pageTurn == pageTurn &&
       other.progress == progress;
 
   @override
@@ -330,8 +325,7 @@ final class ReaderTypographyPresentation {
     rasterFit,
     rasterZoom,
     twoPages,
-    animations,
-    slidePages,
+    pageTurn,
     progress,
   );
 }

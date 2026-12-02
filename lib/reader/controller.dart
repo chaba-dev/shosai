@@ -151,8 +151,7 @@ final class ReaderController implements Listenable {
        _settingsContinuous = initialTypography.continuous,
        _settingsTwoPages = initialTypography.twoPages,
        _comicsRightToLeft = comicsRightToLeft,
-       _typographyAnimations = initialTypography.animations,
-       _typographySlidePages = initialTypography.slidePages,
+       _typographyPageTurn = initialTypography.pageTurn,
        _typographyProgress = initialTypography.progress,
        _rasterFit = initialTypography.rasterFit,
        _rasterZoom = initialTypography.rasterZoom,
@@ -456,8 +455,7 @@ final class ReaderController implements Listenable {
     twoPages: null,
     continuous: null,
   );
-  bool _typographyAnimations;
-  bool _typographySlidePages;
+  FlutterPageTurn _typographyPageTurn;
   FlutterReaderProgress _typographyProgress;
   Timer? _chromeTimer;
   int _chromeRevision = 0;
@@ -821,8 +819,7 @@ final class ReaderController implements Listenable {
               fontSize: null,
               lineSpacing: null,
               twoPages: null,
-              animations: null,
-              slidePages: null,
+              pageTurn: null,
               progress: null,
               zonesHintDismissed: true,
             ));
@@ -3760,8 +3757,7 @@ final class ReaderController implements Listenable {
     if (_closing) return;
     final document = _model.document;
     final before = _model.typography;
-    final animationsBefore = _typographyAnimations;
-    final slidePagesBefore = _typographySlidePages;
+    final pageTurnBefore = _typographyPageTurn;
     final progressBefore = _typographyProgress;
     final (fontBefore, spacingBefore, themeBefore, pagesBefore) = (
       _typographyFontSize,
@@ -3796,12 +3792,7 @@ final class ReaderController implements Listenable {
         _settingsTwoPages = twoPages;
       }
     }
-    if (message.animations case final animations?) {
-      _typographyAnimations = animations;
-    }
-    if (message.slidePages case final slidePages?) {
-      _typographySlidePages = slidePages;
-    }
+    if (message.pageTurn case final pageTurn?) _typographyPageTurn = pageTurn;
     if (message.progress case final progress?) _typographyProgress = progress;
     if (message.continuous case final continuous?) {
       if (comic) {
@@ -3879,12 +3870,9 @@ final class ReaderController implements Listenable {
       twoPages: comic || _typographyTwoPages == pagesBefore
           ? null
           : _typographyTwoPages,
-      animations: _typographyAnimations == animationsBefore
+      pageTurn: _typographyPageTurn == pageTurnBefore
           ? null
-          : _typographyAnimations,
-      slidePages: _typographySlidePages == slidePagesBefore
-          ? null
-          : _typographySlidePages,
+          : _typographyPageTurn,
       progress: _typographyProgress == progressBefore
           ? null
           : _typographyProgress,
@@ -3894,8 +3882,7 @@ final class ReaderController implements Listenable {
         change.fontSize != null ||
         change.lineSpacing != null ||
         change.twoPages != null ||
-        change.animations != null ||
-        change.slidePages != null ||
+        change.pageTurn != null ||
         change.progress != null) {
       _displaySink(change);
     }
@@ -7862,8 +7849,7 @@ final class ReaderController implements Listenable {
         rasterFit: _rasterFit,
         rasterZoom: _rasterZoom,
         twoPages: _typographyTwoPages,
-        animations: _typographyAnimations,
-        slidePages: _typographySlidePages,
+        pageTurn: _typographyPageTurn,
         progress: _typographyProgress,
       );
 

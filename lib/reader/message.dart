@@ -444,8 +444,7 @@ final class ReaderTypographyChanged extends ReaderMessage {
     this.rasterFit,
     this.zoom,
     this.twoPages,
-    this.animations,
-    this.slidePages,
+    this.pageTurn,
     this.progress,
     this.continuous,
     this.rightToLeft,
@@ -461,8 +460,7 @@ final class ReaderTypographyChanged extends ReaderMessage {
   /// The Pages setting: two pages where they fit, or always one. For a
   /// comic, like [continuous] and [rightToLeft], it is that comic's choice.
   final bool? twoPages;
-  final bool? animations;
-  final bool? slidePages;
+  final FlutterPageTurn? pageTurn;
   final FlutterReaderProgress? progress;
   final bool? continuous;
 

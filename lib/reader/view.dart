@@ -339,10 +339,10 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
     if (_controllerInitialized &&
         settings != null &&
-        oldWidget.initialSettings?.slidePages != settings.slidePages) {
+        oldWidget.initialSettings?.pageTurn != settings.pageTurn) {
       _controller.dispatch(
         ReaderTypographyChanged(
-          slidePages: settings.slidePages,
+          pageTurn: settings.pageTurn,
           fromSettings: true,
         ),
       );
@@ -837,8 +837,7 @@ class _ReaderScreenState extends State<ReaderScreen>
           ? zoom
           : baseScale,
       twoPages: settings?.twoPages ?? true,
-      animations: settings?.animations ?? true,
-      slidePages: settings?.slidePages ?? false,
+      pageTurn: settings?.pageTurn ?? FlutterPageTurn.flip,
       progress: settings?.progress ?? FlutterReaderProgress.page,
     );
   }

@@ -124,7 +124,7 @@ void main() {
                 pdfZoom: 0,
                 twoPages: variant.endsWith('spread'),
                 comicsRightToLeft: rtl,
-                slidePages: slide,
+                pageTurn: slide ? FlutterPageTurn.slide : FlutterPageTurn.flip,
                 zonesHintDismissed: true,
               ),
             ),

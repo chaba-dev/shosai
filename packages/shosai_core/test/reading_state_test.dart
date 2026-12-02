@@ -303,8 +303,7 @@ void main() {
     test('defaults until saved, then round-trips', () async {
       final settings = ReaderSettingsStore(t.store);
       expect(await settings.load(), const ReaderSettings());
-      expect((await settings.load()).animations, isTrue);
-      expect((await settings.load()).slidePages, isFalse);
+      expect((await settings.load()).pageTurn, ReaderPageTurn.flip);
 
       const saved = ReaderSettings(
         continuous: true,
@@ -314,15 +313,17 @@ void main() {
         pdfZoom: ReaderSettings.pdfZoomFitWidth,
         pdfFit: PdfFit.columns,
         twoPages: false,
-        animations: false,
-        slidePages: true,
+        pageTurn: ReaderPageTurn.slide,
         progress: ReaderProgress.percent,
         zonesHintDismissed: true,
       );
       await settings.save(saved);
 
       expect(await settings.load(), saved);
-      expect((await ReaderSettingsStore(t.store).load()).animations, isFalse);
+      expect(
+        (await ReaderSettingsStore(t.store).load()).pageTurn,
+        ReaderPageTurn.slide,
+      );
       expect(await Preferences(t.store).get('reader.mode'), 'continuous');
       expect(await Preferences(t.store).get('reader.pages'), 'one');
       await t.store.close();
@@ -386,6 +387,33 @@ void main() {
       );
     });
 
+    test('Page turn starts from the earlier Page animations switch', () async {
+      final preferences = Preferences(t.store);
+      await preferences.setAll({'reader.animations': 'off'});
+      expect(
+        (await ReaderSettingsStore(t.store).load()).pageTurn,
+        ReaderPageTurn.none,
+      );
+      // A saved Page turn wins over the earlier switch.
+      await preferences.setAll({
+        'reader.animations': 'off',
+        'reader.page_turn': 'slide',
+      });
+      expect(
+        (await ReaderSettingsStore(t.store).load()).pageTurn,
+        ReaderPageTurn.slide,
+      );
+      // An earlier build on the same schema still reads the switch.
+      await ReaderSettingsStore(
+        t.store,
+      ).save(const ReaderSettings(pageTurn: ReaderPageTurn.none));
+      expect(await preferences.get('reader.animations'), 'off');
+      await ReaderSettingsStore(
+        t.store,
+      ).save(const ReaderSettings(pageTurn: ReaderPageTurn.slide));
+      expect(await preferences.get('reader.animations'), 'on');
+    });
+
     test('a damaged stored value falls back to its default', () async {
       await Preferences(t.store).setAll({
         'reader.mode': 'sideways',
@@ -395,7 +423,7 @@ void main() {
         'reader.pdf_zoom': '3.5',
         'reader.pages': 'three',
         'reader.animations': 'broken',
-        'reader.page_turn': 'broken',
+        'reader.page_turn': 'sideways',
       });
 
       expect(

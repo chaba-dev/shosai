@@ -878,18 +878,15 @@ class _ReaderDisplayPanel extends StatelessWidget {
             label: l10n.readerPageTurn,
             child: _ReaderSegmented(
               segments: [
-                for (final slide in [false, true])
+                for (final turn in FlutterPageTurn.values)
                   (
-                    key: ValueKey(
-                      'reader-typography-${slide ? 'slide' : 'flip'}',
-                    ),
+                    key: ValueKey('reader-page-turn-${turn.name}'),
                     icon: null,
-                    label: slide ? l10n.readerSlide : l10n.readerFlip,
-                    selected: typography.slidePages == slide,
+                    label: readerPageTurnLabel(l10n, turn),
+                    selected: typography.pageTurn == turn,
                     onPressed: enabled
-                        ? () => dispatch(
-                            ReaderTypographyChanged(slidePages: slide),
-                          )
+                        ? () =>
+                              dispatch(ReaderTypographyChanged(pageTurn: turn))
                         : null,
                   ),
               ],
@@ -1053,23 +1050,6 @@ class _ReaderDisplayPanel extends StatelessWidget {
                         : null,
                   ),
               ],
-            ),
-          ),
-          _ReaderField(
-            label: l10n.readerPageAnimations,
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Semantics(
-                label: l10n.readerPageAnimations,
-                child: ShadSwitch(
-                  key: const ValueKey('reader-typography-animations'),
-                  value: typography.animations,
-                  onChanged: enabled
-                      ? (value) =>
-                            dispatch(ReaderTypographyChanged(animations: value))
-                      : null,
-                ),
-              ),
             ),
           ),
           if (comic) ...[

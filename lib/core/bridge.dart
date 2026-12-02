@@ -929,6 +929,9 @@ class FlutterOpenRequest {
 /// shelf lists books in.
 enum FlutterReaderProgress { page, percent, off }
 
+/// How a page turns: a curl, a horizontal slide, or at once.
+enum FlutterPageTurn { flip, slide, none }
+
 enum FlutterPdfFit { columns, fitWidth, fitPage }
 
 class FlutterReaderSettings {
@@ -948,8 +951,7 @@ class FlutterReaderSettings {
 
   /// Read comics without a manga mark right to left.
   final bool comicsRightToLeft;
-  final bool animations;
-  final bool slidePages;
+  final FlutterPageTurn pageTurn;
   final FlutterReaderProgress progress;
   final bool zonesHintDismissed;
   final FlutterLibrarySort librarySort;
@@ -972,8 +974,7 @@ class FlutterReaderSettings {
     this.pdfFit,
     this.twoPages = true,
     this.comicsRightToLeft = false,
-    this.animations = true,
-    this.slidePages = false,
+    this.pageTurn = FlutterPageTurn.flip,
     this.progress = FlutterReaderProgress.page,
     this.zonesHintDismissed = false,
     this.librarySort = FlutterLibrarySort.recent,
@@ -994,8 +995,7 @@ class FlutterReaderSettings {
     Object? pdfFit = _samePdfFit,
     bool? twoPages,
     bool? comicsRightToLeft,
-    bool? animations,
-    bool? slidePages,
+    FlutterPageTurn? pageTurn,
     FlutterReaderProgress? progress,
     bool? zonesHintDismissed,
     FlutterLibrarySort? librarySort,
@@ -1013,8 +1013,7 @@ class FlutterReaderSettings {
         : pdfFit as FlutterPdfFit?,
     twoPages: twoPages ?? this.twoPages,
     comicsRightToLeft: comicsRightToLeft ?? this.comicsRightToLeft,
-    animations: animations ?? this.animations,
-    slidePages: slidePages ?? this.slidePages,
+    pageTurn: pageTurn ?? this.pageTurn,
     progress: progress ?? this.progress,
     zonesHintDismissed: zonesHintDismissed ?? this.zonesHintDismissed,
     librarySort: librarySort ?? this.librarySort,
@@ -1033,8 +1032,7 @@ class FlutterReaderSettings {
       pdfFit.hashCode ^
       twoPages.hashCode ^
       comicsRightToLeft.hashCode ^
-      animations.hashCode ^
-      slidePages.hashCode ^
+      pageTurn.hashCode ^
       progress.hashCode ^
       zonesHintDismissed.hashCode ^
       librarySort.hashCode ^
@@ -1055,8 +1053,7 @@ class FlutterReaderSettings {
           pdfFit == other.pdfFit &&
           twoPages == other.twoPages &&
           comicsRightToLeft == other.comicsRightToLeft &&
-          animations == other.animations &&
-          slidePages == other.slidePages &&
+          pageTurn == other.pageTurn &&
           progress == other.progress &&
           zonesHintDismissed == other.zonesHintDismissed &&
           librarySort == other.librarySort &&

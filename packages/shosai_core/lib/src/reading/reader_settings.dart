@@ -9,6 +9,9 @@ enum ReaderTheme { light, sepia, dark }
 
 enum ReaderProgress { page, percent, off }
 
+/// How a page turns: a curl, a horizontal slide, or at once.
+enum ReaderPageTurn { flip, slide, none }
+
 enum PdfFit { columns, fitWidth, fitPage }
 
 /// The reader's settings.
@@ -25,8 +28,7 @@ final class ReaderSettings {
     this.pdfFit,
     this.twoPages = true,
     this.comicsRightToLeft = false,
-    this.animations = true,
-    this.slidePages = false,
+    this.pageTurn = ReaderPageTurn.flip,
     this.progress = ReaderProgress.page,
     this.zonesHintDismissed = false,
   });
@@ -59,11 +61,8 @@ final class ReaderSettings {
   /// direction chosen for one comic overrides both.
   final bool comicsRightToLeft;
 
-  /// Animate page turns.
-  final bool animations;
-
-  /// Slide whole pages horizontally instead of curling them.
-  final bool slidePages;
+  /// How pages turn; [ReaderPageTurn.none] changes the page at once.
+  final ReaderPageTurn pageTurn;
 
   final ReaderProgress progress;
 
@@ -89,8 +88,7 @@ final class ReaderSettings {
       other.pdfFit == pdfFit &&
       other.twoPages == twoPages &&
       other.comicsRightToLeft == comicsRightToLeft &&
-      other.animations == animations &&
-      other.slidePages == slidePages &&
+      other.pageTurn == pageTurn &&
       other.progress == progress &&
       other.zonesHintDismissed == zonesHintDismissed;
 
@@ -104,8 +102,7 @@ final class ReaderSettings {
     pdfFit,
     twoPages,
     comicsRightToLeft,
-    animations,
-    slidePages,
+    pageTurn,
     progress,
     zonesHintDismissed,
   );
@@ -114,7 +111,7 @@ final class ReaderSettings {
   String toString() =>
       'ReaderSettings(continuous: $continuous, theme: ${theme.name}, '
       'epubFontSize: $epubFontSize, epubLineSpacing: $epubLineSpacing, '
-      'pdfZoom: $pdfZoom, twoPages: $twoPages, animations: $animations)';
+      'pdfZoom: $pdfZoom, twoPages: $twoPages, pageTurn: ${pageTurn.name})';
 }
 
 bool _within(double value, double min, double max) =>
@@ -128,8 +125,10 @@ const _pdfZoomKey = 'reader.pdf_zoom';
 const _pdfFitKey = 'reader.pdf_fit';
 const _pagesKey = 'reader.pages';
 const _comicsDirectionKey = 'reader.comics_direction';
+// Written before Page turn existed; still read when no Page turn is saved,
+// and still written so an earlier build on the same schema agrees.
 const _animationsKey = 'reader.animations';
-const _slidePagesKey = 'reader.page_turn';
+const _pageTurnKey = 'reader.page_turn';
 const _progressKey = 'reader.progress';
 const _zonesHintKey = 'reader.zones_hint_dismissed';
 
@@ -179,8 +178,11 @@ final class ReaderSettingsStore {
       pdfFit: PdfFit.values.asNameMap()[stored[_pdfFitKey]],
       twoPages: stored[_pagesKey] != 'one',
       comicsRightToLeft: stored[_comicsDirectionKey] == 'rtl',
-      animations: stored[_animationsKey] != 'off',
-      slidePages: stored[_slidePagesKey] == 'slide',
+      pageTurn:
+          ReaderPageTurn.values.asNameMap()[stored[_pageTurnKey]] ??
+          (stored[_animationsKey] == 'off'
+              ? ReaderPageTurn.none
+              : ReaderPageTurn.flip),
       progress:
           ReaderProgress.values.asNameMap()[stored[_progressKey]] ??
           ReaderProgress.page,
@@ -205,8 +207,8 @@ final class ReaderSettingsStore {
       _pdfFitKey: settings.pdfFit?.name ?? '',
       _pagesKey: settings.twoPages ? 'two' : 'one',
       _comicsDirectionKey: settings.comicsRightToLeft ? 'rtl' : 'ltr',
-      _animationsKey: settings.animations ? 'on' : 'off',
-      _slidePagesKey: settings.slidePages ? 'slide' : 'flip',
+      _pageTurnKey: settings.pageTurn.name,
+      _animationsKey: settings.pageTurn == ReaderPageTurn.none ? 'off' : 'on',
       _progressKey: settings.progress.name,
       _zonesHintKey: '${settings.zonesHintDismissed}',
     });
