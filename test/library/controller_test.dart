@@ -561,9 +561,11 @@ void main() {
     final bridge = _StubLibraryBridge();
     var answer = false;
     var asked = 0;
+    var hideSaved = 0;
     final controller = LibraryController(
       bridge: bridge,
       confirmRemoval: (_) async => true,
+      onHideAdultSaved: () => hideSaved++,
       confirmAdult: () async {
         asked++;
         return answer;
@@ -608,6 +610,8 @@ void main() {
     await _settle();
     expect(bridge.storedSettings.hideAdultBooks, isTrue);
     expect(bridge.pages.length, pages + 1);
+    // Search's existing title matches are read again too, but only for Hide.
+    expect(hideSaved, 1);
 
     controller.dispose();
     await _settle();

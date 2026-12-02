@@ -39,6 +39,7 @@ class LibraryController implements Listenable {
     required LibraryBookOpener openBook,
     required LibraryReaderSaveDrainer drainReaderSaves,
     void Function(int bookId)? onBookRemoved,
+    VoidCallback? onHideAdultSaved,
     PdfPasswordPrompt? passwordPrompt,
     Future<void> Function()? showLockedBook,
     LibraryEditionPicker? pickEdition,
@@ -63,6 +64,7 @@ class LibraryController implements Listenable {
        _openBook = openBook,
        _drainReaderSaves = drainReaderSaves,
        _onBookRemoved = onBookRemoved,
+       _onHideAdultSaved = onHideAdultSaved,
        _passwordPrompt = passwordPrompt,
        _showLockedBook = showLockedBook,
        _pickEdition = pickEdition,
@@ -93,6 +95,10 @@ class LibraryController implements Listenable {
   final LibraryBookOpener _openBook;
   final LibraryReaderSaveDrainer _drainReaderSaves;
   final void Function(int bookId)? _onBookRemoved;
+
+  /// Called once a changed Hide 18+ choice is saved, so lists kept outside
+  /// the library, such as Search's title matches, are read again.
+  final VoidCallback? _onHideAdultSaved;
   final PdfPasswordPrompt? _passwordPrompt;
   final Future<void> Function()? _showLockedBook;
   final LibraryEditionPicker? _pickEdition;
@@ -454,6 +460,7 @@ class LibraryController implements Listenable {
           if (!_closing) {
             _loadRevision += 1;
             _load();
+            _onHideAdultSaved?.call();
           }
         }
         if (_settingsQueued) {
