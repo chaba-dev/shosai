@@ -1561,6 +1561,52 @@ void main() {
       );
     }
 
+    testWidgets('the Settings index follows the latest choice', (tester) async {
+      await pumpLibrary(tester, const Size(1280, 600));
+      await tester.tap(navigationEntry('Settings'));
+      await tester.pumpAndSettle();
+      Finder entry(String name) => find.byKey(ValueKey('settings-index-$name'));
+      // A second choice made mid-scroll stays marked through its own scroll.
+      await tester.tap(entry('pdfComics'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(entry('content'));
+      for (var ms = 0; ms < 300; ms += 30) {
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(
+          tester.getSemantics(entry('content')),
+          isSemantics(isSelected: true),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      // Reduced motion jumps at once.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(reduceMotion: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final scroll = find
+          .descendant(
+            of: find.byKey(const ValueKey('settings-page')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.tap(entry('reading'));
+      await tester.pump();
+      final jumped = tester.state<ScrollableState>(scroll).position.pixels;
+      await tester.pumpAndSettle();
+      expect(tester.state<ScrollableState>(scroll).position.pixels, jumped);
+
+      // A taller window moves headings without a scroll; the mark follows.
+      await tester.tap(entry('content'));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1280, 2400);
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1280, 600);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
     for (final (layout, size) in const [
       ('desktop', Size(1280, 900)),
       ('phone', Size(390, 844)),

@@ -55,6 +55,10 @@ class _SettingsPageState extends State<_SettingsPage> {
   /// scroll ends, rather than each section passed on the way.
   _SettingsSection? _target;
 
+  /// Counts index choices, so only the latest scroll's end releases
+  /// tracking; an earlier scroll it cancelled must not.
+  int _scrollRevision = 0;
+
   @override
   void initState() {
     super.initState();
@@ -98,15 +102,19 @@ class _SettingsPageState extends State<_SettingsPage> {
   Future<void> _show(_SettingsSection section) async {
     final target = _keys[section]!.currentContext;
     if (target == null) return;
+    final revision = ++_scrollRevision;
     setState(() => _current = _target = section);
+    final still =
+        MediaQuery.disableAnimationsOf(context) ||
+        View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
     await Scrollable.ensureVisible(
       target,
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 250),
+      duration: still ? Duration.zero : const Duration(milliseconds: 250),
       curve: Curves.easeOutCubic,
     );
-    if (!mounted) return;
+    if (!mounted || revision != _scrollRevision) return;
+    // The chosen section stays marked, even one too near the end to reach
+    // the top, until the reader scrolls or the page changes size.
     _target = null;
   }
 
@@ -223,22 +231,30 @@ class _SettingsPageState extends State<_SettingsPage> {
                         gutter * 2;
             return Stack(
               children: [
-                SingleChildScrollView(
-                  key: const ValueKey('settings-page'),
-                  controller: _scroll,
-                  padding: EdgeInsetsDirectional.fromSTEB(
-                    gutter,
-                    gutter * .75,
-                    indexed
-                        ? gutter + _settingsIndexWidth + ShosaiTokens.space6
-                        : gutter,
-                    gutter,
-                  ),
-                  child: Align(
-                    alignment: AlignmentDirectional.topStart,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 760),
-                      child: column,
+                // A resize or content change moves headings without a
+                // scroll, so the marked section is worked out again.
+                NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (_) {
+                    _track();
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    key: const ValueKey('settings-page'),
+                    controller: _scroll,
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      gutter,
+                      gutter * .75,
+                      indexed
+                          ? gutter + _settingsIndexWidth + ShosaiTokens.space6
+                          : gutter,
+                      gutter,
+                    ),
+                    child: Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: column,
+                      ),
                     ),
                   ),
                 ),
