@@ -2585,11 +2585,26 @@ void main() {
       await capture('columns-figure-search-pinned-ja');
       await tester.tap(find.byKey(const ValueKey('reader-search-close')));
       await until(tester, () => painting(tester)!.columns != pinned);
-      await doubleTap(tester, center);
+      // The outer quarters turn pages at once, so double tap the figure in
+      // the middle of the screen, where double tap opens detail.
+      final shown = painting(tester)!.columns!.pieces.singleWhere(
+        (piece) => piece.kind == PdfRegionKind.figure,
+      );
+      final figureCenter =
+          tester.getTopLeft(raster) +
+          Offset(shown.left + shown.width / 2, shown.top + shown.height / 2);
+      final tapArea = tester.getRect(
+        find.byKey(const ValueKey('reader-page-tap-area')),
+      );
+      expect(
+        (figureCenter.dx - tapArea.left) / tapArea.width,
+        inInclusiveRange(.25, .75),
+      );
+      await doubleTap(tester, figureCenter);
       await until(tester, () => painting(tester)!.columns!.strip != null);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await until(tester, () => painting(tester)!.columns!.strip == null);
-      await doubleTap(tester, center);
+      await doubleTap(tester, figureCenter);
       await until(tester, () => painting(tester)!.columns!.strip != null);
       await tester.tap(
         find.byKey(const ValueKey('reader-columns-detail-close')),
