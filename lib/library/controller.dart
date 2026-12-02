@@ -373,7 +373,7 @@ class LibraryController implements Listenable {
           epubFontSize: message.fontSize,
           epubLineSpacing: message.lineSpacing,
           twoPages: message.twoPages,
-          animations: message.animations,
+          pageTurn: message.pageTurn,
           progress: message.progress,
           zonesHintDismissed: message.zonesHintDismissed,
         );
@@ -409,7 +409,7 @@ class LibraryController implements Listenable {
               comicsRightToLeft: edited.comicsRightToLeft,
               twoPages: edited.twoPages,
               progress: edited.progress,
-              animations: edited.animations,
+              pageTurn: edited.pageTurn,
               hideAdultBooks: edited.hideAdultBooks,
             ),
           ),

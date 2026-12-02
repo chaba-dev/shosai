@@ -45,6 +45,7 @@ import 'package:shosai_flutter/reader/view.dart'
         ReaderStepper,
         ReaderThemeTile,
         readerLineSpacingSteps,
+        readerPageTurnLabel,
         readerThemeLabel,
         readerThemes;
 import 'package:shosai_flutter/shared/shad_widgets.dart';
@@ -905,7 +906,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                 fontSize: change.fontSize,
                 lineSpacing: change.lineSpacing,
                 twoPages: change.twoPages,
-                animations: change.animations,
+                pageTurn: change.pageTurn,
                 progress: change.progress,
                 zonesHintDismissed: change.zonesHintDismissed,
               ),

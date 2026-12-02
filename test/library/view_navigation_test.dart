@@ -1486,6 +1486,12 @@ void main() {
       await tester.pumpAndSettle();
       // 18 pt is 100 %; a step is a tenth of it, as in Aa.
       expect(find.text('100%'), findsOneWidget);
+      await tester.tap(find.text('Slide'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.pageTurn, FlutterPageTurn.slide);
+      await tester.tap(find.text('Flip'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.pageTurn, FlutterPageTurn.flip);
       await tester.tap(find.byKey(const ValueKey('settings-font-increase')));
       await tester.pumpAndSettle();
       expect(bridge.savedSettings?.epubFontSize, 19.8);
@@ -1502,9 +1508,9 @@ void main() {
       await tester.tap(find.text('Off'));
       await tester.pumpAndSettle();
       expect(bridge.savedSettings?.progress, FlutterReaderProgress.off);
-      await tester.tap(find.text('Page animations'));
+      await tester.tap(find.text('None'));
       await tester.pumpAndSettle();
-      expect(bridge.savedSettings?.animations, isFalse);
+      expect(bridge.savedSettings?.pageTurn, FlutterPageTurn.none);
       await tester.tap(find.text('Continuous reading'));
       await tester.pumpAndSettle();
       expect(bridge.savedSettings?.continuous, isTrue);

@@ -1553,6 +1553,9 @@ void main() {
               for (final key in [
                 for (final theme in ['light', 'sepia', 'dark'])
                   'reader-typography-theme-$theme',
+                // Ends on Flip, the choice it opened with.
+                for (final turn in ['slide', 'none', 'flip'])
+                  'reader-page-turn-$turn',
                 if (format == FlutterBookFormat.epub) ...[
                   'reader-typography-font-increase',
                   'reader-typography-font-decrease',
@@ -1568,7 +1571,6 @@ void main() {
                 ],
                 for (final progress in ['percent', 'off', 'page'])
                   'reader-progress-$progress',
-                'reader-typography-animations',
                 if (format.isComic) ...[
                   'reader-comic-left-to-right',
                   'reader-comic-right-to-left',
@@ -1590,18 +1592,12 @@ void main() {
                 );
                 expect(control.hitTestable(), findsOneWidget);
                 expect(
-                  key == 'reader-typography-animations'
-                      ? tester.widget<ShadSwitch>(control).onChanged != null
-                      : tester
-                                .getSemantics(control)
-                                .flagsCollection
-                                .isEnabled ==
-                            ui.Tristate.isTrue,
-                  isTrue,
+                  tester.getSemantics(control).flagsCollection.isEnabled,
+                  ui.Tristate.isTrue,
                   reason: key,
                 );
                 if (!key.startsWith('reader-progress-') &&
-                    key != 'reader-typography-animations') {
+                    !key.startsWith('reader-page-turn-')) {
                   continue;
                 }
                 final before = changes.length;
@@ -1613,9 +1609,12 @@ void main() {
                     changes.last.progress,
                     FlutterReaderProgress.values.byName(key.split('-').last),
                   );
-                } else if (key == 'reader-typography-animations') {
+                } else {
                   expect(changes.length, greaterThan(before), reason: key);
-                  expect(changes.last.animations, expanded);
+                  expect(
+                    changes.last.pageTurn,
+                    FlutterPageTurn.values.byName(key.split('-').last),
+                  );
                 }
               }
               await captureHarnessArtifact(
@@ -1634,32 +1633,31 @@ void main() {
 
     for (final locale in [const Locale('en'), const Locale('ja')]) {
       testWidgets(
-        'page animations is available on phones in ${locale.languageCode}',
+        'Page turn is available on phones in ${locale.languageCode}',
         (tester) async {
           _setView(tester, const Size(390, 844));
+          final changes = <ReaderDisplayChange>[];
           await _open(
             tester,
             _reader(
               bridge: _PanelBridge(unitCount: 3),
               locale: locale,
-              settings: _epubSettings.copyWith(animations: false),
+              settings: _epubSettings.copyWith(pageTurn: FlutterPageTurn.none),
+              onDisplayChanged: changes.add,
             ),
           );
           await _openTypography(tester);
-          final toggle = find.byKey(
-            const ValueKey('reader-typography-animations'),
-          );
-          expect(
-            find.text(
-              locale.languageCode == 'ja' ? 'ページアニメーション' : 'Page animations',
-            ),
-            findsOneWidget,
-          );
-          expect(tester.widget<ShadSwitch>(toggle).value, isFalse);
-          await tester.ensureVisible(toggle);
-          await tester.tap(toggle);
+          final ja = locale.languageCode == 'ja';
+          expect(find.text(ja ? 'ページ送り' : 'Page turn'), findsOneWidget);
+          for (final label
+              in ja ? ['めくる', 'スライド', 'なし'] : ['Flip', 'Slide', 'None']) {
+            expect(find.text(label), findsOneWidget, reason: label);
+          }
+          final slide = find.byKey(const ValueKey('reader-page-turn-slide'));
+          await tester.ensureVisible(slide);
+          await tester.tap(slide);
           await tester.pumpAndSettle();
-          expect(tester.widget<ShadSwitch>(toggle).value, isTrue);
+          expect(changes.last.pageTurn, FlutterPageTurn.slide);
         },
       );
     }

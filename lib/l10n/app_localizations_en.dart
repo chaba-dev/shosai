@@ -460,6 +460,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerPageTheme => 'Page theme';
 
   @override
+  String get readerPageTurn => 'Page turn';
+
+  @override
+  String get readerFlip => 'Flip';
+
+  @override
+  String get readerSlide => 'Slide';
+
+  @override
+  String get readerPageTurnNone => 'None';
+
+  @override
   String get readerTextSize => 'Text size';
 
   @override
@@ -488,9 +500,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get readerPages => 'Pages';
-
-  @override
-  String get readerPageAnimations => 'Page animations';
 
   @override
   String get readerPagesHint => 'Two pages show when the window has room.';

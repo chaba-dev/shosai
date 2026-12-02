@@ -137,7 +137,7 @@ void main() {
                 pdfFit: FlutterPdfFit.columns,
                 twoPages: false,
                 zonesHintDismissed: true,
-                animations: false,
+                pageTurn: FlutterPageTurn.none,
               ),
             ),
           ),
@@ -232,7 +232,7 @@ void main() {
                 pdfFit: FlutterPdfFit.columns,
                 twoPages: false,
                 zonesHintDismissed: true,
-                animations: false,
+                pageTurn: FlutterPageTurn.none,
               ),
             ),
           ),
@@ -359,7 +359,7 @@ void main() {
                 pdfFit: FlutterPdfFit.columns,
                 twoPages: false,
                 zonesHintDismissed: true,
-                animations: false,
+                pageTurn: FlutterPageTurn.none,
               ),
             ),
           ),
@@ -1296,7 +1296,7 @@ void main() {
             pdfFit: fit,
             twoPages: false,
             zonesHintDismissed: true,
-            animations: false,
+            pageTurn: FlutterPageTurn.none,
           ),
         );
     Future<void> closePaper() async {
@@ -2227,13 +2227,11 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('reader-header-typography')));
       await tester.pumpAndSettle();
     }
-    // Animation off changes at once; changing the platform's reduced-motion
-    // request has the same effect even with Page animations on.
-    await tester.tap(
-      find.byKey(const ValueKey('reader-typography-animations')),
-    );
+    // Page turn None changes at once; changing the platform's reduced-motion
+    // request has the same effect even with a Page turn animation chosen.
+    await tester.tap(find.byKey(const ValueKey('reader-page-turn-none')));
     await tester.pumpAndSettle();
-    expect(saved.last.animations, isFalse);
+    expect(saved.last.pageTurn, FlutterPageTurn.none);
     // Close the sheet and traverse enough screens to cross a column/page band.
     await tester.tapAt(Offset(10, 100));
     await tester.pumpAndSettle();
@@ -2282,11 +2280,9 @@ void main() {
     }
     await tester.tap(find.byKey(const ValueKey('reader-header-typography')));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey('reader-typography-animations')),
-    );
+    await tester.tap(find.byKey(const ValueKey('reader-page-turn-flip')));
     await tester.pumpAndSettle();
-    expect(saved.last.animations, isTrue);
+    expect(saved.last.pageTurn, FlutterPageTurn.flip);
     await tester.tapAt(const Offset(10, 100));
     await tester.pumpAndSettle();
     await tester.tapAt(rect.center, kind: ui.PointerDeviceKind.mouse);

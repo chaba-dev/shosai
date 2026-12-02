@@ -874,6 +874,24 @@ class _ReaderDisplayPanel extends StatelessWidget {
               ],
             ),
           ),
+          _ReaderField(
+            label: l10n.readerPageTurn,
+            child: _ReaderSegmented(
+              segments: [
+                for (final turn in FlutterPageTurn.values)
+                  (
+                    key: ValueKey('reader-page-turn-${turn.name}'),
+                    icon: null,
+                    label: readerPageTurnLabel(l10n, turn),
+                    selected: typography.pageTurn == turn,
+                    onPressed: enabled
+                        ? () =>
+                              dispatch(ReaderTypographyChanged(pageTurn: turn))
+                        : null,
+                  ),
+              ],
+            ),
+          ),
           if (typography.reflowable) ...[
             _ReaderField(
               label: l10n.readerTextSize,
@@ -1032,23 +1050,6 @@ class _ReaderDisplayPanel extends StatelessWidget {
                         : null,
                   ),
               ],
-            ),
-          ),
-          _ReaderField(
-            label: l10n.readerPageAnimations,
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Semantics(
-                label: l10n.readerPageAnimations,
-                child: ShadSwitch(
-                  key: const ValueKey('reader-typography-animations'),
-                  value: typography.animations,
-                  onChanged: enabled
-                      ? (value) =>
-                            dispatch(ReaderTypographyChanged(animations: value))
-                      : null,
-                ),
-              ),
             ),
           ),
           if (comic) ...[

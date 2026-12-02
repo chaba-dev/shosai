@@ -828,6 +828,30 @@ abstract class AppLocalizations {
   /// **'Page theme'**
   String get readerPageTheme;
 
+  /// Display settings: how a page turns, a curl (Flip), a horizontal slide or at once (None).
+  ///
+  /// In en, this message translates to:
+  /// **'Page turn'**
+  String get readerPageTurn;
+
+  /// No description provided for @readerFlip.
+  ///
+  /// In en, this message translates to:
+  /// **'Flip'**
+  String get readerFlip;
+
+  /// No description provided for @readerSlide.
+  ///
+  /// In en, this message translates to:
+  /// **'Slide'**
+  String get readerSlide;
+
+  /// No description provided for @readerPageTurnNone.
+  ///
+  /// In en, this message translates to:
+  /// **'None'**
+  String get readerPageTurnNone;
+
   /// Display settings: the EPUB text size section heading.
   ///
   /// In en, this message translates to:
@@ -887,12 +911,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pages'**
   String get readerPages;
-
-  /// Whether page turns are animated in the reader.
-  ///
-  /// In en, this message translates to:
-  /// **'Page animations'**
-  String get readerPageAnimations;
 
   /// NEW: no Iced string. The hint under the Pages field: phones and narrow windows show one page.
   ///
