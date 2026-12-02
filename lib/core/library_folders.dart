@@ -81,6 +81,10 @@ final class LibrarySourceFile {
 /// How many unopened files are previewed at once.
 const sourcePreviewConcurrency = 3;
 
+// Save inventories and collision searches retain their own budget rather than
+// growing with the connection discovery limit.
+const _maxSaveEntries = 100000;
+
 /// Scan activity, not an estimate of a provider's unknown total. Books are
 /// unique EPUB/PDF candidates seen in the current source, not admitted content.
 final class LibraryDiscoveryProgress {
@@ -610,7 +614,7 @@ final class LibraryFolders {
       while (taken.contains(
         bookNameKey(bookFileName(title, author, format.name, number: number)),
       )) {
-        if (++number > maxDiscoveryEntries + 1) {
+        if (++number > _maxSaveEntries + 1) {
           throw const CoreException.limitExceeded(
             'Too many destination names.',
           );
@@ -682,7 +686,7 @@ final class LibraryFolders {
               cancellation: cancellation,
             );
       entries.addAll(page.entries);
-      if (entries.length > maxDiscoveryEntries) {
+      if (entries.length > _maxSaveEntries) {
         throw const CoreException.limitExceeded(
           'Too many destination entries.',
         );
@@ -700,7 +704,7 @@ final class LibraryFolders {
   ) async {
     for (var attempt = 0; attempt < 8; attempt++) {
       final entries = await _saveEntries(location, parent, cancellation);
-      for (var number = 1; number <= maxDiscoveryEntries + 1; number++) {
+      for (var number = 1; number <= _maxSaveEntries + 1; number++) {
         final name = number == 1 ? source : '$source ($number)';
         final matches = entries
             .where((e) => bookNameKey(e.name) == bookNameKey(name))
@@ -1285,6 +1289,7 @@ final class LibraryFolders {
       (key: root, name: rootName, depth: 0),
     ];
     final visited = <String?>{};
+    var count = 0;
     while (pending.isNotEmpty) {
       final directory = pending.removeLast();
       if (!visited.add(directory.key)) continue;
@@ -1303,6 +1308,12 @@ final class LibraryFolders {
           cursor: cursor,
           cancellation: cancellation,
         );
+        count += page.entries.length + page.omittedEntries;
+        if (count > maxDiscoveryEntries) {
+          throw const CoreException.limitExceeded(
+            'The source contains too many entries.',
+          );
+        }
         yield [
           for (final entry in page.entries)
             (
