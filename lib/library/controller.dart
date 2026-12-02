@@ -10,6 +10,7 @@ import 'package:shosai_core/shosai_core.dart'
         EditionPage,
         SeriesSummary,
         SeriesCandidate,
+        seriesCandidateLimit,
         LibraryEditions,
         sourceEditionKey,
         BookFormat,
@@ -146,6 +147,9 @@ class LibraryController implements Listenable {
 
   /// The group or ungroup decision whose failure the alert's Retry repeats.
   LibraryMessage? _failedSeriesDecision;
+
+  /// The series just ungrouped, offered on the All books it returns to.
+  String? _ungroupedSeries;
   // Retained files get priority without retrying failures on every batch's
   // page refresh. Off-page attempts are bounded by the keyset cursor instead.
   final Set<(BookLocator, int?, String?)> _previewAttempts = {};
@@ -555,9 +559,13 @@ class LibraryController implements Listenable {
                 : LibraryFailure.series,
           ),
         );
-        // An ungrouped series no longer exists, so its view returns to All
-        // books; an accepted one appears on the shelf in place.
-        if (error == null && _model.activeSeries != null) {
+        // An ungrouped series no longer exists, so its open view returns to
+        // All books, where it is offered again; an accepted one appears on
+        // the shelf in place.
+        if (decision case LibrarySeriesUngrouped(
+          :final series,
+        ) when error == null && _model.activeSeries?.id == series.id) {
+          _ungroupedSeries = series.id;
           _showSeries(null);
         } else {
           _load(preserveVisible: true);
@@ -624,6 +632,7 @@ class LibraryController implements Listenable {
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
           _editionSnapshot = message.editionSnapshot;
+          if (!message.cached && !message.append) _ungroupedSeries = null;
           if (!message.append) {
             _editionsStale = false;
             _displayedQuery = _model.query;
@@ -1234,8 +1243,13 @@ class LibraryController implements Listenable {
     final format = _model.format;
     final sort = _model.sort;
     final activeSeries = _model.activeSeries;
-    // The rows on screen stay in the core's bounded window while eligible.
-    final offeredSeries = [for (final c in _model.seriesCandidates) c.id];
+    // The rows on screen stay in the core's bounded window while eligible,
+    // and a series just ungrouped is offered again on the All books it
+    // returns to. A cached publication of this load replaces them below.
+    var offeredSeries = {
+      ?_ungroupedSeries,
+      for (final candidate in _model.seriesCandidates) candidate.id,
+    }.take(seriesCandidateLimit).toList();
     final sortChosen = _sortChosen;
     final offset = append ? _model.shelfLength : 0;
     final visibleCount = preserveVisible && _model.shelfLength > libraryPageSize
@@ -1444,6 +1458,11 @@ class LibraryController implements Listenable {
               sourcesRequireReconnect: sourcesRequireReconnect,
             ),
           );
+          // The stable merge reorders these rows without changing which are
+          // shown, so they are the rows the next publication keeps.
+          if (!appendPage && host is LibraryEditionsHost) {
+            offeredSeries = [for (final c in seriesCandidates) c.id];
+          }
         }
 
         if (host is LibraryFoldersHost) {
@@ -1663,8 +1682,13 @@ class LibraryController implements Listenable {
   }
 
   void _showSeries(SeriesSummary? series) {
+    // A failed group or ungroup belongs to the shelf it was tried on.
+    final seriesFailure = _model.failure == LibraryFailure.series;
+    if (seriesFailure) _failedSeriesDecision = null;
     _emit(
       _model.copyWith(
+        error: seriesFailure ? null : _model.error,
+        failure: seriesFailure ? LibraryFailure.none : _model.failure,
         activeSeries: series,
         editions: const <BookEdition>[],
         books: const [],
