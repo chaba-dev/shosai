@@ -215,6 +215,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Refresh Search title matches after Hide 18+ changes (#439)
 - *(reader)* Preserve comic colours and keep Scroll crops in bounds (#444)
 - *(reader)* Turn a page for every quick edge tap on PDFs and comics (#447)
+- *(library)* Keep offered series in place and let a grouped series be ungrouped (#449)
 
 ### 🚜 Refactor
 
