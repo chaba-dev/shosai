@@ -72,11 +72,18 @@ final class LocationEntry {
 
 /// One bounded, nonrecursive directory listing.
 final class LocationPage {
-  LocationPage(Iterable<LocationEntry> entries, {this.nextCursor})
-    : entries = List.unmodifiable(entries);
+  LocationPage(
+    Iterable<LocationEntry> entries, {
+    this.nextCursor,
+    this.omittedEntries = 0,
+  }) : entries = List.unmodifiable(entries);
 
   final List<LocationEntry> entries;
   final String? nextCursor;
+
+  /// Provider rows filtered out of [entries], which still consume the source's
+  /// discovery traversal budget without becoming picker or book candidates.
+  final int omittedEntries;
 }
 
 /// Metadata in a recursive scan. Depth is the containing directory's depth
