@@ -127,6 +127,30 @@ final class LibraryRecords {
     (db) => _page(db, query, format?.name, sort, limit, offset, hideAdult),
   );
 
+  Future<Book?> continueReading({bool hideAdult = false}) =>
+      _store.read((db) => _continueReading(db, hideAdult: hideAdult));
+
+  Future<List<({Book book, String? encoded, bool connected})>>
+  comicsMissingSeries(int after) => _store.read(
+    (db) => [
+      for (final row in db.select(
+        '''SELECT $bookColumns, publication_metadata,
+            EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash) AS connected
+          FROM books
+          WHERE id > ? AND format IN ('cbz', 'cbr')
+          AND (publication_metadata ->> '\$.comic_inspected') IS NOT 1
+          AND (NOT connected OR EXISTS (SELECT 1 FROM book_file_cache WHERE content_hash = books.content_hash))
+          ORDER BY id LIMIT 50''',
+        [after],
+      ))
+        (
+          book: bookFromRow(row),
+          encoded: row['publication_metadata'] as String?,
+          connected: row['connected'] == 1,
+        ),
+    ],
+  );
+
   /// Record a referenced import of [path], or ask for its metadata first.
   Future<CommitOutcome> commitReferenced(
     String path,
@@ -464,11 +488,7 @@ LibraryPage _page(
   int offset,
   bool hideAdult,
 ) {
-  // Only the file's own mapped genres say a personal book is adult.
-  const notAdult =
-      '''NOT EXISTS (SELECT 1 FROM json_each(publication_metadata, '\$.genres') g,
-        json_each(g.value, '\$.ids') i
-        WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+  const notAdult = _notAdultBook;
   final where = <String>[if (hideAdult) notAdult];
   final arguments = <Object?>[];
   if (query != null && query.isNotEmpty) {
@@ -500,15 +520,23 @@ LibraryPage _page(
                 .first
                 .columnAt(0)
             as int,
-    continueReading: db
-        .select('''SELECT $bookColumns FROM books
-             WHERE last_read IS NOT NULL AND progress < 1.0
-             ${hideAdult ? 'AND $notAdult' : ''}
-             ORDER BY last_read DESC, id DESC LIMIT 1''')
-        .map(bookFromRow)
-        .firstOrNull,
+    continueReading: _continueReading(db, hideAdult: hideAdult),
   );
 }
+
+// Only the file's own mapped genres say a personal book is adult.
+const _notAdultBook =
+    '''NOT EXISTS (SELECT 1 FROM json_each(publication_metadata, '\$.genres') g,
+      json_each(g.value, '\$.ids') i
+      WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+
+Book? _continueReading(Database db, {bool hideAdult = false}) => db
+    .select('''SELECT $bookColumns FROM books
+  WHERE last_read IS NOT NULL AND progress < 1.0
+  ${hideAdult ? 'AND $_notAdultBook' : ''}
+  ORDER BY last_read DESC, id DESC LIMIT 1''')
+    .map(bookFromRow)
+    .firstOrNull;
 
 /// Each [LibrarySort] as an `ORDER BY` clause. Every one ends on the id, so
 /// paging through equal keys neither repeats nor skips a book.

@@ -208,6 +208,14 @@ final class BookFileCache {
   String _path(String hash, BookFormat format) =>
       '${_root!}/$hash.${format.name}';
 
+  /// Inspect a cached copy without downloading it or changing its keep state.
+  /// The consumer must verify the content hash before using the result.
+  Future<T?> inspectCached<T>(Book book, Future<T> Function(String) inspect) =>
+      _serial(() async {
+        if (await _state(book.contentHash) == null) return null;
+        return inspect(_path(book.contentHash, book.format));
+      });
+
   /// Fetch only on a miss. Oversized automatic files are transient: at most
   /// one bounded incoming file exists, and it is removed after consumption.
   /// No file is published until its entire content matches the expected hash.

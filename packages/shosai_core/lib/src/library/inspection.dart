@@ -1,6 +1,7 @@
 /// Book metadata and cover extraction for import.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -340,9 +341,13 @@ PublicationMetadata _publication(EpubInspection inspection) =>
 /// as the cover. File-backed ZIP and RAR archives are indexed in parts;
 /// solid RAR extraction may decode entries preceding the cover or metadata.
 final class CbzInspector implements BookInspector {
-  const CbzInspector({this.limits = const CbzLimits()});
+  const CbzInspector({
+    this.limits = const CbzLimits(),
+    this.includeCover = true,
+  });
 
   final CbzLimits limits;
+  final bool includeCover;
 
   @override
   Future<BookMetadata> inspect(
@@ -364,6 +369,7 @@ final class CbzInspector implements BookInspector {
         CbzFileSource(file, size),
         limits,
         cancellation,
+        includeCover: includeCover,
       );
     } on FileSystemException catch (error) {
       throw CoreException(
@@ -381,7 +387,9 @@ final class CbzInspector implements BookInspector {
 /// metadata and cover; RAR buffers the source and has no preview if the
 /// archive exceeds that budget.
 final class CbzPreviewer implements BookPreviewer {
-  const CbzPreviewer();
+  const CbzPreviewer({this.includeCover = true});
+
+  final bool includeCover;
 
   @override
   Future<BookMetadata> preview(
@@ -411,6 +419,7 @@ final class CbzPreviewer implements BookPreviewer {
         _RangedComic(ranges),
         const CbzLimits(),
         cancellation,
+        includeCover: includeCover,
       );
     } on CoreException {
       if (ranges.failure case final failure?) throw failure;
@@ -435,8 +444,9 @@ final class _RangedComic implements CbzSource {
 Future<BookMetadata> _inspectComic(
   CbzSource source,
   CbzLimits limits,
-  CancellationToken? cancellation,
-) async {
+  CancellationToken? cancellation, {
+  bool includeCover = true,
+}) async {
   CbzArchive? archive;
   try {
     archive = await CbzArchive.open(source, limits: limits);
@@ -444,26 +454,37 @@ Future<BookMetadata> _inspectComic(
     final info = await archive.comicInfo();
     cancellation.throwIfCancelled();
     Uint8List? cover;
-    try {
-      cover = await _thumbnailOffIsolate(await archive.pageBytes(0));
-    } on CbzFormatError {
-      cover = null; // A damaged first page leaves the comic without a cover.
+    if (includeCover) {
+      try {
+        cover = await _thumbnailOffIsolate(await archive.pageBytes(0));
+      } on CbzFormatError {
+        cover = null; // A damaged first page leaves the comic without a cover.
+      }
     }
     cancellation.throwIfCancelled();
+    final candidate = info.displayTitle;
+    final title =
+        info.title ??
+        (candidate != null && utf8.encode(candidate).length <= 4096
+            ? candidate
+            : null);
     return BookMetadata(
-      title: info.displayTitle,
+      title: title,
       author: info.writers.isEmpty ? null : info.writers.join(', '),
       publication: PublicationMetadata(
-        title: info.displayTitle,
+        title: title,
         contributors: info.writers,
         language: info.language,
         volume: info.volume,
+        comicSeries: info.series,
+        comicNumber: info.number,
+        comicInspected: true,
         genreStrings: genreStrings(
           genre: info.genre,
           tags: info.tags,
           ageRating: info.ageRating,
         ),
-      ),
+      ).fitComicInfo(),
       cover: cover,
     );
   } on CbzProtectedError {

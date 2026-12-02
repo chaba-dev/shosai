@@ -1,5 +1,8 @@
 {
   "@@locale": "ja",
+  "librarySeriesBadge": "シリーズ",
+  "librarySeriesProgress": "{total}冊中{read}冊読了",
+  "librarySeriesPosition": "第{number}巻",
   "libraryTitle": "ライブラリ",
   "libraryCheckingSource": "{source}を確認中",
   "libraryDiscoveryCount": "接続先 {index}/{total} · {books}冊を検出",

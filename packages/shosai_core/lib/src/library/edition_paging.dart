@@ -88,16 +88,22 @@ EditionPage _indexedPage(
   int limit,
   int offset,
   bool hideAdult,
-  bool includePossibleMatches,
-) {
+  bool includePossibleMatches, {
+  required bool groupSeries,
+  required String? seriesId,
+}) {
   _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
   // An edition is adult when any of its files, opened or not, maps to adult
   // through its own genre metadata (each file's publication is element 8).
-  const notAdult = '''NOT EXISTS (SELECT 1 FROM json_each(payload, '\$[3]') f,
+  // Series tables carry no payload, so every shelf filters by edition id. A
+  // series is hidden whole when any of its chapters is adult.
+  const adultIds = '''SELECT id FROM edition_pages WHERE EXISTS (
+      SELECT 1 FROM json_each(payload, '\$[3]') f,
       json_each(json(f.value ->> '\$[8]'), '\$.genres') g,
       json_each(g.value, '\$.ids') i
       WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+  const notAdult = 'id NOT IN ($adultIds)';
   final conditions = <String>[if (hideAdult) notAdult];
   final arguments = <Object?>[];
   if (format != null) {
@@ -117,37 +123,101 @@ EditionPage _indexedPage(
     LibrarySort.author => 'missing_author, author, title, id',
     LibrarySort.title => 'title, id',
   };
-  final rows = db.select(
-    '''SELECT payload FROM edition_pages
-    ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
-    ORDER BY $order LIMIT ? OFFSET ?''',
-    [...arguments, limit + 1, offset],
-  );
+  final folds = groupSeries && needle.isEmpty && format == null;
+  if (folds || seriesId != null || needle.isNotEmpty) _reconcileSeries(db);
+  if (needle.isNotEmpty) {
+    conditions[conditions.length - 1] = '''(${conditions.last} OR
+      id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
+      id IN (SELECT edition_id FROM series_chapters WHERE series_id IN (
+        SELECT coalesce(a.target, e.identity) FROM series_evidence e
+        LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?) > 0
+      )))''';
+    arguments.addAll([needle, needle]);
+  }
+  final rows = seriesId != null
+      ? db.select(
+          '''SELECT p.payload, c.position, NULL AS series_id
+          FROM series_chapters c JOIN edition_pages p ON p.id = c.edition_id
+          WHERE c.series_id = ? ${conditions.isEmpty ? '' : 'AND ${conditions.join(' AND ')}'}
+          ORDER BY c.missing_position, c.position_key, c.title, c.content_key, c.edition_id
+          LIMIT ? OFFSET ?''',
+          [seriesId, ...arguments, limit + 1, offset],
+        )
+      : db.select(
+          '''WITH visible AS MATERIALIZED (
+      SELECT id AS edition_id, NULL AS series_id, title, author, missing_author, recent, id
+      FROM ${folds ? 'series_standalone' : 'edition_pages'}
+      ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
+      ${folds ? '''UNION ALL
+        SELECT representative, id, title, author, missing_author, recent, id FROM series_cards
+        ${hideAdult ? 'WHERE id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($adultIds))' : ''}''' : ''}
+      ORDER BY $order LIMIT ? OFFSET ?
+    ) SELECT p.payload, NULL AS position, v.series_id, s.name,
+        s.assigned_count, s.member_count, s.finished
+      FROM visible v JOIN edition_pages p ON p.id = v.edition_id
+      LEFT JOIN series_cards s ON s.id = v.series_id
+      ORDER BY v.${order.replaceAll(', ', ', v.')}''',
+          [...arguments, limit + 1, offset],
+        );
+  final editions = <BookEdition>[];
+  final summaries = <String, SeriesSummary>{};
+  final positions = <String, String>{};
+  for (final row in rows.take(limit)) {
+    final edition = _decodeEdition(row['payload'] as String);
+    if (row['series_id'] case final String id) {
+      editions.add(BookEdition(edition.id, [edition.displayFile]));
+      summaries[edition.id] = SeriesSummary(
+        id,
+        row['name'] as String,
+        row['assigned_count'] as int,
+        row['member_count'] as int,
+        row['finished'] as int,
+      );
+    } else {
+      // A card shows its representative only; possible matches are looked up
+      // for standalone editions, and only when the caller asks (#446).
+      editions.add(
+        includePossibleMatches ? _withPossibleMatches(db, edition) : edition,
+      );
+    }
+    if (row['position'] case final String position) {
+      positions[edition.id] = position;
+    }
+  }
   return EditionPage(
-    List.unmodifiable(
-      rows.take(limit).map((r) {
-        final edition = _decodeEdition(r['payload'] as String);
-        return includePossibleMatches
-            ? _withPossibleMatches(db, edition)
-            : edition;
-      }),
-    ),
+    List.unmodifiable(editions),
+    series: Map.unmodifiable(summaries),
+    chapterPositions: Map.unmodifiable(positions),
     hasMore: rows.length > limit,
     snapshot: db
         .select('SELECT generation FROM edition_page_state')
         .single
         .columnAt(0)
         .toString(),
-    bookCount:
+    bookCount: switch ((seriesId, hideAdult)) {
+      (final String id, _) =>
         db
                 .select(
-                  hideAdult
-                      ? 'SELECT count(*) FROM edition_pages WHERE $notAdult'
-                      : 'SELECT book_count FROM edition_page_state',
+                  'SELECT count(*) FROM series_chapters WHERE series_id = ?'
+                  '${hideAdult ? ' AND edition_id NOT IN ($adultIds)' : ''}',
+                  [id],
                 )
                 .single
                 .columnAt(0)
             as int,
+      (null, true) =>
+        db
+                .select('SELECT count(*) FROM edition_pages WHERE $notAdult')
+                .single
+                .columnAt(0)
+            as int,
+      (null, false) =>
+        db
+                .select('SELECT book_count FROM edition_page_state')
+                .single
+                .columnAt(0)
+            as int,
+    },
   );
 }
 
@@ -235,6 +305,9 @@ void _preparePages(Database db) {
   // only avoids repeated setup on this connection; it owns no cached data.
   // Preferences and reading_state are not snapshot inputs. Books hold the
   // progress shown on cards, and annotation records constrain grouping.
+  db.execute(
+    'DROP TRIGGER IF EXISTS edition_page_library_source_previews_UPDATE',
+  );
   for (final name in [
     'library_source_files',
     'library_source_previews',
@@ -266,6 +339,14 @@ void _preparePages(Database db) {
                 'WHEN old.kept != new.kept OR old.content_hash != new.content_hash',
               'library_locations' =>
                 'WHEN old.label != new.label OR old.removed != new.removed',
+              'library_source_previews' =>
+                '''WHEN
+                old.location_id IS NOT new.location_id OR old.locator_key IS NOT new.locator_key
+                OR old.size IS NOT new.size OR old.revision IS NOT new.revision
+                OR old.title IS NOT new.title OR old.author IS NOT new.author
+                OR old.publication_metadata IS NOT new.publication_metadata
+                OR old.protection IS NOT new.protection
+                OR (${_sourceCoverRank('old')}) IS NOT (${_sourceCoverRank('new')})''',
               _ => '',
             };
       db.execute(
@@ -418,6 +499,7 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
         edition.formats.fold<int>(0, (bits, f) => bits | (1 << f.index)),
         _encodeEdition(edition),
       ]);
+      _saveSeriesEvidence(db, edition, keys.title);
       for (final file in edition.files) {
         if (file.locator case final locator?) {
           locatorRow.execute([locator.locationId, locator.key, edition.id]);
@@ -451,6 +533,11 @@ Uint8List _sortBytes(String value) {
   return bytes;
 }
 
+// Comic thumbnails are demand-loaded. Give a cover candidate the same
+// edition rank before and after that I/O; the actual thumbnail is read separately.
+String _sourceCoverRank(String row) => '''CASE WHEN $row.comic_preview != 0
+  THEN $row.protection = 'none' ELSE $row.cover IS NOT NULL END''';
+
 List<EditionFile> _sourceFiles(
   Database db, {
   String? location,
@@ -459,7 +546,7 @@ List<EditionFile> _sourceFiles(
   final files = <EditionFile>[];
   for (final row in db.select(
     '''SELECT f.location_id, f.locator_key, f.name, f.size, f.revision,
-      p.title, p.author, p.cover IS NOT NULL, p.publication_metadata, l.label, f.folder_name, p.protection
+      p.title, p.author, ${_sourceCoverRank('p')}, p.publication_metadata, l.label, f.folder_name, p.protection
     FROM library_source_files f JOIN library_locations l ON l.id = f.location_id
     LEFT JOIN library_source_previews p ON p.location_id = f.location_id AND p.locator_key = f.locator_key
     WHERE l.removed = 0 ${location == null ? '' : 'AND f.location_id = ? AND f.locator_key = ?'}''',

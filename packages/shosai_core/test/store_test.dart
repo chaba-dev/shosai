@@ -64,7 +64,7 @@ void main() {
     await Preferences(old).set('device.test', 'preserved');
     await old.close();
     final upgraded = await Store.open(path);
-    expect(upgraded.schemaVersion, 25);
+    expect(upgraded.schemaVersion, schemaMigrations.last.version);
     expect(await Preferences(upgraded).get('device.test'), 'preserved');
     final page = await LibraryEditions(
       upgraded,

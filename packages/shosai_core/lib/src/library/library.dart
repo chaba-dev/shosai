@@ -13,7 +13,8 @@ import '../errors.dart';
 import '../genres/genre_aliases.dart';
 import '../store/store.dart';
 import 'book.dart';
-import 'editions.dart' show FileGenres, GenreString;
+import 'editions.dart' show FileGenres, GenreString, publicationOf;
+import 'file_cache.dart';
 import 'files.dart';
 import 'inspection.dart';
 import 'records.dart';
@@ -146,6 +147,62 @@ final class Library {
 
   /// The stored cover thumbnail (PNG) of book [id], or null.
   Future<Uint8List?> cover(int id) => _records.cover(id);
+
+  /// The book last opened and not finished; with [hideAdult], the last one
+  /// whose own genre metadata is not adult.
+  Future<Book?> continueReading({bool hideAdult = false}) =>
+      _records.continueReading(hideAdult: hideAdult);
+
+  /// Backfill admitted local comics without fetching provider files or covers.
+  Future<bool> backfillComicSeries(
+    CancellationToken cancellation, {
+    BookFileCache? fileCache,
+  }) async {
+    var after = 0;
+    var changed = false;
+    while (true) {
+      cancellation.throwIfCancelled();
+      final batch = await _records.comicsMissingSeries(after);
+      if (batch.isEmpty) return changed;
+      for (final entry in batch) {
+        final book = entry.book;
+        after = book.id;
+        cancellation.throwIfCancelled();
+        try {
+          Future<({Book book, BookMetadata metadata})> inspect(String path) =>
+              _inspectStoredBook(
+                book.id,
+                path,
+                cancellation,
+                inspector: const CbzInspector(includeCover: false),
+              );
+          final inspected = entry.connected
+              ? await fileCache?.inspectCached(book, inspect)
+              : await inspect(book.path);
+          cancellation.throwIfCancelled();
+          if (inspected == null ||
+              inspected.book.contentHash != book.contentHash) {
+            continue;
+          }
+          final comic = inspected.metadata.publication;
+          if (!comic.comicInspected) continue;
+          final existing = publicationOf(entry.encoded, book);
+          await _records.updateGenres(
+            book.id,
+            book.contentHash,
+            entry.encoded,
+            existing.withComicInfo(comic),
+          );
+          changed = true;
+        } on CoreException catch (error) {
+          if (error.kind == CoreErrorKind.cancelled) rethrow;
+          // Keep the existing metadata when the archive cannot be verified.
+        } on FileSystemException {
+          // A missing copy does not stop the rest of the batch.
+        }
+      }
+    }
+  }
 
   /// A page of books in [sort] order.
   ///
@@ -536,6 +593,7 @@ final class Library {
     String path,
     CancellationToken? cancellation, {
     bool mapGenres = true,
+    BookInspector? inspector,
   }) async {
     final book = await get(id);
     if (book == null) {
@@ -547,13 +605,15 @@ final class Library {
         'The book changed before its metadata was read.',
       );
     }
-    final metadata = await inspectFile(
-      path,
-      book.format,
-      cancellation,
-      titlePath: book.originalPath,
-      mapGenres: mapGenres,
-    );
+    final metadata = inspector == null
+        ? await inspectFile(
+            path,
+            book.format,
+            cancellation,
+            titlePath: book.originalPath,
+            mapGenres: mapGenres,
+          )
+        : await inspector.inspect(path, cancellation: cancellation);
     if (!await fingerprint.unchangedSince(path)) {
       throw const CoreException.conflict(
         'The book changed while its metadata was read.',
