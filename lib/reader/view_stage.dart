@@ -210,7 +210,10 @@ class _ReaderStage extends StatelessWidget {
               ? ColoredBox(
                   // Extend the sheet under the home area too; only content
                   // clears safe insets. Side padding is inside this sheet.
-                  color: _pdfSheetColor(model.typography.theme),
+                  color: _rasterSheetColor(
+                    model.typography.theme,
+                    model.typography.format,
+                  ),
                   child: Padding(
                     key: const ValueKey('reader-columns-safe-area'),
                     // Keep the layout reporter inside the stable safe box.

@@ -165,7 +165,7 @@ void main() {
         // text both come from the tokens.
         expect(painter.backgroundColor, entry.value.background);
         expect(painter.foregroundColor, entry.value.foreground);
-        expect(painter.recolorImage, format == 'epub');
+        expect(painter.format, FlutterBookFormat.values.byName(format));
         if (format == 'epub') {
           // The first box under the page casts its shadow; the paper is the
           // box inside it.
