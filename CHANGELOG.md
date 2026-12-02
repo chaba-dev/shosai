@@ -119,6 +119,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Add a Slide page turn beside Flip (#445)
 - *(library)* Group comic series and page chapters separately (#438)
 - *(library)* Group a creator-less ComicInfo series in one tap (#441)
+- *(sync)* Add RFD 11 key protocol vectors (#448)
 
 ### 🐛 Bug Fixes
 
