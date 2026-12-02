@@ -751,6 +751,9 @@ void main() {
         1,
         item.entry,
         const core.BookMetadata(title: 'Print'),
+        // A comic preview already read: a legacy one (0) is read again in the
+        // background, which would hold the shelf busy when Read is sent.
+        comicPreview: 1,
       );
       final entries = await shelf.all(sourceLocations: ['test']);
       final print = entries.singleWhere((e) => e.files.single.locator != null);
