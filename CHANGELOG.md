@@ -207,6 +207,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Retain immediate Read through close saves (#386)
 - *(library)* Keep generated cover titles clear of actions (#424)
 - *(reader)* Preserve page navigation through viewport changes (#425)
+- *(library)* Refresh Search title matches after Hide 18+ changes (#439)
 
 ### 🚜 Refactor
 
@@ -259,6 +260,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Render a real book page on request (#358)
 - *(rar)* Cover PPMd allocator pressure (#396)
 - *(rar)* Cover PPMd allocator policies and boundaries (#398)
+- *(library)* Wait for Settings sources to settle instead of fixed turns (#440)
 
 ### ⚙️ Miscellaneous Tasks
 
