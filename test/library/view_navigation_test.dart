@@ -1378,7 +1378,7 @@ void main() {
           await tester.tap(navigationEntry('設定'));
           await tester.pumpAndSettle();
           await tester.tap(
-            find.byKey(const ValueKey('settings-tab-pdfComics')),
+            find.byKey(const ValueKey('settings-index-pdfComics')),
           );
           await tester.pumpAndSettle();
           expect(find.text('PDF のズーム'), findsOneWidget);
@@ -1465,7 +1465,7 @@ void main() {
           }
           await captureHarnessArtifact(tester, 'localized-settings-$locale');
           await tester.tap(
-            find.byKey(const ValueKey('settings-tab-pdfComics')),
+            find.byKey(const ValueKey('settings-index-pdfComics')),
           );
           await tester.pumpAndSettle();
           if (locale == 'ja') {
@@ -1509,7 +1509,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.savedSettings?.continuous, isTrue);
 
-      await tester.tap(find.byKey(const ValueKey('settings-tab-pdfComics')));
+      await tester.tap(find.byKey(const ValueKey('settings-index-pdfComics')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Right to left'));
       await tester.pumpAndSettle();
@@ -1525,29 +1525,36 @@ void main() {
     for (final (layout, size) in const [
       ('phone', Size(390, 844)),
       ('tablet', Size(834, 1112)),
+      ('desktop', Size(1280, 900)),
     ]) {
       testWidgets(
-        'Settings on a $layout ${layout == 'phone' ? 'is one page' : 'has tabs'}',
+        'Settings on a $layout is one page${layout == 'desktop' ? ' with an index' : ''}',
         (tester) async {
           await pumpLibrary(tester, size);
           await tester.tap(navigationEntry('Settings'));
           await tester.pumpAndSettle();
-          final tabs = find.byKey(const ValueKey('settings-tab-reading'));
-          if (layout == 'phone') {
-            expect(tabs, findsNothing);
-            // Both sections are on the page, one after the other.
-            expect(find.text('Reading'), findsWidgets);
-            await tester.scrollUntilVisible(find.text('PDF & comics'), 200);
-            expect(find.text('Comics read'), findsOneWidget);
-          } else {
-            expect(tabs, findsOneWidget);
-            expect(find.text('Comics read'), findsNothing);
-            await tester.tap(
-              find.byKey(const ValueKey('settings-tab-pdfComics')),
-            );
+          final index = find.byKey(const ValueKey('settings-index-pdfComics'));
+          // Every section is on the page, one after the other.
+          expect(find.text('Page theme'), findsOneWidget);
+          if (layout == 'desktop') {
+            expect(index, findsOneWidget);
+            await tester.tap(index);
             await tester.pumpAndSettle();
             expect(find.text('Comics read'), findsOneWidget);
-            expect(find.text('Page theme'), findsNothing);
+            expect(tester.getSemantics(index), isSemantics(isSelected: true));
+          } else {
+            expect(index, findsNothing);
+            await tester.scrollUntilVisible(
+              find.text('Comics read'),
+              200,
+              scrollable: find
+                  .descendant(
+                    of: find.byKey(const ValueKey('settings-page')),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+            expect(find.text('Comics read'), findsOneWidget);
           }
           expect(tester.takeException(), isNull);
         },
@@ -1570,7 +1577,9 @@ void main() {
             200,
           );
         } else {
-          await tester.tap(find.byKey(const ValueKey('settings-tab-content')));
+          await tester.tap(
+            find.byKey(const ValueKey('settings-index-content')),
+          );
           await tester.pumpAndSettle();
         }
         await captureHarnessArtifact(tester, 'adult-settings-$layout');

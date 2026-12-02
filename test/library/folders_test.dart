@@ -1877,12 +1877,23 @@ void main() {
     // Settings opens on its sources, listed in place.
     expect(find.text('Books one'), findsOneWidget);
     expect(find.text('Books two'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('settings-tab-reading')));
+    await tester.tap(find.byKey(const ValueKey('settings-index-reading')));
     await settle();
-    final continuous = find.byType(ShadSwitch).last;
+    // Settings is one page, so the switch is found by its row's label.
+    final continuous = find.descendant(
+      of: find
+          .ancestor(
+            of: find.text('Continuous reading'),
+            matching: find.byType(InkWell),
+          )
+          .first,
+      matching: find.byType(ShadSwitch),
+    );
+    await tester.ensureVisible(continuous);
+    await settle();
     final before = tester.widget<ShadSwitch>(continuous).value;
     await tester.tap(continuous);
-    await tester.tap(find.byKey(const ValueKey('settings-tab-sources')));
+    await tester.tap(find.byKey(const ValueKey('settings-index-sources')));
     await settle();
     await captureHarnessArtifact(tester, 'dropbox-connections');
     await tester.tap(find.byKey(const ValueKey('settings-add-dropbox')));
@@ -1960,7 +1971,7 @@ void main() {
     expect(find.text('Old shelf'), findsNothing);
     expect(find.text('Books two'), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-source-panel')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('settings-tab-reading')));
+    await tester.tap(find.byKey(const ValueKey('settings-index-reading')));
     await settle();
     expect(
       tester.widget<ShadSwitch>(continuous).value,

@@ -967,10 +967,7 @@ void main() {
         reason: 'a connected folder is not copied in',
       );
       // The folder is connected from Settings' sources.
-      expect(
-        find.byKey(const ValueKey('settings-tab-sources')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('settings-page')), findsOneWidget);
       expect(find.text('A folder on this computer'), findsOneWidget);
       await tester.tap(find.text('Library'));
       for (var frame = 0; frame < 20; frame++) {

@@ -156,9 +156,6 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// fetches no books from sources.
   StorageController? _settingsStorage;
 
-  /// The Settings tab on tablets and desktop.
-  _SettingsSection _settingsSection = _SettingsSection.sources;
-
   /// The search palette's searches; its query carries over between openings.
   late final ShellSearchController _search = ShellSearchController(
     bridge: widget.bridgeFactory(),
@@ -1324,7 +1321,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     );
   }
 
-  /// Opens the connections in Settings, on the Sources tab: [start] begins
+  /// Opens the connections in Settings: [start] begins
   /// adding that connection; without one, the first connection that must be
   /// reconnected opens.
   void _manageLocations([LibraryConnectionKind? start]) {
@@ -1336,7 +1333,6 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         const FoldersAddGoogleDriveRequested(),
       null => const FoldersAttentionRequested(),
     };
-    setState(() => _settingsSection = _SettingsSection.sources);
     final folders = _settingsFolders;
     if (folders == null) {
       _openSettingsFolders(then);
@@ -1563,9 +1559,6 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                       model: controller.model,
                       folders: _settingsFolders,
                       storage: _settingsStorage,
-                      section: _settingsSection,
-                      onSection: (section) =>
-                          setState(() => _settingsSection = section),
                       onChanged: (value) =>
                           controller.dispatch(LibrarySettingsChanged(value)),
                       onShowAdult: (show) =>

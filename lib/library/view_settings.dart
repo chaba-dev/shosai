@@ -1,20 +1,19 @@
 part of 'view.dart';
 
-/// A part of Settings: its own tab on tablets and desktop, a section of the
-/// one page on phones.
+/// A part of Settings: one section of its single page.
 enum _SettingsSection { sources, reading, pdfComics, content, storage }
 
 /// The Settings place (`docs/design-system.md`, Settings): the book sources,
-/// then the settings every book opens with. Changes apply and save as they
-/// are made.
-class _SettingsPage extends StatelessWidget {
+/// then the settings every book opens with, as one page of sections. Where
+/// there is room beside it, an index names the sections, marks the one being
+/// read and scrolls to the one chosen. Changes apply and save as they are
+/// made.
+class _SettingsPage extends StatefulWidget {
   const _SettingsPage({
     required this.layout,
     required this.model,
     required this.folders,
     required this.storage,
-    required this.section,
-    required this.onSection,
     required this.onChanged,
     required this.onShowAdult,
     required this.onRetry,
@@ -28,8 +27,6 @@ class _SettingsPage extends StatelessWidget {
 
   /// The device's download storage; null where this build has none.
   final StorageController? storage;
-  final _SettingsSection section;
-  final ValueChanged<_SettingsSection> onSection;
   final ValueChanged<FlutterReaderSettings> onChanged;
 
   /// Show adult free books (true) or hide them; showing asks for 18+ first.
@@ -37,10 +34,87 @@ class _SettingsPage extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
+  State<_SettingsPage> createState() => _SettingsPageState();
+}
+
+/// The narrowest page column the index leaves beside it.
+const double _settingsMinColumn = 560;
+const double _settingsIndexWidth = 168;
+
+class _SettingsPageState extends State<_SettingsPage> {
+  final _scroll = ScrollController();
+  final _keys = {
+    for (final section in _SettingsSection.values) section: GlobalKey(),
+  };
+
+  /// The section the index marks: the last whose heading has reached the
+  /// top of the page, or the last section once the page ends.
+  _SettingsSection? _current;
+
+  /// The section an index choice is scrolling to; it stays marked until the
+  /// scroll ends, rather than each section passed on the way.
+  _SettingsSection? _target;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_track);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  List<_SettingsSection> get _sections => [
+    if (widget.folders != null) _SettingsSection.sources,
+    _SettingsSection.reading,
+    _SettingsSection.pdfComics,
+    _SettingsSection.content,
+    if (widget.storage != null) _SettingsSection.storage,
+  ];
+
+  void _track() {
+    if (_target != null || !_scroll.hasClients) return;
+    final sections = _sections;
+    var current = sections.first;
+    final position = _scroll.position;
+    if (position.pixels >= position.maxScrollExtent - 1) {
+      current = sections.last;
+    } else {
+      final viewport = _scroll.position.context.storageContext
+          .findRenderObject();
+      for (final section in sections) {
+        final box = _keys[section]!.currentContext?.findRenderObject();
+        if (box is! RenderBox || viewport is! RenderBox) continue;
+        final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+        if (top <= ShosaiTokens.space7) current = section;
+      }
+    }
+    if (current != _current) setState(() => _current = current);
+  }
+
+  Future<void> _show(_SettingsSection section) async {
+    final target = _keys[section]!.currentContext;
+    if (target == null) return;
+    setState(() => _current = _target = section);
+    await Scrollable.ensureVisible(
+      target,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
+    );
+    if (!mounted) return;
+    _target = null;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final folders = this.folders;
+    final folders = widget.folders;
     return ListenableBuilder(
-      listenable: Listenable.merge([folders, storage]),
+      listenable: Listenable.merge([folders, widget.storage]),
       builder: (context, _) => _build(context, folders),
     );
   }
@@ -48,20 +122,15 @@ class _SettingsPage extends StatelessWidget {
   Widget _build(BuildContext context, FoldersController? folders) {
     final l10n = AppLocalizations.of(context);
     final palette = ShellPalette.of(context);
+    final layout = widget.layout;
+    final model = widget.model;
     final phone = layout == ShellLayout.phone;
     final gutter = switch (layout) {
       ShellLayout.phone => ShosaiTokens.space4,
       ShellLayout.tablet => ShosaiTokens.space6,
       ShellLayout.desktop => ShosaiTokens.space7,
     };
-    final sections = [
-      if (folders != null) _SettingsSection.sources,
-      _SettingsSection.reading,
-      _SettingsSection.pdfComics,
-      _SettingsSection.content,
-      if (storage != null) _SettingsSection.storage,
-    ];
-    final current = sections.contains(section) ? section : sections.first;
+    final sections = _sections;
     final settings = model.settings;
     Widget body(_SettingsSection section) => switch (section) {
       _SettingsSection.sources => SourcesSection(
@@ -70,7 +139,7 @@ class _SettingsPage extends StatelessWidget {
       ),
       _SettingsSection.storage => _StorageSettings(
         layout: layout,
-        storage: storage!,
+        storage: widget.storage!,
       ),
       _ when settings == null => const Center(
         child: CircularProgressIndicator(),
@@ -78,18 +147,18 @@ class _SettingsPage extends StatelessWidget {
       _SettingsSection.reading => _ReadingSettings(
         layout: layout,
         value: settings,
-        onChanged: onChanged,
+        onChanged: widget.onChanged,
       ),
       _SettingsSection.pdfComics => _PdfComicsSettings(
         layout: layout,
         value: settings,
-        onChanged: onChanged,
+        onChanged: widget.onChanged,
       ),
       _SettingsSection.content => _ContentSettings(
         layout: layout,
         value: settings,
-        onChanged: onChanged,
-        onShowAdult: onShowAdult,
+        onChanged: widget.onChanged,
+        onShowAdult: widget.onShowAdult,
       ),
     };
     String? intro(_SettingsSection section) => switch (section) {
@@ -99,78 +168,95 @@ class _SettingsPage extends StatelessWidget {
       _SettingsSection.content => l10n.settingsContentIntro,
       _SettingsSection.storage => l10n.settingsStorageIntro,
     };
-    final attention = folders?.model.grants.any(
-      (grant) => sourceNeedsReconnect(folders, grant),
+    final attention =
+        folders?.model.grants.any(
+          (grant) => sourceNeedsReconnect(folders, grant),
+        ) ??
+        false;
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            l10n.filterSettings,
+            style: shellScreenTitleStyle(layout).copyWith(color: palette.ink),
+          ),
+        ),
+        SizedBox(height: phone ? ShosaiTokens.space6 : ShosaiTokens.space5),
+        if (model.failure == LibraryFailure.settings) ...[
+          ShadAlert.destructive(
+            title: Text(l10n.noticeSettingsSaveFailed),
+            description: ShadButton.outline(
+              onPressed: widget.onRetry,
+              child: Text(l10n.libraryRetry),
+            ),
+          ),
+          const SizedBox(height: ShosaiTokens.space5),
+        ],
+        for (final (index, section) in sections.indexed) ...[
+          if (index > 0) const SizedBox(height: 40),
+          KeyedSubtree(
+            key: _keys[section],
+            child: _SettingsHeading(
+              title: _sectionLabel(l10n, section),
+              intro: intro(section),
+            ),
+          ),
+          body(section),
+        ],
+      ],
     );
     final page = ColoredBox(
       color: palette.canvas,
       child: SafeArea(
         bottom: !phone,
-        child: SingleChildScrollView(
-          key: const ValueKey('settings-page'),
-          padding: EdgeInsets.fromLTRB(gutter, gutter * .75, gutter, gutter),
-          child: Align(
-            alignment: AlignmentDirectional.topStart,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      l10n.filterSettings,
-                      style: shellScreenTitleStyle(
-                        layout,
-                      ).copyWith(color: palette.ink),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Desktop names the sections beside the page where both fit.
+            final indexed =
+                layout == ShellLayout.desktop &&
+                constraints.maxWidth >=
+                    _settingsMinColumn +
+                        _settingsIndexWidth +
+                        ShosaiTokens.space6 +
+                        gutter * 2;
+            return Stack(
+              children: [
+                SingleChildScrollView(
+                  key: const ValueKey('settings-page'),
+                  controller: _scroll,
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    gutter,
+                    gutter * .75,
+                    indexed
+                        ? gutter + _settingsIndexWidth + ShosaiTokens.space6
+                        : gutter,
+                    gutter,
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.topStart,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: column,
                     ),
                   ),
-                  SizedBox(
-                    height: phone ? ShosaiTokens.space6 : ShosaiTokens.space4,
-                  ),
-                  if (model.failure == LibraryFailure.settings) ...[
-                    ShadAlert.destructive(
-                      title: Text(l10n.noticeSettingsSaveFailed),
-                      description: ShadButton.outline(
-                        onPressed: onRetry,
-                        child: Text(l10n.libraryRetry),
-                      ),
-                    ),
-                    const SizedBox(height: ShosaiTokens.space5),
-                  ],
-                  if (phone)
-                    for (final (index, section) in sections.indexed) ...[
-                      if (index > 0) const SizedBox(height: 40),
-                      _SettingsHeading(
-                        title: _sectionLabel(l10n, section),
-                        intro: intro(section),
-                      ),
-                      body(section),
-                    ]
-                  else ...[
-                    _SettingsTabs(
+                ),
+                if (indexed)
+                  PositionedDirectional(
+                    top: gutter * .75 + 104,
+                    end: gutter,
+                    width: _settingsIndexWidth,
+                    child: _SettingsIndex(
                       sections: sections,
-                      current: current,
-                      attention: attention ?? false,
-                      onSelected: onSection,
+                      current: _current ?? sections.first,
+                      attention: attention,
+                      onSelected: _show,
                     ),
-                    const SizedBox(height: ShosaiTokens.space5),
-                    if (intro(current) case final intro?) ...[
-                      Text(
-                        intro,
-                        style: shellInterfaceStyle(
-                          14,
-                          20,
-                        ).copyWith(color: palette.inkMuted),
-                      ),
-                      const SizedBox(height: ShosaiTokens.space4),
-                    ],
-                    body(current),
-                  ],
-                ],
-              ),
-            ),
-          ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -200,10 +286,11 @@ String _sectionLabel(AppLocalizations l10n, _SettingsSection section) =>
       _SettingsSection.storage => l10n.settingsStorageTab,
     };
 
-/// The section tabs on tablets and desktop: Search's scope chips, with a
+/// The desktop index of Settings' sections: a hairline with each section's
+/// name, the one being read marked in `ink` against an `accent` bar, and a
 /// warning on Sources while a source must be reconnected.
-class _SettingsTabs extends StatelessWidget {
-  const _SettingsTabs({
+class _SettingsIndex extends StatelessWidget {
+  const _SettingsIndex({
     required this.sections,
     required this.current,
     required this.attention,
@@ -222,28 +309,20 @@ class _SettingsTabs extends StatelessWidget {
     return Semantics(
       container: true,
       label: l10n.settingsSections,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          spacing: ShosaiTokens.space2,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: BorderDirectional(start: BorderSide(color: palette.line)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final section in sections)
-              ChoiceChip(
-                key: ValueKey('settings-tab-${section.name}'),
-                avatar: attention && section == _SettingsSection.sources
-                    ? Icon(
-                        LucideIcons.triangleAlert,
-                        size: 16,
-                        color: settingsWarningColor(palette),
-                        semanticLabel: l10n.sourceStatusReconnect,
-                      )
-                    : null,
-                label: Text(_sectionLabel(l10n, section)),
-                // The warning stays in place of the check while it applies.
-                showCheckmark:
-                    !(attention && section == _SettingsSection.sources),
+              _SettingsIndexEntry(
+                key: ValueKey('settings-index-${section.name}'),
+                label: _sectionLabel(l10n, section),
                 selected: section == current,
-                onSelected: (_) => onSelected(section),
+                warning: attention && section == _SettingsSection.sources,
+                onTap: () => onSelected(section),
               ),
           ],
         ),
@@ -252,7 +331,72 @@ class _SettingsTabs extends StatelessWidget {
   }
 }
 
-/// A phone section's heading: the editorial title over a hairline that runs
+class _SettingsIndexEntry extends StatelessWidget {
+  const _SettingsIndexEntry({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.warning,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool warning;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(ShosaiTokens.radiusSm),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 32),
+          padding: const EdgeInsetsDirectional.only(
+            start: ShosaiTokens.space3,
+            end: ShosaiTokens.space2,
+          ),
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+              start: BorderSide(
+                color: selected ? palette.accent : Colors.transparent,
+                width: 2,
+              ),
+            ),
+          ),
+          child: Row(
+            spacing: ShosaiTokens.space2,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  style: shellInterfaceStyle(13, 18).copyWith(
+                    color: selected ? palette.ink : palette.inkMuted,
+                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                  ),
+                ),
+              ),
+              if (warning)
+                Icon(
+                  LucideIcons.triangleAlert,
+                  size: 14,
+                  color: settingsWarningColor(palette),
+                  semanticLabel: l10n.sourceStatusReconnect,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A section's heading: the editorial title over a hairline that runs
 /// to the edge, then its introduction.
 class _SettingsHeading extends StatelessWidget {
   const _SettingsHeading({required this.title, this.intro});
