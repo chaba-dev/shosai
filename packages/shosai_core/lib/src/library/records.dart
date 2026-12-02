@@ -124,6 +124,26 @@ final class LibraryRecords {
     int offset,
   ) => _store.read((db) => _page(db, query, format?.name, sort, limit, offset));
 
+  Future<Book?> continueReading() => _store.read(_continueReading);
+
+  Future<List<({Book book, String? encoded})>> comicsMissingSeries(int after) =>
+      _store.read(
+        (db) => [
+          for (final row in db.select(
+            '''SELECT $bookColumns, publication_metadata FROM books
+          WHERE id > ? AND format IN ('cbz', 'cbr')
+          AND (publication_metadata ->> '\$.comic_inspected') IS NOT 1
+          AND NOT EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash)
+          ORDER BY id LIMIT 50''',
+            [after],
+          ))
+            (
+              book: bookFromRow(row),
+              encoded: row['publication_metadata'] as String?,
+            ),
+        ],
+      );
+
   /// Record a referenced import of [path], or ask for its metadata first.
   Future<CommitOutcome> commitReferenced(
     String path,
@@ -484,14 +504,16 @@ LibraryPage _page(
     books,
     hasMore: rows.length > limit,
     bookCount: db.select('SELECT count(*) FROM books').first.columnAt(0) as int,
-    continueReading: db
-        .select('''SELECT $bookColumns FROM books
-             WHERE last_read IS NOT NULL AND progress < 1.0
-             ORDER BY last_read DESC, id DESC LIMIT 1''')
-        .map(bookFromRow)
-        .firstOrNull,
+    continueReading: _continueReading(db),
   );
 }
+
+Book? _continueReading(Database db) => db
+    .select('''SELECT $bookColumns FROM books
+  WHERE last_read IS NOT NULL AND progress < 1.0
+  ORDER BY last_read DESC, id DESC LIMIT 1''')
+    .map(bookFromRow)
+    .firstOrNull;
 
 /// Each [LibrarySort] as an `ORDER BY` clause. Every one ends on the id, so
 /// paging through equal keys neither repeats nor skips a book.

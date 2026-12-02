@@ -1,5 +1,9 @@
 part of 'controller.dart';
 
+final class _LibrarySeriesBackfilled extends LibraryMessage {
+  const _LibrarySeriesBackfilled();
+}
+
 final class LibrarySeriesSelected extends LibraryMessage {
   const LibrarySeriesSelected(this.series);
   final SeriesSummary? series;

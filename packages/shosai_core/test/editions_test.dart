@@ -210,7 +210,7 @@ void main() {
             embedded: writer.isNotEmpty,
             format: 'cbz',
             volume: run,
-            comicSeries: 'Field Notes',
+            comicSeries: run == '2' ? 'Voyage' : 'Field Notes',
             comicNumber: issue,
           );
         }
@@ -226,6 +226,13 @@ void main() {
       final merged = await other.page(sources: [], groupSeries: true);
       expect(merged.series.values.single.id, ids.first);
       expect(merged.series.values.single.memberCount, 4);
+      final canonical = merged.series.values.single.id.contains('voyage')
+          ? 'Voyage'
+          : 'Field Notes';
+      expect(
+        (await other.page(sources: [], query: canonical)).editions,
+        hasLength(4),
+      );
       final chapters = await other.page(sources: [], seriesId: ids.first);
       expect(chapters.chapterPositions.values, [
         '2.02',
@@ -292,6 +299,25 @@ void main() {
       expect(
         await shelf.find(id: source.id, sourceLocations: ['test']),
         isNull,
+      );
+    },
+  );
+
+  test(
+    'known ComicInfo issue numbers prevent edition grouping without a series',
+    () async {
+      final first = await book(format: 'cbz', comicNumber: '1.10');
+      final second = await book(format: 'cbz', comicNumber: '1.02');
+      await book(format: 'pdf');
+      final page = await shelf.page(sources: [], groupSeries: true);
+      expect(page.series, isEmpty);
+      expect(
+        page.editions.where(
+          (edition) => edition.files.any(
+            (file) => file.book?.id == first.id || file.book?.id == second.id,
+          ),
+        ),
+        hasLength(2),
       );
     },
   );

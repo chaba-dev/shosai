@@ -15,6 +15,7 @@ import 'package:shosai_core/shosai_core.dart'
         CancellationToken,
         CancellationCheck,
         LocationFailure;
+import 'package:shosai_flutter/core/core_records.dart' show ApplicationBridge;
 import 'package:shosai_flutter/android_document_import_adapter.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
@@ -225,6 +226,13 @@ class LibraryController implements Listenable {
     }
     switch (message) {
       case LibraryStarted():
+        if (_bridge case final ApplicationBridge bridge) {
+          unawaited(
+            bridge.seriesBackfill.then((_) {
+              dispatch(const _LibrarySeriesBackfilled());
+            }),
+          );
+        }
         _retryCleanup();
         _sourcesScannedAt = _now();
         _load();
@@ -254,6 +262,8 @@ class LibraryController implements Listenable {
         _coverFailures.clear();
         _emit(_model.copyWith(coverRevision: _model.coverRevision + 1));
         _load(refreshSources: true);
+      case _LibrarySeriesBackfilled():
+        if (_model.loaded) _pendingPreviewRefresh = _previewPass;
       case LibraryMoreRequested():
         // The scroll trigger can fire again before the model it was built with
         // is replaced, so the request is refused while a load is in flight:
@@ -759,6 +769,12 @@ class LibraryController implements Listenable {
         }
       case _LibrarySourcePreviewed(:final file):
         if (_closing || message.pass != _previewPass) break;
+        // A pending comic cover belongs to the reconciled shelf, not the
+        // provisional chapter card that happened to receive its metadata.
+        if (_bridge is LibraryEditionsHost &&
+            file.preview?.coverPending == true) {
+          break;
+        }
         // A cover asked for before the file was read was not there yet.
         _coverFailures.remove(file.locator);
         if (_coverCache.remove(file.locator) case final stale?) {
@@ -1164,14 +1180,18 @@ class LibraryController implements Listenable {
           sourceFiles.sort(
             (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
           );
-          var page = await _records.libraryPage(
-            query: query,
-            format: format,
-            sort: pageSort,
-            limit: libraryPageSize,
-            offset: offset,
-            cancellationId: cancellation,
-          );
+          var page = host is ApplicationBridge
+              ? activeSeries == null
+                    ? await host.editionHero(cancellation)
+                    : const FlutterLibraryPage(books: [], hasMore: false)
+              : await _records.libraryPage(
+                  query: query,
+                  format: format,
+                  sort: pageSort,
+                  limit: libraryPageSize,
+                  offset: offset,
+                  cancellationId: cancellation,
+                );
           List<BookEdition>? editions;
           final series = <String, SeriesSummary>{};
           final chapterPositions = <String, String>{};

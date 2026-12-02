@@ -28,6 +28,7 @@ final class PublicationMetadata {
     this.volume,
     this.comicSeries,
     this.comicNumber,
+    this.comicInspected = false,
     this.genreStrings,
     this.genres,
     this.otherGenres = const [],
@@ -41,6 +42,23 @@ final class PublicationMetadata {
   final String? volume;
   final String? comicSeries;
   final String? comicNumber;
+  final bool comicInspected;
+
+  PublicationMetadata withComicInfo(PublicationMetadata comic) =>
+      PublicationMetadata(
+        title: title,
+        contributors: comic.contributors,
+        identifiers: identifiers,
+        language: language,
+        edition: edition,
+        volume: comic.volume,
+        comicSeries: comic.comicSeries,
+        comicNumber: comic.comicNumber,
+        comicInspected: true,
+        genreStrings: genreStrings,
+        genres: genres,
+        otherGenres: otherGenres,
+      );
 
   /// The file's own genre metadata (RFD 25), as [genreStrings] keeps it, or
   /// null when the file was read before genre metadata was kept.
@@ -84,6 +102,7 @@ final class PublicationMetadata {
     volume: volume,
     comicSeries: comicSeries,
     comicNumber: comicNumber,
+    comicInspected: comicInspected,
     genreStrings: genreStrings,
     genres: genres,
     otherGenres: otherGenres,
@@ -100,6 +119,7 @@ final class PublicationMetadata {
     'volume': volume,
     if (comicSeries != null) 'comic_series': comicSeries,
     if (comicNumber != null) 'comic_number': comicNumber,
+    if (comicInspected) 'comic_inspected': true,
     if (genreStrings case final strings?)
       'genre_strings': [
         for (final s in strings) {'field': s.field.name, 'value': s.value},
@@ -157,6 +177,7 @@ final class PublicationMetadata {
       volume: value['volume'] as String?,
       comicSeries: value['comic_series'] as String?,
       comicNumber: value['comic_number'] as String?,
+      comicInspected: value['comic_inspected'] == true,
       genreStrings: switch (value['genre_strings']) {
         final List strings => [
           for (final s in strings)

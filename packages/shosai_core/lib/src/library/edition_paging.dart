@@ -110,14 +110,14 @@ EditionPage _indexedPage(
     LibrarySort.title => 'title, id',
   };
   final folds = groupSeries && needle.isEmpty && format == null;
-  if (folds || seriesId != null) _reconcileSeries(db);
+  if (folds || seriesId != null || needle.isNotEmpty) _reconcileSeries(db);
   if (needle.isNotEmpty) {
     conditions[conditions.length - 1] = '''(${conditions.last} OR
-      id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0))''';
-    arguments.add(needle);
-  }
-  if (folds && seriesId == null) {
-    conditions.add('id NOT IN (SELECT edition_id FROM series_folded_editions)');
+      id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
+      id IN (SELECT edition_id FROM series_chapters WHERE series_id IN (
+        SELECT identity FROM series_evidence WHERE instr(search_name, ?) > 0
+      )))''';
+    arguments.addAll([needle, needle]);
   }
   final rows = seriesId != null
       ? db.select(
@@ -131,7 +131,8 @@ EditionPage _indexedPage(
       : db.select(
           '''WITH visible AS MATERIALIZED (
       SELECT id AS edition_id, NULL AS series_id, title, author, missing_author, recent, id
-      FROM edition_pages ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
+      FROM ${folds ? 'series_standalone' : 'edition_pages'}
+      ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
       ${folds ? '''UNION ALL
         SELECT representative, id, title, author, missing_author, recent, id FROM series_cards''' : ''}
       ORDER BY $order LIMIT ? OFFSET ?

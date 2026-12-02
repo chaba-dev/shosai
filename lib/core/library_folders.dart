@@ -1149,12 +1149,19 @@ final class LibraryFolders {
     if (stored != null || file == null || file.preview?.coverPending != true) {
       return stored;
     }
+    SourcePreview? completed;
     await previewSourceFiles(
       [file],
-      onPreviewed: (_) {},
+      onPreviewed: (result) => completed = result.preview,
       coverOnly: true,
       concurrency: 1,
     );
+    if (completed == null) {
+      throw const CoreException(
+        CoreErrorKind.inaccessible,
+        'Cover preview did not finish.',
+      );
+    }
     return _locations.previewCover(locator);
   }
 

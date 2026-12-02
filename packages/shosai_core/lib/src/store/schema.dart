@@ -739,7 +739,12 @@ CREATE TABLE series_cards (
 CREATE INDEX series_cards_title ON series_cards(title, id);
 CREATE INDEX series_cards_author ON series_cards(missing_author, author, title, id);
 CREATE INDEX series_cards_recent ON series_cards(recent DESC, title, id);
-CREATE TABLE series_folded_editions (edition_id TEXT PRIMARY KEY);
+CREATE TABLE series_standalone (
+    id TEXT PRIMARY KEY, title BLOB, author BLOB, missing_author INTEGER, recent TEXT
+);
+CREATE INDEX series_standalone_title ON series_standalone(title, id);
+CREATE INDEX series_standalone_author ON series_standalone(missing_author, author, title, id);
+CREATE INDEX series_standalone_recent ON series_standalone(recent DESC, title, id);
 CREATE TABLE series_generation (value INTEGER NOT NULL);
 INSERT INTO series_generation VALUES (-1);
 CREATE TRIGGER series_evidence_delete AFTER DELETE ON edition_pages BEGIN

@@ -184,6 +184,55 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
+  test(
+    'startup backfills admitted local comics with pre-series metadata',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final sample = ZipDecoder().decodeBytes(
+        File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+      );
+      final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+      for (final issue in [1, 2]) {
+        final archive = Archive()
+          ..addFile(ArchiveFile('01.png', image.size, image.content))
+          ..addFile(
+            ArchiveFile.string(
+              'ComicInfo.xml',
+              '<ComicInfo><Series>Legacy Trails</Series>'
+                  '<Number>$issue</Number><Writer>Ada Lee</Writer></ComicInfo>',
+            ),
+          );
+        final file = File('${directory.path}/$issue.cbz')
+          ..writeAsBytesSync(ZipEncoder().encode(archive));
+        expect(
+          (await data.library.importFile(file.path, managed: false)).book,
+          isNotNull,
+        );
+      }
+      await data.store.transaction(
+        (db) => db.execute(
+          '''UPDATE books SET publication_metadata =
+      json_remove(publication_metadata, '\$.comic_series', '\$.comic_number', '\$.comic_inspected')''',
+        ),
+      );
+      expect(
+        (await shelf.page(sources: [], groupSeries: true)).series,
+        isEmpty,
+      );
+      await data.close();
+      dataClosed = true;
+      data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
+      dataClosed = false;
+      final bridge = ApplicationBridge(data);
+      await bridge.seriesBackfill;
+      final page = await bridge.editions.page(sources: [], groupSeries: true);
+      expect(page.series.values.single.name, 'Legacy Trails');
+      expect(page.series.values.single.memberCount, 2);
+      bridge.dispose();
+      await bridge.drain();
+    },
+  );
+
   for (final dark in [false, true]) {
     testWidgets('ComicInfo series opens a separate shelf (dark=$dark)', (
       tester,
@@ -219,14 +268,7 @@ void main() {
             'grant': source.path,
           }),
         );
-        final files = await data.folders.discover();
-        await data.folders.previewSourceFiles(files, onPreviewed: (_) {});
-        final previews = await data.locations.previews();
-        expect(previews, hasLength(6));
-        expect(
-          previews.values.every((p) => p.coverPending && !p.hasCover),
-          isTrue,
-        );
+        expect(await data.locations.previews(), isEmpty);
       });
       final name = find.text('Mountain Trails');
       final bridge = ApplicationBridge(data);

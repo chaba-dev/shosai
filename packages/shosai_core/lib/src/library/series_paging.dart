@@ -18,24 +18,26 @@ final class SeriesSummary {
   final int finishedCount;
 }
 
-String _seriesText(String value) => caseFold(normalizeQuoteV1(value));
+String? _seriesText(String value) {
+  try {
+    return caseFold(normalizeQuoteV1(value));
+  } on CoreException catch (error) {
+    if (error.kind != CoreErrorKind.limitExceeded) rethrow;
+    return null;
+  }
+}
 
 String? _comicIdentity(PublicationMetadata facts) {
   final name = _seriesText(facts.comicSeries ?? '');
+  final run = _seriesText(facts.volume ?? '');
+  if (name == null || name.isEmpty || run == null) return null;
+  final normalizedCreators = facts.contributors.map(_seriesText).toList();
+  if (normalizedCreators.contains(null)) return null;
   final creators =
-      facts.contributors
-          .map(_seriesText)
-          .where((s) => s.isNotEmpty)
-          .toSet()
-          .toList()
+      normalizedCreators.nonNulls.where((s) => s.isNotEmpty).toSet().toList()
         ..sort();
-  if (name.isEmpty || creators.isEmpty) return null;
-  return jsonEncode([
-    'comicinfo',
-    name,
-    creators,
-    _seriesText(facts.volume ?? ''),
-  ]);
+  if (creators.isEmpty) return null;
+  return jsonEncode(['comicinfo', name, creators, run]);
 }
 
 final _decimal = RegExp(r'^([+-]?)([0-9]*)(?:\.([0-9]+))?$');
@@ -57,14 +59,19 @@ String? _decimalKey(String? raw) {
 }
 
 bool _differentComicIssues(PublicationMetadata a, PublicationMetadata b) {
-  if (a.comicSeries == null || b.comicSeries == null) return false;
-  if (_seriesText(a.comicSeries!) != _seriesText(b.comicSeries!)) return true;
+  final leftSeries = a.comicSeries == null ? null : _seriesText(a.comicSeries!);
+  final rightSeries = b.comicSeries == null
+      ? null
+      : _seriesText(b.comicSeries!);
+  if (leftSeries != null && rightSeries != null && leftSeries != rightSeries) {
+    return true;
+  }
   final left = a.comicNumber;
   final right = b.comicNumber;
   return left != null &&
       right != null &&
-      (_decimalKey(left) ?? _seriesText(left)) !=
-          (_decimalKey(right) ?? _seriesText(right));
+      (_decimalKey(left) ?? _seriesText(left) ?? left) !=
+          (_decimalKey(right) ?? _seriesText(right) ?? right);
 }
 
 void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
@@ -84,7 +91,7 @@ void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
     final keys = numbers.map((n) => _decimalKey(n) ?? 'unknown:$n').toSet();
     final sorted = numbers.toList()..sort();
     final position = sorted.isEmpty ? null : sorted.join(' / ');
-    final lastRead = files
+    final lastRead = edition.files
         .map((f) => f.book?.lastRead)
         .nonNulls
         .fold<String?>(
@@ -104,7 +111,7 @@ void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
         _sortBytes(title),
         files.map((f) => f.key).reduce((a, b) => a.compareTo(b) < 0 ? a : b),
         lastRead,
-        files.any((f) => (f.book?.progress ?? 0) >= 1) ? 1 : 0,
+        edition.files.any((f) => (f.book?.progress ?? 0) >= 1) ? 1 : 0,
       ],
     );
   }
@@ -120,7 +127,7 @@ void _reconcileSeries(Database db) {
   db.execute('''
     DELETE FROM series_chapters;
     DELETE FROM series_cards;
-    DELETE FROM series_folded_editions;
+    DELETE FROM series_standalone;
     INSERT INTO series_chapters
     WITH chapters AS (SELECT coalesce(a.target, e.identity) AS series_id, e.edition_id,
            CASE WHEN count(DISTINCT e.position_key) <= 1 AND
@@ -170,14 +177,16 @@ void _reconcileSeries(Database db) {
         (SELECT count(*) FROM series_chapters c WHERE c.series_id = r.series_id),
         r.read_count, CAST(lower(n.name) AS BLOB), r.first_author, r.first_missing_author, r.shelf_recent
       FROM ranked r JOIN names n ON n.id = r.series_id WHERE r.cover_rank = 1 AND r.assigned >= 2;
-    INSERT INTO series_folded_editions
-      SELECT edition_id FROM series_assignment a JOIN series_cards s ON s.id = a.series_id;
+    INSERT INTO series_standalone
+      SELECT p.id, p.title, p.author, p.missing_author, p.recent FROM edition_pages p
+      WHERE NOT EXISTS (SELECT 1 FROM series_assignment a JOIN series_cards s
+        ON s.id = a.series_id WHERE a.edition_id = p.id);
     UPDATE series_generation SET value = (SELECT generation FROM edition_page_state);
   ''');
   // Match the edition shelf's UTF-16 sort keys, including non-ASCII names.
   for (final row in db.select('SELECT id, name FROM series_cards')) {
     db.execute('UPDATE series_cards SET title = ? WHERE id = ?', [
-      _sortBytes(_seriesText(row['name'] as String)),
+      _sortBytes(_seriesText(row['name'] as String)!),
       row['id'],
     ]);
   }

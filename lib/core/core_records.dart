@@ -87,11 +87,17 @@ final class ShosaiCore {
         .refreshGenres(cancellation: core._genreCancellation)
         // A failed pass leaves the remaining books for the next start.
         .catchError((Object _) {});
+    core._seriesBackfill = core._genreRefresh.then(
+      (_) => library
+          .backfillComicSeries(core._genreCancellation)
+          .catchError((Object _) {}),
+    );
     return core;
   }
 
   final _genreCancellation = CancellationToken();
   Future<void> _genreRefresh = Future.value();
+  Future<void> _seriesBackfill = Future.value();
 
   final Store store;
   final Library library;
@@ -147,7 +153,7 @@ final class ShosaiCore {
   /// bridge uses the core: [CoreOwner.close] does, after its bridges drain.
   Future<void> close() async {
     _genreCancellation.cancel();
-    await _genreRefresh;
+    await _seriesBackfill;
     try {
       await catalog.close();
       await folders.close();
@@ -1527,6 +1533,33 @@ final class ApplicationBridge
 
   @override
   LibraryEditions get editions => LibraryEditions(records._core.store);
+
+  Future<void> get seriesBackfill => records._core._seriesBackfill;
+
+  Future<FlutterLibraryPage> editionHero(BigInt cancellationId) =>
+      records._guard(() async {
+        final cancellation = records._token(cancellationId);
+        cancellation.throwIfCancelled();
+        final selected = await records._core.library.continueReading();
+        if (selected == null)
+          return const FlutterLibraryPage(books: [], hasMore: false);
+        final book = await records._classifyBook(
+          selected,
+          cancellation,
+          localOnly: true,
+        );
+        final notes = await records._core.annotations.summary(book.id);
+        cancellation.throwIfCancelled();
+        return FlutterLibraryPage(
+          books: const [],
+          hasMore: false,
+          continueReading: _libraryBook(book),
+          continueReadingNotes: FlutterNotesSummary(
+            count: notes.count,
+            latest: notes.latest,
+          ),
+        );
+      });
 
   @override
   Future<EditionPage> editionPage({

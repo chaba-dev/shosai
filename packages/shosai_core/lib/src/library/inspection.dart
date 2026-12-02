@@ -340,9 +340,13 @@ PublicationMetadata _publication(EpubInspection inspection) =>
 /// as the cover. File-backed ZIP and RAR archives are indexed in parts;
 /// solid RAR extraction may decode entries preceding the cover or metadata.
 final class CbzInspector implements BookInspector {
-  const CbzInspector({this.limits = const CbzLimits()});
+  const CbzInspector({
+    this.limits = const CbzLimits(),
+    this.includeCover = true,
+  });
 
   final CbzLimits limits;
+  final bool includeCover;
 
   @override
   Future<BookMetadata> inspect(
@@ -364,6 +368,7 @@ final class CbzInspector implements BookInspector {
         CbzFileSource(file, size),
         limits,
         cancellation,
+        includeCover: includeCover,
       );
     } on FileSystemException catch (error) {
       throw CoreException(
@@ -466,6 +471,7 @@ Future<BookMetadata> _inspectComic(
         volume: info.volume,
         comicSeries: info.series,
         comicNumber: info.number,
+        comicInspected: true,
         genreStrings: genreStrings(
           genre: info.genre,
           tags: info.tags,
