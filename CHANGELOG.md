@@ -116,6 +116,7 @@ All notable changes to this project will be documented in this file.
 - *(settings)* Keep 18+ books out of sight until the reader chooses (#434)
 - *(settings)* Show Settings as one page with a desktop section index (#435)
 - *(genres)* Bundle the catalog's 190-row alias table and reworded taxonomy (#443)
+- *(reader)* Add a Slide page turn beside Flip (#445)
 
 ### 🐛 Bug Fixes
 
