@@ -12,18 +12,108 @@ PdfTextLine line(double top, double bottom, {String text = 'Original text'}) =>
       end: text.length,
     );
 
-PdfStripPage page(List<PdfReadingRegion> regions, {int columns = 2}) =>
-    PdfStripPage(
-      PdfPageGeometry(
-        width: 300,
-        height: 400,
-        lines: regions.expand((r) => r.lines).toList(),
-        images: const [],
-      ),
-      PdfColumnPage(columnCount: columns, regions: regions),
-    );
+PdfStripPage page(
+  List<PdfReadingRegion> regions, {
+  int columns = 2,
+  double width = 300,
+  double height = 400,
+}) => PdfStripPage(
+  PdfPageGeometry(
+    width: width,
+    height: height,
+    lines: regions.expand((r) => r.lines).toList(),
+    images: const [],
+  ),
+  PdfColumnPage(columnCount: columns, regions: regions),
+);
 
 void main() {
+  test('continuous windows keep rounded crops inside their source regions', () {
+    final regions = [
+      const PdfRect(0, 0, 760, 1200),
+      const PdfRect(17, 23, 777, 1223),
+    ];
+    for (final bounds in regions) {
+      final scanned = page(
+        [PdfReadingRegion(kind: PdfRegionKind.page, bounds: bounds)],
+        columns: 0,
+        width: bounds.right,
+        height: bounds.bottom,
+      );
+      final cover = page(
+        [
+          PdfReadingRegion(
+            kind: PdfRegionKind.page,
+            bounds: const PdfRect(0, 0, 270, 360),
+          ),
+        ],
+        columns: 0,
+        width: 270,
+        height: 360,
+      );
+      for (final width in [318.0, 358.0, 398.0]) {
+        final screen = layoutPdfColumnWindow(
+          pages: {0: cover, for (var p = 1; p < 6; p++) p: scanned},
+          pageCount: 6,
+          position: const PdfStripPosition(1),
+          width: width,
+          height: 800,
+          density: 3,
+        );
+        expect(screen.needsPage, isNull);
+        for (final piece in screen.pieces) {
+          final region = piece.page == 0
+              ? const PdfRect(0, 0, 270, 360)
+              : bounds;
+          expect(piece.source.left, region.left);
+          expect(piece.source.right, region.right);
+          expect(piece.source.top, greaterThanOrEqualTo(region.top));
+          expect(piece.source.bottom, lessThanOrEqualTo(region.bottom));
+          expect(piece.source.height, greaterThan(0));
+        }
+      }
+    }
+    // A restored point can leave only a round-off-sized cover sliver in
+    // overscan. It must not become an empty crop that blocks the whole strip.
+    final cover = page(
+      [
+        PdfReadingRegion(
+          kind: PdfRegionKind.page,
+          bounds: const PdfRect(0, 0, 760, 1200),
+        ),
+      ],
+      columns: 0,
+      width: 760,
+      height: 1200,
+    );
+    final narrow = page(
+      [
+        PdfReadingRegion(
+          kind: PdfRegionKind.page,
+          bounds: const PdfRect(0, 0, 250, 720),
+        ),
+      ],
+      columns: 0,
+      width: 250,
+      height: 720,
+    );
+    final restored = layoutPdfColumnWindow(
+      pages: {0: cover, for (var p = 1; p < 6; p++) p: narrow},
+      pageCount: 6,
+      position: const PdfStripPosition(1, y: 500),
+      width: 305,
+      height: 638,
+      density: 3,
+    );
+    expect(restored.needsPage, isNull);
+    expect(restored.pieces.every((piece) => piece.source.height > 0), isTrue);
+    final target = restored.pieces.singleWhere((piece) => piece.page == 1);
+    expect(
+      target.toPage(target.left, restored.viewportTop).y,
+      closeTo(500, 1e-8),
+    );
+  });
+
   test('continuous overflow reduces overscan, not crop or document scale', () {
     final wide = page([
       PdfReadingRegion(
