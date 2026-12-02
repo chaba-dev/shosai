@@ -117,6 +117,8 @@ All notable changes to this project will be documented in this file.
 - *(settings)* Show Settings as one page with a desktop section index (#435)
 - *(genres)* Bundle the catalog's 190-row alias table and reworded taxonomy (#443)
 - *(reader)* Add a Slide page turn beside Flip (#445)
+- *(library)* Group comic series and page chapters separately (#438)
+- *(library)* Group a creator-less ComicInfo series in one tap (#441)
 
 ### 🐛 Bug Fixes
 
