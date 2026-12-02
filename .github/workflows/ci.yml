@@ -97,7 +97,16 @@ jobs:
       # Cache Nix outputs, not Flutter hook state. The hook remains offline
       # and verifies the archive against the shared manifest after a restore.
       - uses: ./.github/actions/pdfium-archives
-      - run: nix develop .#ci --command make test-app
+      - name: Run all Flutter tests using the available CPUs
+        run: |
+          nix develop .#ci --command python3 - <<'PY'
+          import os
+          os.execvp("flutter", ["flutter", "test", f"--concurrency={os.process_cpu_count()}"])
+          PY
+      - name: Run all Dart package suites
+        # Keep running these independent suites when the Flutter tests fail.
+        if: ${{ !cancelled() }}
+        run: nix develop .#ci --command make test-packages
       - name: Capture failed golden comparisons
         if: failure()
         uses: actions/upload-artifact@v4

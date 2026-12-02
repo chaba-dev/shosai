@@ -221,8 +221,6 @@
           # Synthetic password/permission PDF fixtures for the engine tests
           qpdf
 
-          # Identity-based build configuration, without exported cloud keys
-          google-cloud-sdk
           python3
           # Offline catalog import and scheduled refresh automation
           gzip
@@ -241,6 +239,9 @@
           androidSdk
           git-cliff
           jujutsu
+
+          # Identity-based release configuration; CI needs no cloud credentials.
+          google-cloud-sdk
 
           # LSP
           nodePackages.yaml-language-server

@@ -331,6 +331,15 @@ void main() {
         );
       }
       final limit = find.byKey(const ValueKey('settings-storage-limit'));
+      // SQLite reads finish on the real event loop, not after a fixed
+      // number of frames. Wait for the control before trying to scroll it.
+      for (var i = 0; i < 100 && limit.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(limit, findsOneWidget);
       await tester.ensureVisible(limit);
       await settle();
       expect(
