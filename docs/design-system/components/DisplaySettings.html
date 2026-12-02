@@ -17,6 +17,7 @@ body { margin: 0; background: var(--canvas); }
 <div class="sh demo">
   <div class="col"><span class="cap">EPUB</span><div class="sh-popover" role="dialog" aria-label="Display settings">
     <div class="sh-field"><span class="sh-field__label">Page theme</span><div class="sh-themes"><button class="sh-theme sh-theme--paper" aria-pressed="true"><b>Aa</b>Paper</button><button class="sh-theme sh-theme--sepia" aria-pressed="false"><b>Aa</b>Sepia</button><button class="sh-theme sh-theme--night" aria-pressed="false"><b>Aa</b>Night</button></div></div>
+    <div class="sh-field"><span class="sh-field__label">Page turn</span><div class="sh-seg" role="group" aria-label="Page turn"><button aria-pressed="true">Flip</button><button aria-pressed="false">Slide</button><button aria-pressed="false">None</button></div></div>
     <div class="sh-field"><span class="sh-field__label">Text size</span><div class="sh-stepper"><button class="sh-btn sh-btn--icon sh-btn--secondary" aria-label="Smaller"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><output>100%</output><button class="sh-btn sh-btn--icon sh-btn--secondary" aria-label="Larger"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div><span class="sh-field__hint">Pages reflow; your place is kept.</span></div>
     <div class="sh-field"><span class="sh-field__label">Pages</span><div class="sh-seg" role="group" aria-label="Pages"><button aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="20" x="6" y="2" rx="2"/></svg>One</button><button aria-pressed="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>Two</button></div></div>
     <div class="sh-field"><span class="sh-field__label">Font</span><div class="sh-seg" role="group" aria-label="Font"><button aria-pressed="true">Book’s own</button><button aria-pressed="false">Serif</button><button aria-pressed="false">Sans</button></div></div>
@@ -24,6 +25,7 @@ body { margin: 0; background: var(--canvas); }
   </div></div>
   <div class="col"><span class="cap">PDF</span><div class="sh-popover" role="dialog" aria-label="Display settings">
     <div class="sh-field"><span class="sh-field__label">Page theme</span><div class="sh-themes"><button class="sh-theme sh-theme--paper" aria-pressed="true"><b>Aa</b>Paper</button><button class="sh-theme sh-theme--sepia" aria-pressed="false"><b>Aa</b>Sepia</button><button class="sh-theme sh-theme--night" aria-pressed="false"><b>Aa</b>Night</button></div></div>
+    <div class="sh-field"><span class="sh-field__label">Page turn</span><div class="sh-seg" role="group" aria-label="Page turn"><button aria-pressed="true">Flip</button><button aria-pressed="false">Slide</button><button aria-pressed="false">None</button></div></div>
     <div class="sh-field"><span class="sh-field__label">Zoom</span><div class="sh-seg" role="group" aria-label="PDF fit"><button aria-pressed="true">Columns</button><button aria-pressed="false">Fit width</button><button aria-pressed="false">Fit page</button></div><div class="sh-stepper" id="pdf-size"><button class="sh-btn sh-btn--icon sh-btn--secondary" aria-label="Smaller"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><output>100% · max</output><button class="sh-btn sh-btn--icon sh-btn--secondary" aria-label="Larger" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div><span class="sh-field__hint">Columns fit at most 100%. Pinch figures and fallback pages for sharp detail.</span></div>
     <div class="sh-field"><span class="sh-field__label">Pages</span><div class="sh-seg" role="group" aria-label="Pages"><button aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="20" x="6" y="2" rx="2"/></svg>One</button><button aria-pressed="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>Two</button></div></div>
     
@@ -31,8 +33,8 @@ body { margin: 0; background: var(--canvas); }
   </div></div>
 </div>
 <details class="sh" style="padding:24px">
-  <summary>Native Linux reader · narrow Display sheet</summary>
-  <img src="images/columns-display.jpg" width="330" style="max-width:100%;height:auto" alt="Native Columns Display sheet with Columns, Fit width, Fit page, size steps and Page animations">
+  <summary>Native Linux reader · narrow Display sheet (captured before Page turn replaced Page animations)</summary>
+  <img src="images/columns-display.jpg" width="330" style="max-width:100%;height:auto" alt="Native Columns Display sheet with Columns, Fit width, Fit page, size steps and the former Page animations switch, now Page turn">
 </details>
 <script>
 var size = 100;

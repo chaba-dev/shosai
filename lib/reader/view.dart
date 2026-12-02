@@ -337,6 +337,16 @@ class _ReaderScreenState extends State<ReaderScreen>
         !_controller.model.zonesHintDismissed) {
       _controller.dispatch(const ReaderZonesHintDismissed(persist: false));
     }
+    if (_controllerInitialized &&
+        settings != null &&
+        oldWidget.initialSettings?.pageTurn != settings.pageTurn) {
+      _controller.dispatch(
+        ReaderTypographyChanged(
+          pageTurn: settings.pageTurn,
+          fromSettings: true,
+        ),
+      );
+    }
     if (!identical(oldWidget.placeRequests, widget.placeRequests)) {
       _releasePlaceRequests(oldWidget.placeRequests);
       widget.placeRequests
@@ -827,7 +837,7 @@ class _ReaderScreenState extends State<ReaderScreen>
           ? zoom
           : baseScale,
       twoPages: settings?.twoPages ?? true,
-      animations: settings?.animations ?? true,
+      pageTurn: settings?.pageTurn ?? FlutterPageTurn.flip,
       progress: settings?.progress ?? FlutterReaderProgress.page,
     );
   }

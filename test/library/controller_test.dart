@@ -688,7 +688,7 @@ void main() {
   );
 
   test(
-    'the Pages and animations settings are saved with the settings',
+    'the Pages and Page turn settings are saved with the settings',
     () async {
       final bridge = _StubLibraryBridge();
       final controller = _controller(bridge);
@@ -700,19 +700,25 @@ void main() {
       );
       await _settle();
 
-      expect(controller.model.settings?.animations, isTrue);
+      expect(controller.model.settings?.pageTurn, FlutterPageTurn.flip);
       controller.dispatch(
-        const LibraryDisplayChanged(twoPages: false, animations: false),
+        const LibraryDisplayChanged(
+          twoPages: false,
+          pageTurn: FlutterPageTurn.none,
+        ),
       );
       await _settle();
       expect(controller.model.settings?.twoPages, isFalse);
       expect(bridge.savedSettings.single.twoPages, isFalse);
-      expect(controller.model.settings?.animations, isFalse);
-      expect(bridge.savedSettings.single.animations, isFalse);
+      expect(controller.model.settings?.pageTurn, FlutterPageTurn.none);
+      expect(bridge.savedSettings.single.pageTurn, FlutterPageTurn.none);
 
       // The setting already in place is not saved again.
       controller.dispatch(
-        const LibraryDisplayChanged(twoPages: false, animations: false),
+        const LibraryDisplayChanged(
+          twoPages: false,
+          pageTurn: FlutterPageTurn.none,
+        ),
       );
       await _settle();
       expect(bridge.savedSettings, hasLength(1));

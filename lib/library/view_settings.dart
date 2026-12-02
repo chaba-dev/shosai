@@ -663,6 +663,21 @@ class _ReadingSettings extends StatelessWidget {
             ),
             _SettingRow(
               layout: layout,
+              label: l10n.readerPageTurn,
+              control: ShellSegmentedControl<FlutterPageTurn>(
+                label: l10n.readerPageTurn,
+                touch: touch,
+                segments: [
+                  for (final turn in FlutterPageTurn.values)
+                    (value: turn, label: readerPageTurnLabel(l10n, turn)),
+                ],
+                selected: value.pageTurn,
+                onSelected: (pageTurn) =>
+                    onChanged(value.copyWith(pageTurn: pageTurn)),
+              ),
+            ),
+            _SettingRow(
+              layout: layout,
               label: l10n.readerTextSize,
               hint: l10n.settingsTextSizeHint,
               control: SizedBox(
@@ -751,13 +766,6 @@ class _ReadingSettings extends StatelessWidget {
                 onSelected: (progress) =>
                     onChanged(value.copyWith(progress: progress)),
               ),
-            ),
-            _SettingToggle(
-              layout: layout,
-              label: l10n.readerPageAnimations,
-              value: value.animations,
-              onChanged: (animations) =>
-                  onChanged(value.copyWith(animations: animations)),
             ),
             _SettingToggle(
               layout: layout,

@@ -84,7 +84,7 @@ final class LibraryDisplayChanged extends LibraryMessage {
     this.fontSize,
     this.lineSpacing,
     this.twoPages,
-    this.animations,
+    this.pageTurn,
     this.progress,
     this.zonesHintDismissed,
   });
@@ -92,7 +92,7 @@ final class LibraryDisplayChanged extends LibraryMessage {
   final double? fontSize;
   final double? lineSpacing;
   final bool? twoPages;
-  final bool? animations;
+  final FlutterPageTurn? pageTurn;
   final FlutterReaderProgress? progress;
   final bool? zonesHintDismissed;
 }

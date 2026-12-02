@@ -1317,80 +1317,94 @@ void main() {
       });
     }
 
-    for (final rtl in [false, true]) {
+    for (final (rtl, slide) in [
+      (false, false),
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
       for (final motion in ['on', 'off', 'disabled', 'reduced']) {
-        testWidgets('PDF page motion follows direction ($rtl, $motion)', (
-          tester,
-        ) async {
-          _setView(tester, const Size(390, 844));
-          tester.platformDispatcher.accessibilityFeaturesTestValue =
-              FakeAccessibilityFeatures(
-                disableAnimations: motion == 'disabled',
-                reduceMotion: motion == 'reduced',
-              );
-          addTearDown(
-            tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-          );
-          await _open(
-            tester,
-            _reader(
-              bridge: _ChromeBridge(rightToLeft: rtl),
-              initialPath: '/books/atlas.pdf',
-              settings: _epub.copyWith(animations: motion != 'off'),
-            ),
-          );
-          await tester.pumpAndSettle();
-          final surface = find.byKey(
-            const ValueKey('reader-selection-surface'),
-          );
-          final resting = tester.getTopLeft(surface).dx;
-          for (final forward in [true, false]) {
-            final rect = tester.getRect(
-              find.byKey(const ValueKey('reader-stage')),
+        testWidgets(
+          'PDF page motion follows direction ($rtl, $slide, $motion)',
+          (tester) async {
+            _setView(tester, const Size(390, 844));
+            tester.platformDispatcher.accessibilityFeaturesTestValue =
+                FakeAccessibilityFeatures(
+                  disableAnimations: motion == 'disabled',
+                  reduceMotion: motion == 'reduced',
+                );
+            addTearDown(
+              tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
             );
-            final right = forward != rtl;
-            await tester.tapAt(
-              Offset(
-                rect.left + rect.width * (right ? .85 : .15),
-                rect.center.dy,
+            await _open(
+              tester,
+              _reader(
+                bridge: _ChromeBridge(rightToLeft: rtl),
+                initialPath: '/books/atlas.pdf',
+                settings: _epub.copyWith(
+                  pageTurn: motion == 'off'
+                      ? FlutterPageTurn.none
+                      : slide
+                      ? FlutterPageTurn.slide
+                      : FlutterPageTurn.flip,
+                ),
               ),
             );
-            await tester.pump(const Duration(milliseconds: 350));
-            final status = forward ? '67%\npage 2 of 3' : '33%\npage 1 of 3';
-            for (
-              var frame = 0;
-              frame < 20 && find.text(status).evaluate().isEmpty;
-              frame++
-            ) {
-              await tester.pump(const Duration(milliseconds: 10));
-            }
-            expect(find.text(status), findsOneWidget);
-            final curl = find.byKey(const ValueKey('reader-page-curl'));
-            expect(tester.getTopLeft(surface).dx, resting);
-            if (motion == 'on') {
-              expect(curl, findsOneWidget);
-              await tester.pump(const Duration(milliseconds: 100));
-              expect(curl, findsOneWidget);
-              if (forward) {
-                // iOS changes reduceMotion without setting disableAnimations.
-                tester.platformDispatcher.accessibilityFeaturesTestValue =
-                    const FakeAccessibilityFeatures(reduceMotion: true);
-                await tester.pump();
-                expect(curl, findsNothing);
-                expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
-                tester.platformDispatcher.accessibilityFeaturesTestValue =
-                    const FakeAccessibilityFeatures();
-                await tester.pump();
-              }
-            } else {
-              expect(curl, findsNothing);
-            }
             await tester.pumpAndSettle();
-            expect(curl, findsNothing);
-            expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
-          }
-          expect(tester.takeException(), isNull);
-        });
+            final surface = find.byKey(
+              const ValueKey('reader-selection-surface'),
+            );
+            final resting = tester.getTopLeft(surface).dx;
+            for (final forward in [true, false]) {
+              final rect = tester.getRect(
+                find.byKey(const ValueKey('reader-stage')),
+              );
+              final right = forward != rtl;
+              await tester.tapAt(
+                Offset(
+                  rect.left + rect.width * (right ? .85 : .15),
+                  rect.center.dy,
+                ),
+              );
+              await tester.pump(const Duration(milliseconds: 350));
+              final status = forward ? '67%\npage 2 of 3' : '33%\npage 1 of 3';
+              for (
+                var frame = 0;
+                frame < 20 && find.text(status).evaluate().isEmpty;
+                frame++
+              ) {
+                await tester.pump(const Duration(milliseconds: 10));
+              }
+              expect(find.text(status), findsOneWidget);
+              final curl = find.byKey(
+                ValueKey(slide ? 'reader-page-slide' : 'reader-page-curl'),
+              );
+              expect(tester.getTopLeft(surface).dx, resting);
+              if (motion == 'on') {
+                expect(curl, findsOneWidget);
+                await tester.pump(const Duration(milliseconds: 100));
+                expect(curl, findsOneWidget);
+                if (forward) {
+                  // iOS changes reduceMotion without setting disableAnimations.
+                  tester.platformDispatcher.accessibilityFeaturesTestValue =
+                      const FakeAccessibilityFeatures(reduceMotion: true);
+                  await tester.pump();
+                  expect(curl, findsNothing);
+                  expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
+                  tester.platformDispatcher.accessibilityFeaturesTestValue =
+                      const FakeAccessibilityFeatures();
+                  await tester.pump();
+                }
+              } else {
+                expect(curl, findsNothing);
+              }
+              await tester.pumpAndSettle();
+              expect(curl, findsNothing);
+              expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
+            }
+            expect(tester.takeException(), isNull);
+          },
+        );
       }
     }
 
@@ -1452,23 +1466,49 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    for (final (name, size, path) in [
-      ('PDF on a phone', const Size(390, 844), '/books/atlas.pdf'),
-      ('PDF on a tablet', const Size(1024, 768), '/books/atlas.pdf'),
-      ('PDF on a tall tablet', const Size(900, 1200), '/books/atlas.pdf'),
+    for (final (name, size, path, slide) in [
+      ('PDF on a phone', const Size(390, 844), '/books/atlas.pdf', false),
+      ('PDF on a tablet', const Size(1024, 768), '/books/atlas.pdf', false),
+      (
+        'PDF on a tall tablet',
+        const Size(900, 1200),
+        '/books/atlas.pdf',
+        false,
+      ),
       (
         'EPUB spread on a tablet',
         const Size(1180, 820),
         '/books/slow-rivers.epub',
+        false,
+      ),
+      // A slide moves the page sideways, so only the stage above and below
+      // it stays uncovered while it is held.
+      ('PDF on a phone', const Size(390, 844), '/books/atlas.pdf', true),
+      ('PDF on a tablet', const Size(1024, 768), '/books/atlas.pdf', true),
+      ('PDF on a tall tablet', const Size(900, 1200), '/books/atlas.pdf', true),
+      (
+        'EPUB spread on a tablet',
+        const Size(1180, 820),
+        '/books/slow-rivers.epub',
+        true,
       ),
     ]) {
-      testWidgets('a held curl keeps the stage around the page: $name', (
+      final kind = slide ? 'slide' : 'curl';
+      testWidgets('a held $kind keeps the stage around the page: $name', (
         tester,
       ) async {
         _setView(tester, size);
         await _open(
           tester,
-          _reader(bridge: _ChromeBridge(), initialPath: path),
+          _reader(
+            bridge: _ChromeBridge(),
+            initialPath: path,
+            // Night keeps the stage apart from the page's paper.
+            settings: _epub.copyWith(
+              theme: slide ? 'dark' : 'light',
+              pageTurn: slide ? FlutterPageTurn.slide : FlutterPageTurn.flip,
+            ),
+          ),
         );
         await tester.pumpAndSettle();
         final root = tester.getTopLeft(find.byKey(harnessBoundaryKey));
@@ -1484,7 +1524,7 @@ void main() {
           points.addAll([
             paper.bottomCenter + const Offset(0, 12),
             // The pixel beside the paper's left edge, in its edge line.
-            paper.centerLeft - const Offset(.5, 0),
+            if (!slide) paper.centerLeft - const Offset(.5, 0),
           ]);
         } else {
           // Around the fitted raster, on the stage beside the page.
@@ -1503,7 +1543,19 @@ void main() {
           if (fitted.top - paint.top >= 6) {
             points.add(fitted.topCenter - const Offset(0, 4));
           }
-          if (fitted.left - paint.left >= 6) {
+          if (slide) {
+            // Below the page as well as above it, and the stage's far sides,
+            // which a short slide does not reach.
+            if (paint.bottom - fitted.bottom >= 6) {
+              points.add(fitted.bottomCenter + const Offset(0, 4));
+            }
+            if (fitted.left - paint.left >= 130) {
+              points.addAll([
+                Offset(paint.left + 4, paint.center.dy),
+                Offset(paint.right - 4, paint.center.dy),
+              ]);
+            }
+          } else if (fitted.left - paint.left >= 6) {
             points.add(fitted.centerLeft - const Offset(4, 0));
           } else {
             // A page as wide as its box casts the soft corner of its shadow
@@ -1544,11 +1596,70 @@ void main() {
           );
           await tester.pump(const Duration(milliseconds: 16));
         }
-        expect(find.byKey(const ValueKey('reader-page-curl')), findsOneWidget);
+        expect(find.byKey(ValueKey('reader-page-$kind')), findsOneWidget);
         expect(await surround(), before);
         await gesture.moveBy(const Offset(120, 0));
         await gesture.up();
         await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    for (final turn in [FlutterPageTurn.flip, FlutterPageTurn.slide]) {
+      testWidgets('a quick second turn starts from the page just turned to '
+          '(${turn.name})', (tester) async {
+        _setView(tester, const Size(390, 844));
+        await _open(
+          tester,
+          _reader(
+            bridge: _ChromeBridge(unitCount: 5),
+            settings: _epub.copyWith(pageTurn: turn),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final key = ValueKey(
+          turn == FlutterPageTurn.slide
+              ? 'reader-page-slide'
+              : 'reader-page-curl',
+        );
+        Future<dynamic> turning() async {
+          final stage = tester.getRect(
+            find.byKey(const ValueKey('reader-stage')),
+          );
+          await tester.tapAt(
+            Offset(stage.left + stage.width * .85, stage.center.dy),
+          );
+          for (var frame = 0; frame < 30; frame++) {
+            await tester.pump(const Duration(milliseconds: 4));
+            final paint = find.byKey(key);
+            if (paint.evaluate().isEmpty) continue;
+            final dynamic painter = tester.widget<CustomPaint>(paint).painter;
+            if (painter.incoming != null) return painter;
+          }
+          fail('the turn never showed its destination');
+        }
+
+        Future<ByteData?> bytes(ui.Image image) =>
+            tester.runAsync<ByteData?>(() => image.toByteData());
+
+        final first = await turning();
+        final source = await bytes(first.outgoing as ui.Image);
+        final destination = await bytes(first.incoming as ui.Image);
+        expect(
+          destination!.buffer.asUint8List(),
+          isNot(source!.buffer.asUint8List()),
+        );
+        // Well inside the first turn's settling time.
+        expect(first.progress as double, lessThan(1));
+        final second = await turning();
+        final from = await bytes(second.outgoing as ui.Image);
+        expect(
+          from!.buffer.asUint8List(),
+          destination.buffer.asUint8List(),
+          reason: 'the second turn must not replay the first turn\'s page',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(key), findsNothing);
         expect(tester.takeException(), isNull);
       });
     }
@@ -1891,9 +2002,9 @@ void main() {
       expect(saved, [false]);
     });
 
-    for (final animations in [true, false]) {
+    for (final opened in FlutterPageTurn.values) {
       testWidgets(
-        'page animations opens $animations and toggles without layout',
+        'Page turn opens on ${opened.name} and changes without layout',
         (tester) async {
           _setView(tester, const Size(1280, 800));
           final bridge = _ChromeBridge();
@@ -1903,7 +2014,7 @@ void main() {
             _reader(
               bridge: bridge,
               initialPath: '/books/atlas.pdf',
-              settings: animations ? _epub : _epub.copyWith(animations: false),
+              settings: _epub.copyWith(pageTurn: opened),
               onDisplayChanged: saved.add,
             ),
           );
@@ -1911,27 +2022,33 @@ void main() {
             find.byKey(const ValueKey('reader-header-typography')),
           );
           await tester.pumpAndSettle();
-          final toggle = find.byKey(
-            const ValueKey('reader-typography-animations'),
-          );
-          expect(find.text('Page animations'), findsOneWidget);
-          expect(tester.widget<ShadSwitch>(toggle).value, animations);
+          expect(find.text('Page turn'), findsOneWidget);
+          expect(find.text('Page animations'), findsNothing);
           final layouts = bridge.selectionLayouts.length;
           final pages = bridge.pageCalls;
-          await tester.tap(toggle);
-          await tester.pumpAndSettle();
-          expect(tester.widget<ShadSwitch>(toggle).value, !animations);
-          expect(saved, [
-            (
+          Future<void> choose(FlutterPageTurn turn) async {
+            await tester.tap(
+              find.byKey(ValueKey('reader-page-turn-${turn.name}')),
+            );
+            await tester.pumpAndSettle();
+          }
+
+          // The choice the book opened with is already chosen: nothing to save.
+          await choose(opened);
+          expect(saved, isEmpty);
+          for (final turn in FlutterPageTurn.values.where((t) => t != opened)) {
+            await choose(turn);
+            expect(saved.last, (
               theme: null,
               fontSize: null,
               lineSpacing: null,
               twoPages: null,
-              animations: !animations,
+              pageTurn: turn,
               progress: null,
               zonesHintDismissed: null,
-            ),
-          ]);
+            ));
+          }
+          expect(saved, hasLength(2));
           expect(bridge.selectionLayouts, hasLength(layouts));
           expect(bridge.pageCalls, pages);
         },
@@ -1965,7 +2082,7 @@ void main() {
         fontSize: null,
         lineSpacing: null,
         twoPages: null,
-        animations: null,
+        pageTurn: null,
         progress: null,
         zonesHintDismissed: null,
       ));
