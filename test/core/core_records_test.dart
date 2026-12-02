@@ -1209,35 +1209,41 @@ void main() {
     );
   });
 
-  test('Hide 18+ applies to library pages as soon as it is saved', () async {
-    final epub = await import(_epubFixture);
-    final pdf = await import(_pdfFixture);
-    await core.store.transaction(_markAdult(epub.bookId));
-    Future<List<int>> listed(ApplicationBridge bridge) async {
-      final page = await bridge.libraryPage(
-        limit: 10,
-        offset: 0,
+  test(
+    'Hide 18+ applies to every bridge\'s library pages once saved',
+    () async {
+      final epub = await import(_epubFixture);
+      final pdf = await import(_pdfFixture);
+      await core.store.transaction(_markAdult(epub.bookId));
+      Future<List<int>> listed(ApplicationBridge bridge) async {
+        final page = await bridge.libraryPage(
+          limit: 10,
+          offset: 0,
+          cancellationId: bridge.createCancellation(),
+        );
+        expect(page.bookCount, page.books.length);
+        return [for (final book in page.books) book.bookId];
+      }
+
+      // Search lists through its own long-lived bridge on the same core.
+      final search = ApplicationBridge(core);
+      expect(await listed(bridge), unorderedEquals([epub.bookId, pdf.bookId]));
+      expect(await listed(search), unorderedEquals([epub.bookId, pdf.bookId]));
+      final settings = await bridge.loadReaderSettings(
         cancellationId: bridge.createCancellation(),
       );
-      expect(page.bookCount, page.books.length);
-      return [for (final book in page.books) book.bookId];
-    }
-
-    expect(await listed(bridge), unorderedEquals([epub.bookId, pdf.bookId]));
-    final settings = await bridge.loadReaderSettings(
-      cancellationId: bridge.createCancellation(),
-    );
-    await bridge.saveReaderSettings(
-      value: settings.copyWith(hideAdultBooks: true),
-    );
-    expect(await listed(bridge), [pdf.bookId]);
-    // A new bridge reads the saved choice.
-    expect(await listed(ApplicationBridge(core)), [pdf.bookId]);
-    await bridge.saveReaderSettings(
-      value: settings.copyWith(hideAdultBooks: false),
-    );
-    expect(await listed(bridge), unorderedEquals([epub.bookId, pdf.bookId]));
-  });
+      await bridge.saveReaderSettings(
+        value: settings.copyWith(hideAdultBooks: true),
+      );
+      expect(await listed(bridge), [pdf.bookId]);
+      expect(await listed(search), [pdf.bookId]);
+      await bridge.saveReaderSettings(
+        value: settings.copyWith(hideAdultBooks: false),
+      );
+      expect(await listed(bridge), unorderedEquals([epub.bookId, pdf.bookId]));
+      expect(await listed(search), unorderedEquals([epub.bookId, pdf.bookId]));
+    },
+  );
 
   test('a cancelled import reports what it finished', () async {
     final cancellation = bridge.createCancellation();

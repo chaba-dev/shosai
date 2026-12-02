@@ -413,14 +413,6 @@ final class CoreRecords implements ShosaiRecords {
   final Set<Future<void>> _running = {};
   var _closed = false;
 
-  /// Whether the reader's own adult books are hidden, once read. Settings
-  /// are saved through these records, so it stays current, and pages are
-  /// listed without a settings read of their own.
-  bool? _hideAdult;
-
-  Future<bool> _loadHideAdult() async =>
-      _hideAdult ??= await _core.librarySettings.loadHideAdult();
-
   CancellationToken _token(BigInt id) {
     if (_closed) return CancellationToken()..cancel();
     return _tokens.putIfAbsent(id, CancellationToken.new);
@@ -524,7 +516,7 @@ final class CoreRecords implements ShosaiRecords {
       sort: LibrarySort.values.byName(sort.name),
       limit: limit,
       offset: offset,
-      hideAdult: _hideAdult ?? await _loadHideAdult(),
+      hideAdult: await _core.librarySettings.loadHideAdult(),
     );
     final books = <Book>[];
     for (final book in page.books) {
@@ -671,7 +663,7 @@ final class CoreRecords implements ShosaiRecords {
       librarySort: FlutterLibrarySort.values.byName(sort.name),
       libraryLayout: FlutterLibraryLayout.values.byName(layout.name),
       showAdultBooks: await _core.librarySettings.loadShowAdult(),
-      hideAdultBooks: await _loadHideAdult(),
+      hideAdultBooks: await _core.librarySettings.loadHideAdult(),
     );
   });
 
@@ -711,7 +703,6 @@ final class CoreRecords implements ShosaiRecords {
         );
         await _core.librarySettings.saveShowAdult(value.showAdultBooks);
         await _core.librarySettings.saveHideAdult(value.hideAdultBooks);
-        _hideAdult = value.hideAdultBooks;
       });
 
   @override
@@ -1554,7 +1545,7 @@ final class ApplicationBridge
     required BigInt cancellationId,
   }) => records._guard(() async {
     final cancellation = records._token(cancellationId);
-    final hideAdult = records._hideAdult ?? await records._loadHideAdult();
+    final hideAdult = await records._core.librarySettings.loadHideAdult();
     Future<EditionPage> snapshot() => editions.page(
       sources: sources,
       sourceLocations: sourceLocations,
