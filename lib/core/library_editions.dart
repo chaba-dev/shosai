@@ -16,6 +16,7 @@ abstract interface class LibraryEditionsHost {
     required LibrarySort sort,
     bool groupSeries = false,
     String? seriesId,
+    List<String> offeredSeries = const [],
     required int limit,
     required int offset,
     required BigInt cancellationId,

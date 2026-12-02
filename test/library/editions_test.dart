@@ -35,6 +35,52 @@ Future<void> _recordOfflineLocator(
   ),
 );
 
+/// Imports creator-less ComicInfo chapters of [series], one CBZ per number.
+Future<void> _importChapters(
+  ShosaiCore data,
+  Directory directory,
+  String series,
+  List<String> numbers,
+) async {
+  final sample = ZipDecoder().decodeBytes(
+    File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+  );
+  final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+  for (final number in numbers) {
+    final archive = Archive()
+      ..addFile(ArchiveFile('01.png', image.size, image.content))
+      ..addFile(
+        ArchiveFile.string(
+          'ComicInfo.xml',
+          '<ComicInfo><Series>$series</Series>'
+              '<Number>$number</Number></ComicInfo>',
+        ),
+      );
+    final file = File('${directory.path}/$series-$number.cbz')
+      ..writeAsBytesSync(ZipEncoder().encode(archive));
+    expect(
+      (await data.library.importFile(file.path, managed: false)).error,
+      isNull,
+    );
+  }
+}
+
+/// Removes one imported chapter behind the controller, as a rescan would.
+Future<void> _removeChapter(core.Store store, String name) => store.transaction(
+  (db) => db.execute('DELETE FROM books WHERE file_path LIKE ?', ['%/$name']),
+);
+
+/// Writes a series acceptance behind the controller, as another device would.
+Future<void> _setAccepted(core.Store store, String identity, bool present) =>
+    store.transaction(
+      (db) => db.execute(
+        present
+            ? "INSERT INTO series_accepted VALUES (?, 'then')"
+            : 'DELETE FROM series_accepted WHERE identity = ?',
+        [identity],
+      ),
+    );
+
 Future<void> _until(bool Function() done) async {
   for (var i = 0; i < 200 && !done(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -102,6 +148,7 @@ final class _InterleavingBridge extends Fake
     required core.LibrarySort sort,
     bool groupSeries = false,
     String? seriesId,
+    List<String> offeredSeries = const [],
     required int limit,
     required int offset,
     required BigInt cancellationId,
@@ -114,6 +161,7 @@ final class _InterleavingBridge extends Fake
       sort: sort,
       groupSeries: groupSeries,
       seriesId: seriesId,
+      offeredSeries: offeredSeries,
       limit: limit,
       offset: offset,
       cancellationId: cancellationId,
@@ -412,6 +460,55 @@ void main() {
       });
       await waitForModel(() => model().chapterPositions.length == 4);
       expect(model().chapterPositions.values, ['1', '2', '10', '34.5']);
+      final ungroup = find.text('Ungroup');
+      expect(ungroup, findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'series-ungroup-${dark ? 'dark' : 'light'}',
+      );
+
+      // A failed Ungroup stays in the series with an alert whose Retry
+      // repeats the Ungroup, not a shelf reload.
+      final accepted = model().activeSeries!.id;
+      Future<void> acceptance(bool present) =>
+          tester.runAsync(() => _setAccepted(data.store, accepted, present));
+      await acceptance(false);
+      await tester.runAsync(() async {
+        await tester.tap(ungroup);
+        await tester.pump();
+      });
+      await waitForModel(() => model().error != null && !model().busy);
+      expect(model().failure, LibraryFailure.series);
+      expect(model().activeSeries?.id, accepted);
+      final retry = find.text('Retry');
+      expect(retry, findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'series-ungroup-failed-${dark ? 'dark' : 'light'}',
+      );
+
+      // Once Ungroup can succeed, Retry returns to All books with the
+      // chapters as separate books and the series offered again.
+      await acceptance(true);
+      await tester.runAsync(() async {
+        await tester.tap(retry);
+        await tester.pump();
+      });
+      await waitForModel(
+        () =>
+            model().activeSeries == null &&
+            model().editions?.length == 6 &&
+            !model().busy,
+      );
+      expect(model().series, isEmpty);
+      expect(model().seriesCandidates.map((c) => (c.run, c.bookCount)), [
+        (null, 4),
+        ('2', 2),
+      ]);
+      expect(ungroup, findsNothing);
+      expect(retry, findsNothing);
+      expect(model().error, isNull);
+      expect(model().failure, LibraryFailure.none);
       expect(tester.takeException(), isNull);
       await tester.runAsync(() async {
         await tester.pumpWidget(const SizedBox());
@@ -602,6 +699,205 @@ void main() {
       expect(controller.model.sourceFiles, hasLength(10));
     },
   );
+
+  test('offered series keep their rows while their counts change', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    Future<void> chapters(String series, List<String> numbers) =>
+        _importChapters(data, directory, series, numbers);
+
+    await chapters('Alpha', ['1', '2', '3']);
+    await chapters('Beta', ['1', '2']);
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    List<(String, int)> offered() => [
+      for (final c in controller.model.seriesCandidates) (c.name, c.bookCount),
+    ];
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(offered(), [('Alpha', 3), ('Beta', 2)]);
+
+    // Beta now outnumbers Alpha, and Gamma is new. The core ranks Beta first,
+    // but the rows on screen stay put and Gamma joins below them.
+    await chapters('Beta', ['3', '4']);
+    await chapters('Gamma', ['1', '2', '3', '4', '5']);
+    expect(
+      (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.map((c) => c.name),
+      ['Gamma', 'Beta', 'Alpha'],
+    );
+    controller.dispatch(const LibraryRefreshed());
+    await _until(
+      () =>
+          !controller.model.busy &&
+          controller.model.seriesCandidates.length == 3,
+    );
+    expect(offered(), [('Alpha', 3), ('Beta', 4), ('Gamma', 5)]);
+
+    // Accepting Beta removes only its row; the others keep their order.
+    controller.dispatch(
+      LibrarySeriesAccepted(controller.model.seriesCandidates[1]),
+    );
+    await _until(
+      () => !controller.model.busy && controller.model.series.isNotEmpty,
+    );
+    expect(offered(), [('Alpha', 3), ('Gamma', 5)]);
+  });
+
+  String twoDigits(int n) => 'S${n.toString().padLeft(2, '0')}';
+
+  test('a load keeps the rows its cached publication showed', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    for (var n = 1; n <= 20; n++) {
+      await _importChapters(data, directory, twoDigits(n), ['1', '2']);
+    }
+    await _importChapters(data, directory, 'S21', ['1', '2', '3']);
+    // A connection makes the load publish its cached shelf before the scan.
+    final empty = Directory('${directory.path}/empty')..createSync();
+    await data.folders.add(
+      LibraryConnection('test', 'Test', 'folder', {
+        'kind': 'path',
+        'grant': empty.path,
+      }),
+    );
+    final real = ApplicationBridge(data);
+    final cachedRows = <List<String>>[];
+    // Between the cached and the final publication S21 loses a chapter. It
+    // still qualifies but no longer outranks S20.
+    final bridge = _InterleavingBridge(
+      real,
+      () => _removeChapter(data.store, 'S21-3.cbz'),
+    );
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    void observe() {
+      if (controller.model.showingScanShelf) {
+        cachedRows.add([
+          for (final c in controller.model.seriesCandidates) c.name,
+        ]);
+      }
+    }
+
+    controller.addListener(observe);
+    addTearDown(() async {
+      controller.dispose();
+      await real.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    controller.removeListener(observe);
+    final shown = [for (var n = 1; n < 20; n++) twoDigits(n)];
+    expect(cachedRows.last, ['S21', ...shown]);
+    expect(
+      [
+        for (final c in controller.model.seriesCandidates)
+          (c.name, c.bookCount),
+      ],
+      [('S21', 2), for (final name in shown) (name, 2)],
+    );
+  });
+
+  test('a failed Ungroup stays with its series and an ungrouped one is '
+      'offered again', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    // Both sort after the twenty others added later, so neither would be
+    // offered again by rank alone.
+    await _importChapters(data, directory, 'Yeti', ['1', '2']);
+    await _importChapters(data, directory, 'Zeta', ['1', '2']);
+    final ids = {
+      for (final c in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates)
+        c.name: c.id,
+    };
+    for (final id in ids.values) {
+      await shelf.acceptSeries(id);
+    }
+    for (var n = 1; n <= 20; n++) {
+      await _importChapters(data, directory, twoDigits(n), ['1', '2']);
+    }
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    LibraryModel model() => controller.model;
+    Future<void> open(String name) async {
+      final series = model().series.values.singleWhere((s) => s.name == name);
+      controller.dispatch(LibrarySeriesSelected(series));
+      await _until(
+        () => model().activeSeries?.id == series.id && !model().busy,
+      );
+    }
+
+    controller.dispatch(const LibraryStarted());
+    await _until(() => model().loaded && !model().busy);
+    await open('Zeta');
+
+    // Ungroup fails, then the reader leaves before Retry.
+    await _setAccepted(data.store, ids['Zeta']!, false);
+    controller.dispatch(LibrarySeriesUngrouped(model().activeSeries!));
+    await _until(() => model().error != null && !model().busy);
+    expect(model().failure, LibraryFailure.series);
+    await _setAccepted(data.store, ids['Zeta']!, true);
+    controller.dispatch(const LibrarySeriesSelected(null));
+    await _until(
+      () => model().activeSeries == null && model().loaded && !model().busy,
+    );
+    expect(model().error, isNull);
+    expect(model().failure, LibraryFailure.none);
+
+    // Retry in another series no longer repeats Zeta's Ungroup.
+    await open('Yeti');
+    controller.dispatch(const LibraryRetryRequested());
+    await _until(() => !model().busy && !model().loading);
+    expect(model().activeSeries?.name, 'Yeti');
+    expect(
+      (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.map((s) => s.name),
+      containsAll(['Yeti', 'Zeta']),
+    );
+
+    // A successful Ungroup returns to All books with Yeti offered again,
+    // though twenty other offers outrank it.
+    controller.dispatch(LibrarySeriesUngrouped(model().activeSeries!));
+    await _until(
+      () =>
+          model().activeSeries == null &&
+          !model().busy &&
+          model().seriesCandidates.isNotEmpty,
+    );
+    expect(model().error, isNull);
+    expect(model().seriesCandidates, hasLength(20));
+    expect(model().seriesCandidates.map((c) => c.name), contains('Yeti'));
+    expect(model().series.values.map((s) => s.name), ['Zeta']);
+  });
 
   test('search discovers embedded titles beyond unvisited pages', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));

@@ -8,14 +8,19 @@ final class SeriesSummary {
     this.name,
     this.assignedCount,
     this.memberCount,
-    this.finishedCount,
-  );
+    this.finishedCount, {
+    this.accepted = false,
+  });
 
   final String id;
   final String name;
   final int assignedCount;
   final int memberCount;
   final int finishedCount;
+
+  /// The reader grouped this series from a [SeriesCandidate], and only that
+  /// decision forms it; [LibraryEditions.ungroupSeries] undoes it.
+  final bool accepted;
 }
 
 String? _seriesText(String value) {
@@ -44,6 +49,9 @@ String? _comicIdentity(PublicationMetadata facts) {
 /// A ComicInfo series name and run asserted by several books without any
 /// creator. RFD 24 leaves it ungrouped until the reader accepts it; once
 /// accepted, later books with the same name, run and no creator join it.
+/// The most series candidates one shelf page offers.
+const seriesCandidateLimit = 20;
+
 final class SeriesCandidate {
   const SeriesCandidate(this.id, this.name, this.run, this.bookCount);
 
@@ -66,8 +74,14 @@ const _resolvedEvidence = '''(json_array_length(e.identity, '\$[2]') > 0
 
 // Bounded: the shelf shows a short list, never one row per chapter.
 // [hidden] selects edition ids the shelf hides; a candidate with any hidden
-// book is not offered, as its series card would be hidden too.
-List<SeriesCandidate> _seriesCandidates(Database db, {String? hidden}) => [
+// book is not offered, as its series card would be hidden too. Still-eligible
+// [offered] identities, the rows already on screen, keep their place in the
+// window ahead of larger newcomers, so a row never vanishes under a tap.
+List<SeriesCandidate> _seriesCandidates(
+  Database db, {
+  String? hidden,
+  required List<String> offered,
+}) => [
   for (final row in db.select(
     '''
     SELECT e.identity, min(e.name) AS name,
@@ -76,7 +90,9 @@ List<SeriesCandidate> _seriesCandidates(Database db, {String? hidden}) => [
     WHERE NOT $_resolvedEvidence
     ${hidden == null ? '' : 'AND e.identity NOT IN (SELECT identity FROM series_evidence WHERE edition_id IN ($hidden))'}
     GROUP BY e.identity HAVING books >= 2
-    ORDER BY books DESC, name, e.identity LIMIT 20''',
+    ORDER BY e.identity IN (SELECT value FROM json_each(?)) DESC,
+      books DESC, name, e.identity LIMIT $seriesCandidateLimit''',
+    [jsonEncode(offered)],
   ))
     SeriesCandidate(
       row['identity'] as String,

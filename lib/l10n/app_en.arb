@@ -16,6 +16,7 @@
     "placeholders": {"run": {"type": "String"}, "count": {"type": "int"}}
   },
   "librarySeriesGroupAction": "Group as series",
+  "librarySeriesUngroupAction": "Ungroup",
   "librarySeriesPosition": "Book {number}",
   "@librarySeriesPosition": {
     "placeholders": {"number": {"type": "String"}}

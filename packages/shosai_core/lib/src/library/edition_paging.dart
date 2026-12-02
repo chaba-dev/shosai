@@ -91,6 +91,7 @@ EditionPage _indexedPage(
   bool includePossibleMatches, {
   required bool groupSeries,
   required String? seriesId,
+  required List<String> offeredSeries,
 }) {
   _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
@@ -153,7 +154,9 @@ EditionPage _indexedPage(
         ${hideAdult ? 'WHERE id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($adultIds))' : ''}''' : ''}
       ORDER BY $order LIMIT ? OFFSET ?
     ) SELECT p.payload, NULL AS position, v.series_id, s.name,
-        s.assigned_count, s.member_count, s.finished
+        s.assigned_count, s.member_count, s.finished,
+        s.id IN (SELECT identity FROM series_accepted)
+          AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
       ORDER BY v.${order.replaceAll(', ', ', v.')}''',
@@ -172,6 +175,7 @@ EditionPage _indexedPage(
         row['assigned_count'] as int,
         row['member_count'] as int,
         row['finished'] as int,
+        accepted: row['accepted'] == 1,
       );
     } else {
       // A card shows its representative only; possible matches are looked up
@@ -190,7 +194,11 @@ EditionPage _indexedPage(
     chapterPositions: Map.unmodifiable(positions),
     seriesCandidates: folds && seriesId == null && offset == 0
         ? List.unmodifiable(
-            _seriesCandidates(db, hidden: hideAdult ? adultIds : null),
+            _seriesCandidates(
+              db,
+              hidden: hideAdult ? adultIds : null,
+              offered: offeredSeries,
+            ),
           )
         : const [],
     hasMore: rows.length > limit,
