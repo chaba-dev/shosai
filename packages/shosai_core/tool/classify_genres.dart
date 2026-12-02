@@ -40,7 +40,7 @@ const _aozoraAsks = 2;
 const _maxGenres = 4;
 const _threshold = 0.5;
 // Adult hides a book by default (RFD 25), so it needs a surer answer: at 0.5
-// to 0.8 the full-catalog run tagged mostly mature classics, such as All
+// to 0.6 the full-catalog run tagged mostly mature classics, such as All
 // Quiet on the Western Front, rather than books for adults only.
 const _adultThreshold = 0.8;
 // Stop asking after this many failures in a row: Jev is down or the key is
