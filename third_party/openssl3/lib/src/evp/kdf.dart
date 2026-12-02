@@ -35,53 +35,36 @@ abstract final class Hkdf {
       final ctx = checkNotNull(ssl.EVP_KDF_CTX_new(kdf), 'EVP_KDF_CTX_new');
       arena.onReleaseAll(() => ssl.EVP_KDF_CTX_free(ctx));
 
-      final bld = checkNotNull(ssl.OSSL_PARAM_BLD_new(), 'OSSL_PARAM_BLD_new');
-      arena.onReleaseAll(() => ssl.OSSL_PARAM_BLD_free(bld));
-      checkOne(
-        ssl.OSSL_PARAM_BLD_push_utf8_string(
-          bld,
-          cString(arena, 'digest'),
-          cString(arena, digest),
-          0,
-        ),
-        'OSSL_PARAM_BLD_push_utf8_string(digest)',
+      // Construct borrowed parameters directly. The builder would copy key
+      // material into ordinary native memory not cleansed by OSSL_PARAM_free.
+      // These buffers remain alive for derive and are wiped before release.
+      final params = arena<ssl.OSSL_PARAM>(5);
+      var count = 0;
+      params[count++] = ssl.OSSL_PARAM_construct_utf8_string(
+        cString(arena, 'digest'),
+        cString(arena, digest),
+        0,
       );
-      checkOne(
-        ssl.OSSL_PARAM_BLD_push_octet_string(
-          bld,
-          cString(arena, 'key'),
-          secretToNative(arena, ikm).cast(),
-          ikm.length,
-        ),
-        'OSSL_PARAM_BLD_push_octet_string(key)',
+      params[count++] = ssl.OSSL_PARAM_construct_octet_string(
+        cString(arena, 'key'),
+        secretToNative(arena, ikm).cast(),
+        ikm.length,
       );
       if (salt.isNotEmpty) {
-        checkOne(
-          ssl.OSSL_PARAM_BLD_push_octet_string(
-            bld,
-            cString(arena, 'salt'),
-            toNative(arena, salt).cast(),
-            salt.length,
-          ),
-          'OSSL_PARAM_BLD_push_octet_string(salt)',
+        params[count++] = ssl.OSSL_PARAM_construct_octet_string(
+          cString(arena, 'salt'),
+          secretToNative(arena, salt).cast(),
+          salt.length,
         );
       }
       if (info.isNotEmpty) {
-        checkOne(
-          ssl.OSSL_PARAM_BLD_push_octet_string(
-            bld,
-            cString(arena, 'info'),
-            toNative(arena, info).cast(),
-            info.length,
-          ),
-          'OSSL_PARAM_BLD_push_octet_string(info)',
+        params[count++] = ssl.OSSL_PARAM_construct_octet_string(
+          cString(arena, 'info'),
+          secretToNative(arena, info).cast(),
+          info.length,
         );
       }
-      final params = checkNotNull(
-        ssl.OSSL_PARAM_BLD_to_param(bld),
-        'OSSL_PARAM_BLD_to_param',
-      );
-      arena.onReleaseAll(() => ssl.OSSL_PARAM_free(params));
+      params[count] = ssl.OSSL_PARAM_construct_end();
 
       final out = secretBuffer(arena, length);
       checkOne(
