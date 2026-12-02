@@ -58,7 +58,6 @@ void main() {
         'cbz',
         'cbz-rtl',
         'cbz-spread',
-        'cbr',
         'cbr-rtl',
         'cbr-spread',
       ])
@@ -70,7 +69,12 @@ void main() {
       final pdf = variant.startsWith('pdf');
       final comic = variant.startsWith('cb');
       final rasterDocument = pdf || comic;
-      final rtl = variant.endsWith('rtl') || variant == 'epub-vertical';
+      // The CBR fixture is built from the manga sample and keeps its manga
+      // mark, so it reads right to left whatever the Settings default.
+      final rtl =
+          variant.endsWith('rtl') ||
+          variant == 'epub-vertical' ||
+          variant.startsWith('cbr');
       final extension = pdf
           ? 'pdf'
           : comic
