@@ -1541,8 +1541,9 @@ final class ApplicationBridge
         final cancellation = records._token(cancellationId);
         cancellation.throwIfCancelled();
         final selected = await records._core.library.continueReading();
-        if (selected == null)
+        if (selected == null) {
           return const FlutterLibraryPage(books: [], hasMore: false);
+        }
         final book = await records._classifyBook(
           selected,
           cancellation,
