@@ -36,9 +36,58 @@ String? _comicIdentity(PublicationMetadata facts) {
   final creators =
       normalizedCreators.nonNulls.where((s) => s.isNotEmpty).toSet().toList()
         ..sort();
-  if (creators.isEmpty) return null;
+  // An empty creator set is recorded as evidence but stays unresolved until
+  // the reader accepts it as a series (RFD 24); see [SeriesCandidate].
   return jsonEncode(['comicinfo', name, creators, run]);
 }
+
+/// A ComicInfo series name and run asserted by several books without any
+/// creator. RFD 24 leaves it ungrouped until the reader accepts it; once
+/// accepted, later books with the same name, run and no creator join it.
+final class SeriesCandidate {
+  const SeriesCandidate(this.id, this.name, this.run, this.bookCount);
+
+  final String id;
+  final String name;
+
+  /// The normalized ComicInfo Volume that tells runs of one name apart, or
+  /// null when the books assert none.
+  final String? run;
+  final int bookCount;
+}
+
+/// Evidence that may form a series card: creators known, or accepted or
+/// aliased by the reader, from either side of the alias. `e` is a
+/// series_evidence row, `a` its alias.
+const _resolvedEvidence = '''(json_array_length(e.identity, '\$[2]') > 0
+  OR a.identity IS NOT NULL
+  OR e.identity IN (SELECT target FROM series_aliases)
+  OR e.identity IN (SELECT identity FROM series_accepted))''';
+
+// Bounded: the shelf shows a short list, never one row per chapter.
+// [hidden] selects edition ids the shelf hides; a candidate with any hidden
+// book is not offered, as its series card would be hidden too.
+List<SeriesCandidate> _seriesCandidates(Database db, {String? hidden}) => [
+  for (final row in db.select(
+    '''
+    SELECT e.identity, min(e.name) AS name,
+      json_extract(e.identity, '\$[3]') AS run, count(DISTINCT e.edition_id) AS books
+    FROM series_evidence e LEFT JOIN series_aliases a USING (identity)
+    WHERE NOT $_resolvedEvidence
+    ${hidden == null ? '' : 'AND e.identity NOT IN (SELECT identity FROM series_evidence WHERE edition_id IN ($hidden))'}
+    GROUP BY e.identity HAVING books >= 2
+    ORDER BY books DESC, name, e.identity LIMIT 20''',
+  ))
+    SeriesCandidate(
+      row['identity'] as String,
+      row['name'] as String,
+      switch (row['run'] as String) {
+        '' => null,
+        final run => run,
+      },
+      row['books'] as int,
+    ),
+];
 
 final _decimal = RegExp(r'^([+-]?)([0-9]*)(?:\.([0-9]+))?$');
 
@@ -139,6 +188,7 @@ void _reconcileSeries(Database db) {
            min(e.first_title) AS title, min(e.content_key) AS content_key,
            max(e.last_read) AS last_read, max(e.finished) AS finished
     FROM series_evidence e LEFT JOIN series_aliases a ON a.identity = e.identity
+    WHERE $_resolvedEvidence
     GROUP BY 1, 2)
     SELECT series_id, edition_id, position, sort_position, sort_position IS NULL,
       title, content_key, last_read, finished FROM chapters;

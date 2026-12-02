@@ -17,6 +17,35 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get librarySeriesCandidatesHint =>
+      'These books share a series name but list no author. Group them to read them as one series.';
+
+  @override
+  String librarySeriesCandidateBooks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count books',
+      one: '1 book',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String librarySeriesCandidateRunBooks(String run, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count books',
+      one: '1 book',
+    );
+    return 'Volume $run · $_temp0';
+  }
+
+  @override
+  String get librarySeriesGroupAction => 'Group as series';
+
+  @override
   String librarySeriesPosition(String number) {
     return 'Book $number';
   }

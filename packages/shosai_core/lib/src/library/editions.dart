@@ -432,6 +432,7 @@ final class EditionPage {
     this.snapshot,
     this.series = const {},
     this.chapterPositions = const {},
+    this.seriesCandidates = const [],
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -441,6 +442,10 @@ final class EditionPage {
   /// not its sibling chapters, is included in [editions].
   final Map<String, SeriesSummary> series;
   final Map<String, String> chapterPositions;
+
+  /// Creator-less ComicInfo series the reader may accept, on the first page of
+  /// the folded shelf only. Accepting one is [LibraryEditions.acceptSeries].
+  final List<SeriesCandidate> seriesCandidates;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.
@@ -607,6 +612,27 @@ final class LibraryEditions {
         ]);
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
+
+  /// Group the books asserting candidate [identity] into one series. Their
+  /// files and annotations are unchanged; later books asserting the same name
+  /// and run without creators join it. Accepting an identity that already
+  /// forms a series changes nothing.
+  Future<void> acceptSeries(String identity) => _store.transaction((db) {
+    final resolved = db.select(
+      '''SELECT $_resolvedEvidence FROM series_evidence e
+      LEFT JOIN series_aliases a USING (identity) WHERE e.identity = ? LIMIT 1''',
+      [identity],
+    );
+    if (resolved.isEmpty) {
+      throw const CoreException.notFound('Series not found.');
+    }
+    if (resolved.single.columnAt(0) == 1) return;
+    db.execute(
+      'INSERT INTO series_accepted VALUES (?, ?) ON CONFLICT DO NOTHING',
+      [identity, DateTime.now().toUtc().toIso8601String()],
+    );
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
 
   Future<void> prefer(String editionId, String fileKey) =>
       _store.transaction((db) {

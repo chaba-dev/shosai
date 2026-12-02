@@ -752,6 +752,16 @@ CREATE TRIGGER series_evidence_delete AFTER DELETE ON edition_pages BEGIN
 END;
 UPDATE edition_page_state SET dirty = 1;
 '''),
+  Migration(27, 'accepted creator-less series', '''
+-- The reader's decisions to group a ComicInfo series name asserted without
+-- creators (RFD 24). Kept across rebuilds of the derived series tables.
+CREATE TABLE series_accepted (
+    identity    TEXT PRIMARY KEY NOT NULL,
+    accepted_at TEXT NOT NULL
+) STRICT;
+-- Rebuild so creator-less evidence, not recorded before, is materialized.
+UPDATE edition_page_state SET dirty = 1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

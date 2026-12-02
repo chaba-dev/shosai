@@ -13,6 +13,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookLocator,
         BookEdition,
         SeriesSummary,
+        SeriesCandidate,
         EditionFile,
         BookFormat,
         BookProtection,
@@ -1774,6 +1775,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               ),
               openSeries: (series) =>
                   controller.dispatch(LibrarySeriesSelected(series)),
+              acceptSeries: (candidate) =>
+                  controller.dispatch(LibrarySeriesAccepted(candidate)),
               openNotes: () =>
                   _shell.dispatch(const ShellPlaceSelected(ShellPlace.notes)),
               removeBook: (book) =>
