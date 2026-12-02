@@ -50,7 +50,7 @@ void main() {
     }
     expect(
       table.hash,
-      'da197dbaea2b1e940c54307e7c9abd46d564c89b5b2ef01dba414cce37ed1148',
+      'a254845b8ed22c9f78c01d8f950d01ffa070e831e20be27ec57c470be06394e5',
     );
   });
 
@@ -63,6 +63,9 @@ void main() {
     expect(table.lookup('Adult'), isEmpty);
     expect(table.lookup('Mature 17+'), isEmpty);
     expect(table.lookup('science'), isEmpty);
+    expect(table.lookup('Action & Adventure'), ['adventure']);
+    expect(table.lookup('アクションファンタジー'), ['adventure', 'fantasy']);
+    expect(table.lookup('ヒロイックファンタジー'), isEmpty);
   });
 
   test('refuses characters newer than the catalog validator knows', () {

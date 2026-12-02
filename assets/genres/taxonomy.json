@@ -153,7 +153,7 @@
       "kind": "genre",
       "label_en": "Essays & letters",
       "label_ja": "随筆・書簡",
-      "description": "Essays, sketches, diaries, letters, speeches"
+      "description": "Essays, sketches, diaries, letters, speeches, and a preface, foreword or afterword cataloged as a work in its own right"
     },
     {
       "id": "biography",
@@ -230,7 +230,7 @@
       "kind": "genre",
       "label_en": "Language & literary criticism",
       "label_ja": "言語・文学評論",
-      "description": "Linguistics, grammar, words, and criticism of literature"
+      "description": "Linguistics, grammar and words, or the study and criticism of literature; not personal essays, memoirs or letters that only mention books or writers"
     },
     {
       "id": "arts",
@@ -307,7 +307,7 @@
       "kind": "form",
       "label_en": "Novel",
       "label_ja": "長編小説",
-      "description": "One long work of prose fiction, including a novella"
+      "description": "One long work of prose fiction, including a novella; not a short story, a nonfiction diary or a preface"
     },
     {
       "id": "short_stories",
@@ -328,7 +328,7 @@
       "kind": "form",
       "label_en": "Other",
       "label_ja": "その他",
-      "description": "Anything else: nonfiction, poetry, plays, essays"
+      "description": "Anything else: nonfiction, poetry, plays, essays, nonfiction diaries, prefaces and afterwords"
     }
   ]
 }
