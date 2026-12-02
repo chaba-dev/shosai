@@ -115,6 +115,7 @@ All notable changes to this project will be documented in this file.
 - *(genres)* Publish the adult audience only at 0.8 or more (#432)
 - *(settings)* Keep 18+ books out of sight until the reader chooses (#434)
 - *(settings)* Show Settings as one page with a desktop section index (#435)
+- *(genres)* Bundle the catalog's 190-row alias table and reworded taxonomy (#443)
 
 ### 🐛 Bug Fixes
 
