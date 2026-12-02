@@ -80,6 +80,9 @@ class BrowseController extends ChangeNotifier {
   bool _historyLoaded = false;
   bool _historyDirty = false;
   bool _layoutChosen = false;
+
+  /// Whether free books for adults only are shown, as Settings says.
+  bool _adult = false;
   Future<void> _historyWrite = Future.value();
 
   void _localChanged() {
@@ -173,6 +176,31 @@ class BrowseController extends ChangeNotifier {
         }
       case BrowseFiltersClosed():
         _emit(_model.copyWith(filtersOpen: false));
+      case BrowseAdultChanged(:final show):
+        if (show == _adult) return;
+        _adult = show;
+        // Adult cannot stay chosen once adult books are hidden.
+        final c = _model.criteria;
+        _emit(
+          _model.copyWith(
+            categoryBooks: const {},
+            criteria: (
+              query: c.query,
+              filter: c.filter,
+              category: c.category,
+              language: c.language,
+              source: c.source,
+              author: c.author,
+              genres: [
+                for (final id in c.genres)
+                  if (show || id != catalogAdultAudience) id,
+              ],
+            ),
+          ),
+        );
+        _searchLocal();
+        _load();
+        _loadFacets();
       case BrowseChanged(:final criteria):
         if (criteria == _model.criteria) {
           // The same author from their own book's details: show their books.
@@ -291,7 +319,11 @@ class BrowseController extends ChangeNotifier {
         _loadSaveOptions(revision);
         unawaited(() async {
           try {
-            final details = await catalog?.book(id, cancellation: cancellation);
+            final details = await catalog?.book(
+              id,
+              adult: _adult,
+              cancellation: cancellation,
+            );
             dispatch(_BrowseBookLoaded(revision, details));
           } catch (_) {
             dispatch(_BrowseBookLoaded(revision, null));
@@ -613,6 +645,7 @@ class BrowseController extends ChangeNotifier {
 
   void _query(int revision) {
     final c = _model.criteria;
+    final adult = _adult;
     final previousBooks = _model.books;
     final previousAuthors = _model.authors;
     final cancellation = _queryCancellation = CancellationToken();
@@ -620,7 +653,10 @@ class BrowseController extends ChangeNotifier {
       try {
         final installed = await catalog?.isInstalled ?? false;
         final categories =
-            await catalog?.categories(cancellation: cancellation) ??
+            await catalog?.categories(
+              adult: adult,
+              cancellation: cancellation,
+            ) ??
             const <CatalogCategory>[];
         final filters =
             await catalog?.filters(cancellation: cancellation) ??
@@ -643,6 +679,7 @@ class BrowseController extends ChangeNotifier {
                     if (!catalogCategoryArtwork.containsKey(category.id))
                       category.id,
                 ],
+                adult: adult,
                 cancellation: cancellation,
               ) ??
               const {};
@@ -655,6 +692,7 @@ class BrowseController extends ChangeNotifier {
                 query: c.query,
                 limit: 31,
                 offset: previousAuthors.length,
+                adult: adult,
                 cancellation: cancellation,
               ) ??
               const [];
@@ -668,6 +706,7 @@ class BrowseController extends ChangeNotifier {
                 await catalog?.authors(
                   query: c.query,
                   limit: 3,
+                  adult: adult,
                   cancellation: cancellation,
                 ) ??
                 const [];
@@ -682,6 +721,7 @@ class BrowseController extends ChangeNotifier {
                 genres: c.genres,
                 limit: 31,
                 offset: previousBooks.length,
+                adult: adult,
                 cancellation: cancellation,
               ) ??
               const [];
@@ -728,6 +768,7 @@ class BrowseController extends ChangeNotifier {
           source: c.source,
           author: c.author?.id,
           genres: c.genres,
+          adult: _adult,
           cancellation: cancellation,
         );
         dispatch(_BrowseFacetsLoaded(revision, facets));
@@ -941,6 +982,13 @@ final class BrowseFiltersOpened extends BrowseMessage {
 
 final class BrowseFiltersClosed extends BrowseMessage {
   const BrowseFiltersClosed();
+}
+
+/// Settings turned Show adult books on or off.
+final class BrowseAdultChanged extends BrowseMessage {
+  const BrowseAdultChanged(this.show);
+
+  final bool show;
 }
 
 final class _BrowseFacetsLoaded extends BrowseMessage {

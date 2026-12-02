@@ -44,6 +44,7 @@ class LibraryController implements Listenable {
     LibraryEditionPicker? pickEdition,
     LibraryEditionGrouper? groupEdition,
     LibraryConnectionsManager? manageConnections,
+    LibraryAdultConfirmer confirmAdult = _declineAdult,
     LibraryProviderCleanupRetrier retryProviderCleanup =
         _ignoreProviderCleanupRetry,
     LibraryImportAdapterCanceller cancelImportAdapter =
@@ -57,6 +58,7 @@ class LibraryController implements Listenable {
        _now = now,
        _records = recordsOf(bridge),
        _confirmRemoval = confirmRemoval,
+       _confirmAdult = confirmAdult,
        _pickImport = pickImport,
        _openBook = openBook,
        _drainReaderSaves = drainReaderSaves,
@@ -86,6 +88,7 @@ class LibraryController implements Listenable {
   /// The library's books and settings, served beside [_bridge].
   final ShosaiRecords _records;
   final LibraryRemovalConfirmer _confirmRemoval;
+  final LibraryAdultConfirmer _confirmAdult;
   final LibraryImportPicker _pickImport;
   final LibraryBookOpener _openBook;
   final LibraryReaderSaveDrainer _drainReaderSaves;
@@ -162,6 +165,7 @@ class LibraryController implements Listenable {
   /// whether a written change came from the settings dialog.
   bool _settingsWriting = false;
   bool _settingsQueued = false;
+  bool _reloadAfterSettings = false;
   bool _settingsNotify = false;
   int? _stalledAppendOffset;
   CancellationToken? _keepCancellation;
@@ -382,6 +386,7 @@ class LibraryController implements Listenable {
         // Preserve the shelf order and reader-only settings when applying
         // the fields exposed by the settings page.
         final edited = message.settings;
+        final previous = _model.settings!;
         _emit(
           _model.copyWith(
             settings: _model.settings!.copyWith(
@@ -395,10 +400,48 @@ class LibraryController implements Listenable {
               twoPages: edited.twoPages,
               progress: edited.progress,
               animations: edited.animations,
+              showAdultBooks: edited.showAdultBooks,
+              hideAdultBooks: edited.hideAdultBooks,
             ),
           ),
         );
+        // The library lists what the saved setting says, so it reloads
+        // once the write lands.
+        if (edited.hideAdultBooks != previous.hideAdultBooks) {
+          _reloadAfterSettings = true;
+        }
         _saveSettings(notify: true);
+      case LibraryShowAdultRequested(:final show):
+        final settings = _model.settings;
+        if (_closing || settings == null || settings.showAdultBooks == show) {
+          return;
+        }
+        if (!show) {
+          dispatch(
+            LibrarySettingsChanged(settings.copyWith(showAdultBooks: false)),
+          );
+          return;
+        }
+        _activeEffects += 1;
+        unawaited(() async {
+          var confirmed = false;
+          try {
+            confirmed = await _confirmAdult();
+          } catch (_) {
+            // A dialog that could not be shown confirms nothing.
+          }
+          dispatch(_LibraryAdultConfirmed(confirmed));
+        }());
+      case _LibraryAdultConfirmed(:final confirmed):
+        _activeEffects -= 1;
+        if (confirmed && !_closing && _model.settings != null) {
+          dispatch(
+            LibrarySettingsChanged(
+              _model.settings!.copyWith(showAdultBooks: true),
+            ),
+          );
+        }
+        _disposeBridgeIfIdle();
       case _LibrarySettingsSaved():
         _activeEffects -= 1;
         _settingsWriting = false;
@@ -422,6 +465,11 @@ class LibraryController implements Listenable {
             }
             if (_model.failure == LibraryFailure.settings) {
               _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
+            }
+            if (_reloadAfterSettings) {
+              _reloadAfterSettings = false;
+              _loadRevision += 1;
+              _load();
             }
           }
         }

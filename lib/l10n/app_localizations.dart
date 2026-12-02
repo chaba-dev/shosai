@@ -3048,6 +3048,60 @@ abstract class AppLocalizations {
   /// **'Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.'**
   String get settingsStorageIntro;
 
+  /// No description provided for @settingsContentTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Content'**
+  String get settingsContentTab;
+
+  /// No description provided for @settingsContentIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Books for readers 18 or older stay out of sight until you choose otherwise.'**
+  String get settingsContentIntro;
+
+  /// No description provided for @settingsShowAdult.
+  ///
+  /// In en, this message translates to:
+  /// **'Show 18+ free books'**
+  String get settingsShowAdult;
+
+  /// No description provided for @settingsShowAdultHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Free books restricted to readers 18 or older appear in Search and can be filtered.'**
+  String get settingsShowAdultHint;
+
+  /// No description provided for @settingsHideAdult.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide 18+ books in my library'**
+  String get settingsHideAdult;
+
+  /// No description provided for @settingsHideAdultHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Your own books whose file marks them 18+ stay off your shelf.'**
+  String get settingsHideAdultHint;
+
+  /// No description provided for @adultConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Are you 18 or older?'**
+  String get adultConfirmTitle;
+
+  /// No description provided for @adultConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'These free books are restricted to readers 18 or older. You can turn them off again in Settings.'**
+  String get adultConfirmBody;
+
+  /// No description provided for @adultConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'I’m 18 or older'**
+  String get adultConfirmAction;
+
   /// No description provided for @storageDownloadLimit.
   ///
   /// In en, this message translates to:

@@ -2,7 +2,7 @@ part of 'view.dart';
 
 /// A part of Settings: its own tab on tablets and desktop, a section of the
 /// one page on phones.
-enum _SettingsSection { sources, reading, pdfComics, storage }
+enum _SettingsSection { sources, reading, pdfComics, content, storage }
 
 /// The Settings place (`docs/design-system.md`, Settings): the book sources,
 /// then the settings every book opens with. Changes apply and save as they
@@ -16,6 +16,7 @@ class _SettingsPage extends StatelessWidget {
     required this.section,
     required this.onSection,
     required this.onChanged,
+    required this.onShowAdult,
     required this.onRetry,
   });
 
@@ -30,6 +31,9 @@ class _SettingsPage extends StatelessWidget {
   final _SettingsSection section;
   final ValueChanged<_SettingsSection> onSection;
   final ValueChanged<FlutterReaderSettings> onChanged;
+
+  /// Show adult free books (true) or hide them; showing asks for 18+ first.
+  final ValueChanged<bool> onShowAdult;
   final VoidCallback onRetry;
 
   @override
@@ -54,6 +58,7 @@ class _SettingsPage extends StatelessWidget {
       if (folders != null) _SettingsSection.sources,
       _SettingsSection.reading,
       _SettingsSection.pdfComics,
+      _SettingsSection.content,
       if (storage != null) _SettingsSection.storage,
     ];
     final current = sections.contains(section) ? section : sections.first;
@@ -80,11 +85,18 @@ class _SettingsPage extends StatelessWidget {
         value: settings,
         onChanged: onChanged,
       ),
+      _SettingsSection.content => _ContentSettings(
+        layout: layout,
+        value: settings,
+        onChanged: onChanged,
+        onShowAdult: onShowAdult,
+      ),
     };
     String? intro(_SettingsSection section) => switch (section) {
       _SettingsSection.sources => l10n.settingsSourcesIntro,
       _SettingsSection.reading => l10n.settingsReadingIntro,
       _SettingsSection.pdfComics => null,
+      _SettingsSection.content => l10n.settingsContentIntro,
       _SettingsSection.storage => l10n.settingsStorageIntro,
     };
     final attention = folders?.model.grants.any(
@@ -184,6 +196,7 @@ String _sectionLabel(AppLocalizations l10n, _SettingsSection section) =>
       _SettingsSection.sources => l10n.settingsSourcesTab,
       _SettingsSection.reading => l10n.settingsReadingTab,
       _SettingsSection.pdfComics => l10n.settingsPdfComicsTab,
+      _SettingsSection.content => l10n.settingsContentTab,
       _SettingsSection.storage => l10n.settingsStorageTab,
     };
 
@@ -674,6 +687,45 @@ class _PdfComicsSettings extends StatelessWidget {
             onSelected: (rightToLeft) =>
                 onChanged(value.copyWith(comicsRightToLeft: rightToLeft)),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The Content section: whether 18+ free books show in Search, and whether
+/// the reader's own 18+ books are hidden from the library (RFD 25).
+class _ContentSettings extends StatelessWidget {
+  const _ContentSettings({
+    required this.layout,
+    required this.value,
+    required this.onChanged,
+    required this.onShowAdult,
+  });
+
+  final ShellLayout layout;
+  final FlutterReaderSettings value;
+  final ValueChanged<FlutterReaderSettings> onChanged;
+  final ValueChanged<bool> onShowAdult;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return SettingsCard(
+      children: [
+        _SettingToggle(
+          layout: layout,
+          label: l10n.settingsShowAdult,
+          hint: l10n.settingsShowAdultHint,
+          value: value.showAdultBooks,
+          onChanged: onShowAdult,
+        ),
+        _SettingToggle(
+          layout: layout,
+          label: l10n.settingsHideAdult,
+          hint: l10n.settingsHideAdultHint,
+          value: value.hideAdultBooks,
+          onChanged: (hide) => onChanged(value.copyWith(hideAdultBooks: hide)),
         ),
       ],
     );

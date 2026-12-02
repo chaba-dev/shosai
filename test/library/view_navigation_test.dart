@@ -1554,6 +1554,38 @@ void main() {
       );
     }
 
+    for (final (layout, size) in const [
+      ('desktop', Size(1280, 900)),
+      ('phone', Size(390, 844)),
+    ]) {
+      testWidgets('Show 18+ free books asks first on a $layout', (
+        tester,
+      ) async {
+        final bridge = await pumpLibrary(tester, size);
+        await tester.tap(navigationEntry('Settings'));
+        await tester.pumpAndSettle();
+        if (layout == 'phone') {
+          await tester.scrollUntilVisible(
+            find.text('Hide 18+ books in my library'),
+            200,
+          );
+        } else {
+          await tester.tap(find.byKey(const ValueKey('settings-tab-content')));
+          await tester.pumpAndSettle();
+        }
+        await captureHarnessArtifact(tester, 'adult-settings-$layout');
+        await tester.tap(find.text('Show 18+ free books'));
+        await tester.pumpAndSettle();
+        expect(find.text('Are you 18 or older?'), findsOneWidget);
+        await captureHarnessArtifact(tester, 'adult-confirm-$layout');
+        await tester.tap(find.text('I’m 18 or older'));
+        await tester.pumpAndSettle();
+        expect(bridge.savedSettings?.showAdultBooks, isTrue);
+        await captureHarnessArtifact(tester, 'adult-settings-on-$layout');
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets(
       'Japanese managed-copy confirmation names the book and cancellation is neutral',
       (tester) async {
