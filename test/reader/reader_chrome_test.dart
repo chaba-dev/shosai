@@ -1347,6 +1347,35 @@ void main() {
       });
     }
 
+    testWidgets('an EPUB tap is still routed by where it lifts', (
+      tester,
+    ) async {
+      _setView(tester, const Size(390, 800));
+      await _open(tester, _reader(bridge: _ChromeBridge()));
+      await tester.pumpAndSettle();
+      String folio() =>
+          tester.widget<Text>(find.byKey(const ValueKey('reader-folio'))).data!;
+      final before = folio();
+      final area = tester.getRect(
+        find.byKey(const ValueKey('reader-page-tap-area')),
+      );
+      final boundary = area.left + area.width * .75;
+      // Down 1 px inside the middle, up 1 px inside the next-page zone.
+      final gesture = await tester.startGesture(
+        Offset(boundary - 1, area.center.dy),
+      );
+      await gesture.moveTo(Offset(boundary + 1, area.center.dy));
+      await gesture.up();
+      for (var frame = 0; frame < 20 && folio() == before; frame++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(folio(), isNot(before));
+      await tester.pumpAndSettle();
+    });
+
     for (final rtl in [false, true]) {
       testWidgets('phone PDF swipes turn in book order (RTL: $rtl)', (
         tester,

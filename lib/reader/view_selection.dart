@@ -1564,6 +1564,7 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
   /// The pointer that may still become a tap, and where it went down.
   int? _tapPointer;
   Offset? _tapOrigin;
+  Offset? _tapOriginGlobal;
   bool _tapDismissesSelection = false;
   final Set<int> _tapPointers = {};
 
@@ -1579,6 +1580,7 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
     if (!primary) return;
     _tapPointer = event.pointer;
     _tapOrigin = event.localPosition;
+    _tapOriginGlobal = event.position;
     _tapDismissesSelection =
         widget.model.selectionPhase == ReaderSelectionPhase.selected;
   }
@@ -1590,6 +1592,7 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
     if (origin == null || (event.localPosition - origin).distance > _tapSlop) {
       _tapPointer = null;
       _tapOrigin = null;
+      _tapOriginGlobal = null;
     }
   }
 
@@ -1600,6 +1603,7 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
   void _clearTapCandidate() {
     _tapPointer = null;
     _tapOrigin = null;
+    _tapOriginGlobal = null;
   }
 
   /// Resolves a tap on a turn zone, figure's paper or painted link.
@@ -1609,12 +1613,14 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
   void _endTapCandidate(TapUpDetails details, SurfaceTransform transform) {
     final position = details.localPosition;
     final origin = _tapOrigin;
+    final originGlobal = _tapOriginGlobal;
     final isTap =
         _tapPointer != null &&
         origin != null &&
         (position - origin).distance <= _tapSlop;
     _tapPointer = null;
     _tapOrigin = null;
+    _tapOriginGlobal = null;
     // A handle being dragged owns the selection; a tap elsewhere leaves it.
     if (!isTap || _handleDrag != null) return;
     // A touch tap anywhere on the page leaves a finished selection, as Esc
@@ -1627,12 +1633,18 @@ class _SelectableSurfaceState extends State<_SelectableSurface> {
     // Keyboard selection may have started while this single tap waited for
     // a possible second tap. It must not dismiss or navigate that selection.
     if (widget.model.selectionPhase != ReaderSelectionPhase.idle) return;
-    // The zone is where the finger went down, as for double-tap zoom, so a
-    // tap that drifts across a zone edge is not routed one way at down (zoom
-    // or not) and the other way at up.
+    // On a PDF or comic, a touch tap's zone is where the finger went down,
+    // where double-tap zoom was admitted or refused, so a tap that drifts
+    // across a zone edge is not routed one way at down and the other at up.
+    // EPUB and pointer clicks keep the lift point.
+    final fixedTouch =
+        (widget.model.document?.format.fixedPages ?? false) &&
+        details.kind == ui.PointerDeviceKind.touch;
     final pageTap = _ReaderPageTapScope.tap(
       context,
-      details.globalPosition + (origin - position),
+      fixedTouch && originGlobal != null
+          ? originGlobal
+          : details.globalPosition,
       details.kind,
     );
     final source = transform.toSource(position);
