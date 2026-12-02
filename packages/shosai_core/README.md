@@ -135,8 +135,8 @@ question per book and reruns the primary choice. Answers are kept as
 probabilities rounded to 0.01, with the value Jev chose for each choice,
 partitioned like editions. The `genres` and `book_genres` tables are rebuilt
 from the valid answers each book has: up to four genres at 0.5 or more, the
-primary only when it is also tagged, audiences at 0.5 or more and the chosen
-form, and nothing for a book whose information is judged insufficient. Without
+primary only when it is also tagged, audiences at 0.5 or more (adult at 0.8 or
+more) and the chosen form, and nothing for a book whose information is judged insufficient. Without
 a key, or when Jev or Aozora fails, stored answers stand and the book is retried
 next run. Aozora is fetched at one request a second, retries included; a `Retry-After` holds every worker, and a wait over two minutes or a 429 or 503 after three retries ends Aozora fetching for the run; `--aozora-evidence` keeps each work's card and opening by its card and text URLs, as sixteen sorted JSON-lines files the catalog repository commits beside the answers, so a later run, such as one asking a new value, does not fetch them again. `--limit` counts Jev calls. A malformed stored answer is dropped on reading: it is neither published nor written back, and is asked again.
 
