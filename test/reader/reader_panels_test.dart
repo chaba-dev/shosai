@@ -1553,6 +1553,8 @@ void main() {
               for (final key in [
                 for (final theme in ['light', 'sepia', 'dark'])
                   'reader-typography-theme-$theme',
+                'reader-typography-slide',
+                'reader-typography-flip',
                 if (format == FlutterBookFormat.epub) ...[
                   'reader-typography-font-increase',
                   'reader-typography-font-decrease',

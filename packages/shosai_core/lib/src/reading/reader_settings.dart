@@ -26,6 +26,7 @@ final class ReaderSettings {
     this.twoPages = true,
     this.comicsRightToLeft = false,
     this.animations = true,
+    this.slidePages = false,
     this.progress = ReaderProgress.page,
     this.zonesHintDismissed = false,
   });
@@ -61,6 +62,9 @@ final class ReaderSettings {
   /// Animate page turns.
   final bool animations;
 
+  /// Slide whole pages horizontally instead of curling them.
+  final bool slidePages;
+
   final ReaderProgress progress;
 
   /// Local-device instruction, not a per-book preference.
@@ -86,6 +90,7 @@ final class ReaderSettings {
       other.twoPages == twoPages &&
       other.comicsRightToLeft == comicsRightToLeft &&
       other.animations == animations &&
+      other.slidePages == slidePages &&
       other.progress == progress &&
       other.zonesHintDismissed == zonesHintDismissed;
 
@@ -100,6 +105,7 @@ final class ReaderSettings {
     twoPages,
     comicsRightToLeft,
     animations,
+    slidePages,
     progress,
     zonesHintDismissed,
   );
@@ -123,6 +129,7 @@ const _pdfFitKey = 'reader.pdf_fit';
 const _pagesKey = 'reader.pages';
 const _comicsDirectionKey = 'reader.comics_direction';
 const _animationsKey = 'reader.animations';
+const _slidePagesKey = 'reader.page_turn';
 const _progressKey = 'reader.progress';
 const _zonesHintKey = 'reader.zones_hint_dismissed';
 
@@ -173,6 +180,7 @@ final class ReaderSettingsStore {
       twoPages: stored[_pagesKey] != 'one',
       comicsRightToLeft: stored[_comicsDirectionKey] == 'rtl',
       animations: stored[_animationsKey] != 'off',
+      slidePages: stored[_slidePagesKey] == 'slide',
       progress:
           ReaderProgress.values.asNameMap()[stored[_progressKey]] ??
           ReaderProgress.page,
@@ -198,6 +206,7 @@ final class ReaderSettingsStore {
       _pagesKey: settings.twoPages ? 'two' : 'one',
       _comicsDirectionKey: settings.comicsRightToLeft ? 'rtl' : 'ltr',
       _animationsKey: settings.animations ? 'on' : 'off',
+      _slidePagesKey: settings.slidePages ? 'slide' : 'flip',
       _progressKey: settings.progress.name,
       _zonesHintKey: '${settings.zonesHintDismissed}',
     });

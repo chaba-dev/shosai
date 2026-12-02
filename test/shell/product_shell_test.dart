@@ -503,6 +503,7 @@ void main() {
                       lineSpacing: null,
                       twoPages: false,
                       animations: false,
+                      slidePages: null,
                       progress: null,
                       zonesHintDismissed: null,
                     )),

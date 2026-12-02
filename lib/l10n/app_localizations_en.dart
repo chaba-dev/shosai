@@ -460,6 +460,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerPageTheme => 'Page theme';
 
   @override
+  String get readerPageTurn => 'Page turn';
+
+  @override
+  String get readerFlip => 'Flip';
+
+  @override
+  String get readerSlide => 'Slide';
+
+  @override
   String get readerTextSize => 'Text size';
 
   @override

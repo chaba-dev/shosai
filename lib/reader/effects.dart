@@ -82,6 +82,7 @@ typedef ReaderDisplayChange = ({
   double? lineSpacing,
   bool? twoPages,
   bool? animations,
+  bool? slidePages,
   FlutterReaderProgress? progress,
   bool? zonesHintDismissed,
 });

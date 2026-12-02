@@ -906,6 +906,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                 lineSpacing: change.lineSpacing,
                 twoPages: change.twoPages,
                 animations: change.animations,
+                slidePages: change.slidePages,
                 progress: change.progress,
                 zonesHintDismissed: change.zonesHintDismissed,
               ),

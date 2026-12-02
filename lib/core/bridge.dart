@@ -949,6 +949,7 @@ class FlutterReaderSettings {
   /// Read comics without a manga mark right to left.
   final bool comicsRightToLeft;
   final bool animations;
+  final bool slidePages;
   final FlutterReaderProgress progress;
   final bool zonesHintDismissed;
   final FlutterLibrarySort librarySort;
@@ -972,6 +973,7 @@ class FlutterReaderSettings {
     this.twoPages = true,
     this.comicsRightToLeft = false,
     this.animations = true,
+    this.slidePages = false,
     this.progress = FlutterReaderProgress.page,
     this.zonesHintDismissed = false,
     this.librarySort = FlutterLibrarySort.recent,
@@ -993,6 +995,7 @@ class FlutterReaderSettings {
     bool? twoPages,
     bool? comicsRightToLeft,
     bool? animations,
+    bool? slidePages,
     FlutterReaderProgress? progress,
     bool? zonesHintDismissed,
     FlutterLibrarySort? librarySort,
@@ -1011,6 +1014,7 @@ class FlutterReaderSettings {
     twoPages: twoPages ?? this.twoPages,
     comicsRightToLeft: comicsRightToLeft ?? this.comicsRightToLeft,
     animations: animations ?? this.animations,
+    slidePages: slidePages ?? this.slidePages,
     progress: progress ?? this.progress,
     zonesHintDismissed: zonesHintDismissed ?? this.zonesHintDismissed,
     librarySort: librarySort ?? this.librarySort,
@@ -1030,6 +1034,7 @@ class FlutterReaderSettings {
       twoPages.hashCode ^
       comicsRightToLeft.hashCode ^
       animations.hashCode ^
+      slidePages.hashCode ^
       progress.hashCode ^
       zonesHintDismissed.hashCode ^
       librarySort.hashCode ^
@@ -1051,6 +1056,7 @@ class FlutterReaderSettings {
           twoPages == other.twoPages &&
           comicsRightToLeft == other.comicsRightToLeft &&
           animations == other.animations &&
+          slidePages == other.slidePages &&
           progress == other.progress &&
           zonesHintDismissed == other.zonesHintDismissed &&
           librarySort == other.librarySort &&

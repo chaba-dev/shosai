@@ -1317,80 +1317,91 @@ void main() {
       });
     }
 
-    for (final rtl in [false, true]) {
+    for (final (rtl, slide) in [
+      (false, false),
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
       for (final motion in ['on', 'off', 'disabled', 'reduced']) {
-        testWidgets('PDF page motion follows direction ($rtl, $motion)', (
-          tester,
-        ) async {
-          _setView(tester, const Size(390, 844));
-          tester.platformDispatcher.accessibilityFeaturesTestValue =
-              FakeAccessibilityFeatures(
-                disableAnimations: motion == 'disabled',
-                reduceMotion: motion == 'reduced',
-              );
-          addTearDown(
-            tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-          );
-          await _open(
-            tester,
-            _reader(
-              bridge: _ChromeBridge(rightToLeft: rtl),
-              initialPath: '/books/atlas.pdf',
-              settings: _epub.copyWith(animations: motion != 'off'),
-            ),
-          );
-          await tester.pumpAndSettle();
-          final surface = find.byKey(
-            const ValueKey('reader-selection-surface'),
-          );
-          final resting = tester.getTopLeft(surface).dx;
-          for (final forward in [true, false]) {
-            final rect = tester.getRect(
-              find.byKey(const ValueKey('reader-stage')),
+        testWidgets(
+          'PDF page motion follows direction ($rtl, $slide, $motion)',
+          (tester) async {
+            _setView(tester, const Size(390, 844));
+            tester.platformDispatcher.accessibilityFeaturesTestValue =
+                FakeAccessibilityFeatures(
+                  disableAnimations: motion == 'disabled',
+                  reduceMotion: motion == 'reduced',
+                );
+            addTearDown(
+              tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
             );
-            final right = forward != rtl;
-            await tester.tapAt(
-              Offset(
-                rect.left + rect.width * (right ? .85 : .15),
-                rect.center.dy,
+            await _open(
+              tester,
+              _reader(
+                bridge: _ChromeBridge(rightToLeft: rtl),
+                initialPath: '/books/atlas.pdf',
+                settings: _epub.copyWith(
+                  animations: motion != 'off',
+                  slidePages: slide,
+                ),
               ),
             );
-            await tester.pump(const Duration(milliseconds: 350));
-            final status = forward ? '67%\npage 2 of 3' : '33%\npage 1 of 3';
-            for (
-              var frame = 0;
-              frame < 20 && find.text(status).evaluate().isEmpty;
-              frame++
-            ) {
-              await tester.pump(const Duration(milliseconds: 10));
-            }
-            expect(find.text(status), findsOneWidget);
-            final curl = find.byKey(const ValueKey('reader-page-curl'));
-            expect(tester.getTopLeft(surface).dx, resting);
-            if (motion == 'on') {
-              expect(curl, findsOneWidget);
-              await tester.pump(const Duration(milliseconds: 100));
-              expect(curl, findsOneWidget);
-              if (forward) {
-                // iOS changes reduceMotion without setting disableAnimations.
-                tester.platformDispatcher.accessibilityFeaturesTestValue =
-                    const FakeAccessibilityFeatures(reduceMotion: true);
-                await tester.pump();
-                expect(curl, findsNothing);
-                expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
-                tester.platformDispatcher.accessibilityFeaturesTestValue =
-                    const FakeAccessibilityFeatures();
-                await tester.pump();
-              }
-            } else {
-              expect(curl, findsNothing);
-            }
             await tester.pumpAndSettle();
-            expect(curl, findsNothing);
-            expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
-          }
-          expect(tester.takeException(), isNull);
-        });
+            final surface = find.byKey(
+              const ValueKey('reader-selection-surface'),
+            );
+            final resting = tester.getTopLeft(surface).dx;
+            for (final forward in [true, false]) {
+              final rect = tester.getRect(
+                find.byKey(const ValueKey('reader-stage')),
+              );
+              final right = forward != rtl;
+              await tester.tapAt(
+                Offset(
+                  rect.left + rect.width * (right ? .85 : .15),
+                  rect.center.dy,
+                ),
+              );
+              await tester.pump(const Duration(milliseconds: 350));
+              final status = forward ? '67%\npage 2 of 3' : '33%\npage 1 of 3';
+              for (
+                var frame = 0;
+                frame < 20 && find.text(status).evaluate().isEmpty;
+                frame++
+              ) {
+                await tester.pump(const Duration(milliseconds: 10));
+              }
+              expect(find.text(status), findsOneWidget);
+              final curl = find.byKey(
+                ValueKey(slide ? 'reader-page-slide' : 'reader-page-curl'),
+              );
+              expect(tester.getTopLeft(surface).dx, resting);
+              if (motion == 'on') {
+                expect(curl, findsOneWidget);
+                await tester.pump(const Duration(milliseconds: 100));
+                expect(curl, findsOneWidget);
+                if (forward) {
+                  // iOS changes reduceMotion without setting disableAnimations.
+                  tester.platformDispatcher.accessibilityFeaturesTestValue =
+                      const FakeAccessibilityFeatures(reduceMotion: true);
+                  await tester.pump();
+                  expect(curl, findsNothing);
+                  expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
+                  tester.platformDispatcher.accessibilityFeaturesTestValue =
+                      const FakeAccessibilityFeatures();
+                  await tester.pump();
+                }
+              } else {
+                expect(curl, findsNothing);
+              }
+              await tester.pumpAndSettle();
+              expect(curl, findsNothing);
+              expect(tester.getTopLeft(surface).dx, closeTo(resting, .01));
+            }
+            expect(tester.takeException(), isNull);
+          },
+        );
       }
     }
 
@@ -1928,10 +1939,29 @@ void main() {
               lineSpacing: null,
               twoPages: null,
               animations: !animations,
+              slidePages: null,
               progress: null,
               zonesHintDismissed: null,
             ),
           ]);
+          expect(bridge.selectionLayouts, hasLength(layouts));
+          expect(bridge.pageCalls, pages);
+          await tester.tap(
+            find.byKey(const ValueKey('reader-typography-slide')),
+          );
+          await tester.pumpAndSettle();
+          expect(saved.last.slidePages, isTrue);
+          final saves = saved.length;
+          await tester.tap(
+            find.byKey(const ValueKey('reader-typography-slide')),
+          );
+          await tester.pumpAndSettle();
+          expect(saved, hasLength(saves));
+          await tester.tap(
+            find.byKey(const ValueKey('reader-typography-flip')),
+          );
+          await tester.pumpAndSettle();
+          expect(saved.last.slidePages, isFalse);
           expect(bridge.selectionLayouts, hasLength(layouts));
           expect(bridge.pageCalls, pages);
         },
@@ -1966,6 +1996,7 @@ void main() {
         lineSpacing: null,
         twoPages: null,
         animations: null,
+        slidePages: null,
         progress: null,
         zonesHintDismissed: null,
       ));

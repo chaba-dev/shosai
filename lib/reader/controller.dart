@@ -152,6 +152,7 @@ final class ReaderController implements Listenable {
        _settingsTwoPages = initialTypography.twoPages,
        _comicsRightToLeft = comicsRightToLeft,
        _typographyAnimations = initialTypography.animations,
+       _typographySlidePages = initialTypography.slidePages,
        _typographyProgress = initialTypography.progress,
        _rasterFit = initialTypography.rasterFit,
        _rasterZoom = initialTypography.rasterZoom,
@@ -456,6 +457,7 @@ final class ReaderController implements Listenable {
     continuous: null,
   );
   bool _typographyAnimations;
+  bool _typographySlidePages;
   FlutterReaderProgress _typographyProgress;
   Timer? _chromeTimer;
   int _chromeRevision = 0;
@@ -820,6 +822,7 @@ final class ReaderController implements Listenable {
               lineSpacing: null,
               twoPages: null,
               animations: null,
+              slidePages: null,
               progress: null,
               zonesHintDismissed: true,
             ));
@@ -3758,6 +3761,7 @@ final class ReaderController implements Listenable {
     final document = _model.document;
     final before = _model.typography;
     final animationsBefore = _typographyAnimations;
+    final slidePagesBefore = _typographySlidePages;
     final progressBefore = _typographyProgress;
     final (fontBefore, spacingBefore, themeBefore, pagesBefore) = (
       _typographyFontSize,
@@ -3794,6 +3798,9 @@ final class ReaderController implements Listenable {
     }
     if (message.animations case final animations?) {
       _typographyAnimations = animations;
+    }
+    if (message.slidePages case final slidePages?) {
+      _typographySlidePages = slidePages;
     }
     if (message.progress case final progress?) _typographyProgress = progress;
     if (message.continuous case final continuous?) {
@@ -3875,6 +3882,9 @@ final class ReaderController implements Listenable {
       animations: _typographyAnimations == animationsBefore
           ? null
           : _typographyAnimations,
+      slidePages: _typographySlidePages == slidePagesBefore
+          ? null
+          : _typographySlidePages,
       progress: _typographyProgress == progressBefore
           ? null
           : _typographyProgress,
@@ -3885,6 +3895,7 @@ final class ReaderController implements Listenable {
         change.lineSpacing != null ||
         change.twoPages != null ||
         change.animations != null ||
+        change.slidePages != null ||
         change.progress != null) {
       _displaySink(change);
     }
@@ -7852,6 +7863,7 @@ final class ReaderController implements Listenable {
         rasterZoom: _rasterZoom,
         twoPages: _typographyTwoPages,
         animations: _typographyAnimations,
+        slidePages: _typographySlidePages,
         progress: _typographyProgress,
       );
 

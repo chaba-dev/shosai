@@ -304,6 +304,7 @@ void main() {
       final settings = ReaderSettingsStore(t.store);
       expect(await settings.load(), const ReaderSettings());
       expect((await settings.load()).animations, isTrue);
+      expect((await settings.load()).slidePages, isFalse);
 
       const saved = ReaderSettings(
         continuous: true,
@@ -314,6 +315,7 @@ void main() {
         pdfFit: PdfFit.columns,
         twoPages: false,
         animations: false,
+        slidePages: true,
         progress: ReaderProgress.percent,
         zonesHintDismissed: true,
       );
@@ -393,6 +395,7 @@ void main() {
         'reader.pdf_zoom': '3.5',
         'reader.pages': 'three',
         'reader.animations': 'broken',
+        'reader.page_turn': 'broken',
       });
 
       expect(

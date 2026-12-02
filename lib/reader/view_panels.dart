@@ -874,6 +874,27 @@ class _ReaderDisplayPanel extends StatelessWidget {
               ],
             ),
           ),
+          _ReaderField(
+            label: l10n.readerPageTurn,
+            child: _ReaderSegmented(
+              segments: [
+                for (final slide in [false, true])
+                  (
+                    key: ValueKey(
+                      'reader-typography-${slide ? 'slide' : 'flip'}',
+                    ),
+                    icon: null,
+                    label: slide ? l10n.readerSlide : l10n.readerFlip,
+                    selected: typography.slidePages == slide,
+                    onPressed: enabled
+                        ? () => dispatch(
+                            ReaderTypographyChanged(slidePages: slide),
+                          )
+                        : null,
+                  ),
+              ],
+            ),
+          ),
           if (typography.reflowable) ...[
             _ReaderField(
               label: l10n.readerTextSize,

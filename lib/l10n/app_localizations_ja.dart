@@ -443,6 +443,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get readerPageTheme => 'ページの色';
 
   @override
+  String get readerPageTurn => 'ページ送り';
+
+  @override
+  String get readerFlip => 'めくる';
+
+  @override
+  String get readerSlide => 'スライド';
+
+  @override
   String get readerTextSize => '文字サイズ';
 
   @override

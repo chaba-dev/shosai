@@ -322,13 +322,17 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
     final box = context.findRenderObject()! as RenderBox;
     // A PDF cover or unpaired last page occupies a whole fitted leaf, even
     // with Pages = two. Only an actual pair divides the raster at its spine.
-    final width =
-        box.size.width * (_pageRect?.width ?? 1) / (_turnSpread ? 2 : 1);
+    final slide = model.typography.slidePages;
+    final width = slide
+        ? box.size.width
+        : box.size.width * (_pageRect?.width ?? 1) / (_turnSpread ? 2 : 1);
     _dragFraction = dx.abs() / width;
     // Keep the lifted tip under the finger, rather than using an eased
     // animation fraction as a drag distance. Only the release is eased.
     setState(
-      () => _progress.value = _turnSpread
+      () => _progress.value = slide
+          ? _dragFraction.clamp(0, 1)
+          : _turnSpread
           ? math.acos((1 - _dragFraction).clamp(-1, 1)) / math.pi
           : (_dragFraction / (_delta < 0 ? 1 : 2)).clamp(0, 1),
     );
@@ -354,7 +358,10 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
 
   void _settle(double end) {
     final revision = ++_captureRevision;
-    final milliseconds = widget.model.columnsPresentation ? 200 : 350;
+    final milliseconds =
+        widget.model.columnsPresentation || widget.model.typography.slidePages
+        ? 200
+        : 350;
     final duration = Duration(
       milliseconds: (milliseconds * (end - _progress.value).abs())
           .round()
@@ -363,7 +370,11 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
     // A fitted PDF's narrow fold is nearly stationary at the start of an
     // ease-in-out curve. Lift it on the first animated frame, rather than
     // adding a perceptual pause after the page and its links are ready.
-    final curve = _pageRect != null && _progress.value == 0 && end == 1
+    final curve =
+        !widget.model.typography.slidePages &&
+            _pageRect != null &&
+            _progress.value == 0 &&
+            end == 1
         ? Curves.easeOutCubic
         : Curves.easeInOut;
     _progress
@@ -419,17 +430,24 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
                         key: ValueKey(
                           widget.model.columnsPresentation
                               ? 'reader-columns-slide'
+                              : widget.model.typography.slidePages
+                              ? 'reader-page-slide'
                               : 'reader-page-curl',
                         ),
-                        painter: widget.model.columnsPresentation
-                            ? _ColumnsSlidePainter(
+                        painter:
+                            widget.model.columnsPresentation ||
+                                widget.model.typography.slidePages
+                            ? _PageSlidePainter(
                                 _outgoing!,
                                 _incoming,
                                 _progress.value,
-                                _delta < 0,
+                                widget.model.columnsPresentation
+                                    ? _delta < 0
+                                    : (_delta < 0) != widget.model.rightToLeft,
                                 pageColors(
                                   widget.model.typography.theme,
                                 ).background,
+                                vertical: widget.model.columnsPresentation,
                               )
                             : _PageCurlPainter(
                                 outgoing: _outgoing!,
@@ -455,29 +473,38 @@ class _ReaderPageTurnState extends State<_ReaderPageTurn>
   );
 }
 
-/// Two fitted screen textures slide vertically; neither is curled or reflowed.
-class _ColumnsSlidePainter extends CustomPainter {
-  const _ColumnsSlidePainter(
+/// Two fitted screen textures slide; neither is curled or reflowed.
+/// Columns keep their vertical motion; whole pages follow reading direction.
+class _PageSlidePainter extends CustomPainter {
+  const _PageSlidePainter(
     this.outgoing,
     this.incoming,
     this.progress,
     this.backward,
-    this.paper,
-  );
+    this.paper, {
+    required this.vertical,
+  });
   final ui.Image outgoing;
   final ui.Image? incoming;
   final double progress;
   final bool backward;
   final Color paper;
+  final bool vertical;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = paper);
-    final distance = size.height * (backward ? -1 : 1);
-    void draw(ui.Image image, double y) => canvas.drawImageRect(
+    final distance =
+        (vertical ? size.height : size.width) * (backward ? -1 : 1);
+    void draw(ui.Image image, double offset) => canvas.drawImageRect(
       image,
       Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-      Rect.fromLTWH(0, y, size.width, size.height),
+      Rect.fromLTWH(
+        vertical ? 0 : offset,
+        vertical ? offset : 0,
+        size.width,
+        size.height,
+      ),
       Paint(),
     );
     canvas.save();
@@ -488,11 +515,12 @@ class _ColumnsSlidePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ColumnsSlidePainter old) =>
+  bool shouldRepaint(_PageSlidePainter old) =>
       outgoing != old.outgoing ||
       incoming != old.incoming ||
       progress != old.progress ||
       backward != old.backward ||
+      vertical != old.vertical ||
       paper != old.paper;
 }
 

@@ -663,6 +663,21 @@ class _ReadingSettings extends StatelessWidget {
             ),
             _SettingRow(
               layout: layout,
+              label: l10n.readerPageTurn,
+              control: ShellSegmentedControl<bool>(
+                label: l10n.readerPageTurn,
+                touch: touch,
+                segments: [
+                  (value: false, label: l10n.readerFlip),
+                  (value: true, label: l10n.readerSlide),
+                ],
+                selected: value.slidePages,
+                onSelected: (slide) =>
+                    onChanged(value.copyWith(slidePages: slide)),
+              ),
+            ),
+            _SettingRow(
+              layout: layout,
               label: l10n.readerTextSize,
               hint: l10n.settingsTextSizeHint,
               control: SizedBox(

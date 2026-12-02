@@ -445,6 +445,7 @@ final class ReaderTypographyChanged extends ReaderMessage {
     this.zoom,
     this.twoPages,
     this.animations,
+    this.slidePages,
     this.progress,
     this.continuous,
     this.rightToLeft,
@@ -461,6 +462,7 @@ final class ReaderTypographyChanged extends ReaderMessage {
   /// comic, like [continuous] and [rightToLeft], it is that comic's choice.
   final bool? twoPages;
   final bool? animations;
+  final bool? slidePages;
   final FlutterReaderProgress? progress;
   final bool? continuous;
 

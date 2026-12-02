@@ -12,6 +12,7 @@ import 'package:shosai_flutter/reader/view.dart';
 
 import '../test/support/epub_navigation_fixture.dart';
 import '../test/support/reference_documents.dart';
+import '../test/support/production_shell_harness.dart' show revealReaderChrome;
 
 /// Real Dart engines, SQLite, PDFium, fonts and production reader. Optional
 /// SHOSAI_CURL_ARTIFACTS captures held gestures; SHOSAI_CURL_POINTER=1 enables
@@ -45,19 +46,37 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final variant in [
-    'epub',
-    'epub-spread',
-    'epub-rtl',
-    'epub-vertical',
-    'pdf',
-    'pdf-spread',
+  for (final (variant, slide) in [
+    for (final slide in [false, true])
+      for (final variant in [
+        'epub',
+        'epub-spread',
+        'epub-rtl',
+        'epub-vertical',
+        'pdf',
+        'pdf-spread',
+        'cbz',
+        'cbz-rtl',
+        'cbz-spread',
+        'cbr',
+        'cbr-rtl',
+        'cbr-spread',
+      ])
+        (variant, slide),
   ]) {
-    testWidgets('real $variant leaf turns and cancels', (tester) async {
+    final name = '${slide ? 'slide' : 'flip'}-$variant';
+    testWidgets('real $name turns and cancels', (tester) async {
       final directory = await Directory.systemTemp.createTemp('shosai-curl-');
       final pdf = variant.startsWith('pdf');
-      final rtl = variant == 'epub-rtl' || variant == 'epub-vertical';
-      final path = '${directory.path}/Quiet pages.${pdf ? 'pdf' : 'epub'}';
+      final comic = variant.startsWith('cb');
+      final rasterDocument = pdf || comic;
+      final rtl = variant.endsWith('rtl') || variant == 'epub-vertical';
+      final extension = pdf
+          ? 'pdf'
+          : comic
+          ? variant.substring(0, 3)
+          : 'epub';
+      final path = '${directory.path}/Quiet pages.$extension';
       final epub = buildTestEpub(
         chapters: {
           'OPS/Text/chapter-1.xhtml':
@@ -72,7 +91,17 @@ void main() {
             ? ' style="writing-mode: vertical-rl"'
             : '',
       );
-      await File(path).writeAsBytes(pdf ? referencePdf() : epub);
+      await File(path).writeAsBytes(
+        comic
+            ? await File(
+                extension == 'cbr'
+                    ? 'fixtures/cbr/sample-rar5.cbr'
+                    : 'fixtures/cbz/sample-comic.cbz',
+              ).readAsBytes()
+            : pdf
+            ? referencePdf()
+            : epub,
+      );
       final bridge = await createApplicationBridge(
         applicationSupportDirectory: () async => directory,
       );
@@ -90,6 +119,8 @@ void main() {
                 epubLineSpacing: 1.6,
                 pdfZoom: 0,
                 twoPages: variant.endsWith('spread'),
+                comicsRightToLeft: rtl,
+                slidePages: slide,
                 zonesHintDismissed: true,
               ),
             ),
@@ -108,10 +139,32 @@ void main() {
           .where((p) => p.image != null)
           .firstOrNull;
       int location() =>
-          pdf ? raster()!.currentUnit : page()!.page.canonicalStart;
-      await until(tester, () => pdf ? raster() != null : page() != null);
+          rasterDocument ? raster()!.currentUnit : page()!.page.canonicalStart;
+      await until(
+        tester,
+        () => rasterDocument ? raster() != null : page() != null,
+      );
       final origin = location();
-      await capture('$variant-rest');
+      await capture('$name-rest');
+      if (variant == 'epub') {
+        await revealReaderChrome(tester);
+        await tester.tap(
+          find.byKey(const ValueKey('reader-header-typography')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Page turn'), findsOneWidget);
+        await capture('$name-aa');
+        await tester.tap(
+          find.byKey(ValueKey('reader-typography-${slide ? 'flip' : 'slide'}')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(ValueKey('reader-typography-${slide ? 'slide' : 'flip'}')),
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      }
       final surface = find.byKey(const ValueKey('reader-selection-surface'));
       final rect = tester.getRect(surface);
       final sign = rtl ? 1.0 : -1.0;
@@ -125,9 +178,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 180));
       expect(location(), origin);
       if (!baseline) {
-        expect(find.byKey(const ValueKey('reader-page-curl')), findsOneWidget);
+        expect(
+          find.byKey(
+            ValueKey(slide ? 'reader-page-slide' : 'reader-page-curl'),
+          ),
+          findsOneWidget,
+        );
       }
-      await capture('$variant-held');
+      await capture('$name-held');
       await gesture.cancel();
       await tester.pumpAndSettle();
       expect(location(), origin);
@@ -139,7 +197,7 @@ void main() {
       await until(tester, () => location() != origin);
       final next = location();
       expect(next, greaterThan(origin));
-      await capture('$variant-next');
+      await capture('$name-next');
       final returning = await tester.startGesture(
         Offset(rect.left + rect.width * (rtl ? .92 : .08), rect.center.dy),
       );
@@ -147,7 +205,7 @@ void main() {
       await returning.moveBy(Offset(-sign * rect.width * .26, 0));
       await tester.pump(const Duration(milliseconds: 180));
       expect(location(), next);
-      await capture('$variant-back-held');
+      await capture('$name-back-held');
       await returning.cancel();
       await tester.pumpAndSettle();
       expect(location(), next);
@@ -212,7 +270,7 @@ void main() {
             '23',
             '-pix_fmt',
             'yuv420p',
-            '${Platform.environment['SHOSAI_CURL_ARTIFACTS']}/turns.mp4',
+            '${Platform.environment['SHOSAI_CURL_ARTIFACTS']}/$name-turns.mp4',
           ],
           environment: {'LD_LIBRARY_PATH': ''},
         );

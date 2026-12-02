@@ -1486,6 +1486,12 @@ void main() {
       await tester.pumpAndSettle();
       // 18 pt is 100 %; a step is a tenth of it, as in Aa.
       expect(find.text('100%'), findsOneWidget);
+      await tester.tap(find.text('Slide'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.slidePages, isTrue);
+      await tester.tap(find.text('Flip'));
+      await tester.pumpAndSettle();
+      expect(bridge.savedSettings?.slidePages, isFalse);
       await tester.tap(find.byKey(const ValueKey('settings-font-increase')));
       await tester.pumpAndSettle();
       expect(bridge.savedSettings?.epubFontSize, 19.8);

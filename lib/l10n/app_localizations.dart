@@ -828,6 +828,24 @@ abstract class AppLocalizations {
   /// **'Page theme'**
   String get readerPageTheme;
 
+  /// No description provided for @readerPageTurn.
+  ///
+  /// In en, this message translates to:
+  /// **'Page turn'**
+  String get readerPageTurn;
+
+  /// No description provided for @readerFlip.
+  ///
+  /// In en, this message translates to:
+  /// **'Flip'**
+  String get readerFlip;
+
+  /// No description provided for @readerSlide.
+  ///
+  /// In en, this message translates to:
+  /// **'Slide'**
+  String get readerSlide;
+
   /// Display settings: the EPUB text size section heading.
   ///
   /// In en, this message translates to:
