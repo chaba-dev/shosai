@@ -27,11 +27,23 @@ void main() {
       ];
       await locations.scan('allowed', generation, entries);
       await locations.scan('other', 1, [entries.first]);
+      // A comic preview from before ComicInfo was read is read again.
       await locations.savePreview(
         'allowed',
         generation,
         entries.first,
         const BookMetadata(),
+      );
+      expect((await locations.unpreviewedFiles(['allowed'])).first, (
+        locationId: 'allowed',
+        key: '000',
+      ));
+      await locations.savePreview(
+        'allowed',
+        generation,
+        entries.first,
+        const BookMetadata(),
+        comicPreview: 1,
       );
       final first = await locations.unpreviewedFiles(['allowed']);
       expect(first, hasLength(50));
