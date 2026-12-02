@@ -25,8 +25,9 @@ as production-signed. Register the actual package/certificate SHA-1 with Google.
 
 ## Build-helper contract
 
-Run in the pinned Nix shell (`.agents/dev` for the default shell, or
-`nix develop .#ci` for host-only jobs). Both include `gcloud`, Python and Bash.
+Run `with-build-secrets.sh` in the default development shell (`.agents/dev`),
+which includes `gcloud`, Python and Bash. The host-only CI shell
+(`nix develop .#ci`) does not provide `gcloud`.
 Set `SHOSAI_SECRETS_PROJECT` explicitly; the helper never falls back to an
 unrelated default Google Cloud project.
 
