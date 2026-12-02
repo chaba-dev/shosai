@@ -1250,9 +1250,9 @@ void main() {
       await folders.add(
         LibraryConnection('single', 'Synthetic', 'fixture', {'root': 'single'}),
       );
-      LocationEntry book(int i) => LocationEntry(
+      LocationEntry book(int i, {String? name}) => LocationEntry(
         key: 'book-$i',
-        name: 'Book ${i.toString().padLeft(5, '0')}.cbz',
+        name: name ?? 'Book ${i.toString().padLeft(5, '0')}.cbz',
         isDirectory: false,
         size: i + 100,
         revision: 'revision-$i',
@@ -1303,13 +1303,26 @@ void main() {
 
       // Exceed the book budget without exceeding the traversal budget.
       location.tree = [
-        [for (var i = 0; i <= 50000; i++) (entry: book(i), depth: 0)],
+        [
+          for (var i = 0; i <= 50000; i++)
+            (
+              entry: book(i, name: i == 0 ? 'Overflow rename.cbz' : null),
+              depth: 0,
+            ),
+        ],
       ];
       await folders.discover(refresh: true);
       expect(folders.scanWarnings, [(source: 'Synthetic', failure: null)]);
       await retained();
       location.tree = [
-        ...complete,
+        for (final page in complete)
+          [
+            for (final item in page)
+              if (item.entry.key == 'book-0')
+                (entry: book(0, name: 'Overflow rename.cbz'), depth: item.depth)
+              else
+                item,
+          ],
         [
           (
             entry: const LocationEntry(
