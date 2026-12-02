@@ -1226,9 +1226,9 @@ void main() {
   );
 
   test(
-    'one connection accepts 50000 books and preserves them after incomplete scans',
+    'one connection accepts 100000 books and preserves them after incomplete scans',
     () async {
-      final directory = await Directory.systemTemp.createTemp('shosai-50k-');
+      final directory = await Directory.systemTemp.createTemp('shosai-100k-');
       final store = await Store.open('${directory.path}/library.sqlite3');
       final provider = _FixtureProvider(directory.path);
       final location = _RecursiveLocation('single');
@@ -1258,7 +1258,7 @@ void main() {
         revision: 'revision-$i',
       );
       final complete = [
-        for (var start = 0; start < 50000; start += 500)
+        for (var start = 0; start < 100000; start += 500)
           <LocationTreeEntry>[
             for (var i = start; i < start + 500; i++) ...[
               (
@@ -1273,27 +1273,27 @@ void main() {
             ],
           ],
       ];
-      // Exactly 50k books among 100k total entries, all in one connection.
+      // Exactly 100k books among 200k total entries, all in one connection.
       location.tree = complete;
       var files = await folders.discover();
       expect(folders.scanWarnings, isEmpty);
-      expect(files.length, 50000);
+      expect(files.length, 100000);
       expect(files.map((f) => f.locationId).toSet(), {'single'});
-      expect(files.map((f) => f.entry.key).toSet().length, 50000);
+      expect(files.map((f) => f.entry.key).toSet().length, 100000);
       expect(
-        files.singleWhere((f) => f.entry.key == 'book-49999').entry.name,
-        'Book 49999.cbz',
+        files.singleWhere((f) => f.entry.key == 'book-99999').entry.name,
+        'Book 99999.cbz',
       );
 
       Future<void> retained() async {
         final catalog = await locations.catalog();
-        expect(catalog.length, 50000);
+        expect(catalog.length, 100000);
         expect(
           catalog
-              .singleWhere((f) => f.entry.key == 'book-49999')
+              .singleWhere((f) => f.entry.key == 'book-99999')
               .entry
               .revision,
-          'revision-49999',
+          'revision-99999',
         );
         expect(
           catalog.singleWhere((f) => f.entry.key == 'book-0').entry.name,
@@ -1304,7 +1304,7 @@ void main() {
       // Exceed the book budget without exceeding the traversal budget.
       location.tree = [
         [
-          for (var i = 0; i <= 50000; i++)
+          for (var i = 0; i <= 100000; i++)
             (
               entry: book(i, name: i == 0 ? 'Overflow rename.cbz' : null),
               depth: 0,
@@ -1374,12 +1374,12 @@ void main() {
       // Recovery can publish a genuinely complete smaller catalog.
       location.afterPage = null;
       location.tree = [
-        [(entry: book(49999), depth: 0)],
+        [(entry: book(99999), depth: 0)],
       ];
       files = await folders.discover(refresh: true);
       expect(folders.scanWarnings, isEmpty);
-      expect(files.single.entry.key, 'book-49999');
-      expect(files.single.entry.name, 'Book 49999.cbz');
+      expect(files.single.entry.key, 'book-99999');
+      expect(files.single.entry.name, 'Book 99999.cbz');
     },
   );
 

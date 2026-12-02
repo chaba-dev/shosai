@@ -25,10 +25,10 @@ const maxBookPathBytes = 16 * 1024;
 
 /// Discovery stops after this many provider or file-system entries, including
 /// directories and unsupported files as well as books.
-const maxDiscoveryEntries = 100000;
+const maxDiscoveryEntries = 200000;
 
 /// Discovery admits at most this many books from one connection or directory.
-const maxDiscoveredBooks = 50000;
+const maxDiscoveredBooks = 100000;
 
 const _chunkBytes = 64 * 1024;
 // Amortize worker I/O and native calls without buffering the whole book.
