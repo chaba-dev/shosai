@@ -745,6 +745,74 @@ void main() {
     expect(lines, hasLength(1));
   });
 
+  test(
+    'keeps the source of each Aozora work once, even for kept evidence',
+    () async {
+      final root = tempDataDirectory().path;
+      final cache = Directory('$root/evidence');
+      final kept = Directory('$root/source');
+      final card = Uri.parse(
+        'https://www.aozora.gr.jp/cards/000035/card1567.html',
+      );
+      final text = Uri.parse(
+        'https://www.aozora.gr.jp/cards/000035/files/1567_14913.html',
+      );
+      // Evidence from before sources were kept.
+      await AozoraEvidence(
+        cache,
+      ).through((_, _) async => {'opening_text': 'A'})(card, text);
+      var fetches = 0;
+      final gate = AozoraGate(interval: Duration.zero);
+      final source = AozoraSource(kept);
+      final fetch = AozoraEvidence(cache).through(
+        aozoraFetcher(gate, (uri) async {
+          fetches++;
+          return Uint8List.fromList(
+            uri == card
+                ? utf8.encode(
+                    '<table summary="作品データ"><tr><td class="header">分類：</td>'
+                    '<td>NDC 913</td></tr></table>',
+                  )
+                : latin1.encode(
+                    '<div class="main_text">A<ruby><rb>B</rb><rp>(</rp>'
+                    '<rt>b</rt><rp>)</rp></ruby><br />C</div>'
+                    '<div class="bibliographical_information">N</div>',
+                  ),
+          );
+        }, keep: source.add),
+        lacksSource: source.lacks,
+      );
+      // The kept answer stands; the work is fetched once more for its source.
+      expect(await fetch(card, text), {'opening_text': 'A'});
+      expect(await fetch(card, text), {'opening_text': 'A'});
+      expect(fetches, 2);
+      source.write();
+      final line = jsonDecode(
+        File('${kept.path}/567.jsonl').readAsStringSync(),
+      );
+      expect(line['fields'], [
+        {
+          'table': '作品データ',
+          'rows': [
+            ['分類：', 'NDC 913'],
+          ],
+        },
+      ]);
+      expect(line['text'], 'AB《b》\nC');
+      expect(line['notes'], 'N');
+
+      // A revised text is kept again, replacing the line.
+      final revised = text.replace(path: '/cards/000035/files/1567_99999.html');
+      expect(AozoraSource(kept).lacks(card, text), isFalse);
+      expect(AozoraSource(kept).lacks(card, revised), isTrue);
+      final again = AozoraSource(kept)
+        ..add({...line, 'xhtml': '$revised'})
+        ..write();
+      expect(again.lacks(card, revised), isFalse);
+      expect(File('${kept.path}/567.jsonl').readAsLinesSync(), hasLength(1));
+    },
+  );
+
   test('a Jev reply without an answers object is a failed ask', () {
     for (final body in ['[]', '"answers"', '{"answers": []}', '{}']) {
       expect(() => jevAnswers(body), throwsFormatException, reason: body);

@@ -52,17 +52,30 @@ const _userAgent =
 Future<void> main(List<String> args) async {
   final options = <String, String>{};
   for (var i = 3; i + 1 < args.length; i += 2) {
-    if (!{'--limit', '--aozora-evidence'}.contains(args[i])) break;
+    if (!{
+      '--limit',
+      '--aozora-evidence',
+      '--aozora-source',
+      '--fill-aozora-source',
+    }.contains(args[i])) {
+      break;
+    }
     options[args[i]] = args[i + 1];
   }
   final limit = int.tryParse(options['--limit'] ?? '');
+  final fill = int.tryParse(options['--fill-aozora-source'] ?? '');
   if (args.length < 3 ||
       args.length != 3 + 2 * options.length ||
-      (options.containsKey('--limit') && (limit == null || limit < 0))) {
+      (options.containsKey('--limit') && (limit == null || limit < 0)) ||
+      (options.containsKey('--fill-aozora-source') &&
+          (fill == null ||
+              fill < 0 ||
+              !options.containsKey('--aozora-source')))) {
     stderr.writeln(
       'Usage: TYPESAFE_API_KEY=... dart run tool/classify_genres.dart '
       '<catalog.sqlite> <taxonomy.json> <answers-directory> [--limit <asks>] '
-      '[--aozora-evidence <directory>]',
+      '[--aozora-evidence <directory>] [--aozora-source <directory>] '
+      '[--fill-aozora-source <works>]',
     );
     stderr.writeln(
       'Writes the genres and book_genres tables from stored Jev answers, '
@@ -79,18 +92,40 @@ Future<void> main(List<String> args) async {
     ..idleTimeout = const Duration(seconds: 30);
   final db = sqlite3.open(args[0]);
   final gate = AozoraGate();
-  final aozora = aozoraFetcher(gate, (uri) => _request(client, 'GET', uri));
+  final source = switch (options['--aozora-source']) {
+    final directory? => AozoraSource(Directory(directory)),
+    null => null,
+  };
+  final aozora = aozoraFetcher(
+    gate,
+    (uri) => _request(client, 'GET', uri),
+    keep: source?.add,
+  );
   final evidence = switch (options['--aozora-evidence']) {
     final directory? => AozoraEvidence(Directory(directory)),
     null => null,
   };
+  final fetchAozora =
+      evidence?.through(aozora, lacksSource: source?.lacks) ?? aozora;
   try {
+    if (fill != null) {
+      final filled = await fillAozoraSource(db, fetchAozora, source!, fill);
+      stdout.writeln(
+        'Kept the source of ${filled.kept} Aozora works; '
+        '${filled.missing} still lack it.',
+      );
+      if (gate.stopped case final reason?) {
+        stdout.writeln('Aozora stopped for this run: $reason');
+      }
+      await gate.cooldown();
+      return;
+    }
     final result = await classifyGenres(
       db,
       parseTaxonomy(File(args[1]).readAsStringSync()),
       Directory(args[2]),
       ask: key.isEmpty ? null : _jev(client, key),
-      fetchAozora: evidence?.through(aozora) ?? aozora,
+      fetchAozora: fetchAozora,
       limit: limit,
     );
     if (key.isEmpty) stdout.writeln('TYPESAFE_API_KEY is unset; no new asks.');
@@ -114,6 +149,7 @@ Future<void> main(List<String> args) async {
     exitCode = 1;
   } finally {
     evidence?.write();
+    source?.write();
     db.close();
     client.close(force: true);
   }
@@ -714,6 +750,7 @@ FetchAozoraContext aozoraFetcher(
   AozoraGate gate,
   Future<Uint8List> Function(Uri uri) request, {
   Duration retryBase = const Duration(seconds: 5),
+  void Function(Map<String, Object?> source)? keep,
 }) {
   Future<Uint8List> get(Uri uri) async {
     for (var tries = 1; ; tries++) {
@@ -750,8 +787,12 @@ FetchAozoraContext aozoraFetcher(
   return (card, xhtml) async {
     try {
       final page = utf8.decode(await get(card), allowMalformed: true);
-      final text = aozoraOpening(decodeCp932(await get(xhtml)));
-      final context = aozoraCardContext(page, opening: text);
+      final xhtmlText = decodeCp932(await get(xhtml));
+      final context = aozoraCardContext(
+        page,
+        opening: aozoraOpening(xhtmlText),
+      );
+      keep?.call(aozoraSource(card, xhtml, page, xhtmlText));
       failures = 0;
       return context;
     } on AozoraStopped {
@@ -835,13 +876,29 @@ final class AozoraEvidence {
     Map<String, Object?> context,
   ) => jsonEncode({'card': card, 'xhtml': xhtml, 'context': context});
 
-  /// [fetch], answered from the kept evidence when it has the work.
-  FetchAozoraContext through(FetchAozoraContext fetch) => (card, xhtml) async {
+  /// [fetch], answered from the kept evidence when it has the work. A kept
+  /// work that [lacksSource] is fetched again only to keep its source; it
+  /// is still answered from the kept evidence, so its answers stand.
+  FetchAozoraContext through(
+    FetchAozoraContext fetch, {
+    bool Function(Uri card, Uri xhtml)? lacksSource,
+  }) => (card, xhtml) async {
     final key = _key('$card', '$xhtml');
-    if (_entries[key] case final kept?) return kept.context;
+    final kept = _entries[key];
+    if (kept != null && !(lacksSource?.call(card, xhtml) ?? false)) {
+      return kept.context;
+    }
     // Two workers missing the same work share one fetch.
     return _fetching[key] ??= () async {
       try {
+        if (kept != null) {
+          try {
+            await fetch(card, xhtml);
+          } on Exception {
+            // Kept evidence is always served.
+          }
+          return kept.context;
+        }
         final context = await fetch(card, xhtml);
         _entries[key] = (card: '$card', xhtml: '$xhtml', context: context);
         directory.createSync(recursive: true);
@@ -878,6 +935,214 @@ final class AozoraEvidence {
       temporary.renameSync(file.path);
     }
   }
+}
+
+/// Fetches, through [fetch], up to [limit] Aozora works in [db] whose
+/// source [source] lacks, so every work's source is kept once (RFD 25).
+/// Returns how many it kept and how many works still lack theirs.
+Future<({int kept, int missing})> fillAozoraSource(
+  Database db,
+  FetchAozoraContext fetch,
+  AozoraSource source,
+  int limit,
+) async {
+  final byCard = <String, ({Uri card, Uri xhtml})>{};
+  for (final context in _contexts(db).values) {
+    if (context.aozora case final aozora?) byCard['${aozora.card}'] = aozora;
+  }
+  final works = byCard.values
+      .where((work) => source.lacks(work.card, work.xhtml))
+      .toList();
+  final queue = works.take(limit).iterator;
+  Future<void> worker() async {
+    while (queue.moveNext()) {
+      try {
+        await fetch(queue.current.card, queue.current.xhtml);
+      } on Exception catch (error) {
+        stderr.writeln('Skipped ${queue.current.card}: $error');
+      }
+    }
+  }
+
+  await Future.wait([for (var i = 0; i < _aozoraAsks; i++) worker()]);
+  final missing = works
+      .where((work) => source.lacks(work.card, work.xhtml))
+      .length;
+  return (kept: works.length - missing, missing: missing);
+}
+
+/// Everything an Aozora card and text say, extracted as text (RFD 25), so
+/// a later question never needs the work fetched again: one JSON line per
+/// work, in `<work ID mod 1000>.jsonl` (`000.jsonl` to `999.jsonl`), in
+/// order of work ID and card URL. Each line starts with the card and text
+/// URLs; a work whose text moves is kept again, replacing its line. Works
+/// are appended as they arrive, so a run cut short keeps them; [write]
+/// puts the files it touched back in order.
+final class AozoraSource {
+  AozoraSource(this.directory) {
+    if (!directory.existsSync()) return;
+    for (final file in directory.listSync().whereType<File>()) {
+      final name = p.basename(file.path);
+      if (!RegExp(r'^\d{3}\.jsonl$').hasMatch(name)) continue;
+      final bytes = file.readAsBytesSync();
+      final complete = bytes.lastIndexOf(0x0A) + 1;
+      if (complete < bytes.length) {
+        final open = file.openSync(mode: FileMode.append);
+        try {
+          open.truncateSync(complete);
+        } finally {
+          open.closeSync();
+        }
+      }
+      for (final line
+          in utf8.decode(bytes.sublist(0, complete)).split('\n')
+            ..removeLast()) {
+        final match = _head.firstMatch(line);
+        if (match == null || _shard(Uri.parse(match[1]!)) != name) {
+          throw FormatException('Invalid Aozora source in $name');
+        }
+        _texts[match[1]!] = match[2]!;
+      }
+    }
+  }
+
+  final Directory directory;
+  // Card URL to the text URL its kept source came from.
+  final _texts = <String, String>{};
+  final _touched = <String>{};
+
+  static final _head = RegExp(r'^\{"card":"([^"\\]+)","xhtml":"([^"\\]+)",');
+
+  static String _shard(Uri card) {
+    final work = RegExp(r'card(\d+)\.html$').firstMatch(card.path);
+    if (work == null) throw FormatException('Not an Aozora card: $card');
+    final mod = int.parse(work[1]!) % 1000;
+    return '${'$mod'.padLeft(3, '0')}.jsonl';
+  }
+
+  /// Whether the source of [card] from [xhtml] is not kept yet.
+  bool lacks(Uri card, Uri xhtml) => _texts['$card'] != '$xhtml';
+
+  /// Keeps [source], as [aozoraSource] makes it.
+  void add(Map<String, Object?> source) {
+    final card = Uri.parse(source['card'] as String);
+    final name = _shard(card);
+    directory.createSync(recursive: true);
+    File(p.join(directory.path, name)).writeAsStringSync(
+      '${jsonEncode(source)}\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+    _texts['$card'] = source['xhtml'] as String;
+    _touched.add(name);
+  }
+
+  /// Rewrites each file [add] touched: one line per card, the last kept,
+  /// in order of work ID and card URL; each file is replaced only once its
+  /// new contents are complete.
+  void write() {
+    for (final name in _touched) {
+      final file = File(p.join(directory.path, name));
+      final lines = <String, String>{};
+      for (final line in file.readAsLinesSync()) {
+        lines[_head.firstMatch(line)![1]!] = line;
+      }
+      int work(String card) =>
+          int.parse(RegExp(r'card(\d+)\.html$').firstMatch(card)![1]!);
+      final cards = lines.keys.toList()
+        ..sort((a, b) {
+          final order = work(a).compareTo(work(b));
+          return order != 0 ? order : a.compareTo(b);
+        });
+      final temporary = File('${file.path}.tmp')
+        ..writeAsStringSync(cards.map((card) => '${lines[card]}\n').join());
+      temporary.renameSync(file.path);
+    }
+    _touched.clear();
+  }
+}
+
+/// Everything [page], a card, and [xhtml], its text, say, as text: every
+/// table of the card by its summary, as rows of cells; the text's header,
+/// headings, body and notes. The body keeps ruby as `base《reading》` and
+/// unencoded characters by their description; it keeps line breaks and
+/// indentation, not other layout.
+Map<String, Object?> aozoraSource(
+  Uri card,
+  Uri xhtml,
+  String page,
+  String document,
+) {
+  String text(String html) =>
+      _unescape(
+            html
+                .replaceAll(RegExp(r'[\r\n]'), '')
+                .replaceAll(RegExp(r'<rp>.*?</rp>', dotAll: true), '')
+                .replaceAllMapped(
+                  RegExp(r'<rt>(.*?)</rt>', dotAll: true),
+                  (match) => '《${match[1]}》',
+                )
+                .replaceAllMapped(
+                  RegExp(r'<img[^>]*\balt="([^"]*)"[^>]*>'),
+                  (match) => match[1]!,
+                )
+                .replaceAll(RegExp(r'<br\s*/?>|</(p|div|h\d|li|tr)>'), '\n')
+                .replaceAll(RegExp('<[^>]+>'), ''),
+          )
+          .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+          .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+          .trim();
+
+  // Aozora's blocks do not nest divs, so each ends at the first </div>.
+  String? block(String name) {
+    final match = RegExp(
+      '<div class="$name">(.*?)</div>',
+      dotAll: true,
+    ).firstMatch(document);
+    return match == null ? null : text(match[1]!);
+  }
+
+  final main = RegExp(
+    r'<div class="main_text">(.*?)</div>\s*<div class="bibliographical',
+    dotAll: true,
+  ).firstMatch(document)?[1];
+  return {
+    'card': '$card',
+    'xhtml': '$xhtml',
+    'fields': [
+      for (final table in RegExp(
+        r'<table[^>]*\bsummary="([^"]*)"[^>]*>(.*?)</table>',
+        dotAll: true,
+      ).allMatches(page))
+        {
+          'table': table[1],
+          'rows': [
+            for (final row in RegExp(
+              r'<tr[^>]*>(.*?)</tr>',
+              dotAll: true,
+            ).allMatches(table[2]!))
+              [
+                for (final cell in RegExp(
+                  r'<t[hd][^>]*>(.*?)</t[hd]>',
+                  dotAll: true,
+                ).allMatches(row[1]!))
+                  text(cell[1]!).replaceAll('\n', ' '),
+              ],
+          ],
+        },
+    ],
+    'metadata': ?block('metadata'),
+    'headings': [
+      for (final heading in RegExp(
+        r'<h\d[^>]*\bclass="([^"]*)"[^>]*>(.*?)</h\d>',
+        dotAll: true,
+      ).allMatches(main ?? ''))
+        {'class': heading[1], 'text': text(heading[2]!)},
+    ],
+    'text': text(main ?? ''),
+    'notes': ?block('bibliographical_information'),
+    'notation_notes': ?block('notation_notes'),
+  };
 }
 
 /// The context an Aozora card page adds, with [opening] as the text's start.
@@ -993,7 +1258,8 @@ const _ndcDivisions = [
 ];
 
 const _deadline = Duration(seconds: 90);
-const _maxResponseBytes = 4 * 1024 * 1024;
+// The longest Aozora texts are over 4 MB; all of each is kept.
+const _maxResponseBytes = 32 * 1024 * 1024;
 
 /// Every wait has a deadline; a request that misses one is aborted.
 Future<Uint8List> _request(
