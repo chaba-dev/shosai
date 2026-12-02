@@ -371,14 +371,16 @@ final class _LibraryCoverEffectFinished extends LibraryMessage {
 }
 
 final class _LibrarySourceCoverLoaded extends LibraryMessage {
-  const _LibrarySourceCoverLoaded(this.locator, this.cover);
+  const _LibrarySourceCoverLoaded(this.locator, this.version, this.cover);
   final BookLocator locator;
+  final (int?, String?) version;
   final Uint8List? cover;
 }
 
 final class _LibrarySourceCoverFailed extends LibraryMessage {
-  const _LibrarySourceCoverFailed(this.locator);
+  const _LibrarySourceCoverFailed(this.locator, this.version);
   final BookLocator locator;
+  final (int?, String?) version;
 }
 
 final class _LibrarySourceCoverEffectFinished extends LibraryMessage {

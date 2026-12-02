@@ -23,6 +23,17 @@ final class _UnusedPdf implements PdfEngine {
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
 
+Future<void> _recordOfflineLocator(
+  core.Store store,
+  String hash,
+  String key,
+) => store.transaction(
+  (db) => db.execute(
+    "INSERT INTO book_locators (content_hash, location_id, locator_key) VALUES (?, 'offline', ?)",
+    [hash, key],
+  ),
+);
+
 Future<void> _until(bool Function() done) async {
   for (var i = 0; i < 200 && !done(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -185,29 +196,44 @@ void main() {
   });
 
   test(
-    'startup backfills admitted local comics with pre-series metadata',
+    'startup backfills admitted and kept offline comics with pre-series metadata',
     () async {
       await data.store.transaction((db) => db.execute('DELETE FROM books'));
       final sample = ZipDecoder().decodeBytes(
         File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
       );
       final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
-      for (final issue in [1, 2]) {
+      await data.locations.connect('offline', 'Offline');
+      for (final issue in [1, 2, 3, 4]) {
         final archive = Archive()
           ..addFile(ArchiveFile('01.png', image.size, image.content))
           ..addFile(
             ArchiveFile.string(
               'ComicInfo.xml',
-              '<ComicInfo><Series>Legacy Trails</Series>'
+              '<ComicInfo><Series>${issue <= 2 ? 'Legacy Trails' : 'Offline Trails'}</Series>'
                   '<Number>$issue</Number><Writer>Ada Lee</Writer></ComicInfo>',
             ),
           );
         final file = File('${directory.path}/$issue.cbz')
           ..writeAsBytesSync(ZipEncoder().encode(archive));
-        expect(
-          (await data.library.importFile(file.path, managed: false)).book,
-          isNotNull,
-        );
+        final book = (await data.library.importFile(
+          file.path,
+          managed: false,
+        )).book!;
+        if (issue > 2) {
+          await _recordOfflineLocator(
+            data.store,
+            book.contentHash,
+            '$issue.cbz',
+          );
+          await data.fileCache.withFile(
+            book,
+            file.openRead,
+            (_) async {},
+            keep: true,
+          );
+          await file.delete();
+        }
       }
       await data.store.transaction(
         (db) => db.execute(
@@ -226,12 +252,47 @@ void main() {
       final bridge = ApplicationBridge(data);
       await bridge.seriesBackfill;
       final page = await bridge.editions.page(sources: [], groupSeries: true);
-      expect(page.series.values.single.name, 'Legacy Trails');
-      expect(page.series.values.single.memberCount, 2);
+      expect(
+        {
+          for (final series in page.series.values)
+            series.name: series.memberCount,
+        },
+        {'Legacy Trails': 2, 'Offline Trails': 2},
+      );
       bridge.dispose();
       await bridge.drain();
     },
   );
+
+  test('oversized series evidence does not make a comic unreadable', () async {
+    final sample = ZipDecoder().decodeBytes(
+      File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+    );
+    final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+    for (final title in ['', '<Title>Short title</Title>']) {
+      final archive = Archive()
+        ..addFile(ArchiveFile('01.png', image.size, image.content))
+        ..addFile(
+          ArchiveFile.string(
+            'ComicInfo.xml',
+            '<ComicInfo>$title<Series>${'A' * 16400}</Series>'
+                '<Number>1.02</Number><Writer>Ada Lee</Writer></ComicInfo>',
+          ),
+        );
+      final file = File(
+        '${directory.path}/${title.isEmpty ? 'fallback' : 'titled'}.cbz',
+      )..writeAsBytesSync(ZipEncoder().encode(archive));
+      final result = await data.library.importFile(file.path, managed: false);
+      expect(result.error, isNull);
+      final book = result.book!;
+      expect(book.title, title.isEmpty ? 'fallback' : 'Short title');
+      expect(book.author, 'Ada Lee');
+      final page = await shelf.page(sources: [], query: book.title);
+      final facts = page.editions.single.files.single.publication;
+      expect(facts.comicSeries, isNull);
+      expect(facts.comicNumber, '1.02');
+    }
+  });
 
   for (final dark in [false, true]) {
     testWidgets('ComicInfo series opens a separate shelf (dark=$dark)', (

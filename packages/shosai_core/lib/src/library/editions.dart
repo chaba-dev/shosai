@@ -58,7 +58,34 @@ final class PublicationMetadata {
         genreStrings: genreStrings,
         genres: genres,
         otherGenres: otherGenres,
-      );
+      ).fitComicInfo();
+
+  /// Optional ComicInfo evidence must not crowd out existing facts. Omit
+  /// whole fields rather than inventing a truncated identity or position.
+  PublicationMetadata fitComicInfo() {
+    bool fits(PublicationMetadata facts) =>
+        (facts.genres == null ? facts._withGenres(null, null) : facts)._fits;
+    if ((comicSeries == null && comicNumber == null) || fits(this)) return this;
+    PublicationMetadata withEvidence(String? series, String? number) =>
+        PublicationMetadata(
+          title: title,
+          contributors: contributors,
+          identifiers: identifiers,
+          language: language,
+          edition: edition,
+          volume: volume,
+          comicSeries: series,
+          comicNumber: number,
+          comicInspected: comicInspected,
+          genreStrings: genreStrings,
+          genres: genres,
+          otherGenres: otherGenres,
+        );
+    final seriesOnly = withEvidence(comicSeries, null);
+    if (fits(seriesOnly)) return seriesOnly;
+    final numberOnly = withEvidence(null, comicNumber);
+    return fits(numberOnly) ? numberOnly : withEvidence(null, null);
+  }
 
   /// The file's own genre metadata (RFD 25), as [genreStrings] keeps it, or
   /// null when the file was read before genre metadata was kept.

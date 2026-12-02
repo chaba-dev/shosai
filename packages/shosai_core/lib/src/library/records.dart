@@ -126,23 +126,26 @@ final class LibraryRecords {
 
   Future<Book?> continueReading() => _store.read(_continueReading);
 
-  Future<List<({Book book, String? encoded})>> comicsMissingSeries(int after) =>
-      _store.read(
-        (db) => [
-          for (final row in db.select(
-            '''SELECT $bookColumns, publication_metadata FROM books
+  Future<List<({Book book, String? encoded, bool connected})>>
+  comicsMissingSeries(int after) => _store.read(
+    (db) => [
+      for (final row in db.select(
+        '''SELECT $bookColumns, publication_metadata,
+            EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash) AS connected
+          FROM books
           WHERE id > ? AND format IN ('cbz', 'cbr')
           AND (publication_metadata ->> '\$.comic_inspected') IS NOT 1
-          AND NOT EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash)
+          AND (NOT connected OR EXISTS (SELECT 1 FROM book_file_cache WHERE content_hash = books.content_hash))
           ORDER BY id LIMIT 50''',
-            [after],
-          ))
-            (
-              book: bookFromRow(row),
-              encoded: row['publication_metadata'] as String?,
-            ),
-        ],
-      );
+        [after],
+      ))
+        (
+          book: bookFromRow(row),
+          encoded: row['publication_metadata'] as String?,
+          connected: row['connected'] == 1,
+        ),
+    ],
+  );
 
   /// Record a referenced import of [path], or ask for its metadata first.
   Future<CommitOutcome> commitReferenced(

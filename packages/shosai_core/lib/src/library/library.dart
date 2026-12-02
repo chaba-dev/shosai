@@ -14,6 +14,7 @@ import '../genres/genre_aliases.dart';
 import '../store/store.dart';
 import 'book.dart';
 import 'editions.dart' show FileGenres, GenreString, publicationOf;
+import 'file_cache.dart';
 import 'files.dart';
 import 'inspection.dart';
 import 'records.dart';
@@ -150,7 +151,10 @@ final class Library {
   Future<Book?> continueReading() => _records.continueReading();
 
   /// Backfill admitted local comics without fetching provider files or covers.
-  Future<void> backfillComicSeries(CancellationToken cancellation) async {
+  Future<void> backfillComicSeries(
+    CancellationToken cancellation, {
+    BookFileCache? fileCache,
+  }) async {
     var after = 0;
     while (true) {
       cancellation.throwIfCancelled();
@@ -161,14 +165,20 @@ final class Library {
         after = book.id;
         cancellation.throwIfCancelled();
         try {
-          final inspected = await _inspectStoredBook(
-            book.id,
-            book.path,
-            cancellation,
-            inspector: const CbzInspector(includeCover: false),
-          );
+          Future<({Book book, BookMetadata metadata})> inspect(String path) =>
+              _inspectStoredBook(
+                book.id,
+                path,
+                cancellation,
+                inspector: const CbzInspector(includeCover: false),
+              );
+          final inspected = entry.connected
+              ? await fileCache?.inspectCached(book, inspect)
+              : await inspect(book.path);
           cancellation.throwIfCancelled();
-          if (inspected.book.contentHash != book.contentHash) continue;
+          if (inspected == null ||
+              inspected.book.contentHash != book.contentHash)
+            continue;
           final comic = inspected.metadata.publication;
           if (!comic.comicInspected) continue;
           final existing = publicationOf(entry.encoded, book);
@@ -181,6 +191,8 @@ final class Library {
         } on CoreException catch (error) {
           if (error.kind == CoreErrorKind.cancelled) rethrow;
           // Keep the existing metadata when the archive cannot be verified.
+        } on FileSystemException {
+          // A missing copy does not stop the rest of the batch.
         }
       }
     }

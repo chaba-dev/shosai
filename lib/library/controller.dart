@@ -117,6 +117,7 @@ class LibraryController implements Listenable {
   final Set<BigInt> _loadCancellations = {};
   final Map<int, BigInt> _coverRequests = {};
   final Set<BookLocator> _sourceCoverRequests = {};
+  final Map<BookLocator, (int?, String?)> _sourceCoverVersions = {};
 
   /// Covers by book id, and preview covers of unopened files by locator.
   final Map<Object, Uint8List> _coverCache = {};
@@ -130,6 +131,7 @@ class LibraryController implements Listenable {
   BookLocator? _backgroundPreviewAfter;
   bool _backgroundPreviewsFinished = false;
   int? _pendingPreviewRefresh;
+  bool _pendingSeriesRefresh = false;
   // Retained files get priority without retrying failures on every batch's
   // page refresh. Off-page attempts are bounded by the keyset cursor instead.
   final Set<(BookLocator, int?, String?)> _previewAttempts = {};
@@ -263,7 +265,7 @@ class LibraryController implements Listenable {
         _emit(_model.copyWith(coverRevision: _model.coverRevision + 1));
         _load(refreshSources: true);
       case _LibrarySeriesBackfilled():
-        if (_model.loaded) _pendingPreviewRefresh = _previewPass;
+        _pendingSeriesRefresh = true;
       case LibraryMoreRequested():
         // The scroll trigger can fire again before the model it was built with
         // is replaced, so the request is refused while a load is in flight:
@@ -523,6 +525,7 @@ class LibraryController implements Listenable {
         if (!_closing &&
             message.revision == _loadRevision &&
             !(_discoveryCancellation?.isCancelled ?? true)) {
+          _invalidateSourceCovers(message.files);
           _emit(_model.copyWith(provisional: message.files));
         }
       case _LibraryLoaded():
@@ -548,6 +551,7 @@ class LibraryController implements Listenable {
             // looping on it.
             _stalledAppendOffset = _model.shelfLength;
           }
+          _invalidateSourceCovers(message.sourceFiles);
           _emit(
             _model.copyWith(
               books: List.unmodifiable(
@@ -751,9 +755,14 @@ class LibraryController implements Listenable {
         if (!_closing) _emit(_model);
         _disposeBridgeIfIdle();
       case _LibrarySourceCoverLoaded():
-        if (!_closing) _cacheCover(message.locator, message.cover);
+        if (!_closing &&
+            _sourceCoverVersions[message.locator] == message.version) {
+          _cacheCover(message.locator, message.cover);
+        }
       case _LibrarySourceCoverFailed():
-        _coverFailures.add(message.locator);
+        if (_sourceCoverVersions[message.locator] == message.version) {
+          _coverFailures.add(message.locator);
+        }
       case _LibrarySourceCoverEffectFinished():
         _sourceCoverRequests.remove(message.locator);
         _activeEffects -= 1;
@@ -769,6 +778,7 @@ class LibraryController implements Listenable {
         }
       case _LibrarySourcePreviewed(:final file):
         if (_closing || message.pass != _previewPass) break;
+        _invalidateSourceCovers([file]);
         // A pending comic cover belongs to the reconciled shelf, not the
         // provisional chapter card that happened to receive its metadata.
         if (_bridge is LibraryEditionsHost &&
@@ -825,10 +835,11 @@ class LibraryController implements Listenable {
     _importOpenedDocuments();
     // A picker or mutation may still own busy when previews finish. Keep the
     // continuation until idle, unless a newer load/reader cancelled its pass.
-    if (_pendingPreviewRefresh == _previewPass &&
+    if ((_pendingPreviewRefresh == _previewPass || _pendingSeriesRefresh) &&
         !_closing &&
         !_readerActive &&
-        !_model.busy) {
+        !_model.busy &&
+        !_model.loading) {
       _pendingPreviewRefresh = null;
       _load(preserveVisible: true);
     }
@@ -928,21 +939,44 @@ class LibraryController implements Listenable {
   void _loadSourceCover(BookLocator locator) {
     if (!_canLoadSourceCover(locator)) return;
     final folders = (_bridge as LibraryFoldersHost).folders;
-    final file = _model.sourceFiles
-        .where((file) => file.locator == locator)
-        .firstOrNull;
+    final file = [
+      ..._model.provisional,
+      ..._model.sourceFiles,
+    ].where((file) => file.locator == locator).firstOrNull;
+    final version = (file?.entry.size, file?.entry.revision);
+    _sourceCoverVersions[locator] = version;
     _sourceCoverRequests.add(locator);
     _activeEffects += 1;
     unawaited(() async {
       try {
         final cover = await folders.sourceCover(locator, file: file);
-        dispatch(_LibrarySourceCoverLoaded(locator, cover));
+        dispatch(_LibrarySourceCoverLoaded(locator, version, cover));
       } catch (_) {
-        dispatch(_LibrarySourceCoverFailed(locator));
+        dispatch(_LibrarySourceCoverFailed(locator, version));
       } finally {
         dispatch(_LibrarySourceCoverEffectFinished(locator));
       }
     }());
+  }
+
+  void _invalidateSourceCovers(List<LibrarySourceFile> files) {
+    var changed = false;
+    for (final file in files) {
+      final locator = file.locator;
+      final version = _sourceCoverVersions[locator];
+      if (version == null ||
+          version == (file.entry.size, file.entry.revision)) {
+        continue;
+      }
+      _sourceCoverVersions.remove(locator);
+      _coverFailures.remove(locator);
+      if (_coverCache.remove(locator) case final stale?) {
+        _coverCacheBytes -= stale.length;
+        _evictCover(stale);
+        changed = true;
+      }
+    }
+    if (changed) _publishCovers();
   }
 
   /// Keeps [cover] for [key], a book id or an unopened file's locator, within
@@ -959,6 +993,7 @@ class LibraryController implements Listenable {
         _coverCache.isNotEmpty) {
       final oldest = _coverCache.keys.first;
       final removed = _coverCache.remove(oldest)!;
+      if (oldest is BookLocator) _sourceCoverVersions.remove(oldest);
       _coverCacheBytes -= removed.length;
       _evictCover(removed);
     }
@@ -1131,6 +1166,7 @@ class LibraryController implements Listenable {
     _cancellations.add(cancellation);
     _foregroundCancellations.add(cancellation);
     _loadCancellations.add(cancellation);
+    if (!append) _pendingSeriesRefresh = false;
     _beginEffect(loading: true);
     // Regrouping loaded previews must not unmount the scrolled shelf.
     _emit(

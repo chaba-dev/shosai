@@ -1,6 +1,7 @@
 /// Book metadata and cover extraction for import.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -461,11 +462,17 @@ Future<BookMetadata> _inspectComic(
       }
     }
     cancellation.throwIfCancelled();
+    final candidate = info.displayTitle;
+    final title =
+        info.title ??
+        (candidate != null && utf8.encode(candidate).length <= 4096
+            ? candidate
+            : null);
     return BookMetadata(
-      title: info.displayTitle,
+      title: title,
       author: info.writers.isEmpty ? null : info.writers.join(', '),
       publication: PublicationMetadata(
-        title: info.displayTitle,
+        title: title,
         contributors: info.writers,
         language: info.language,
         volume: info.volume,
@@ -477,7 +484,7 @@ Future<BookMetadata> _inspectComic(
           tags: info.tags,
           ageRating: info.ageRating,
         ),
-      ),
+      ).fitComicInfo(),
       cover: cover,
     );
   } on CbzProtectedError {

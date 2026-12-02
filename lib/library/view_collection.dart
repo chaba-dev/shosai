@@ -1923,6 +1923,8 @@ class _SourceFileCoverState extends State<_SourceFileCover> {
   void didUpdateWidget(_SourceFileCover oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.file.locator != widget.file.locator ||
+        oldWidget.file.entry.size != widget.file.entry.size ||
+        oldWidget.file.entry.revision != widget.file.entry.revision ||
         oldWidget.file.preview?.hasCover != widget.file.preview?.hasCover ||
         oldWidget.file.preview?.coverPending !=
             widget.file.preview?.coverPending ||
