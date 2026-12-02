@@ -3134,10 +3134,7 @@ void main() {
 
         controller.addListener(check);
         try {
-          await idle.future.timeout(
-            const Duration(seconds: 10),
-            onTimeout: () {},
-          );
+          await idle.future.timeout(const Duration(seconds: 10));
         } finally {
           controller.removeListener(check);
         }
@@ -3185,13 +3182,16 @@ void main() {
       while (provider.releaseCalls['again'] == null) {
         await Future<void>.delayed(Duration.zero);
       }
-      provider.beforeOpen = () => held.future;
+      final browseEntered = Completer<void>();
+      provider.beforeOpen = () {
+        if (!browseEntered.isCompleted) browseEntered.complete();
+        return held.future;
+      };
       final browse = folders.browse('keep');
       release2.complete();
       provider.releaseGate = null;
-      for (var turn = 0; turn < 20; turn++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      // Close only once the other library work holds the refreshed list.
+      await browseEntered.future.timeout(const Duration(seconds: 10));
       controller.dispatch(const FoldersClosed());
       provider.beforeOpen = null;
       held.complete();
