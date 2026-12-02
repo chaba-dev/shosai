@@ -237,6 +237,7 @@ All notable changes to this project will be documented in this file.
 - *(genres)* Keep Aozora fetches from holding up other classification asks (#427)
 - *(library)* Page connected editions from persistent indexes (#430)
 - *(epub)* Reduce whitespace normalization overhead (#431)
+- *(library)* Raise per-connection discovery limit to 50000 books (#433)
 
 ### 🎨 Styling
 
