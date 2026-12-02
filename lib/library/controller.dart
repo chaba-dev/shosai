@@ -230,8 +230,8 @@ class LibraryController implements Listenable {
       case LibraryStarted():
         if (_bridge case final ApplicationBridge bridge) {
           unawaited(
-            bridge.seriesBackfill.then((_) {
-              dispatch(const _LibrarySeriesBackfilled());
+            bridge.seriesBackfill.then((changed) {
+              if (changed) dispatch(const _LibrarySeriesBackfilled());
             }),
           );
         }

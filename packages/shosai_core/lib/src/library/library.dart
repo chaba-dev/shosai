@@ -151,15 +151,16 @@ final class Library {
   Future<Book?> continueReading() => _records.continueReading();
 
   /// Backfill admitted local comics without fetching provider files or covers.
-  Future<void> backfillComicSeries(
+  Future<bool> backfillComicSeries(
     CancellationToken cancellation, {
     BookFileCache? fileCache,
   }) async {
     var after = 0;
+    var changed = false;
     while (true) {
       cancellation.throwIfCancelled();
       final batch = await _records.comicsMissingSeries(after);
-      if (batch.isEmpty) return;
+      if (batch.isEmpty) return changed;
       for (final entry in batch) {
         final book = entry.book;
         after = book.id;
@@ -177,8 +178,9 @@ final class Library {
               : await inspect(book.path);
           cancellation.throwIfCancelled();
           if (inspected == null ||
-              inspected.book.contentHash != book.contentHash)
+              inspected.book.contentHash != book.contentHash) {
             continue;
+          }
           final comic = inspected.metadata.publication;
           if (!comic.comicInspected) continue;
           final existing = publicationOf(entry.encoded, book);
@@ -188,6 +190,7 @@ final class Library {
             entry.encoded,
             existing.withComicInfo(comic),
           );
+          changed = true;
         } on CoreException catch (error) {
           if (error.kind == CoreErrorKind.cancelled) rethrow;
           // Keep the existing metadata when the archive cannot be verified.

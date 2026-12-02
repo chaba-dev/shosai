@@ -93,14 +93,14 @@ final class ShosaiCore {
             core._genreCancellation,
             fileCache: core.fileCache,
           )
-          .catchError((Object _) {}),
+          .catchError((Object _) => true),
     );
     return core;
   }
 
   final _genreCancellation = CancellationToken();
   Future<void> _genreRefresh = Future.value();
-  Future<void> _seriesBackfill = Future.value();
+  Future<bool> _seriesBackfill = Future.value(false);
 
   final Store store;
   final Library library;
@@ -1537,7 +1537,7 @@ final class ApplicationBridge
   @override
   LibraryEditions get editions => LibraryEditions(records._core.store);
 
-  Future<void> get seriesBackfill => records._core._seriesBackfill;
+  Future<bool> get seriesBackfill => records._core._seriesBackfill;
 
   Future<FlutterLibraryPage> editionHero(BigInt cancellationId) =>
       records._guard(() async {
