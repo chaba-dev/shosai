@@ -12,6 +12,7 @@ import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/records.dart';
+import 'package:shosai_flutter/l10n/app_localizations_en.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/reader/pdf/engine.dart';
 
@@ -639,7 +640,7 @@ void main() {
       controller.dispatch(LibraryEditionOpened(card));
       await _until(() => !controller.model.busy);
       expect(opened, isEmpty);
-      expect(controller.model.error, isNotNull);
+      expect(controller.model.error, AppLocalizationsEn().errorNotFound);
       final after = await shelf.find(id: id, sourceLocations: []);
       if (grouped) {
         expect(after!.preferredKey, card.preferredKey);
