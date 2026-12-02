@@ -39,6 +39,10 @@ const _parallelAsks = 8;
 const _aozoraAsks = 2;
 const _maxGenres = 4;
 const _threshold = 0.5;
+// Adult hides a book by default (RFD 25), so it needs a surer answer: at 0.5
+// to 0.6 the full-catalog run tagged mostly mature classics, such as All
+// Quiet on the Western Front, rather than books for adults only.
+const _adultThreshold = 0.8;
 // Stop asking after this many failures in a row: Jev is down or the key is
 // wrong, and every further call would fail the same way.
 const _maxConsecutiveFailures = 10;
@@ -324,7 +328,7 @@ classifyGenres(
 /// Applies RFD 25's publication rules to one book's stored answers: nothing
 /// when the information is not enough; otherwise up to four genres at 0.5 or
 /// more, highest first, the primary only when it is also tagged, every
-/// audience at 0.5 or more and the form Jev chose. A missing or invalid
+/// audience at 0.5 or more (adult at 0.8 or more) and the form Jev chose. A missing or invalid
 /// answer contributes nothing.
 List<({String id, String kind, bool primary})>? publishedGenres(
   List<GenreValue> taxonomy,
@@ -361,7 +365,9 @@ List<({String id, String kind, bool primary})>? publishedGenres(
   return [
     for (final id in kept) (id: id, kind: 'genre', primary: id == primary),
     for (final value in taxonomy)
-      if (value.kind == 'audience' && yes('audience_${value.id}') >= _threshold)
+      if (value.kind == 'audience' &&
+          yes('audience_${value.id}') >=
+              (value.id == 'adult' ? _adultThreshold : _threshold))
         (id: value.id, kind: 'audience', primary: false),
     if (chosen('form', 'form') case final form?)
       (id: form, kind: 'form', primary: false),
