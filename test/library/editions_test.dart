@@ -312,6 +312,117 @@ void main() {
   });
 
   for (final dark in [false, true]) {
+    testWidgets('one tap groups a creator-less series (dark=$dark)', (
+      tester,
+    ) async {
+      HarnessView(size: Size(dark ? 390 : 1024, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final source = Directory('${directory.path}/creatorless')..createSync();
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        // As in the Dev Dropbox: Series and Number, Writer present but empty.
+        // Two books of the name are another run, told apart by Volume.
+        for (final (number, run) in [
+          ('34.5', ''),
+          ('2', ''),
+          ('10', ''),
+          ('1', ''),
+          ('1', '2'),
+          ('2', '2'),
+        ]) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Title>第$number話</Title><Series>終末のハーレム</Series>
+              <Number>$number</Number><Volume>$run</Volume><Writer></Writer>
+              </ComicInfo>'''),
+            );
+          File(
+            '${source.path}/$run-$number.cbz',
+          ).writeAsBytesSync(ZipEncoder().encode(archive));
+        }
+        await data.folders.add(
+          LibraryConnection('test', 'Test', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+      });
+      final bridge = ApplicationBridge(data);
+      final group = find.text('Group as series');
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => group.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitForModel(bool Function() ready) async {
+        for (var i = 0; i < 30 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      // Before the tap the chapters are separate books.
+      expect(model().series, isEmpty);
+      expect(model().seriesCandidates.map((c) => (c.run, c.bookCount)), [
+        (null, 4),
+        ('2', 2),
+      ]);
+      expect(find.text('Volume 2 · 2 books'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(Row), matching: find.text('終末のハーレム')),
+        findsWidgets,
+      );
+      expect(model().editions, hasLength(6));
+      await captureHarnessArtifact(
+        tester,
+        'series-candidate-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(group.first);
+        await tester.pump();
+      });
+      await waitForModel(() => model().series.isNotEmpty && !model().busy);
+      expect(model().seriesCandidates.map((c) => c.run), ['2']);
+      expect(model().series.values.single.memberCount, 4);
+      expect(group, findsOneWidget);
+      expect(find.text('0 of 4 read'), findsOneWidget);
+      expect(model().error, isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-accepted-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.text('0 of 4 read'));
+        await tester.pump();
+      });
+      await waitForModel(() => model().chapterPositions.length == 4);
+      expect(model().chapterPositions.values, ['1', '2', '10', '34.5']);
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  for (final dark in [false, true]) {
     testWidgets('ComicInfo series opens a separate shelf (dark=$dark)', (
       tester,
     ) async {

@@ -188,6 +188,11 @@ EditionPage _indexedPage(
     List.unmodifiable(editions),
     series: Map.unmodifiable(summaries),
     chapterPositions: Map.unmodifiable(positions),
+    seriesCandidates: folds && seriesId == null && offset == 0
+        ? List.unmodifiable(
+            _seriesCandidates(db, hidden: hideAdult ? adultIds : null),
+          )
+        : const [],
     hasMore: rows.length > limit,
     snapshot: db
         .select('SELECT generation FROM edition_page_state')

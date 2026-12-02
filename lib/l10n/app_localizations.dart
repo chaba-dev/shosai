@@ -110,6 +110,30 @@ abstract class AppLocalizations {
   /// **'{read} of {total} read'**
   String librarySeriesProgress(int read, int total);
 
+  /// No description provided for @librarySeriesCandidatesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'These books share a series name but list no author. Group them to read them as one series.'**
+  String get librarySeriesCandidatesHint;
+
+  /// No description provided for @librarySeriesCandidateBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 book} other{{count} books}}'**
+  String librarySeriesCandidateBooks(int count);
+
+  /// A series candidate's ComicInfo Volume, which tells runs with one name apart, and its book count.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume {run} · {count, plural, =1{1 book} other{{count} books}}'**
+  String librarySeriesCandidateRunBooks(String run, int count);
+
+  /// No description provided for @librarySeriesGroupAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Group as series'**
+  String get librarySeriesGroupAction;
+
   /// No description provided for @librarySeriesPosition.
   ///
   /// In en, this message translates to:

@@ -304,6 +304,7 @@ class LibraryCollection extends StatelessWidget {
     this.openSourceFile,
     this.openEdition,
     this.openSeries,
+    this.acceptSeries,
     required this.openNotes,
     required this.removeBook,
     this.keepBook,
@@ -330,6 +331,9 @@ class LibraryCollection extends StatelessWidget {
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
   final ValueChanged<SeriesSummary>? openSeries;
+
+  /// Groups a creator-less ComicInfo series; null hides the offer.
+  final ValueChanged<SeriesCandidate>? acceptSeries;
 
   /// The hero's Notes action: the Notes place.
   final VoidCallback openNotes;
@@ -389,6 +393,7 @@ class LibraryCollection extends StatelessWidget {
       openSourceFile: openSourceFile,
       openEdition: openEdition,
       openSeries: openSeries,
+      acceptSeries: acceptSeries,
       openNotes: openNotes,
       removeBook: removeBook,
       keepBook: keepBook,
@@ -580,6 +585,87 @@ double _textWidth(BuildContext context, String text, TextStyle style) {
 /// The reference draws the alert bar without an action; the retry is the
 /// retained recovery path for the same failure, so it keeps the shared control
 /// height instead of shrinking to the bar.
+/// Creator-less ComicInfo series the shelf leaves as separate books until the
+/// reader groups them (RFD 24): one row per series name, with its book count
+/// and **Group as series**.
+class _SeriesCandidates extends StatelessWidget {
+  const _SeriesCandidates({
+    required this.candidates,
+    required this.enabled,
+    required this.accept,
+  });
+
+  final List<SeriesCandidate> candidates;
+  final bool enabled;
+  final ValueChanged<SeriesCandidate> accept;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    return Semantics(
+      container: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.librarySeriesCandidatesHint,
+            style: shellInterfaceStyle(
+              13,
+              18,
+            ).copyWith(color: palette.inkMuted),
+          ),
+          for (final candidate in candidates)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: palette.line)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            candidate.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: shellEditorialStyle(
+                              14,
+                              19,
+                            ).copyWith(color: palette.ink),
+                          ),
+                          Text(switch (candidate.run) {
+                            final String run =>
+                              l10n.librarySeriesCandidateRunBooks(
+                                run,
+                                candidate.bookCount,
+                              ),
+                            null => l10n.librarySeriesCandidateBooks(
+                              candidate.bookCount,
+                            ),
+                          }, style: _cardMetaStyle(context)),
+                        ],
+                      ),
+                    ),
+                    ShadButton.outline(
+                      height: shosaiShadButtonHeight(context),
+                      onPressed: enabled ? () => accept(candidate) : null,
+                      child: Text(l10n.librarySeriesGroupAction),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CollectionAlert extends StatelessWidget {
   const _CollectionAlert({
     required this.message,
@@ -664,6 +750,7 @@ class _LibraryGrid extends StatefulWidget {
     required this.openSourceFile,
     required this.openEdition,
     required this.openSeries,
+    required this.acceptSeries,
     required this.openNotes,
     required this.removeBook,
     required this.keepBook,
@@ -682,6 +769,9 @@ class _LibraryGrid extends StatefulWidget {
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
   final ValueChanged<SeriesSummary>? openSeries;
+
+  /// Groups a creator-less ComicInfo series; null hides the offer.
+  final ValueChanged<SeriesCandidate>? acceptSeries;
   final VoidCallback openNotes;
   final ValueChanged<FlutterLibraryBook> removeBook;
   final ValueChanged<FlutterLibraryBook>? keepBook;
@@ -1123,6 +1213,20 @@ class _LibraryGridState extends State<_LibraryGrid> {
                           layout: layout,
                           sortBooks: widget.sortBooks,
                           layoutBooks: widget.layoutBooks,
+                        ),
+                      ),
+                    ),
+                  if (widget.acceptSeries case final accept?
+                      when widget.model.activeSeries == null &&
+                          widget.model.query.isEmpty &&
+                          widget.model.seriesCandidates.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: spacing),
+                        child: _SeriesCandidates(
+                          candidates: widget.model.seriesCandidates,
+                          enabled: !widget.model.busy,
+                          accept: accept,
                         ),
                       ),
                     ),

@@ -17,6 +17,23 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get librarySeriesCandidatesHint =>
+      'これらの本はシリーズ名が同じですが、著者がありません。まとめると1つのシリーズとして読めます。';
+
+  @override
+  String librarySeriesCandidateBooks(int count) {
+    return '$count冊';
+  }
+
+  @override
+  String librarySeriesCandidateRunBooks(String run, int count) {
+    return 'ボリューム $run・$count冊';
+  }
+
+  @override
+  String get librarySeriesGroupAction => 'シリーズにまとめる';
+
+  @override
   String librarySeriesPosition(String number) {
     return '第$number巻';
   }

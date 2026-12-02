@@ -4,6 +4,17 @@ final class _LibrarySeriesBackfilled extends LibraryMessage {
   const _LibrarySeriesBackfilled();
 }
 
+/// The reader accepts a creator-less ComicInfo series as one series.
+final class LibrarySeriesAccepted extends LibraryMessage {
+  const LibrarySeriesAccepted(this.candidate);
+  final SeriesCandidate candidate;
+}
+
+final class _LibrarySeriesAcceptFinished extends LibraryMessage {
+  const _LibrarySeriesAcceptFinished(this.error);
+  final String? error;
+}
+
 final class LibrarySeriesSelected extends LibraryMessage {
   const LibrarySeriesSelected(this.series);
   final SeriesSummary? series;
@@ -194,6 +205,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.editions,
     this.series = const {},
     this.chapterPositions = const {},
+    this.seriesCandidates = const [],
     this.editionSnapshot,
     this.discoveryError,
     this.sourceWarning,
@@ -212,6 +224,7 @@ final class _LibraryLoaded extends LibraryMessage {
   final List<BookEdition>? editions;
   final Map<String, SeriesSummary> series;
   final Map<String, String> chapterPositions;
+  final List<SeriesCandidate> seriesCandidates;
   final String? editionSnapshot;
   final String? discoveryError;
   final String? sourceWarning;

@@ -9,6 +9,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookEdition,
         EditionPage,
         SeriesSummary,
+        SeriesCandidate,
         sourceEditionKey,
         BookFormat,
         LibrarySort,
@@ -228,6 +229,7 @@ class LibraryController implements Listenable {
         message is! _LibrarySourceCoverEffectFinished &&
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
+        message is! _LibrarySeriesAcceptFinished &&
         message is! _LibraryAdultConfirmed &&
         message is! _LibraryCleanupStatusChanged) {
       return;
@@ -521,6 +523,21 @@ class LibraryController implements Listenable {
         _open(message.book, place: message.place);
       case LibraryEditionOpened():
         _openEdition(message.edition, choose: message.choose);
+      case LibrarySeriesAccepted(:final candidate):
+        _acceptSeries(candidate);
+      case _LibrarySeriesAcceptFinished(:final error):
+        if (_closing) {
+          dispatch(const _LibraryEffectFinished());
+          break;
+        }
+        _emit(
+          _model.copyWith(
+            error: error,
+            failure: error == null ? LibraryFailure.none : LibraryFailure.load,
+          ),
+        );
+        _load(preserveVisible: true);
+        dispatch(const _LibraryEffectFinished());
       case LibrarySeriesSelected(:final series):
         if (_model.busy || _model.activeSeries?.id == series?.id) break;
         _emit(
@@ -643,6 +660,9 @@ class LibraryController implements Listenable {
                 if (message.append) ..._model.chapterPositions,
                 ...message.chapterPositions,
               }),
+              seriesCandidates: message.append
+                  ? _model.seriesCandidates
+                  : message.seriesCandidates,
               // An order chosen while the settings loaded is the one kept.
               settings: (_model.settings ?? message.settings)?.copyWith(
                 librarySort: message.sort,
@@ -1292,6 +1312,7 @@ class LibraryController implements Listenable {
           List<BookEdition>? editions;
           final series = <String, SeriesSummary>{};
           final chapterPositions = <String, String>{};
+          var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
           var appendPage = append;
           if (host is LibraryEditionsHost) {
@@ -1326,6 +1347,9 @@ class LibraryController implements Listenable {
                         grouped.snapshot != editionSnapshot);
                 if (changed) break;
                 editionSnapshot = grouped.snapshot;
+                if (pageOffset + editions.length == 0) {
+                  seriesCandidates = grouped.seriesCandidates;
+                }
                 editions.addAll(grouped.editions);
                 series.addAll(grouped.series);
                 chapterPositions.addAll(grouped.chapterPositions);
@@ -1395,6 +1419,7 @@ class LibraryController implements Listenable {
               editions: editions,
               series: series,
               chapterPositions: chapterPositions,
+              seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,
@@ -1616,6 +1641,22 @@ class LibraryController implements Listenable {
           dispatch(LibraryConnectionsRequested(start: connect));
         }
       }
+    }());
+  }
+
+  /// Records the reader's decision; the shelf reloads with the new card.
+  void _acceptSeries(SeriesCandidate candidate) {
+    final host = _bridge;
+    if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    _beginEffect();
+    unawaited(() async {
+      String? error;
+      try {
+        await (host as LibraryEditionsHost).editions.acceptSeries(candidate.id);
+      } catch (failure) {
+        error = safeError(failure, _localizations());
+      }
+      dispatch(_LibrarySeriesAcceptFinished(error));
     }());
   }
 
