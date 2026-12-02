@@ -1548,7 +1548,9 @@ final class ApplicationBridge
       records._guard(() async {
         final cancellation = records._token(cancellationId);
         cancellation.throwIfCancelled();
-        final selected = await records._core.library.continueReading();
+        final selected = await records._core.library.continueReading(
+          hideAdult: await records._core.librarySettings.loadHideAdult(),
+        );
         if (selected == null) {
           return const FlutterLibraryPage(books: [], hasMore: false);
         }

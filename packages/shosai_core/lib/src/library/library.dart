@@ -148,7 +148,10 @@ final class Library {
   /// The stored cover thumbnail (PNG) of book [id], or null.
   Future<Uint8List?> cover(int id) => _records.cover(id);
 
-  Future<Book?> continueReading() => _records.continueReading();
+  /// The book last opened and not finished; with [hideAdult], the last one
+  /// whose own genre metadata is not adult.
+  Future<Book?> continueReading({bool hideAdult = false}) =>
+      _records.continueReading(hideAdult: hideAdult);
 
   /// Backfill admitted local comics without fetching provider files or covers.
   Future<bool> backfillComicSeries(

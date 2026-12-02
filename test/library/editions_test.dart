@@ -1442,6 +1442,48 @@ void main() {
     );
   }
 
+  test('the Continue reading hero respects Hide 18+', () async {
+    await data.store.transaction((db) {
+      db.execute('DELETE FROM books');
+      for (final (i, title, genres, read) in [
+        (1, 'Safe', <String>[], '2026-11-01T00:00:00Z'),
+        (2, 'Hidden', ['adult'], '2026-11-02T00:00:00Z'),
+      ]) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind,
+          original_path, content_hash, file_size, publication_metadata,
+          protection_checked, progress, last_read)
+          VALUES (?, 'epub', ?, 'referenced', ?, ?, 20, ?, 1, 0.3, ?)''',
+          [
+            title,
+            '/books/hero-$i.epub',
+            '/books/hero-$i.epub',
+            (200 + i).toRadixString(16).padLeft(64, '0'),
+            core.PublicationMetadata(
+              genres: (taxonomyVersion: 1, aliases: 'h', ids: genres),
+            ).encode(),
+            read,
+          ],
+        );
+      }
+    });
+    await data.librarySettings.saveHideAdult(true);
+    final controller = LibraryController(
+      bridge: ApplicationBridge(data),
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(controller.dispose);
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(controller.model.editions!.map((e) => e.displayFile.title), [
+      'Safe',
+    ]);
+    expect(controller.model.continueReading?.title, 'Safe');
+  });
+
   test(
     'cancelled edition opening reloads committed changes without navigation',
     () async {

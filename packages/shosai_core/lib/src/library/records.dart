@@ -127,7 +127,8 @@ final class LibraryRecords {
     (db) => _page(db, query, format?.name, sort, limit, offset, hideAdult),
   );
 
-  Future<Book?> continueReading() => _store.read(_continueReading);
+  Future<Book?> continueReading({bool hideAdult = false}) =>
+      _store.read((db) => _continueReading(db, hideAdult: hideAdult));
 
   Future<List<({Book book, String? encoded, bool connected})>>
   comicsMissingSeries(int after) => _store.read(
