@@ -514,6 +514,86 @@ void main() {
   });
 
   test(
+    'Read does not replace a vanished preferred member of a group',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await data.library.importFile(
+        'packages/shosai_core/test/fixtures/sample.epub',
+        managed: false,
+      );
+      final source = Directory('${directory.path}/source')..createSync();
+      final sourceFile = File(
+        'fixtures/cbz/sample-comic.cbz',
+      ).copySync('${source.path}/Print.cbz');
+      await data.folders.add(
+        LibraryConnection('test', 'Test', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      final item = (await data.folders.discover()).single;
+      await data.locations.savePreview(
+        'test',
+        1,
+        item.entry,
+        const core.BookMetadata(title: 'Print'),
+      );
+      final entries = await shelf.all(sourceLocations: ['test']);
+      final print = entries.singleWhere((e) => e.files.single.locator != null);
+      final local = entries.singleWhere((e) => e.files.single.book != null);
+      await shelf.group(print.id, local.id, sources: [item.locator]);
+      await shelf.prefer(local.id, print.files.single.key);
+      final bridge = ApplicationBridge(data);
+      final opened = <FlutterBookFormat>[];
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        pickEdition: (edition, _) async =>
+            EditionChoice(EditionAction.read, edition.files.single.key),
+        openBook: (book) async => opened.add(book.format),
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final card = controller.model.editions!.single;
+      expect(card.files, hasLength(2));
+      expect(card.preferred!.format, core.BookFormat.cbz);
+      sourceFile.deleteSync();
+      await data.folders.discover(refresh: true);
+      controller.dispatch(LibraryEditionOpened(card));
+      await _until(() => !controller.model.busy);
+      expect(opened, isEmpty);
+      expect(controller.model.error, isNotNull);
+      expect(
+        (await shelf.find(
+          id: card.id,
+          sourceLocations: ['test'],
+        ))!.preferredKey,
+        card.preferredKey,
+      );
+
+      // Explicit Read as can select the surviving format after the refresh.
+      controller.dispatch(
+        LibraryEditionOpened(controller.model.editions!.single, choose: true),
+      );
+      await _until(() => !controller.model.busy);
+      expect(opened, [FlutterBookFormat.epub]);
+      expect(
+        (await shelf.find(
+          id: card.id,
+          sourceLocations: ['test'],
+        ))!.preferredKey,
+        local.files.single.key,
+      );
+    },
+  );
+
+  test(
     'append reconciles preview reordering and finishes all loaded previews',
     () async {
       await data.store.transaction((db) => db.execute('DELETE FROM books'));

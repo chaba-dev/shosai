@@ -1698,6 +1698,18 @@ class LibraryController implements Listenable {
             .where((f) => filter == null || f.format.name == filter.name)
             .toList();
         final selected = edition.preferred;
+        final previous = visible?.preferred;
+        if (!choose &&
+            selected == null &&
+            previous != null &&
+            previous.locator != null &&
+            !previous.unavailable &&
+            (filter == null || previous.format.name == filter.name) &&
+            !edition.files.any((file) => file.key == previous.key)) {
+          // Read must not silently replace the preferred source when only
+          // another format survives. A fresh explicit preference still wins.
+          throw EditionAdmissionConflict.sourceChanged;
+        }
         final resume =
             selected != null &&
                 !selected.unavailable &&
