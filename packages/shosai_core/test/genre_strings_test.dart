@@ -239,6 +239,43 @@ void main() {
     expect(full.withFileGenres(strings, assign).encode(), full.encode());
   });
 
+  test('a near-limit refresh does not unhide an adult book', () async {
+    final t = await TempLibrary.create();
+    final table = _table();
+    final strings = genreStrings(
+      genre: 'Action & Adventure',
+      ageRating: 'Adults Only 18+',
+    );
+    final version = table.assign(strings, comic: false).taxonomyVersion;
+    // Stored under an older table that knew only the rating, at the limit.
+    FileGenres old(List<GenreString> kept) =>
+        (taxonomyVersion: version, aliases: 'old', ids: ['adult']);
+    final room = PublicationMetadata(
+      title: '',
+    ).withFileGenres(strings, old).encode().length;
+    final stored = PublicationMetadata(
+      title: 'T' * (16384 - room),
+    ).withFileGenres(strings, old);
+    expect(stored.encode().length, 16384);
+    expect(stored.genres?.ids, ['adult']);
+    await t.execute(
+      '''INSERT INTO books (title, format, file_path, storage_kind,
+           original_path, content_hash, file_size, publication_metadata)
+         VALUES ('A', 'epub', '/a.epub', 'referenced', '/a.epub', ?, 1, ?)''',
+      ['a' * 64, stored.encode()],
+    );
+    final mapping = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      genreAliases: table,
+    );
+    expect((await mapping.page(hideAdult: true)).bookCount, 0);
+
+    await mapping.refreshGenres();
+    expect((await mapping.page(hideAdult: true)).bookCount, 0);
+    expect((await mapping.page()).bookCount, 1);
+  });
+
   test('keeps genre assertions from other sources', () {
     final stored = jsonEncode({
       'title': 'T',

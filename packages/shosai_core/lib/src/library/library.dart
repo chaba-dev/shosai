@@ -497,6 +497,15 @@ final class Library {
         final mapped = pending.publication.withFileGenres(strings, assign);
         // Facts with no room for an assertion stay as they are.
         if (mapped.genres == null) continue;
+        // Fitting under the limit can drop the string that marked the book
+        // adult; keep the stored record rather than show a hidden book.
+        bool adult(FileGenres? genres) =>
+            genres?.ids.contains('adult') ?? false;
+        if (adult(pending.publication.genres) &&
+            !adult(mapped.genres) &&
+            adult(assign(strings))) {
+          continue;
+        }
         await _records.updateGenres(
           pending.book.id,
           pending.book.contentHash,
