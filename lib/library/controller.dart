@@ -165,7 +165,10 @@ class LibraryController implements Listenable {
   /// whether a written change came from the settings dialog.
   bool _settingsWriting = false;
   bool _settingsQueued = false;
-  bool _reloadAfterSettings = false;
+
+  /// The Hide 18+ value last saved; null until a settings edit is made. The
+  /// shelf reloads whenever a write changes it, whatever later writes do.
+  bool? _savedHideAdult;
   bool _settingsNotify = false;
   int? _stalledAppendOffset;
   CancellationToken? _keepCancellation;
@@ -215,6 +218,7 @@ class LibraryController implements Listenable {
         message is! _LibrarySourceCoverEffectFinished &&
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
+        message is! _LibraryAdultConfirmed &&
         message is! _LibraryCleanupStatusChanged) {
       return;
     }
@@ -386,7 +390,7 @@ class LibraryController implements Listenable {
         // Preserve the shelf order and reader-only settings when applying
         // the fields exposed by the settings page.
         final edited = message.settings;
-        final previous = _model.settings!;
+        _savedHideAdult ??= _model.settings!.hideAdultBooks;
         _emit(
           _model.copyWith(
             settings: _model.settings!.copyWith(
@@ -400,16 +404,18 @@ class LibraryController implements Listenable {
               twoPages: edited.twoPages,
               progress: edited.progress,
               animations: edited.animations,
-              showAdultBooks: edited.showAdultBooks,
               hideAdultBooks: edited.hideAdultBooks,
             ),
           ),
         );
-        // The library lists what the saved setting says, so it reloads
-        // once the write lands.
-        if (edited.hideAdultBooks != previous.hideAdultBooks) {
-          _reloadAfterSettings = true;
-        }
+        _saveSettings(notify: true);
+      case _LibraryShowAdultSet(:final show):
+        final settings = _model.settings;
+        if (_closing || settings == null) return;
+        _savedHideAdult ??= settings.hideAdultBooks;
+        _emit(
+          _model.copyWith(settings: settings.copyWith(showAdultBooks: show)),
+        );
         _saveSettings(notify: true);
       case LibraryShowAdultRequested(:final show):
         final settings = _model.settings;
@@ -417,9 +423,7 @@ class LibraryController implements Listenable {
           return;
         }
         if (!show) {
-          dispatch(
-            LibrarySettingsChanged(settings.copyWith(showAdultBooks: false)),
-          );
+          dispatch(const _LibraryShowAdultSet(false));
           return;
         }
         _activeEffects += 1;
@@ -434,17 +438,24 @@ class LibraryController implements Listenable {
         }());
       case _LibraryAdultConfirmed(:final confirmed):
         _activeEffects -= 1;
-        if (confirmed && !_closing && _model.settings != null) {
-          dispatch(
-            LibrarySettingsChanged(
-              _model.settings!.copyWith(showAdultBooks: true),
-            ),
-          );
+        if (confirmed && !_closing) {
+          dispatch(const _LibraryShowAdultSet(true));
         }
         _disposeBridgeIfIdle();
       case _LibrarySettingsSaved():
         _activeEffects -= 1;
         _settingsWriting = false;
+        // The library lists what the saved setting says, so a write that
+        // changed it reloads the shelf even if a later write fails.
+        if (message.error == null &&
+            _savedHideAdult != null &&
+            message.hideAdult != _savedHideAdult) {
+          _savedHideAdult = message.hideAdult;
+          if (!_closing) {
+            _loadRevision += 1;
+            _load();
+          }
+        }
         if (_settingsQueued) {
           // The next write saves a newer change and reports for both.
           _settingsNotify = _settingsNotify || message.notify;
@@ -465,11 +476,6 @@ class LibraryController implements Listenable {
             }
             if (_model.failure == LibraryFailure.settings) {
               _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
-            }
-            if (_reloadAfterSettings) {
-              _reloadAfterSettings = false;
-              _loadRevision += 1;
-              _load();
             }
           }
         }
@@ -1961,7 +1967,13 @@ class LibraryController implements Listenable {
       } catch (caught) {
         error = safeError(caught, _localizations());
       }
-      dispatch(_LibrarySettingsSaved(error, notify: reports));
+      dispatch(
+        _LibrarySettingsSaved(
+          error,
+          notify: reports,
+          hideAdult: settings.hideAdultBooks,
+        ),
+      );
     }());
   }
 

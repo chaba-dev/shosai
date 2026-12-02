@@ -83,6 +83,9 @@ class BrowseController extends ChangeNotifier {
 
   /// Whether free books for adults only are shown, as Settings says.
   bool _adult = false;
+
+  /// The book whose details show or are loading.
+  String? _detailId;
   Future<void> _historyWrite = Future.value();
 
   void _localChanged() {
@@ -181,9 +184,13 @@ class BrowseController extends ChangeNotifier {
         _adult = show;
         // Adult cannot stay chosen once adult books are hidden.
         final c = _model.criteria;
+        // Counts and categories taken with the old setting go at once, so
+        // they cannot be chosen while the new ones load.
         _emit(
           _model.copyWith(
             categoryBooks: const {},
+            categories: const [],
+            facets: _noFacets,
             criteria: (
               query: c.query,
               filter: c.filter,
@@ -201,6 +208,32 @@ class BrowseController extends ChangeNotifier {
         _searchLocal();
         _load();
         _loadFacets();
+        // The open book stays open; its more-by-author list is read again.
+        if (_detailId case final id?
+            when _model.details != null || _model.detailBusy) {
+          _detailCancellation?.cancel();
+          final revision = ++_detailRevision;
+          final cancellation = _detailCancellation = CancellationToken();
+          final loading = _model.details == null;
+          unawaited(() async {
+            CatalogBookDetails? details;
+            try {
+              details = await catalog?.book(
+                id,
+                adult: show,
+                cancellation: cancellation,
+              );
+            } catch (_) {}
+            dispatch(
+              loading
+                  ? _BrowseBookLoaded(revision, details)
+                  : _BrowseDetailsRefreshed(revision, details),
+            );
+          }());
+        }
+      case _BrowseDetailsRefreshed(:final revision, :final details):
+        if (revision != _detailRevision || details == null) return;
+        _emit(_model.copyWith(details: () => details));
       case BrowseChanged(:final criteria):
         if (criteria == _model.criteria) {
           // The same author from their own book's details: show their books.
@@ -301,6 +334,7 @@ class BrowseController extends ChangeNotifier {
           _loadFacets();
         }
       case BrowseBookRequested(:final id):
+        _detailId = id;
         _rememberSearch();
         _cancelAdd();
         _detailCancellation?.cancel();
@@ -1089,6 +1123,13 @@ final class _BrowseLoaded extends BrowseMessage {
 
 final class _BrowseBookLoaded extends BrowseMessage {
   const _BrowseBookLoaded(this.revision, this.details);
+  final int revision;
+  final CatalogBookDetails? details;
+}
+
+/// The open book's details read again after Show 18+ changed.
+final class _BrowseDetailsRefreshed extends BrowseMessage {
+  const _BrowseDetailsRefreshed(this.revision, this.details);
   final int revision;
   final CatalogBookDetails? details;
 }

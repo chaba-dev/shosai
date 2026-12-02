@@ -85,10 +85,17 @@ EditionPage _indexedPage(
   LibrarySort sort,
   int limit,
   int offset,
+  bool hideAdult,
 ) {
   _reconcilePages(db, allowed, locations);
   final needle = _normalized(query);
-  final conditions = <String>[];
+  // An edition is adult when any of its files, opened or not, maps to adult
+  // through its own genre metadata (each file's publication is element 8).
+  const notAdult = '''NOT EXISTS (SELECT 1 FROM json_each(payload, '\$[3]') f,
+      json_each(json(f.value ->> '\$[8]'), '\$.genres') g,
+      json_each(g.value, '\$.ids') i
+      WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+  final conditions = <String>[if (hideAdult) notAdult];
   final arguments = <Object?>[];
   if (format != null) {
     conditions.add('(formats & ?) != 0');
@@ -125,7 +132,11 @@ EditionPage _indexedPage(
         .toString(),
     bookCount:
         db
-                .select('SELECT book_count FROM edition_page_state')
+                .select(
+                  hideAdult
+                      ? 'SELECT count(*) FROM edition_pages WHERE $notAdult'
+                      : 'SELECT book_count FROM edition_page_state',
+                )
                 .single
                 .columnAt(0)
             as int,

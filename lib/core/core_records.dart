@@ -1545,6 +1545,7 @@ final class ApplicationBridge
     required BigInt cancellationId,
   }) => records._guard(() async {
     final cancellation = records._token(cancellationId);
+    final hideAdult = await records._core.librarySettings.loadHideAdult();
     Future<EditionPage> snapshot() => editions.page(
       sources: sources,
       sourceLocations: sourceLocations,
@@ -1553,6 +1554,7 @@ final class ApplicationBridge
       sort: sort,
       limit: limit,
       offset: offset,
+      hideAdult: hideAdult,
     );
     cancellation.throwIfCancelled();
     final page = await snapshot();

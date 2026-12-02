@@ -491,7 +491,7 @@
   "settingsStorageTab": "ストレージ",
   "settingsStorageIntro": "本の場所から開いた本はこの端末にダウンロードされ、コピーが端末にある間はダウンロードせずに開けます。",
   "settingsContentTab": "コンテンツ",
-  "settingsContentIntro": "18歳以上向けの本は、設定を変えるまで表示されません。",
+  "settingsContentIntro": "18歳以上向けの無料の本は、設定を変えるまで表示されません。",
   "settingsShowAdult": "18歳以上向けの無料の本を表示",
   "settingsShowAdultHint": "18歳以上向けの無料の本を検索に表示し、絞り込みにも使えるようにします。",
   "settingsHideAdult": "ライブラリの18歳以上向けの本を隠す",

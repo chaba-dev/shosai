@@ -1457,7 +1457,7 @@
   "settingsStorageTab": "Storage",
   "settingsStorageIntro": "Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.",
   "settingsContentTab": "Content",
-  "settingsContentIntro": "Books for readers 18 or older stay out of sight until you choose otherwise.",
+  "settingsContentIntro": "Free books for readers 18 or older stay out of sight until you choose otherwise.",
   "settingsShowAdult": "Show 18+ free books",
   "settingsShowAdultHint": "Free books restricted to readers 18 or older appear in Search and can be filtered.",
   "settingsHideAdult": "Hide 18+ books in my library",

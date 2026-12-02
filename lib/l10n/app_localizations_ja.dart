@@ -1780,7 +1780,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsContentTab => 'コンテンツ';
 
   @override
-  String get settingsContentIntro => '18歳以上向けの本は、設定を変えるまで表示されません。';
+  String get settingsContentIntro => '18歳以上向けの無料の本は、設定を変えるまで表示されません。';
 
   @override
   String get settingsShowAdult => '18歳以上向けの無料の本を表示';

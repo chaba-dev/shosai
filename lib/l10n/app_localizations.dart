@@ -3057,7 +3057,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsContentIntro.
   ///
   /// In en, this message translates to:
-  /// **'Books for readers 18 or older stay out of sight until you choose otherwise.'**
+  /// **'Free books for readers 18 or older stay out of sight until you choose otherwise.'**
   String get settingsContentIntro;
 
   /// No description provided for @settingsShowAdult.
