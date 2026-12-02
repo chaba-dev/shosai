@@ -412,6 +412,32 @@ void main() {
       });
       await waitForModel(() => model().chapterPositions.length == 4);
       expect(model().chapterPositions.values, ['1', '2', '10', '34.5']);
+      final ungroup = find.text('Ungroup');
+      expect(ungroup, findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'series-ungroup-${dark ? 'dark' : 'light'}',
+      );
+
+      // Ungrouping returns to All books with the chapters as separate books
+      // and the series offered again.
+      await tester.runAsync(() async {
+        await tester.tap(ungroup);
+        await tester.pump();
+      });
+      await waitForModel(
+        () =>
+            model().activeSeries == null &&
+            model().editions?.length == 6 &&
+            !model().busy,
+      );
+      expect(model().series, isEmpty);
+      expect(model().seriesCandidates.map((c) => (c.run, c.bookCount)), [
+        (null, 4),
+        ('2', 2),
+      ]);
+      expect(ungroup, findsNothing);
+      expect(model().error, isNull);
       expect(tester.takeException(), isNull);
       await tester.runAsync(() async {
         await tester.pumpWidget(const SizedBox());
@@ -602,6 +628,82 @@ void main() {
       expect(controller.model.sourceFiles, hasLength(10));
     },
   );
+
+  test('offered series keep their rows while their counts change', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    final sample = ZipDecoder().decodeBytes(
+      File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+    );
+    final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+    Future<void> chapters(String series, List<String> numbers) async {
+      for (final number in numbers) {
+        final archive = Archive()
+          ..addFile(ArchiveFile('01.png', image.size, image.content))
+          ..addFile(
+            ArchiveFile.string(
+              'ComicInfo.xml',
+              '<ComicInfo><Series>$series</Series>'
+                  '<Number>$number</Number></ComicInfo>',
+            ),
+          );
+        final file = File('${directory.path}/$series-$number.cbz')
+          ..writeAsBytesSync(ZipEncoder().encode(archive));
+        expect(
+          (await data.library.importFile(file.path, managed: false)).error,
+          isNull,
+        );
+      }
+    }
+
+    await chapters('Alpha', ['1', '2', '3']);
+    await chapters('Beta', ['1', '2']);
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    List<(String, int)> offered() => [
+      for (final c in controller.model.seriesCandidates) (c.name, c.bookCount),
+    ];
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(offered(), [('Alpha', 3), ('Beta', 2)]);
+
+    // Beta now outnumbers Alpha, and Gamma is new. The core ranks Beta first,
+    // but the rows on screen stay put and Gamma joins below them.
+    await chapters('Beta', ['3', '4']);
+    await chapters('Gamma', ['1', '2', '3', '4', '5']);
+    expect(
+      (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.map((c) => c.name),
+      ['Gamma', 'Beta', 'Alpha'],
+    );
+    controller.dispatch(const LibraryRefreshed());
+    await _until(
+      () =>
+          !controller.model.busy &&
+          controller.model.seriesCandidates.length == 3,
+    );
+    expect(offered(), [('Alpha', 3), ('Beta', 4), ('Gamma', 5)]);
+
+    // Accepting Beta removes only its row; the others keep their order.
+    controller.dispatch(
+      LibrarySeriesAccepted(controller.model.seriesCandidates[1]),
+    );
+    await _until(
+      () => !controller.model.busy && controller.model.series.isNotEmpty,
+    );
+    expect(offered(), [('Alpha', 3), ('Gamma', 5)]);
+  });
 
   test('search discovers embedded titles beyond unvisited pages', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));

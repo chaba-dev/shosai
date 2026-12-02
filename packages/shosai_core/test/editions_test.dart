@@ -396,8 +396,11 @@ void main() {
       final after = await other.page(sources: [], groupSeries: true);
       expect(after.seriesCandidates.map((c) => c.run), ['2']);
       expect(
-        {for (final s in after.series.values) s.id: s.memberCount},
-        {candidate.id: 3, before.series.values.single.id: 2},
+        {
+          for (final s in after.series.values)
+            s.id: (s.memberCount, s.accepted),
+        },
+        {candidate.id: (3, true), before.series.values.single.id: (2, false)},
       );
       expect(after.editions, hasLength(4));
       // An opened series lists its chapters, not the shelf's candidates.
@@ -429,6 +432,23 @@ void main() {
         other.acceptSeries('["comicinfo","missing",[],""]'),
         throwsA(isA<CoreException>()),
       );
+
+      // Ungrouping undoes only the reader's decision: the chapters, the late
+      // one included, return as books and the series is offered again. A
+      // series its creators form cannot be ungrouped.
+      await other.ungroupSeries(candidate.id);
+      final ungrouped = await other.page(sources: [], groupSeries: true);
+      expect(ungrouped.series.values.map((s) => s.memberCount), [2]);
+      expect(ungrouped.editions, hasLength(7));
+      expect(ungrouped.seriesCandidates.map((c) => (c.id, c.bookCount)), [
+        (candidate.id, 4),
+        (before.seriesCandidates.last.id, 2),
+      ]);
+      await expectLater(
+        other.ungroupSeries(before.series.values.single.id),
+        throwsA(isA<CoreException>()),
+      );
+      await other.acceptSeries(candidate.id);
 
       // Aliasing one unaccepted run into another groups both runs' books
       // under the target, which is then no longer offered.

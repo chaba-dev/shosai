@@ -634,6 +634,16 @@ final class LibraryEditions {
     db.execute('UPDATE edition_page_state SET generation = generation + 1');
   });
 
+  /// Undo [acceptSeries]: its books return to the shelf as separate books and
+  /// the series is offered again. Files and annotations are unchanged.
+  Future<void> ungroupSeries(String identity) => _store.transaction((db) {
+    db.execute('DELETE FROM series_accepted WHERE identity = ?', [identity]);
+    if (db.updatedRows == 0) {
+      throw const CoreException.notFound('Series not found.');
+    }
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
+
   Future<void> prefer(String editionId, String fileKey) =>
       _store.transaction((db) {
         if (db.select(

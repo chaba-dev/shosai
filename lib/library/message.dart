@@ -10,8 +10,14 @@ final class LibrarySeriesAccepted extends LibraryMessage {
   final SeriesCandidate candidate;
 }
 
-final class _LibrarySeriesAcceptFinished extends LibraryMessage {
-  const _LibrarySeriesAcceptFinished(this.error);
+/// The reader undoes an accepted series; its books return to the shelf.
+final class LibrarySeriesUngrouped extends LibraryMessage {
+  const LibrarySeriesUngrouped(this.series);
+  final SeriesSummary series;
+}
+
+final class _LibrarySeriesDecisionFinished extends LibraryMessage {
+  const _LibrarySeriesDecisionFinished(this.error);
   final String? error;
 }
 

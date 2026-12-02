@@ -8,14 +8,19 @@ final class SeriesSummary {
     this.name,
     this.assignedCount,
     this.memberCount,
-    this.finishedCount,
-  );
+    this.finishedCount, {
+    this.accepted = false,
+  });
 
   final String id;
   final String name;
   final int assignedCount;
   final int memberCount;
   final int finishedCount;
+
+  /// The reader grouped this series from a [SeriesCandidate], and only that
+  /// decision forms it; [LibraryEditions.ungroupSeries] undoes it.
+  final bool accepted;
 }
 
 String? _seriesText(String value) {

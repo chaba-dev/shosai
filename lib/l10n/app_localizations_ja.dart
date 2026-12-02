@@ -34,6 +34,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesGroupAction => 'シリーズにまとめる';
 
   @override
+  String get librarySeriesUngroupAction => 'まとめを解除';
+
+  @override
   String librarySeriesPosition(String number) {
     return '第$number巻';
   }

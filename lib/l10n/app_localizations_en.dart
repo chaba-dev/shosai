@@ -46,6 +46,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesGroupAction => 'Group as series';
 
   @override
+  String get librarySeriesUngroupAction => 'Ungroup';
+
+  @override
   String librarySeriesPosition(String number) {
     return 'Book $number';
   }
