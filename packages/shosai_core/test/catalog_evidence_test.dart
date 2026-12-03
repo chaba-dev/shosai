@@ -1,0 +1,277 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:test/test.dart';
+
+import '../tool/archive_catalog_sources.dart';
+import '../tool/catalog_evidence.dart';
+import '../tool/catalog_source_archive.dart';
+import 'support/temp_store.dart';
+
+void main() {
+  test(
+    'Aozora retains useful card fields and only a bounded Unicode opening',
+    () async {
+      final root = tempDataDirectory();
+      final source = Directory('${root.path}/source')..createSync();
+      final file = File('${source.path}/007.jsonl')
+        ..writeAsStringSync(
+          '${jsonEncode({
+            'card': 'https://www.aozora.gr.jp/cards/000001/card7.html',
+            'xhtml': 'https://www.aozora.gr.jp/cards/000001/files/7.html',
+            'fields': [
+              {
+                'table': '作品データ',
+                'rows': [
+                  ['作品名：', '春'],
+                  ['著者名：', '著者'],
+                  ['分類：', 'NDC 913'],
+                  ['作品について：', 'A description.'],
+                  ['初出：', '1901'],
+                ],
+              },
+            ],
+            'text': '${'😀' * 1999}春終',
+            'notes': 'Unneeded production notes',
+            'notation_notes': 'Unneeded typography',
+          })}\n',
+        );
+      final original = file.readAsBytesSync();
+      final output = Directory('${root.path}/evidence');
+      final result = await buildCatalogEvidence(
+        'aozora',
+        source,
+        source,
+        output,
+      );
+      expect(result, (
+        works: 1,
+        written: 1,
+        reused: 0,
+        descriptions: 1,
+        openings: 1,
+        unverifiedStarts: 0,
+      ));
+      final archive = CatalogSourceArchive(output);
+      final data = (await archive.read('7'))!['data'];
+      expect(data['metadata'], {
+        '作品名': ['春'],
+        '著者名': ['著者'],
+        '分類': ['NDC 913'],
+        '作品について': ['A description.'],
+        '初出': ['1901'],
+      });
+      expect(data['opening_text'], '${'😀' * 1999}春');
+      expect(data['description'], 'A description.');
+      expect(data.keys, isNot(contains('text')));
+      expect(data.keys, isNot(contains('notes')));
+      expect(file.readAsBytesSync(), original);
+      final before = output
+          .listSync()
+          .whereType<File>()
+          .single
+          .readAsBytesSync();
+      expect(
+        (await buildCatalogEvidence('aozora', source, source, output)).reused,
+        1,
+      );
+      expect(
+        output.listSync().whereType<File>().single.readAsBytesSync(),
+        before,
+      );
+      await expectLater(
+        buildCatalogEvidence('aozora', source, source, source),
+        throwsArgumentError,
+      );
+    },
+  );
+
+  test(
+    'Gutenberg uses real synopses, removes licenses, and flags uncertain or stale starts',
+    () async {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync(
+          'Text#,Type,Title,Authors,Subjects\n7,Text,Seven,Author,History\n'
+          '8,Text,Eight,Other,Poetry\n9,Text,Nine,Third,Travel\n10,Sound,Audio,Fourth,Music\n',
+        );
+      final rdf = File('${root.path}/feed.rdf');
+      String feed(String modified) =>
+          '''
+<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:p="http://www.gutenberg.org/2009/pgterms/" xmlns:d="http://purl.org/dc/terms/">
+ <p:ebook r:about="ebooks/7"><p:marc520>A real synopsis.</p:marc520>
+ <d:description>https://en.wikipedia.org/wiki/Seven</d:description>
+ <d:hasFormat><p:file r:about="https://www.gutenberg.org/ebooks/7.txt.utf-8">
+ <d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+ <d:extent>9999</d:extent><d:modified>$modified</d:modified>
+ </p:file></d:hasFormat></p:ebook>
+ <p:ebook r:about="ebooks/8"><d:description>https://en.wikipedia.org/wiki/Eight</d:description></p:ebook>
+</r:RDF>''';
+      rdf.writeAsStringSync(feed('2026-01-01'));
+      final metadata = Directory('${root.path}/metadata');
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      final texts = Directory('${root.path}/text');
+      final saved = CatalogSourceArchive(texts);
+      saved.put(
+        '7',
+        sourceHash({
+          'url': 'https://www.gutenberg.org/ebooks/7.txt.utf-8',
+          'mime': 'text/plain; charset=utf-8',
+          'size': 9999,
+          'modified': '2026-01-01',
+        }),
+        {
+          'url': 'https://www.gutenberg.org/ebooks/7.txt.utf-8',
+          'sha256': 'source-hash',
+          'text':
+              'License header\r\n*** START OF THE PROJECT GUTENBERG EBOOK SEVEN ***\r\n'
+              'Title page\n\n${'春' * 2100}\n*** END OF THE PROJECT GUTENBERG EBOOK SEVEN ***\nLicense footer',
+        },
+      );
+      saved.put('8', 'unrecognized', {'text': 'No reliable license boundary.'});
+      final output = Directory('${root.path}/evidence');
+      final result = await buildCatalogEvidence(
+        'gutenberg',
+        metadata,
+        texts,
+        output,
+      );
+      expect(result, (
+        works: 3,
+        written: 3,
+        reused: 0,
+        descriptions: 1,
+        openings: 0,
+        unverifiedStarts: 1,
+      ));
+      final archive = CatalogSourceArchive(output);
+      final seven = (await archive.read('7'))!['data'];
+      expect(seven['description'], 'A real synopsis.');
+      expect(seven['metadata']['Subjects'], 'History');
+      expect(seven['opening_status'], 'needs_body_check');
+      expect(seven['opening_text'], isNull);
+      expect(seven['opening_candidate'], 'Title page ${'春' * 1989}');
+      expect((await archive.read('8'))!['data']['description'], '');
+      expect((await archive.read('8'))!['data']['opening_candidate'], isNull);
+      expect(
+        (await archive.read('9'))!['data']['opening_status'],
+        'missing_rdf',
+      );
+      expect(await archive.read('10'), isNull);
+      expect(
+        (await buildCatalogEvidence(
+          'gutenberg',
+          metadata,
+          texts,
+          output,
+        )).reused,
+        3,
+      );
+      rdf.writeAsStringSync(feed('2026-02-01'));
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      await buildCatalogEvidence('gutenberg', metadata, texts, output);
+      expect((await archive.read('7'))!['data']['opening_candidate'], isNull);
+    },
+  );
+
+  test(
+    'Standard Ebooks uses bodymatter in spine order, not front matter or alphabetical order',
+    () async {
+      final root = tempDataDirectory();
+      final metadata = Directory('${root.path}/metadata');
+      final opf = Uint8List.fromList(
+        utf8.encode('''
+<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+ <metadata><dc:title>Title</dc:title><dc:creator>Author</dc:creator><dc:language>en</dc:language>
+ <dc:description>&lt;p&gt;A &lt;i&gt;real&lt;/i&gt; synopsis.&lt;/p&gt;&lt;p&gt;More.&lt;/p&gt;</dc:description>
+ </metadata><manifest/><spine/>
+</package>'''),
+      );
+      final hash = sha1.convert([
+        ...utf8.encode('blob ${opf.length}\u0000'),
+        ...opf,
+      ]).toString();
+      await archiveStandardEbooksMetadata(metadata, [
+        (name: 'author_title', commit: 'a' * 40, opf: hash, cover: null),
+      ], (_) async => opf);
+      final texts = Directory('${root.path}/text');
+      final saved = CatalogSourceArchive(texts);
+      Map<String, Object?> section(String path, String type, String text) => {
+        'path': path,
+        'blob': 'blob-$path',
+        'text': text,
+        'attributes': [
+          {
+            'name': 'epub:type',
+            'namespace': 'http://www.idpf.org/2007/ops',
+            'value': type,
+          },
+        ],
+      };
+      saved.put('author_title', 'a' * 40, {
+        'commit': 'a' * 40,
+        'reading_order': [
+          'title.xhtml',
+          'intro.xhtml',
+          'z.xhtml',
+          'a.xhtml',
+          'notes.xhtml',
+        ],
+        'files': [
+          section(
+            'a.xhtml',
+            'bodymatter',
+            'Later chapter, alphabetically first.',
+          ),
+          section('title.xhtml', 'frontmatter titlepage', 'Wrong title page.'),
+          section(
+            'intro.xhtml',
+            'bodymatter introduction',
+            'Wrong introduction.',
+          ),
+          section('notes.xhtml', 'backmatter endnotes', 'Wrong endnotes.'),
+          section(
+            'z.xhtml',
+            'bodymatter z3998:fiction',
+            'First real chapter. ${'x' * 5000}',
+          ),
+        ],
+      });
+      final output = Directory('${root.path}/evidence');
+      final result = await buildCatalogEvidence(
+        'standardebooks',
+        metadata,
+        texts,
+        output,
+      );
+      expect(result.openings, 1);
+      final archive = CatalogSourceArchive(output);
+      final data = (await archive.read('author_title'))!['data'];
+      expect(data['description'], 'A real synopsis. More.');
+      expect(data['metadata']['language'], ['en']);
+      expect(data['opening_text'], 'First real chapter. ${'x' * 1980}');
+      expect(data['provenance']['text']['path'], 'z.xhtml');
+      expect(data['files'], isNull);
+      expect(
+        (await buildCatalogEvidence(
+          'standardebooks',
+          metadata,
+          texts,
+          output,
+        )).reused,
+        1,
+      );
+      await archiveStandardEbooksMetadata(metadata, [
+        (name: 'author_title', commit: 'b' * 40, opf: hash, cover: null),
+      ], (_) async => throw StateError('Unchanged OPF must be reused'));
+      await buildCatalogEvidence('standardebooks', metadata, texts, output);
+      expect(
+        (await archive.read('author_title'))!['data']['opening_text'],
+        isNull,
+      );
+    },
+  );
+}

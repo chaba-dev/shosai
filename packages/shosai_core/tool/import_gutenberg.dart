@@ -77,10 +77,7 @@ importGutenbergFile(File input, File output, {required File rdf}) async {
     try {
       db.execute(catalogSchema);
       await _importRdf(db, rdf);
-      final bytes = input.path.endsWith('.gz')
-          ? _readGzip(input)
-          : input.openRead();
-      return await _importRows(db, readCsvRows(bytes.transform(utf8.decoder)));
+      return await _importRows(db, readGutenbergCsv(input));
     } finally {
       db.close();
     }
@@ -222,8 +219,29 @@ Future<void> _parseRdf(
   Iterable<Stream<List<int>>> documents,
   _RdfSink sink,
 ) async {
+  await for (final ebook in _rdfEbooks(Stream.fromIterable(documents))) {
+    _parseEbook(ebook, sink);
+  }
+}
+
+/// All upstream CSV columns, including ones the app does not import.
+Stream<List<String>> readGutenbergCsv(File input) => readCsvRows(
+  (input.path.endsWith('.gz') ? _readGzip(input) : input.openRead()).transform(
+    utf8.decoder,
+  ),
+);
+
+/// Complete ebook subtrees from the official bulk feed, without selecting
+/// only the metadata or formats used by the application catalog.
+Stream<XmlElement> readGutenbergRdf(File input) => _rdfEbooks(
+  input.path.endsWith('.tar.bz2')
+      ? _readRdfArchive(input).map((bytes) => Stream.value(bytes))
+      : Stream.value(input.openRead()),
+);
+
+Stream<XmlElement> _rdfEbooks(Stream<Stream<List<int>>> documents) async* {
   // Validate each complete member, retaining only one ebook subtree at a time.
-  final nodes = Stream.fromIterable(documents).asyncExpand(
+  final nodes = documents.asyncExpand(
     (bytes) => bytes
         .transform(utf8.decoder)
         .toXmlEvents(
@@ -279,173 +297,168 @@ Future<void> _parseRdf(
   );
   await for (final batch in nodes) {
     for (final ebook in batch.whereType<XmlElement>()) {
-      final about = ebook.getAttribute('about', namespaceUri: _rdfNamespace);
-      final match = RegExp(r'^ebooks/([1-9][0-9]*)$').firstMatch(about ?? '');
-      if (match == null) {
-        throw FormatException('Invalid RDF ebook ID: $about');
-      }
-      final id = match[1]!;
-      // Sort repeated values so record and element order cannot change output.
-      List<String> texts(String name) => {
-        for (final element in ebook.findElements(
-          name,
-          namespaceUri: _pgNamespace,
-        ))
-          if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
-      }.toList()..sort();
-      final summary = texts('marc520').join('\n\n');
-      final ease = texts('marc908')
-          .map((note) => _readingEase.firstMatch(note)?[1])
-          .nonNulls
-          .map((score) => double.parse(score).round())
-          .firstOrNull;
-      // Only a title the CSV may have shortened, one with MARC subfields.
-      final titles = {
-        for (final element in ebook.findElements(
-          'title',
-          namespaceUri: _dcNamespace,
-        ))
-          element.innerText.trim(),
-      };
-      final title = titles.length == 1 && titles.single.contains(_subfield)
-          ? titles.single
-          : null;
-      if (summary.isNotEmpty || ease != null || title != null) {
-        sink.detail([id, summary.isEmpty ? null : summary, ease, title]);
-      }
-      for (final agent in ebook.findAllElements(
-        'agent',
-        namespaceUri: _pgNamespace,
-      )) {
-        final name = agent
-            .getElement('name', namespaceUri: _pgNamespace)
-            ?.innerText
-            .trim();
-        if (name == null || name.isEmpty) continue;
-        int? year(String element) => int.tryParse(
-          agent
-                  .getElement(element, namespaceUri: _pgNamespace)
-                  ?.innerText
-                  .trim() ??
-              '',
-        );
-        sink.agent([id, name, year('birthdate'), year('deathdate')]);
-      }
-      final rights = {
-        for (final statement in ebook.findElements(
-          'rights',
-          namespaceUri: _dcNamespace,
-        ))
-          if (statement.innerText.trim().isNotEmpty) statement.innerText.trim(),
-      }.toList()..sort();
-      final rightsLine = rights.isEmpty
-          ? 'Rights not listed in the offline catalog. Check Project Gutenberg.'
-          : rights.join('\n');
-      final files = <String>[];
-      var listed = false;
-      for (final format in ebook.findElements(
-        'hasFormat',
-        namespaceUri: _dcNamespace,
-      )) {
-        final file = format.getElement('file', namespaceUri: _pgNamespace);
-        if (file == null) continue;
-        files.add(
-          file.getAttribute('about', namespaceUri: _rdfNamespace) ?? '',
-        );
-        final epub = file
-            .findElements('format', namespaceUri: _dcNamespace)
-            .any(
-              (format) => format.descendants.whereType<XmlElement>().any(
-                (value) =>
-                    value.name.local == 'value' &&
-                    value.namespaceUri == _rdfNamespace &&
-                    value.innerText.trim() == 'application/epub+zip',
-              ),
-            );
-        if (!epub) continue;
-        final url = Uri.tryParse(
-          file.getAttribute('about', namespaceUri: _rdfNamespace) ?? '',
-        );
-        if (url == null ||
-            url.scheme != 'https' ||
-            url.host != 'www.gutenberg.org' ||
-            url.userInfo.isNotEmpty ||
-            url.hasPort ||
-            url.hasQuery ||
-            url.hasFragment ||
-            url.pathSegments.isEmpty) {
-          throw FormatException('Invalid RDF EPUB URL: $url');
-        }
-        final (variant, label, preference) = switch (url.path) {
-          final path when path == '/ebooks/$id.epub3.images' => (
-            'images',
-            'EPUB3 with images',
-            0,
-          ),
-          final path when path == '/ebooks/$id.epub.images' => (
-            'epub2-images',
-            'EPUB2 with images',
-            1,
-          ),
-          final path when path == '/ebooks/$id.epub.noimages' => (
-            'noimages',
-            'EPUB2 without images',
-            2,
-          ),
-          _ => (url.toString(), 'EPUB · ${url.pathSegments.last}', 3),
-        };
-        final extent = file
-            .getElement('extent', namespaceUri: _dcNamespace)
-            ?.innerText
-            .trim();
-        final size = extent == null ? null : int.tryParse(extent);
-        if (extent != null && (size == null || size <= 0)) {
-          throw FormatException('Invalid RDF EPUB size: $extent');
-        }
-        sink.epub([
-          id,
-          variant,
-          label,
-          preference,
-          url.toString(),
-          size,
-          rightsLine,
-        ]);
-        listed = true;
-      }
-      // A new release lists only its uploaded sources until Gutenberg adds
-      // the formats it generates, while it already serves the EPUBs. List
-      // the two standard variants, sizes unknown, for a record of uploaded
-      // sources that include its main text. TeX and PDF works, and records
-      // with generated formats but no EPUB, stay unlisted.
-      final uploads = '$_base/files/$id/';
-      if (!listed &&
-          files.isNotEmpty &&
-          files.every((url) => url.startsWith(uploads)) &&
-          files.any(
-            (url) =>
-                url == '$uploads$id-0.txt' || url == '$uploads$id-h/$id-h.htm',
-          )) {
-        sink.epub([
-          id,
-          'images',
-          'EPUB3 with images',
-          0,
-          '$_base/ebooks/$id.epub3.images',
-          null,
-          rightsLine,
-        ]);
-        sink.epub([
-          id,
-          'noimages',
-          'EPUB2 without images',
-          2,
-          '$_base/ebooks/$id.epub.noimages',
-          null,
-          rightsLine,
-        ]);
-      }
+      yield ebook;
     }
+  }
+}
+
+void _parseEbook(XmlElement ebook, _RdfSink sink) {
+  final about = ebook.getAttribute('about', namespaceUri: _rdfNamespace);
+  final match = RegExp(r'^ebooks/([1-9][0-9]*)$').firstMatch(about ?? '');
+  if (match == null) {
+    throw FormatException('Invalid RDF ebook ID: $about');
+  }
+  final id = match[1]!;
+  // Sort repeated values so record and element order cannot change output.
+  List<String> texts(String name) => {
+    for (final element in ebook.findElements(name, namespaceUri: _pgNamespace))
+      if (element.innerText.trim().isNotEmpty) element.innerText.trim(),
+  }.toList()..sort();
+  final summary = texts('marc520').join('\n\n');
+  final ease = texts('marc908')
+      .map((note) => _readingEase.firstMatch(note)?[1])
+      .nonNulls
+      .map((score) => double.parse(score).round())
+      .firstOrNull;
+  // Only a title the CSV may have shortened, one with MARC subfields.
+  final titles = {
+    for (final element in ebook.findElements(
+      'title',
+      namespaceUri: _dcNamespace,
+    ))
+      element.innerText.trim(),
+  };
+  final title = titles.length == 1 && titles.single.contains(_subfield)
+      ? titles.single
+      : null;
+  if (summary.isNotEmpty || ease != null || title != null) {
+    sink.detail([id, summary.isEmpty ? null : summary, ease, title]);
+  }
+  for (final agent in ebook.findAllElements(
+    'agent',
+    namespaceUri: _pgNamespace,
+  )) {
+    final name = agent
+        .getElement('name', namespaceUri: _pgNamespace)
+        ?.innerText
+        .trim();
+    if (name == null || name.isEmpty) continue;
+    int? year(String element) => int.tryParse(
+      agent.getElement(element, namespaceUri: _pgNamespace)?.innerText.trim() ??
+          '',
+    );
+    sink.agent([id, name, year('birthdate'), year('deathdate')]);
+  }
+  final rights = {
+    for (final statement in ebook.findElements(
+      'rights',
+      namespaceUri: _dcNamespace,
+    ))
+      if (statement.innerText.trim().isNotEmpty) statement.innerText.trim(),
+  }.toList()..sort();
+  final rightsLine = rights.isEmpty
+      ? 'Rights not listed in the offline catalog. Check Project Gutenberg.'
+      : rights.join('\n');
+  final files = <String>[];
+  var listed = false;
+  for (final format in ebook.findElements(
+    'hasFormat',
+    namespaceUri: _dcNamespace,
+  )) {
+    final file = format.getElement('file', namespaceUri: _pgNamespace);
+    if (file == null) continue;
+    files.add(file.getAttribute('about', namespaceUri: _rdfNamespace) ?? '');
+    final epub = file
+        .findElements('format', namespaceUri: _dcNamespace)
+        .any(
+          (format) => format.descendants.whereType<XmlElement>().any(
+            (value) =>
+                value.name.local == 'value' &&
+                value.namespaceUri == _rdfNamespace &&
+                value.innerText.trim() == 'application/epub+zip',
+          ),
+        );
+    if (!epub) continue;
+    final url = Uri.tryParse(
+      file.getAttribute('about', namespaceUri: _rdfNamespace) ?? '',
+    );
+    if (url == null ||
+        url.scheme != 'https' ||
+        url.host != 'www.gutenberg.org' ||
+        url.userInfo.isNotEmpty ||
+        url.hasPort ||
+        url.hasQuery ||
+        url.hasFragment ||
+        url.pathSegments.isEmpty) {
+      throw FormatException('Invalid RDF EPUB URL: $url');
+    }
+    final (variant, label, preference) = switch (url.path) {
+      final path when path == '/ebooks/$id.epub3.images' => (
+        'images',
+        'EPUB3 with images',
+        0,
+      ),
+      final path when path == '/ebooks/$id.epub.images' => (
+        'epub2-images',
+        'EPUB2 with images',
+        1,
+      ),
+      final path when path == '/ebooks/$id.epub.noimages' => (
+        'noimages',
+        'EPUB2 without images',
+        2,
+      ),
+      _ => (url.toString(), 'EPUB · ${url.pathSegments.last}', 3),
+    };
+    final extent = file
+        .getElement('extent', namespaceUri: _dcNamespace)
+        ?.innerText
+        .trim();
+    final size = extent == null ? null : int.tryParse(extent);
+    if (extent != null && (size == null || size <= 0)) {
+      throw FormatException('Invalid RDF EPUB size: $extent');
+    }
+    sink.epub([
+      id,
+      variant,
+      label,
+      preference,
+      url.toString(),
+      size,
+      rightsLine,
+    ]);
+    listed = true;
+  }
+  // A new release lists only its uploaded sources until Gutenberg adds
+  // the formats it generates, while it already serves the EPUBs. List
+  // the two standard variants, sizes unknown, for a record of uploaded
+  // sources that include its main text. TeX and PDF works, and records
+  // with generated formats but no EPUB, stay unlisted.
+  final uploads = '$_base/files/$id/';
+  if (!listed &&
+      files.isNotEmpty &&
+      files.every((url) => url.startsWith(uploads)) &&
+      files.any(
+        (url) => url == '$uploads$id-0.txt' || url == '$uploads$id-h/$id-h.htm',
+      )) {
+    sink.epub([
+      id,
+      'images',
+      'EPUB3 with images',
+      0,
+      '$_base/ebooks/$id.epub3.images',
+      null,
+      rightsLine,
+    ]);
+    sink.epub([
+      id,
+      'noimages',
+      'EPUB2 without images',
+      2,
+      '$_base/ebooks/$id.epub.noimages',
+      null,
+      rightsLine,
+    ]);
   }
 }
 
