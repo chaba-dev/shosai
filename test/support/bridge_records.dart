@@ -182,6 +182,21 @@ final class BridgeForwardingRecords implements ShosaiRecords {
 
   final FlutterBridge bridge;
 
+  LibraryGenreIndex _genreIndex(bool notesOnly) {
+    final records = bridge as BridgeRecords;
+    if (!notesOnly) return records.genreIndex;
+    final noted = {
+      for (final book in records.libraryBookNotes) book.book.bookId,
+      for (final book in records.libraryNoteHits) book.book.bookId,
+    };
+    return LibraryGenreIndex(
+      taxonomy: records.genreIndex.taxonomy,
+      books: {
+        for (final id in noted) id: records.genreIndex.books[id] ?? const [],
+      },
+    );
+  }
+
   @override
   List<GenreTaxonomyValue> get genreTaxonomy =>
       (bridge as BridgeRecords).genreIndex.taxonomy;
@@ -193,7 +208,7 @@ final class BridgeForwardingRecords implements ShosaiRecords {
     required BigInt cancellationId,
   }) async => genres.isEmpty && !notesOnly
       ? null
-      : (bridge as BridgeRecords).genreIndex.matching(genres);
+      : _genreIndex(notesOnly).matching(genres);
 
   @override
   Future<GenreFacets> librarySearchFacets({
@@ -202,7 +217,7 @@ final class BridgeForwardingRecords implements ShosaiRecords {
     bool notesOnly = false,
     bool textOnly = false,
     required BigInt cancellationId,
-  }) async => (bridge as BridgeRecords).genreIndex.facets(genres);
+  }) async => _genreIndex(notesOnly).facets(genres);
 
   @override
   Future<FlutterLibraryPage> libraryPage({
