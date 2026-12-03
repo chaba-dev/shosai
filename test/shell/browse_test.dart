@@ -5,7 +5,7 @@ import 'dart:ui' show SemanticsAction, Tristate, instantiateImageCodec;
 
 import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show MatrixUtils, RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -2474,21 +2474,47 @@ void main() {
       expect(controller.model.criteria.genres, isEmpty);
       expect(applied, findsNothing);
 
-      // A book's genre Link opens Search filtered by that genre alone.
+      // Native accessibility bounds must match the painted targets, including
+      // links beside each other and links wrapped onto a second line.
       controller.dispatch(const BrowseFiltersClosed());
-      controller.dispatch(const BrowseBookRequested('0'));
-      await until(tester, () => controller.model.details != null);
-      final link = find.byKey(const ValueKey('catalog-genre-literary'));
-      await tester.ensureVisible(link);
-      await tester.pumpAndSettle();
-      await tester.tap(link);
-      await until(
-        tester,
-        () => controller.model.details == null && !controller.model.busy,
-      );
-      expect(controller.model.criteria.genres, ['literary']);
-      expect(controller.model.criteria.filter, BrowseFilter.all);
-      expect(controller.model.books.single.id, '0');
+      final linkSemantics = tester.ensureSemantics();
+      for (final id in ['romance', 'literary', 'human_drama']) {
+        controller.dispatch(const BrowseBookRequested('0'));
+        await until(tester, () => controller.model.details != null);
+        final link = find.byKey(ValueKey('catalog-genre-$id'));
+        await tester.ensureVisible(link);
+        await tester.pumpAndSettle();
+        final linkNode = tester.getSemantics(link);
+        expect(linkNode.flagsCollection.isLink, isTrue);
+        expect(
+          linkNode.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        var accessibleBounds = linkNode.rect;
+        for (var node = linkNode; ;) {
+          if (node.transform case final transform?) {
+            accessibleBounds = MatrixUtils.transformRect(
+              transform,
+              accessibleBounds,
+            );
+          }
+          if (node.parent case final parent?) {
+            node = parent;
+          } else {
+            break;
+          }
+        }
+        expect(accessibleBounds, tester.getRect(link));
+        await tester.tapAt(accessibleBounds.center);
+        await until(
+          tester,
+          () => controller.model.details == null && !controller.model.busy,
+        );
+        expect(controller.model.criteria.genres, [id]);
+        expect(controller.model.criteria.filter, BrowseFilter.all);
+        expect(controller.model.books.single.id, '0');
+      }
+      linkSemantics.dispose();
     });
   }
 

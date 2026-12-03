@@ -1747,17 +1747,21 @@ class _CatalogAboutBook extends StatelessWidget {
     // Links at their touch height.
     TableRow row(String label, Widget child, {double top = 0}) => TableRow(
       children: [
-        Padding(
-          padding: EdgeInsetsDirectional.only(
-            top: top,
-            end: ShosaiTokens.space5,
-            bottom: ShosaiTokens.space1,
+        TableCell(
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(
+              top: top,
+              end: ShosaiTokens.space5,
+              bottom: ShosaiTokens.space1,
+            ),
+            child: Text(label, style: value.copyWith(color: palette.inkMuted)),
           ),
-          child: Text(label, style: value.copyWith(color: palette.inkMuted)),
         ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: ShosaiTokens.space1),
-          child: child,
+        TableCell(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: ShosaiTokens.space1),
+            child: child,
+          ),
         ),
       ],
     );
