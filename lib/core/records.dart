@@ -11,7 +11,8 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:shosai_core/shosai_core.dart' show UnitTextSource;
+import 'package:shosai_core/shosai_core.dart'
+    show UnitTextSource, GenreFacets, GenreTaxonomyValue;
 import 'package:shosai_flutter/core/bridge.dart';
 
 /// A bridge that also serves the records.
@@ -50,8 +51,28 @@ typedef ReaderText = UnitTextSource;
 abstract interface class ShosaiRecords {
   // Library.
 
+  List<GenreTaxonomyValue> get genreTaxonomy;
+
+  /// Null means unrestricted; an empty set means no book matches.
+  Future<Set<int>?> librarySearchBookIds({
+    required List<String> genres,
+    bool notesOnly = false,
+    required BigInt cancellationId,
+  });
+
+  /// Counts distinct matching books across the same title, text and note
+  /// searches as SearchBrowse, before applying each facet's own kind.
+  Future<GenreFacets> librarySearchFacets({
+    required String query,
+    required List<String> genres,
+    bool notesOnly = false,
+    bool textOnly = false,
+    required BigInt cancellationId,
+  });
+
   Future<FlutterLibraryPage> libraryPage({
     String? query,
+    Set<int>? bookIds,
     FlutterBookFormat? format,
     FlutterLibrarySort sort = FlutterLibrarySort.recent,
     required int limit,
@@ -238,6 +259,7 @@ abstract interface class ShosaiRecords {
   Future<List<FlutterBookNoteHits>> searchLibraryNotes({
     required String query,
     int? bookId,
+    Set<int>? bookIds,
     required BigInt cancellationId,
   });
 
@@ -248,6 +270,7 @@ abstract interface class ShosaiRecords {
   Future<void> searchLibraryText({
     required String query,
     int? bookId,
+    Set<int>? bookIds,
     required void Function(FlutterBookTextHits hits) onBook,
     required BigInt cancellationId,
   });

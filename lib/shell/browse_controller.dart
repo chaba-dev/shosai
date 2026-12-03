@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shosai_core/shosai_core.dart' show CancellationToken;
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/catalog.dart';
+import 'package:shosai_flutter/core/records.dart';
 import 'package:shosai_flutter/shell/catalog_artwork.dart';
 import 'package:shosai_flutter/shell/search_controller.dart';
 import 'package:shosai_flutter/theme_tokens.dart';
@@ -23,14 +24,14 @@ typedef BrowseCriteria = ({
 });
 
 /// Whether [criteria] hold a filter only free books carry, so the reader's
-/// books and notes, which have no catalog metadata, drop out of the results.
+/// books and notes drop out of the results. Genres use the shared taxonomy
+/// and therefore do not make a search catalog-only.
 bool browseFreeBooksOnly(BrowseCriteria criteria) =>
     criteria.filter == BrowseFilter.freeBooks ||
     criteria.category != null ||
     criteria.language != null ||
     criteria.source != null ||
-    criteria.author != null ||
-    criteria.genres.isNotEmpty;
+    criteria.author != null;
 
 /// Unified Search owns local queries; the application, not this screen, owns
 /// catalog refreshes. Query/detail revisions prevent late results replacing a
@@ -50,6 +51,7 @@ class BrowseController extends ChangeNotifier {
          bridge: bridge,
          includeLibraryTitles: true,
        ) {
+    _model = _model.copyWith(taxonomy: recordsOf(bridge).genreTaxonomy);
     local.addListener(_localChanged);
   }
 
@@ -69,6 +71,7 @@ class BrowseController extends ChangeNotifier {
   CancellationToken? _detailCancellation;
   CancellationToken? _facetCancellation;
   int _facetRevision = 0;
+  BigInt? _localFacetCancellation;
   int _revision = 0;
   int _detailRevision = 0;
 
@@ -102,6 +105,8 @@ class BrowseController extends ChangeNotifier {
     if (_disposed) return;
     switch (message) {
       case BrowseOpened():
+        _searchLocal();
+        _loadFacets();
         if (!_historyRequested && _bridge is CatalogHost) {
           _historyRequested = true;
           unawaited(() async {
@@ -169,6 +174,9 @@ class BrowseController extends ChangeNotifier {
             }
           }());
         }
+      case BrowseLibraryChanged():
+        _searchLocal();
+        _loadFacets();
       case BrowseSearchSubmitted():
         _rememberSearch();
       case BrowseFiltersOpened():
@@ -180,10 +188,11 @@ class BrowseController extends ChangeNotifier {
         }
       case BrowseFiltersClosed():
         _emit(_model.copyWith(filtersOpen: false));
+        _loadFacets();
       case BrowseAdultChanged(:final show):
         if (show == _adult) return;
         _adult = show;
-        // Adult cannot stay chosen once adult books are hidden.
+        // Free-book and personal-library 18+ visibility are independent.
         final c = _model.criteria;
         // Counts and categories taken with the old setting go at once, so
         // they cannot be chosen while the new ones load.
@@ -199,9 +208,13 @@ class BrowseController extends ChangeNotifier {
               language: c.language,
               source: c.source,
               author: c.author,
+              // Personal 18+ visibility is independent of free books.
               genres: [
                 for (final id in c.genres)
-                  if (show || id != catalogAdultAudience) id,
+                  if (show ||
+                      id != catalogAdultAudience ||
+                      !browseFreeBooksOnly(c))
+                    id,
               ],
             ),
           ),
@@ -570,7 +583,7 @@ class BrowseController extends ChangeNotifier {
       case _BrowseAdded(:final revision, :final id, :final result):
         // A committed save still belongs on the shelf after leaving details.
         _libraryChanged?.call();
-        local.dispatch(const ShellSearchRefreshed());
+        dispatch(const BrowseLibraryChanged());
         if (revision == _detailRevision && id == _addCancellation) {
           _addCancellation = null;
           _emit(
@@ -664,20 +677,19 @@ class BrowseController extends ChangeNotifier {
 
   void _searchLocal() {
     final c = _model.criteria;
+    final eligible =
+        !browseFreeBooksOnly(c) && c.filter != BrowseFilter.authors;
     local.dispatch(
-      ShellSearchFilterChanged(
-        c.filter == BrowseFilter.notes
+      ShellSearchBrowseChanged(
+        query: eligible ? c.query : '',
+        genres: c.genres,
+        browse:
+            eligible && (c.filter != BrowseFilter.all || c.genres.isNotEmpty),
+        filter: c.filter == BrowseFilter.notes
             ? ShellSearchFilter.notes
             : c.filter == BrowseFilter.yourBooks
             ? ShellSearchFilter.text
             : ShellSearchFilter.everything,
-      ),
-    );
-    local.dispatch(
-      ShellSearchQueryChanged(
-        browseFreeBooksOnly(c) || c.filter == BrowseFilter.authors
-            ? ''
-            : c.query,
       ),
     );
   }
@@ -728,13 +740,18 @@ class BrowseController extends ChangeNotifier {
               languages: const <String>[],
               sources: const <({String id, String name})>[],
             );
-        final taxonomy =
+        final catalogTaxonomy =
             await catalog?.taxonomy(cancellation: cancellation) ??
             const <CatalogTaxonomyValue>[];
+        final taxonomy = {
+          for (final value in recordsOf(_bridge).genreTaxonomy) value.id: value,
+          for (final value in catalogTaxonomy) value.id: value,
+        }.values.toList();
         var categoryBooks = _model.categoryBooks;
         if (categoryBooks.isEmpty &&
             c.filter == BrowseFilter.all &&
             c.query.trim().isEmpty &&
+            c.genres.isEmpty &&
             !browseFreeBooksOnly(c)) {
           categoryBooks =
               await catalog?.categoryPreviews(
@@ -813,37 +830,76 @@ class BrowseController extends ChangeNotifier {
   /// panel shows them. Paging never recounts.
   void _loadFacets() {
     _facetCancellation?.cancel();
+    if (_localFacetCancellation case final id?) {
+      _bridge.cancel(id: id);
+      _localFacetCancellation = null;
+    }
     final revision = ++_facetRevision;
     final c = _model.criteria;
-    if (!_model.filtersOpen ||
-        catalog == null ||
-        (c.filter != BrowseFilter.all && c.filter != BrowseFilter.freeBooks)) {
+    if (!_model.filtersOpen || c.filter == BrowseFilter.authors) {
       _emit(_model.copyWith(facets: _noFacets, facetsBusy: false));
       return;
     }
     final cancellation = _facetCancellation = CancellationToken();
+    final localId = _localFacetCancellation = _bridge.createCancellation();
     _emit(_model.copyWith(facetsBusy: true));
     unawaited(() async {
       try {
-        final facets = await catalog!.facets(
-          query: c.query,
-          category: c.category,
-          language: c.language,
-          source: c.source,
-          author: c.author?.id,
-          genres: c.genres,
-          adult: _adult,
-          cancellation: cancellation,
+        final free =
+            c.filter == BrowseFilter.all || c.filter == BrowseFilter.freeBooks
+            ? await catalog?.facets(
+                    query: c.query,
+                    category: c.category,
+                    language: c.language,
+                    source: c.source,
+                    author: c.author?.id,
+                    genres: c.genres,
+                    adult: _adult,
+                    cancellation: cancellation,
+                  ) ??
+                  _noFacets
+            : _noFacets;
+        final personal = browseFreeBooksOnly(c)
+            ? _noFacets
+            : await recordsOf(_bridge).librarySearchFacets(
+                query: c.query,
+                genres: c.genres,
+                notesOnly: c.filter == BrowseFilter.notes,
+                textOnly: c.filter == BrowseFilter.yourBooks,
+                cancellationId: localId,
+              );
+        final byId = {for (final value in personal.values) value.id: value};
+        for (final value in free.values) {
+          byId[value.id] = (
+            id: value.id,
+            kind: value.kind,
+            labelEn: value.labelEn,
+            labelJa: value.labelJa,
+            books: value.books + (byId[value.id]?.books ?? 0),
+          );
+        }
+        final order = {
+          for (final (i, value) in _model.taxonomy.indexed) value.id: i,
+        };
+        final values = byId.values.toList()
+          ..sort((a, b) => (order[a.id] ?? 0).compareTo(order[b.id] ?? 0));
+        final CatalogFacets facets = (
+          books: free.books + personal.books,
+          values: values,
         );
         dispatch(_BrowseFacetsLoaded(revision, facets));
       } catch (_) {
         dispatch(_BrowseFacetsLoaded(revision, _noFacets));
+      } finally {
+        if (_localFacetCancellation == localId) _localFacetCancellation = null;
+        _bridge.releaseCancellation(id: localId);
       }
     }());
   }
 
   @override
   void dispose() {
+    if (_localFacetCancellation case final id?) _bridge.cancel(id: id);
     _cancelAdd();
     _disposed = true;
     _revision++;
@@ -1034,6 +1090,10 @@ sealed class BrowseMessage {
 
 final class BrowseOpened extends BrowseMessage {
   const BrowseOpened();
+}
+
+final class BrowseLibraryChanged extends BrowseMessage {
+  const BrowseLibraryChanged();
 }
 
 final class BrowseSearchSubmitted extends BrowseMessage {

@@ -216,6 +216,7 @@ final class Library {
     int limit = 100,
     int offset = 0,
     bool hideAdult = false,
+    Set<int>? bookIds,
   }) async {
     if (query != null && utf8.encode(query).length > maxLibraryQueryBytes) {
       throw const CoreException.invalidRequest(
@@ -228,7 +229,15 @@ final class Library {
       );
     }
     final pageSize = limit > maxLibraryPageSize ? maxLibraryPageSize : limit;
-    return _records.page(query, format, sort, pageSize, offset, hideAdult);
+    return _records.page(
+      query,
+      format,
+      sort,
+      pageSize,
+      offset,
+      hideAdult,
+      bookIds,
+    );
   }
 
   /// Import each of [paths], continuing past failures.

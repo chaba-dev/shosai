@@ -42,12 +42,33 @@ class ShellSearchController extends ChangeNotifier {
   int _revision = 0;
   int _active = 0;
   bool _disposed = false;
+  Set<int>? _bookIds;
 
   ShellSearchModel get model => _model;
 
   void dispatch(ShellSearchMessage message) {
     if (_disposed) return;
     switch (message) {
+      case ShellSearchBrowseChanged(
+        :final query,
+        :final filter,
+        :final genres,
+        :final browse,
+      ):
+        final immediate = query == _model.query;
+        _emit(
+          _model.copyWith(
+            query: query,
+            filter: filter,
+            genres: genres,
+            browseLibrary: browse,
+          ),
+        );
+        _search(immediately: immediate);
+      case _ShellSearchGenreScopeLoaded(:final revision, :final bookIds):
+        if (revision != _revision) return;
+        _bookIds = bookIds;
+        _startSearch(revision);
       case ShellSearchOpened(:final book, :final query):
         // The palette opens on the book being read, when there is one; the
         // query and filter carry over from the last search unless it opens
@@ -122,6 +143,7 @@ class ShellSearchController extends ChangeNotifier {
       _bridge.cancel(id: cancellation);
     }
     final query = _model.query.trim();
+    final browse = includeLibraryTitles && _model.browseLibrary;
     _emit(
       _model.copyWith(
         notes: const [],
@@ -130,11 +152,11 @@ class ShellSearchController extends ChangeNotifier {
         titlesMore: false,
         notesBusy: query.isNotEmpty,
         textBusy: query.isNotEmpty,
-        titlesBusy: query.isNotEmpty && includeLibraryTitles,
+        titlesBusy: (query.isNotEmpty || browse) && includeLibraryTitles,
         error: () => null,
       ),
     );
-    if (query.isEmpty) return;
+    if (query.isEmpty && !browse) return;
     if (immediately) {
       _start(revision);
     } else {
@@ -143,6 +165,23 @@ class ShellSearchController extends ChangeNotifier {
   }
 
   void _start(int revision) {
+    if (!includeLibraryTitles) {
+      _startSearch(revision);
+      return;
+    }
+    final genres = _model.genres;
+    final notesOnly = _model.filter == ShellSearchFilter.notes;
+    _effect(revision, (cancellation) async {
+      final bookIds = await _records.librarySearchBookIds(
+        genres: genres,
+        notesOnly: notesOnly,
+        cancellationId: cancellation,
+      );
+      dispatch(_ShellSearchGenreScopeLoaded(revision, bookIds));
+    });
+  }
+
+  void _startSearch(int revision) {
     final model = _model;
     final query = model.query.trim();
     final bookId = model.scope == ShellSearchScope.thisBook
@@ -150,28 +189,31 @@ class ShellSearchController extends ChangeNotifier {
         : null;
     final notes = model.filter != ShellSearchFilter.text;
     final text = model.filter != ShellSearchFilter.notes;
-    if (includeLibraryTitles && text) {
+    final bookIds = _bookIds;
+    if (includeLibraryTitles && (text || query.isEmpty)) {
       _titles(revision);
     } else {
       _emit(_model.copyWith(titlesBusy: false));
     }
-    if (!notes) _emit(_model.copyWith(notesBusy: false));
-    if (!text) _emit(_model.copyWith(textBusy: false));
-    if (notes) {
+    if (!notes || query.isEmpty) _emit(_model.copyWith(notesBusy: false));
+    if (!text || query.isEmpty) _emit(_model.copyWith(textBusy: false));
+    if (notes && query.isNotEmpty) {
       _effect(revision, (cancellation) async {
         final books = await _records.searchLibraryNotes(
           query: query,
           bookId: bookId,
+          bookIds: bookIds,
           cancellationId: cancellation,
         );
         dispatch(_ShellSearchNotesFound(revision, books));
       });
     }
-    if (text) {
+    if (text && query.isNotEmpty) {
       _effect(revision, (cancellation) async {
         await _records.searchLibraryText(
           query: query,
           bookId: bookId,
+          bookIds: bookIds,
           onBook: (book) => dispatch(_ShellSearchTextFound(revision, book)),
           cancellationId: cancellation,
         );
@@ -183,10 +225,12 @@ class ShellSearchController extends ChangeNotifier {
   void _titles(int revision) {
     final query = _model.query.trim();
     final offset = _model.books.length;
+    final bookIds = _bookIds;
     _emit(_model.copyWith(titlesBusy: true));
     _effect(revision, (cancellation) async {
       final page = await _records.libraryPage(
         query: query,
+        bookIds: bookIds,
         limit: 30,
         offset: offset,
         cancellationId: cancellation,
@@ -256,6 +300,8 @@ String _describe(Object error) => switch (error) {
 final class ShellSearchModel {
   const ShellSearchModel({
     this.query = '',
+    this.genres = const [],
+    this.browseLibrary = false,
     this.book,
     this.scope = ShellSearchScope.allBooks,
     this.filter = ShellSearchFilter.everything,
@@ -270,6 +316,8 @@ final class ShellSearchModel {
   });
 
   final String query;
+  final List<String> genres;
+  final bool browseLibrary;
 
   /// The book being read, which This book searches; null from the library.
   final FlutterLibraryBook? book;
@@ -292,6 +340,8 @@ final class ShellSearchModel {
 
   ShellSearchModel copyWith({
     String? query,
+    List<String>? genres,
+    bool? browseLibrary,
     FlutterLibraryBook? Function()? book,
     ShellSearchScope? scope,
     ShellSearchFilter? filter,
@@ -305,6 +355,8 @@ final class ShellSearchModel {
     String? Function()? error,
   }) => ShellSearchModel(
     query: query ?? this.query,
+    genres: genres == null ? this.genres : List.unmodifiable(genres),
+    browseLibrary: browseLibrary ?? this.browseLibrary,
     book: book == null ? this.book : book(),
     scope: scope ?? this.scope,
     filter: filter ?? this.filter,
@@ -321,6 +373,27 @@ final class ShellSearchModel {
 
 sealed class ShellSearchMessage {
   const ShellSearchMessage();
+}
+
+/// Unified Search changes its local criteria atomically, including an empty
+/// query used to browse a scope or genre.
+final class ShellSearchBrowseChanged extends ShellSearchMessage {
+  const ShellSearchBrowseChanged({
+    required this.query,
+    required this.filter,
+    required this.genres,
+    required this.browse,
+  });
+  final String query;
+  final ShellSearchFilter filter;
+  final List<String> genres;
+  final bool browse;
+}
+
+final class _ShellSearchGenreScopeLoaded extends ShellSearchMessage {
+  const _ShellSearchGenreScopeLoaded(this.revision, this.bookIds);
+  final int revision;
+  final Set<int>? bookIds;
 }
 
 /// The personal library changed without changing the active search criteria.

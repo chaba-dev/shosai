@@ -18,6 +18,7 @@ export 'src/annotations/resolution.dart'
 export 'src/cancellation.dart';
 export 'src/errors.dart';
 export 'src/genres/genre_aliases.dart';
+export 'src/genres/genre_search.dart';
 export 'src/library/book.dart';
 export 'src/library/book_names.dart';
 export 'src/library/editions.dart'

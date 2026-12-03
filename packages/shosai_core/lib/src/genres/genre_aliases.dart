@@ -101,6 +101,14 @@ String? normalizeGenreAlias(String text) {
 /// One row of the alias table.
 typedef GenreAlias = ({String match, String id});
 
+/// A shared catalog/personal-library taxonomy value, including offline labels.
+typedef GenreTaxonomyValue = ({
+  String id,
+  String kind,
+  String labelEn,
+  String labelJa,
+});
+
 /// SHA-256 of the RFC 8785 canonical JSON, in UTF-8, of [rows]: how an
 /// installed copy notices a changed table, since its version stays fixed.
 /// Throws a [FormatException] for a string with an unpaired surrogate, which
@@ -153,7 +161,7 @@ String genreAliasesHash(List<GenreAlias> rows) {
 
 /// The bundled alias table, with the kind of each taxonomy value it names.
 final class GenreAliasTable {
-  GenreAliasTable._(this.taxonomyVersion, this.hash, this._ids, this._kinds);
+  GenreAliasTable._(this.taxonomyVersion, this.hash, this._ids, this.taxonomy);
 
   /// Parses `genres/aliases.json` against `genres/taxonomy.json`. Throws a
   /// [FormatException] when their versions differ or a row names a value the
@@ -188,7 +196,16 @@ final class GenreAliasTable {
         for (final entry in ids.entries)
           entry.key: List.unmodifiable(entry.value),
       },
-      kinds,
+      List.unmodifiable([
+        for (final value in values['values'] as List)
+          (
+            id: value['id'] as String,
+            kind: value['kind'] as String,
+            labelEn: value['label_en'] as String,
+            labelJa:
+                (value['label_ja'] as String?) ?? value['label_en'] as String,
+          ),
+      ]),
     );
   }
 
@@ -197,7 +214,7 @@ final class GenreAliasTable {
   /// [genreAliasesHash] of the rows; a derived assertion records it.
   final String hash;
   final Map<String, List<String>> _ids;
-  final Map<String, String> _kinds;
+  final List<GenreTaxonomyValue> taxonomy;
 
   /// Every lookup key, for checking that each is a fixed point.
   Iterable<String> get keys => _ids.keys;
@@ -218,7 +235,7 @@ final class GenreAliasTable {
     String? form = comic ? 'comic' : null;
     for (final string in strings) {
       for (final id in lookup(string.value)) {
-        switch (_kinds[id]) {
+        switch (taxonomy.where((value) => value.id == id).first.kind) {
           case 'genre':
             genres.add(id);
           case 'audience':

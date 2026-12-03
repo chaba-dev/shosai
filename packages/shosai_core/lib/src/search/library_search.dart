@@ -10,6 +10,8 @@ import '../annotations/annotation.dart';
 import '../annotations/records.dart';
 import '../cancellation.dart';
 import '../errors.dart';
+import '../genres/genre_aliases.dart';
+import '../genres/genre_search.dart';
 import '../library/book.dart';
 import '../library/records.dart';
 import '../store/store.dart';
@@ -147,6 +149,35 @@ final class LibrarySearch {
   final LibrarySearchRecords _records;
   final Map<BookFormat, String> textVersions;
 
+  /// The visible personal books and their file assertions. This also works
+  /// before a catalog is downloaded; labels come from the bundled taxonomy.
+  Future<LibraryGenreIndex> genreIndex(
+    List<GenreTaxonomyValue> taxonomy, {
+    bool hideAdult = false,
+    bool notesOnly = false,
+    CancellationToken? cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final books = await _records.genreBooks();
+    final Set<int>? noted = notesOnly ? {} : null;
+    if (noted != null) {
+      for (final (book, document) in await _records.noteDocuments(null)) {
+        cancellation.throwIfCancelled();
+        if ((await _records.entries(document)).isNotEmpty) noted.add(book.id);
+      }
+    }
+    cancellation.throwIfCancelled();
+    return LibraryGenreIndex(
+      taxonomy: taxonomy,
+      books: Map.unmodifiable({
+        for (final entry in books.entries)
+          if ((!hideAdult || !entry.value.contains('adult')) &&
+              (noted == null || noted.contains(entry.key)))
+            entry.key: entry.value,
+      }),
+    );
+  }
+
   /// The notes of every library book, or of book [bookId], whose quote or
   /// body holds [query], with the same case-insensitive matching as book
   /// search. Books come most recently read first, and at most
@@ -154,6 +185,7 @@ final class LibrarySearch {
   Future<List<BookNoteHits>> notes(
     String query, {
     int? bookId,
+    Set<int>? bookIds,
     CancellationToken? cancellation,
   }) async {
     // Checks the query before reading anything.
@@ -201,6 +233,7 @@ final class LibrarySearch {
 
     for (final (book, document) in documents) {
       cancellation.throwIfCancelled();
+      if (bookIds != null && !bookIds.contains(book.id)) continue;
       final entries = await _records.entries(document);
       cancellation.throwIfCancelled();
       if (entries.isEmpty) continue;
@@ -228,6 +261,36 @@ final class LibrarySearch {
     return results;
   }
 
+  /// Distinct books with a matching live note, without the result list's
+  /// hit cap. Facet counts must not lose later books after 500 early hits.
+  Future<Set<int>> matchingNoteBooks(
+    String query, {
+    required Set<int> bookIds,
+    CancellationToken? cancellation,
+  }) async {
+    firstMatches(const [], query, maxMatches: 1);
+    final found = <int>{};
+    var searched = 0;
+    for (final (book, document) in await _records.noteDocuments(null)) {
+      cancellation.throwIfCancelled();
+      if (!bookIds.contains(book.id)) continue;
+      final entries = await _records.entries(document);
+      searched += entries.length;
+      if (searched > maxLibraryNotesSearched) {
+        throw const CoreException.limitExceeded(
+          'The library has more than $maxLibraryNotesSearched notes to search.',
+        );
+      }
+      final matches = await _inIsolate(_matchNotes, (
+        notes: [for (final note in entries) (note.quote, note.body)],
+        limit: 1,
+      ), query);
+      if (matches.isNotEmpty) found.add(book.id);
+    }
+    cancellation.throwIfCancelled();
+    return found;
+  }
+
   /// The text matches of [query] in every library book, or in book [bookId],
   /// one book at a time, most recently read first; books without matches
   /// are left out, unless only part of their text could be searched.
@@ -239,6 +302,7 @@ final class LibrarySearch {
   Stream<BookTextHits> text(
     String query, {
     int? bookId,
+    Set<int>? bookIds,
     required BookTextReader read,
     CancellationToken? cancellation,
   }) async* {
@@ -249,6 +313,7 @@ final class LibrarySearch {
     final books = await _records.books(bookId);
     for (final book in books) {
       cancellation.throwIfCancelled();
+      if (bookIds != null && !bookIds.contains(book.id)) continue;
       final version = textVersions[book.format];
       if (version == null) continue;
       final BookTextHits hits;
@@ -436,6 +501,19 @@ final class LibrarySearchRecords {
   const LibrarySearchRecords(this._store);
 
   final Store _store;
+
+  Future<Map<int, List<String>>> genreBooks() => _store.read(
+    (db) => {
+      for (final row in db.select('''SELECT id,
+          (SELECT json_group_array(DISTINCT i.value)
+           FROM json_each(publication_metadata, '\$.genres') g,
+                json_each(g.value, '\$.ids') i
+           WHERE g.value ->> 'source' = 'file') AS genres
+          FROM books'''))
+        row['id'] as int: (jsonDecode(row['genres'] as String) as List)
+            .cast<String>(),
+    },
+  );
 
   /// The library's books, or book [bookId], most recently read first.
   Future<List<Book>> books(int? bookId) =>

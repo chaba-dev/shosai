@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shosai_core/shosai_core.dart';
 import 'package:test/test.dart';
 
@@ -73,6 +75,78 @@ void main() {
     opened.clear();
     failing.clear();
   });
+
+  test(
+    'genre scopes count books, OR within kinds and AND between kinds',
+    () async {
+      const taxonomy = [
+        (id: 'romance', kind: 'genre', labelEn: 'Romance', labelJa: '恋愛'),
+        (id: 'mystery', kind: 'genre', labelEn: 'Mystery', labelJa: '推理'),
+        (id: 'shonen', kind: 'audience', labelEn: 'Shōnen', labelJa: '少年'),
+        (id: 'adult', kind: 'audience', labelEn: '18+', labelJa: '18+'),
+        (id: 'comic', kind: 'form', labelEn: 'Comic', labelJa: 'コミック'),
+        (id: 'novel', kind: 'form', labelEn: 'Novel', labelJa: '長編小説'),
+      ];
+      final a = await book('epub', ['needle'], title: 'Match A');
+      final b = await book('pdf', ['needle'], title: 'Match B');
+      final c = await book('epub', ['needle'], title: 'Match C');
+      final untagged = await book('pdf', ['needle'], title: 'Match D');
+      for (final (id, ids) in [
+        (a, ['romance', 'mystery', 'shonen', 'comic']),
+        (b, ['mystery', 'novel']),
+        (c, ['romance', 'adult', 'novel']),
+      ]) {
+        await t.execute(
+          'UPDATE books SET publication_metadata = ? WHERE id = ?',
+          [
+            jsonEncode({
+              'genres': [
+                {'source': 'file', 'ids': ids},
+              ],
+            }),
+            id,
+          ],
+        );
+      }
+      await annotations.createNote(a, const BookAnchor(), 'needle needle');
+      await annotations.createNote(c, const BookAnchor(), 'needle');
+      final index = await search.genreIndex(taxonomy);
+      expect(index.matching([]), {a, b, c, untagged});
+      expect(index.matching(['romance', 'mystery']), {a, b, c});
+      expect(index.matching(['romance', 'novel']), {c});
+      expect(index.matching(['unknown', 'romance']), isEmpty);
+      final facets = index.facets(['romance', 'novel']);
+      expect(facets.books, 1);
+      expect(
+        {for (final v in facets.values) v.id: v.books},
+        {'romance': 1, 'mystery': 1, 'adult': 1, 'comic': 1, 'novel': 1},
+      );
+      // The query's matching books constrain every facet, even its own kind.
+      expect(index.facets(['romance'], matchingBooks: {a, b}).books, 1);
+      final hidden = await search.genreIndex(taxonomy, hideAdult: true);
+      expect(hidden.matching(['romance']), {a});
+      expect(hidden.facets([]).values.any((v) => v.id == 'adult'), isFalse);
+      final notes = await search.genreIndex(taxonomy, notesOnly: true);
+      expect(notes.matching([]), {a, c});
+      expect(await search.matchingNoteBooks('needle', bookIds: {a, b}), {a});
+      // Filter before paging or reading text, not after a page/hit limit.
+      final page = await t.library.page(bookIds: {a, b}, limit: 1);
+      final next = await t.library.page(bookIds: {a, b}, limit: 1, offset: 1);
+      expect({page.books.single.id, next.books.single.id}, {a, b});
+      expect(page.hasMore, isTrue);
+      expect(next.hasMore, isFalse);
+      final hits = await search
+          .text('needle', bookIds: {a}, read: reader)
+          .toList();
+      expect(hits.map((hit) => hit.book.id), [a]);
+      expect(opened, [a]);
+      expect(
+        (await search.notes('needle', bookIds: {c})).map((hit) => hit.book.id),
+        [c],
+      );
+      expect((await t.library.page(bookIds: {})).books, isEmpty);
+    },
+  );
 
   group('notes', () {
     test('finds quotes and bodies across books, recent first', () async {

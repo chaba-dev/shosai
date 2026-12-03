@@ -158,6 +158,7 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
         c.filter == BrowseFilter.all || c.filter == BrowseFilter.freeBooks;
     final discovery =
         c.query.trim().isEmpty &&
+        c.genres.isEmpty &&
         c.filter == BrowseFilter.all &&
         !browseFreeBooksOnly(c);
     final applied = _applied(l10n);
@@ -286,7 +287,10 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
             ],
             if (model.refreshing) _status(l10n.catalogUpdating),
             if (model.offline) _status(l10n.catalogOffline),
-            if (c.query.trim().isNotEmpty &&
+            if ((c.query.trim().isNotEmpty ||
+                    c.genres.isNotEmpty ||
+                    c.filter == BrowseFilter.yourBooks ||
+                    c.filter == BrowseFilter.notes) &&
                 !browseFreeBooksOnly(c) &&
                 (c.filter == BrowseFilter.all ||
                     c.filter == BrowseFilter.yourBooks ||
@@ -2351,7 +2355,7 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
           ),
       ],
     );
-    final facets = catalog ? model.facets.values : const <CatalogFacet>[];
+    final facets = model.facets.values;
     final audiences = [
       for (final value in facets)
         if (value.kind == 'audience') value,
@@ -2583,9 +2587,8 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
                                       height: buttonHeight,
                                       onPressed: onClose,
                                       child: Text(
-                                        catalog &&
-                                                !model.facetsBusy &&
-                                                browseFreeBooksOnly(c)
+                                        c.filter != BrowseFilter.authors &&
+                                                !model.facetsBusy
                                             ? l10n.catalogShowResults(
                                                 model.facets.books,
                                               )
