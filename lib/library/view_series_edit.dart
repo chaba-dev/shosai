@@ -134,9 +134,7 @@ class _SelectionCapsule extends StatelessWidget {
       required VoidCallback? onTap,
       bool filled = false,
     }) => Material(
-      color: filled
-          ? foreground.withValues(alpha: .14)
-          : const Color(0x00000000),
+      color: foreground.withValues(alpha: filled ? .14 : 0),
       shape: const StadiumBorder(),
       child: InkWell(
         key: key,
