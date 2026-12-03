@@ -18,6 +18,7 @@ import 'package:shosai_flutter/core/bridge.dart';
 /// answers note calls without writing them itself.
 mixin BridgeRecords implements RecordsHost {
   LibraryGenreIndex genreIndex = const LibraryGenreIndex();
+  FlutterBridgeError? genreFacetFailure;
 
   @override
   late final ShosaiRecords records = BridgeForwardingRecords(
@@ -204,20 +205,28 @@ final class BridgeForwardingRecords implements ShosaiRecords {
   @override
   Future<Set<int>?> librarySearchBookIds({
     required List<String> genres,
+    Map<String, String> genreKinds = const {},
     bool notesOnly = false,
     required BigInt cancellationId,
   }) async => genres.isEmpty && !notesOnly
       ? null
-      : _genreIndex(notesOnly).matching(genres);
+      : _genreIndex(notesOnly).matching(genres, genreKinds: genreKinds);
 
   @override
   Future<GenreFacets> librarySearchFacets({
     required String query,
     required List<String> genres,
+    Map<String, String> genreKinds = const {},
+    int? libraryRevision,
     bool notesOnly = false,
     bool textOnly = false,
     required BigInt cancellationId,
-  }) async => _genreIndex(notesOnly).facets(genres);
+  }) async {
+    if ((bridge as BridgeRecords).genreFacetFailure case final failure?) {
+      throw failure;
+    }
+    return _genreIndex(notesOnly).facets(genres, genreKinds: genreKinds);
+  }
 
   @override
   Future<FlutterLibraryPage> libraryPage({

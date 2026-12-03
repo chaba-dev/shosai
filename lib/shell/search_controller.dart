@@ -43,6 +43,7 @@ class ShellSearchController extends ChangeNotifier {
   int _active = 0;
   bool _disposed = false;
   Set<int>? _bookIds;
+  Map<String, String> _genreKinds = const {};
 
   ShellSearchModel get model => _model;
 
@@ -53,8 +54,10 @@ class ShellSearchController extends ChangeNotifier {
         :final query,
         :final filter,
         :final genres,
+        :final genreKinds,
         :final browse,
       ):
+        _genreKinds = genreKinds;
         final immediate = query == _model.query;
         _emit(
           _model.copyWith(
@@ -174,7 +177,8 @@ class ShellSearchController extends ChangeNotifier {
     _effect(revision, (cancellation) async {
       final bookIds = await _records.librarySearchBookIds(
         genres: genres,
-        notesOnly: notesOnly,
+        genreKinds: _genreKinds,
+        notesOnly: notesOnly && _model.query.trim().isEmpty,
         cancellationId: cancellation,
       );
       dispatch(_ShellSearchGenreScopeLoaded(revision, bookIds));
@@ -382,11 +386,13 @@ final class ShellSearchBrowseChanged extends ShellSearchMessage {
     required this.query,
     required this.filter,
     required this.genres,
+    this.genreKinds = const {},
     required this.browse,
   });
   final String query;
   final ShellSearchFilter filter;
   final List<String> genres;
+  final Map<String, String> genreKinds;
   final bool browse;
 }
 

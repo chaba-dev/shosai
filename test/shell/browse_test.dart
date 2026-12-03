@@ -2348,10 +2348,10 @@ void main() {
             taxonomy: GenreAliasTable.parse(
               File('assets/genres/aliases.json').readAsStringSync(),
               File('assets/genres/taxonomy.json').readAsStringSync(),
-            ).taxonomy,
+            ).taxonomy.where((v) => v.id != 'human_drama').toList(),
             books: const {
               1: ['romance', 'novel'],
-              2: ['romance', 'comic'],
+              2: ['romance', 'mystery', 'comic'],
             },
           );
     final controller = BrowseController(bridge: bridge, openLink: (_) async {});
@@ -2369,36 +2369,114 @@ void main() {
       (BrowseFilter.yourBooks, 2),
       (BrowseFilter.freeBooks, 1),
     ]) {
-      controller.dispatch(
-        BrowseChanged((
-          query: '',
-          filter: scope,
-          category: null,
-          language: null,
-          source: null,
-          author: null,
-          genres: ['romance'],
-        )),
-      );
-      await until(
-        tester,
-        () =>
-            !controller.model.busy &&
-            !controller.model.facetsBusy &&
-            !controller.local.model.busy,
-      );
-      expect(controller.model.facets.books, count);
-      expect(
-        controller.model.facets.values
-            .singleWhere((v) => v.id == 'romance')
-            .books,
-        count,
-      );
-      expect(
-        controller.local.model.books.length,
-        scope == BrowseFilter.freeBooks ? 0 : 2,
-      );
+      for (final genres in [
+        ['romance'],
+        ['romance', 'mystery'], // Not in the installed catalog.
+        ['romance', 'human_drama'], // Not in the personal taxonomy.
+      ]) {
+        controller.dispatch(
+          BrowseChanged((
+            query: '',
+            filter: scope,
+            category: null,
+            language: null,
+            source: null,
+            author: null,
+            genres: genres,
+          )),
+        );
+        await until(
+          tester,
+          () =>
+              !controller.model.busy &&
+              !controller.model.facetsBusy &&
+              !controller.local.model.busy,
+        );
+        expect(controller.model.facets.books, count);
+        expect(
+          controller.model.facets.values
+              .singleWhere((v) => v.id == 'romance')
+              .books,
+          count,
+        );
+        expect(
+          controller.local.model.books.length,
+          scope == BrowseFilter.freeBooks ? 0 : 2,
+        );
+        expect(
+          controller.model.books.length,
+          scope == BrowseFilter.yourBooks ? 0 : 1,
+        );
+      }
     }
+    controller.dispatch(
+      const BrowseChanged((
+        query: '夏目',
+        filter: BrowseFilter.all,
+        category: null,
+        language: null,
+        source: null,
+        author: null,
+        genres: ['romance'],
+      )),
+    );
+    await until(tester, () => !controller.model.busy);
+    expect(controller.model.books, isEmpty);
+    expect(controller.model.authors, isEmpty);
+  });
+
+  testWidgets('unavailable personal counts preserve catalog genre choices', (
+    tester,
+  ) async {
+    HarnessView(size: const Size(430, 932)).apply(tester);
+    final bridge = CatalogHarnessBridge(catalog)
+      ..genreFacetFailure = const FlutterBridgeError(
+        kind: FlutterBridgeErrorKind.limitExceeded,
+        message: 'Too many notes to count.',
+      );
+    final controller = BrowseController(bridge: bridge, openLink: (_) async {});
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      productionShell(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => ShellBrowsePage(
+              layout: ShellLayout.phone,
+              model: controller.model,
+              local: controller.local.model,
+              dispatch: controller.dispatch,
+              onChosen: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    controller.dispatch(
+      const BrowseChanged((
+        query: '',
+        filter: BrowseFilter.all,
+        category: null,
+        language: null,
+        source: null,
+        author: null,
+        genres: ['romance'],
+      )),
+    );
+    await until(tester, () => !controller.model.busy);
+    controller.dispatch(const BrowseFiltersOpened());
+    await until(tester, () => !controller.model.facetsBusy);
+    await tester.pumpAndSettle();
+    expect(controller.model.facetsKnown, isFalse);
+    expect(controller.model.facets.books, 1);
+    final romance = find.byKey(const ValueKey('browse-filter-romance'));
+    expect(romance, findsOneWidget);
+    expect(
+      find.descendant(of: romance, matching: find.text('1')),
+      findsNothing,
+    );
+    expect(find.widgetWithText(ShadButton, 'Show results'), findsOneWidget);
+    await capture(tester, 'personal-genres-phone-counts-unavailable');
   });
 
   for (final (name, size, locale) in [
@@ -2487,6 +2565,12 @@ void main() {
       );
       expect(find.byKey(const ValueKey('browse-filter-adult')), findsOneWidget);
       expect(find.widgetWithText(FilterChip, '18+'), findsOneWidget);
+      if (layout == ShellLayout.phone) {
+        expect(
+          find.widgetWithText(ShadButton, ja ? '結果を表示' : 'Show results'),
+          findsOneWidget,
+        );
+      }
       await tester.pumpAndSettle();
       await capture(tester, 'personal-genres-$name-default');
       Future<void> choose(String id) async {
@@ -2547,6 +2631,36 @@ void main() {
       );
       expect(controller.model.criteria.genres, isEmpty);
       expect(applied, findsNothing);
+      // Obsolete personal audience options disappear synchronously, before
+      // the free-book count completes (Show 18+ free books is still off).
+      controller.dispatch(const BrowseFiltersOpened());
+      controller.dispatch(
+        const BrowseChanged((
+          query: '',
+          filter: BrowseFilter.yourBooks,
+          category: null,
+          language: null,
+          source: null,
+          author: null,
+          genres: [],
+        )),
+      );
+      await until(tester, () => !controller.model.facetsBusy);
+      expect(find.byKey(const ValueKey('browse-filter-adult')), findsOneWidget);
+      controller.dispatch(
+        const BrowseChanged((
+          query: '',
+          filter: BrowseFilter.freeBooks,
+          category: null,
+          language: null,
+          source: null,
+          author: null,
+          genres: [],
+        )),
+      );
+      expect(controller.model.facets.values, isEmpty);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('browse-filter-adult')), findsNothing);
     });
   }
 

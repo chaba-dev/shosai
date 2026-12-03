@@ -21,8 +21,15 @@ final class LibraryGenreIndex {
   final List<GenreTaxonomyValue> taxonomy;
   final Map<int, List<String>> books;
 
-  Set<int> matching(List<String> selected, {String? exceptKind}) {
-    final kinds = {for (final value in taxonomy) value.id: value.kind};
+  Set<int> matching(
+    List<String> selected, {
+    String? exceptKind,
+    Map<String, String> genreKinds = const {},
+  }) {
+    final kinds = {
+      for (final value in taxonomy) value.id: value.kind,
+      ...genreKinds,
+    };
     if (selected.any((id) => !kinds.containsKey(id))) return {};
     final groups = <String, Set<String>>{};
     for (final id in selected) {
@@ -38,11 +45,19 @@ final class LibraryGenreIndex {
   }
 
   /// Other kinds constrain each count; choices of its own kind do not.
-  GenreFacets facets(List<String> selected, {Set<int>? matchingBooks}) {
+  GenreFacets facets(
+    List<String> selected, {
+    Set<int>? matchingBooks,
+    Map<String, String> genreKinds = const {},
+  }) {
     final visible = matchingBooks ?? books.keys.toSet();
     final scopes = {
       for (final kind in const ['genre', 'audience', 'form'])
-        kind: matching(selected, exceptKind: kind).intersection(visible),
+        kind: matching(
+          selected,
+          exceptKind: kind,
+          genreKinds: genreKinds,
+        ).intersection(visible),
     };
     final values = <GenreFacet>[];
     for (final value in taxonomy) {
@@ -60,7 +75,10 @@ final class LibraryGenreIndex {
       }
     }
     return (
-      books: matching(selected).intersection(visible).length,
+      books: matching(
+        selected,
+        genreKinds: genreKinds,
+      ).intersection(visible).length,
       values: List.unmodifiable(values),
     );
   }

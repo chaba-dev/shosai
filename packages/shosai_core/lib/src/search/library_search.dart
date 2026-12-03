@@ -158,21 +158,13 @@ final class LibrarySearch {
     CancellationToken? cancellation,
   }) async {
     cancellation.throwIfCancelled();
-    final books = await _records.genreBooks();
-    final Set<int>? noted = notesOnly ? {} : null;
-    if (noted != null) {
-      for (final (book, document) in await _records.noteDocuments(null)) {
-        cancellation.throwIfCancelled();
-        if ((await _records.entries(document)).isNotEmpty) noted.add(book.id);
-      }
-    }
+    final books = await _records.genreBooks(notesOnly: notesOnly);
     cancellation.throwIfCancelled();
     return LibraryGenreIndex(
       taxonomy: taxonomy,
       books: Map.unmodifiable({
         for (final entry in books.entries)
-          if ((!hideAdult || !entry.value.contains('adult')) &&
-              (noted == null || noted.contains(entry.key)))
+          if (!hideAdult || !entry.value.contains('adult'))
             entry.key: entry.value,
       }),
     );
@@ -502,18 +494,31 @@ final class LibrarySearchRecords {
 
   final Store _store;
 
-  Future<Map<int, List<String>>> genreBooks() => _store.read(
-    (db) => {
-      for (final row in db.select('''SELECT id,
+  Future<Map<int, List<String>>> genreBooks({bool notesOnly = false}) =>
+      _store.read(
+        (db) => {
+          for (final row in db.select(
+            '''SELECT id,
           (SELECT json_group_array(DISTINCT i.value)
            FROM json_each(publication_metadata, '\$.genres') g,
                 json_each(g.value, '\$.ids') i
            WHERE g.value ->> 'source' = 'file') AS genres
-          FROM books'''))
-        row['id'] as int: (jsonDecode(row['genres'] as String) as List)
-            .cast<String>(),
-    },
-  );
+          FROM books
+          WHERE NOT ? OR EXISTS (
+            SELECT 1 FROM annotation_document_versions v
+            WHERE v.content_hash = books.content_hash
+              AND NOT EXISTS (SELECT 1 FROM annotation_document_versions uv
+                WHERE uv.document_id = v.document_id AND NOT (${supportedFingerprint('uv')}))
+              AND EXISTS (SELECT 1 FROM annotations a
+                JOIN annotation_document_versions nv ON nv.id = a.version_id
+                WHERE nv.document_id = v.document_id AND a.deleted_at IS NULL)
+          )''',
+            [notesOnly ? 1 : 0],
+          ))
+            row['id'] as int: (jsonDecode(row['genres'] as String) as List)
+                .cast<String>(),
+        },
+      );
 
   /// The library's books, or book [bookId], most recently read first.
   Future<List<Book>> books(int? bookId) =>

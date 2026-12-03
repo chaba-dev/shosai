@@ -56,6 +56,7 @@ abstract interface class ShosaiRecords {
   /// Null means unrestricted; an empty set means no book matches.
   Future<Set<int>?> librarySearchBookIds({
     required List<String> genres,
+    Map<String, String> genreKinds = const {},
     bool notesOnly = false,
     required BigInt cancellationId,
   });
@@ -65,6 +66,8 @@ abstract interface class ShosaiRecords {
   Future<GenreFacets> librarySearchFacets({
     required String query,
     required List<String> genres,
+    Map<String, String> genreKinds = const {},
+    int? libraryRevision,
     bool notesOnly = false,
     bool textOnly = false,
     required BigInt cancellationId,

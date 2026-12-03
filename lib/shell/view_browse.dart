@@ -158,11 +158,7 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
     }
     final catalog =
         c.filter == BrowseFilter.all || c.filter == BrowseFilter.freeBooks;
-    final discovery =
-        c.query.trim().isEmpty &&
-        c.genres.isEmpty &&
-        c.filter == BrowseFilter.all &&
-        !browseFreeBooksOnly(c);
+    final discovery = browseDiscovery(c);
     final applied = _applied(l10n);
     final heading =
         c.author?.name ?? _categoryLabel(c.category) ?? l10n.catalogFreeBooks;
@@ -2345,7 +2341,7 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
               spacing: ShosaiTokens.space2,
               children: [
                 Flexible(child: Text(_facetLabel(context, value))),
-                ShellCount(count: value.books),
+                if (model.facetsKnown) ShellCount(count: value.books),
               ],
             ),
             selected: c.genres.contains(value.id),
@@ -2595,7 +2591,9 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
                                       onPressed: onClose,
                                       child: Text(
                                         c.filter != BrowseFilter.authors &&
-                                                !model.facetsBusy
+                                                !browseDiscovery(c) &&
+                                                !model.facetsBusy &&
+                                                model.facetsKnown
                                             ? l10n.catalogShowResults(
                                                 model.facets.books,
                                               )

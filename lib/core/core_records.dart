@@ -414,6 +414,10 @@ final class CoreRecords implements ShosaiRecords {
   final ShosaiCore _core;
   final OpenDocuments _documents;
 
+  ({String query, bool notesOnly, bool textOnly, bool hideAdult, int revision})?
+  _facetQuery;
+  Set<int> _facetMatches = const {};
+
   /// The core cancellation behind each bridge cancellation id the records
   /// were given, until the id is released.
   final Map<BigInt, CancellationToken> _tokens = {};
@@ -515,6 +519,7 @@ final class CoreRecords implements ShosaiRecords {
   @override
   Future<Set<int>?> librarySearchBookIds({
     required List<String> genres,
+    Map<String, String> genreKinds = const {},
     bool notesOnly = false,
     required BigInt cancellationId,
   }) => _guard(() async {
@@ -528,24 +533,42 @@ final class CoreRecords implements ShosaiRecords {
       notesOnly: notesOnly,
       cancellation: cancellation,
     );
-    return index.matching(genres);
+    return index.matching(genres, genreKinds: genreKinds);
   });
 
   @override
   Future<GenreFacets> librarySearchFacets({
     required String query,
     required List<String> genres,
+    Map<String, String> genreKinds = const {},
+    int? libraryRevision,
     bool notesOnly = false,
     bool textOnly = false,
     required BigInt cancellationId,
   }) => _guard(() async {
+    query = query.trim();
+    final hideAdult = await _core.librarySettings.loadHideAdult();
     final index = await _core.search.genreIndex(
       genreTaxonomy,
-      notesOnly: notesOnly,
-      hideAdult: await _core.librarySettings.loadHideAdult(),
+      notesOnly: notesOnly && query.isEmpty,
+      hideAdult: hideAdult,
       cancellation: _token(cancellationId),
     );
-    if (query.trim().isEmpty) return index.facets(genres);
+    if (query.isEmpty) return index.facets(genres, genreKinds: genreKinds);
+    final key = (
+      query: query,
+      notesOnly: notesOnly,
+      textOnly: textOnly,
+      hideAdult: hideAdult,
+      revision: libraryRevision ?? 0,
+    );
+    if (libraryRevision != null && key == _facetQuery) {
+      return index.facets(
+        genres,
+        genreKinds: genreKinds,
+        matchingBooks: _facetMatches,
+      );
+    }
     final cancellation = _token(cancellationId);
     final visible = index.books.keys.toSet();
     final matches = <int>{};
@@ -581,7 +604,11 @@ final class CoreRecords implements ShosaiRecords {
       matches.addAll(notes);
     }
     cancellation.throwIfCancelled();
-    return index.facets(genres, matchingBooks: matches);
+    if (libraryRevision != null) {
+      _facetQuery = key;
+      _facetMatches = matches;
+    }
+    return index.facets(genres, genreKinds: genreKinds, matchingBooks: matches);
   });
 
   @override

@@ -121,6 +121,17 @@ void main() {
       expect(index.matching(['romance', 'mystery']), {a, b, c});
       expect(index.matching(['romance', 'novel']), {c});
       expect(index.matching(['unknown', 'romance']), isEmpty);
+      const mergedKinds = {'catalog-only': 'genre'};
+      expect(
+        index.matching(['romance', 'catalog-only'], genreKinds: mergedKinds),
+        {a, c},
+      );
+      final unavailable = index.facets([
+        'catalog-only',
+      ], genreKinds: mergedKinds);
+      expect(unavailable.books, 0);
+      expect(unavailable.values.singleWhere((v) => v.id == 'romance').books, 2);
+      expect(index.facets(['unknown']).values, isEmpty);
       final facets = index.facets(['romance', 'novel']);
       expect(facets.books, 1);
       expect(

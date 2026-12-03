@@ -1278,7 +1278,7 @@ void main() {
           const BookAnchor(),
           'signal',
         );
-        await genreCore.annotations.createNote(
+        final pdfNote = await genreCore.annotations.createNote(
           pdf,
           const BookAnchor(),
           'signal',
@@ -1287,18 +1287,23 @@ void main() {
           String query, {
           bool notes = false,
           bool text = false,
+          int? revision,
           List<String> genres = const [],
         }) async => (await records.librarySearchFacets(
           query: query,
           genres: genres,
+          libraryRevision: revision,
           notesOnly: notes,
           textOnly: text,
           cancellationId: app.createCancellation(),
         )).books;
         expect(await count(''), 2);
         expect(await count('Engine Title'), 1); // title only
+        expect(await count(' Engine Title '), 1);
         expect(await count('wise quote'), 1); // passage only
+        expect(await count(' wise quote '), 1);
         expect(await count('signal'), 2); // notes only, distinct books
+        expect(await count(' signal ', notes: true), 2);
         expect(await count('signal', text: true), 0);
         expect(await count('signal', notes: true, genres: ['romance']), 1);
         expect(await count('Sample'), 1); // title and text, counted once
@@ -1329,6 +1334,10 @@ void main() {
         await app.saveReaderSettings(value: settings);
         expect(await count('', genres: ['adult']), 1);
         expect(await count(''), 2);
+        expect(await count('signal', revision: 20), 2);
+        await genreCore.annotations.delete(pdf, pdfNote.id);
+        expect(await count('signal', revision: 21), 1);
+        expect(await count('signal', genres: ['romance'], revision: 21), 1);
       } finally {
         await genreCore.close();
       }
