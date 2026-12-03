@@ -1323,8 +1323,10 @@ void main() {
         expect(await count('signal'), 1);
         expect(await count('', genres: ['adult']), 0);
         await app.saveReaderSettings(
-          value: settings.copyWith(showAdultBooks: true),
+          value: settings.copyWith(showAdultBooks: true, hideAdultBooks: true),
         );
+        expect(await count('', genres: ['adult']), 0);
+        await app.saveReaderSettings(value: settings);
         expect(await count('', genres: ['adult']), 1);
         expect(await count(''), 2);
       } finally {

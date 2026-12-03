@@ -113,16 +113,18 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
         ),
       for (final id in c.genres)
         (
-          label: switch (model.taxonomy
-              .where((value) => value.id == id)
-              .firstOrNull) {
-            final value? => _taxonomyLabel(
-              context,
-              value.labelEn,
-              value.labelJa,
-            ),
-            null => id,
-          },
+          label: id == catalogAdultAudience
+              ? '18+'
+              : switch (model.taxonomy
+                    .where((value) => value.id == id)
+                    .firstOrNull) {
+                  final value? => _taxonomyLabel(
+                    context,
+                    value.labelEn,
+                    value.labelJa,
+                  ),
+                  null => id,
+                },
           remove: () => _change(
             genres: [
               for (final other in c.genres)
@@ -1660,7 +1662,9 @@ List<(String, String)> _subjectTags(List<String> subjects) {
 /// A taxonomy value's label in the interface language. The catalog carries
 /// English and Japanese labels; other languages read English.
 String _genreLabel(BuildContext context, CatalogGenre genre) =>
-    Localizations.localeOf(context).languageCode == 'ja'
+    genre.id == catalogAdultAudience
+    ? '18+'
+    : Localizations.localeOf(context).languageCode == 'ja'
     ? genre.labelJa
     : genre.labelEn;
 
@@ -2074,7 +2078,9 @@ String _taxonomyLabel(BuildContext context, String en, String ja) =>
     Localizations.localeOf(context).languageCode == 'ja' ? ja : en;
 
 String _facetLabel(BuildContext context, CatalogFacet value) =>
-    _taxonomyLabel(context, value.labelEn, value.labelJa);
+    value.id == catalogAdultAudience
+    ? '18+'
+    : _taxonomyLabel(context, value.labelEn, value.labelJa);
 
 /// Genres the filter panel lists under Forms with the form values, and under
 /// Nonfiction; every other genre, including one a later taxonomy adds, is
@@ -2428,15 +2434,16 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
                     filter == BrowseFilter.all ||
                         filter == BrowseFilter.freeBooks
                     ? onChange(filter: filter)
-                    // The reader's books, notes and authors carry no
-                    // free-book metadata, so its filters drop away.
+                    // Personal books share genres, not source metadata.
                     : onChange(
                         filter: filter,
                         category: () => null,
                         language: () => null,
                         source: () => null,
                         author: () => null,
-                        genres: const [],
+                        genres: filter == BrowseFilter.authors
+                            ? const []
+                            : c.genres,
                       ),
               ),
           ],

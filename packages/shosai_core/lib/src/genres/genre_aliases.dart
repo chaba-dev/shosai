@@ -161,7 +161,8 @@ String genreAliasesHash(List<GenreAlias> rows) {
 
 /// The bundled alias table, with the kind of each taxonomy value it names.
 final class GenreAliasTable {
-  GenreAliasTable._(this.taxonomyVersion, this.hash, this._ids, this.taxonomy);
+  GenreAliasTable._(this.taxonomyVersion, this.hash, this._ids, this.taxonomy)
+    : _kinds = {for (final value in taxonomy) value.id: value.kind};
 
   /// Parses `genres/aliases.json` against `genres/taxonomy.json`. Throws a
   /// [FormatException] when their versions differ or a row names a value the
@@ -214,6 +215,7 @@ final class GenreAliasTable {
   /// [genreAliasesHash] of the rows; a derived assertion records it.
   final String hash;
   final Map<String, List<String>> _ids;
+  final Map<String, String> _kinds;
   final List<GenreTaxonomyValue> taxonomy;
 
   /// Every lookup key, for checking that each is a fixed point.
@@ -235,7 +237,7 @@ final class GenreAliasTable {
     String? form = comic ? 'comic' : null;
     for (final string in strings) {
       for (final id in lookup(string.value)) {
-        switch (taxonomy.where((value) => value.id == id).first.kind) {
+        switch (_kinds[id]) {
           case 'genre':
             genres.add(id);
           case 'audience':

@@ -67,6 +67,7 @@ class BrowseController extends ChangeNotifier {
   BrowseModel _model = const BrowseModel();
   BrowseModel get model => _model;
   Timer? _timer;
+  Timer? _facetTimer;
   CancellationToken? _queryCancellation;
   CancellationToken? _detailCancellation;
   CancellationToken? _facetCancellation;
@@ -296,7 +297,7 @@ class BrowseController extends ChangeNotifier {
         );
         _searchLocal();
         _load(debounce: queryChanged);
-        _loadFacets();
+        _loadFacets(debounce: queryChanged);
       case _BrowseDue(:final revision):
         if (revision == _revision) _query(revision);
       case BrowseMoreRequested():
@@ -826,9 +827,10 @@ class BrowseController extends ChangeNotifier {
     }());
   }
 
-  /// Counts the values that narrow the free books, only while the filter
-  /// panel shows them. Paging never recounts.
-  void _loadFacets() {
+  /// Counts the values in the shown scope only on panel demand. Paging
+  /// never recounts, and typing waits for the ordinary search debounce.
+  void _loadFacets({bool debounce = false}) {
+    _facetTimer?.cancel();
     _facetCancellation?.cancel();
     if (_localFacetCancellation case final id?) {
       _bridge.cancel(id: id);
@@ -840,9 +842,22 @@ class BrowseController extends ChangeNotifier {
       _emit(_model.copyWith(facets: _noFacets, facetsBusy: false));
       return;
     }
+    _emit(_model.copyWith(facetsBusy: true));
+    if (debounce) {
+      _facetTimer = Timer(
+        const Duration(
+          milliseconds: ShosaiTokens.layoutLibrarySearchDebounceMs,
+        ),
+        () => _countFacets(revision, c),
+      );
+    } else {
+      _countFacets(revision, c);
+    }
+  }
+
+  void _countFacets(int revision, BrowseCriteria c) {
     final cancellation = _facetCancellation = CancellationToken();
     final localId = _localFacetCancellation = _bridge.createCancellation();
-    _emit(_model.copyWith(facetsBusy: true));
     unawaited(() async {
       try {
         final free =
@@ -905,6 +920,7 @@ class BrowseController extends ChangeNotifier {
     _revision++;
     _detailRevision++;
     _timer?.cancel();
+    _facetTimer?.cancel();
     _queryCancellation?.cancel();
     _facetCancellation?.cancel();
     _detailCancellation?.cancel();

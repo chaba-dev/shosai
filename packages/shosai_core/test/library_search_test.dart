@@ -110,6 +110,12 @@ void main() {
       }
       await annotations.createNote(a, const BookAnchor(), 'needle needle');
       await annotations.createNote(c, const BookAnchor(), 'needle');
+      final deleted = await annotations.createNote(
+        b,
+        const BookAnchor(),
+        'gone',
+      );
+      await annotations.delete(b, deleted.id);
       final index = await search.genreIndex(taxonomy);
       expect(index.matching([]), {a, b, c, untagged});
       expect(index.matching(['romance', 'mystery']), {a, b, c});
@@ -235,6 +241,16 @@ void main() {
       );
       await annotations.createNote(recent, const BookAnchor(), 'match');
       await fill(recent, maxLibraryNoteHits);
+      final laterMatch = await book('epub', []);
+      await annotations.createNote(laterMatch, const BookAnchor(), 'match');
+      expect(
+        await search.matchingNoteBooks('match', bookIds: {recent, laterMatch}),
+        {recent, laterMatch},
+      );
+      expect(
+        (await search.notes('match', bookIds: {laterMatch})).single.book.id,
+        laterMatch,
+      );
       // Older books hold more notes than one search reads.
       for (var index = 0; index < 65; index++) {
         final older = await book('epub', []);
