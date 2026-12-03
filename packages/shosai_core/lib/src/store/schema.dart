@@ -823,6 +823,11 @@ CREATE TRIGGER edition_numbers_delete AFTER DELETE ON edition_pages BEGIN
 END;
 UPDATE edition_page_state SET dirty = 1;
 '''),
+  Migration(29, 'series corrections only from shown copies', '''
+-- Series chapters built before corrections about removed copies stopped
+-- counting are derived again on next use.
+UPDATE series_generation SET value = -1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

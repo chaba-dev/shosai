@@ -2085,7 +2085,14 @@ class LibraryController implements Listenable {
     ];
     final files = {
       ...shown,
-      if (missing.isNotEmpty) ...await editions.seriesFiles(missing),
+      // Those on the shelf the reader chose from, as it is now.
+      if (missing.isNotEmpty)
+        ...await editions.seriesFiles(
+          missing,
+          sourceLocations: _bridge is LibraryFoldersHost
+              ? await (_bridge as LibraryFoldersHost).folders.sourceLocations()
+              : const [],
+        ),
     };
     cancellation.throwIfCancelled();
     final keys = <String>{for (final f in files.values) ...f.keys};

@@ -86,6 +86,37 @@ void main() {
     );
   });
 
+  test('schema 28 series chapters are derived again on upgrade', () async {
+    final directory = tempDataDirectory();
+    final path = '${directory.path}/library.sqlite3';
+    final old = await Store.open(
+      path,
+      migrations: schemaMigrations.where((m) => m.version <= 28).toList(),
+    );
+    // Chapters derived under schema 28's correction rule look current.
+    await LibraryEditions(old).page(sources: [], groupSeries: true);
+    final current = await old.read(
+      (db) => db
+          .select(
+            'SELECT value = (SELECT generation FROM edition_page_state) '
+            'FROM series_generation',
+          )
+          .single
+          .columnAt(0),
+    );
+    expect(current, 1);
+    await old.close();
+    final upgraded = await Store.open(path);
+    addTearDown(upgraded.close);
+    expect(
+      await upgraded.read(
+        (db) =>
+            db.select('SELECT value FROM series_generation').single.columnAt(0),
+      ),
+      -1,
+    );
+  });
+
   test('migrations are idempotent and data survives reopening', () async {
     final directory = tempDataDirectory();
     final path = '${directory.path}/library.sqlite3';
