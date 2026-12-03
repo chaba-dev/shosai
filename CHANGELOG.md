@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-02
+## [0.1.0] - 2026-12-03
 
 ### 🚀 Features
 
@@ -285,6 +285,7 @@ All notable changes to this project will be documented in this file.
 - *(website)* Remove migrated Hugo site from application repository (#345)
 - *(android)* Verify Play federation without uploading (#348)
 - Parallelize full test suites within standard runners (#419)
+- *(flutter)* Upgrade to 3.50.1 (#450)
 
 ### 🛡️ Security
 
