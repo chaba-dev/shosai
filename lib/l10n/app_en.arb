@@ -21,6 +21,61 @@
   "@librarySeriesPosition": {
     "placeholders": {"number": {"type": "String"}}
   },
+  "librarySelectAction": "Select",
+  "librarySelectionCount": "{count} selected",
+  "@librarySelectionCount": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "librarySelectAll": "Select all",
+  "librarySelectThrough": "Select through…",
+  "librarySelectionRemove": "Remove",
+  "librarySelectThroughHint": "Choose the last book",
+  "librarySelectionEnd": "End selection",
+  "librarySeriesAdd": "Add to series",
+  "librarySeriesAddEllipsis": "Add to series…",
+  "librarySeriesRemove": "Remove from series",
+  "librarySeriesOpen": "Open {name}",
+  "@librarySeriesOpen": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "librarySeriesMerge": "Merge into…",
+  "librarySeriesActions": "Series actions",
+  "librarySeriesPickerAddTitle": "{count, plural, =1{Add 1 book to a series} other{Add {count} books to a series}}",
+  "@librarySeriesPickerAddTitle": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "librarySeriesPickerMergeTitle": "Merge {name} into…",
+  "@librarySeriesPickerMergeTitle": {
+    "description": "The series being merged, by its name.",
+    "placeholders": {"name": {"type": "String"}}
+  },
+  "librarySeriesPickerAddHint": "Your files are not changed.",
+  "librarySeriesPickerMergeHint": "Its books join the series you pick. Notes stay with each book.",
+  "librarySeriesPickerSearch": "Find a series",
+  "librarySeriesPickerNew": "New series…",
+  "librarySeriesPickerNewHint": "Name it next",
+  "librarySeriesPickerYours": "Your series",
+  "librarySeriesPickerNone": "No series match",
+  "librarySeriesFilesChanged": "These books changed while you were choosing. Select them again.",
+  "librarySeriesFileUnreadable": "Couldn’t read “{name}” to identify it. Check the connection, then try again.",
+  "@librarySeriesFileUnreadable": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "librarySeriesPickerFailed": "Couldn’t load series. Try again.",
+  "librarySeriesPickerName": "Series name",
+  "librarySeriesPickerCreate": "Create series",
+  "librarySeriesBooks": "{count, plural, =1{1 book} other{{count} books}}",
+  "@librarySeriesBooks": {
+    "placeholders": {"count": {"type": "int"}}
+  },
   "libraryTitle": "Library",
   "@libraryTitle": {
     "description": "Iced reference key: library (crates/shosai-app/locales/en-US/main.ftl)."

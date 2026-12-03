@@ -1540,6 +1540,10 @@ final class ApplicationBridge
   @override
   LibraryEditions get editions => LibraryEditions(records._core.store);
 
+  @override
+  Future<bool> hideAdultBooks() =>
+      records._core.librarySettings.loadHideAdult();
+
   Future<bool> get seriesBackfill => records._core._seriesBackfill;
 
   Future<FlutterLibraryPage> editionHero(BigInt cancellationId) =>

@@ -17,11 +17,113 @@ final class LibrarySeriesUngrouped extends LibraryMessage {
 }
 
 final class _LibrarySeriesDecisionFinished extends LibraryMessage {
-  const _LibrarySeriesDecisionFinished(this.decision, this.error);
+  const _LibrarySeriesDecisionFinished(
+    this.revision,
+    this.decision,
+    this.error,
+  );
 
-  /// The [LibrarySeriesAccepted] or [LibrarySeriesUngrouped] that finished.
+  /// The adapter revision the decision started under; a later intent
+  /// supersedes it.
+  final int revision;
+
+  /// The series decision that finished, such as [LibrarySeriesAccepted].
   final LibraryMessage decision;
   final String? error;
+}
+
+/// Select mode starts, with [editionId] chosen when a long press started it.
+final class LibrarySelectionStarted extends LibraryMessage {
+  const LibrarySelectionStarted([this.editionId]);
+  final String? editionId;
+}
+
+/// A book is chosen or unchosen in select mode. After Select through…, it
+/// ends a range instead: every book from the last chosen one to it is chosen.
+final class LibrarySelectionToggled extends LibraryMessage {
+  const LibrarySelectionToggled(this.editionId);
+  final String editionId;
+}
+
+/// The next book chosen ends a range from the last chosen book.
+final class LibrarySelectThroughRequested extends LibraryMessage {
+  const LibrarySelectThroughRequested();
+}
+
+/// Every book the shelf lists is chosen, loaded or not.
+final class LibrarySelectAllRequested extends LibraryMessage {
+  const LibrarySelectAllRequested();
+}
+
+/// Select all's ids for the shelf the reader chose it on. [selection] is
+/// the selection it replaces: a later choice or another shelf supersedes it.
+final class _LibrarySelectAllLoaded extends LibraryMessage {
+  const _LibrarySelectAllLoaded(
+    this.revision,
+    this.selection,
+    this.shelf,
+    this.books,
+    this.error,
+  );
+  final int revision;
+  final Set<String> selection;
+  final (String, FlutterBookFormat?, String?) shelf;
+
+  /// Every book the shelf lists, with its files as decisions name them.
+  final Map<String, SeriesFiles> books;
+  final String? error;
+}
+
+/// The series picker's search text changed.
+final class LibrarySeriesSearchRequested extends LibraryMessage {
+  const LibrarySeriesSearchRequested(this.query);
+  final String query;
+}
+
+final class _LibrarySeriesChoicesLoaded extends LibraryMessage {
+  const _LibrarySeriesChoicesLoaded(
+    this.revision,
+    this.query,
+    this.choices,
+    this.error,
+  );
+  final int revision;
+  final String query;
+  final List<SeriesChoice> choices;
+  final String? error;
+}
+
+/// The series picker closed, with or without a pick.
+final class _LibrarySeriesPickerClosed extends LibraryMessage {
+  const _LibrarySeriesPickerClosed();
+}
+
+/// Select mode ends without changing anything.
+final class LibrarySelectionCancelled extends LibraryMessage {
+  const LibrarySelectionCancelled();
+}
+
+/// Place books in a series the reader picks, or names: [editionIds], or the
+/// selection when null. [files] names each book's files as the reader saw
+/// them; without it, the files the selection showed, else as they are now.
+final class LibrarySeriesAddRequested extends LibraryMessage {
+  const LibrarySeriesAddRequested([this.editionIds, this.files]);
+  final List<String>? editionIds;
+  final Map<String, SeriesFiles>? files;
+}
+
+/// Take books out of the open series: [editionIds], or the selection when
+/// null. [files] is as for [LibrarySeriesAddRequested].
+final class LibrarySeriesRemoveRequested extends LibraryMessage {
+  const LibrarySeriesRemoveRequested([this.editionIds, this.files]);
+  final List<String>? editionIds;
+  final Map<String, SeriesFiles>? files;
+}
+
+/// Merge [series] into another series the reader picks.
+final class LibrarySeriesMergeRequested extends LibraryMessage {
+  const LibrarySeriesMergeRequested(this.series);
+  final SeriesSummary series;
 }
 
 final class LibrarySeriesSelected extends LibraryMessage {
@@ -216,6 +318,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.chapterPositions = const {},
     this.seriesCandidates = const [],
     this.editionSnapshot,
+    this.listings = const {},
     this.discoveryError,
     this.sourceWarning,
     this.sourcesRequireReconnect = false,
@@ -235,6 +338,7 @@ final class _LibraryLoaded extends LibraryMessage {
   final Map<String, String> chapterPositions;
   final List<SeriesCandidate> seriesCandidates;
   final String? editionSnapshot;
+  final Map<String, int> listings;
   final String? discoveryError;
   final String? sourceWarning;
   final bool sourcesRequireReconnect;

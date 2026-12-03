@@ -14,6 +14,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookEdition,
         SeriesSummary,
         SeriesCandidate,
+        seriesNameLimit,
         EditionFile,
         BookFormat,
         BookProtection,
@@ -63,6 +64,7 @@ part 'view_dialogs.dart';
 part 'view_editions.dart';
 part 'view_list.dart';
 part 'view_navigation.dart';
+part 'view_series_edit.dart';
 part 'view_settings.dart';
 
 typedef ProductReaderBuilder = Widget Function(
@@ -224,8 +226,16 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         ),
       );
     },
-    pickEdition: (edition, format) => _showOwnedDialog<EditionChoice>(
-      (context) => LibraryQuickPicker(edition: edition, format: format),
+    pickEdition: (edition, format, {series}) => _showOwnedDialog<EditionChoice>(
+      (context) => LibraryQuickPicker(
+        edition: edition,
+        format: format,
+        inSeries: controller.model.activeSeries != null,
+        series: series,
+      ),
+    ),
+    pickSeries: (request) => _showOwnedDialog<SeriesPick>(
+      (context) => _SeriesPicker(request: request),
     ),
     groupEdition: (edition, choices) => _showOwnedDialog<String>(
       (context) => _GroupEditionDialog(edition: edition, choices: choices),
@@ -1740,6 +1750,17 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                 Expanded(
                   child: Text(series.name, style: shellEditorialStyle(22, 26)),
                 ),
+                if (model.selection == null &&
+                    _sessionBridge is LibraryEditionsHost)
+                  ShadButton.ghost(
+                    key: const ValueKey('library-series-select'),
+                    onPressed: model.busy
+                        ? null
+                        : () => controller.dispatch(
+                            const LibrarySelectionStarted(),
+                          ),
+                    child: Text(l10n.librarySelectAction),
+                  ),
                 if (series.accepted)
                   ShadButton.outline(
                     height: shosaiShadButtonHeight(context),
@@ -1750,6 +1771,24 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                           ),
                     child: Text(l10n.librarySeriesUngroupAction),
                   ),
+                PopupMenuButton<LibraryMessage>(
+                  key: const ValueKey('library-series-actions'),
+                  tooltip: l10n.librarySeriesActions,
+                  enabled: !model.busy,
+                  icon: Icon(
+                    LucideIcons.ellipsis,
+                    size: 18,
+                    color: ShellPalette.of(context).inkMuted,
+                  ),
+                  onSelected: controller.dispatch,
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      key: const ValueKey('library-series-merge'),
+                      value: LibrarySeriesMergeRequested(series),
+                      child: Text(l10n.librarySeriesMerge),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -1788,6 +1827,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                   controller.dispatch(LibrarySeriesSelected(series)),
               acceptSeries: (candidate) =>
                   controller.dispatch(LibrarySeriesAccepted(candidate)),
+              select: _sessionBridge is LibraryEditionsHost
+                  ? controller.dispatch
+                  : null,
               openNotes: () =>
                   _shell.dispatch(const ShellPlaceSelected(ShellPlace.notes)),
               removeBook: (book) =>

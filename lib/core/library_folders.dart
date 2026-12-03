@@ -28,6 +28,13 @@ enum EditionAdmissionConflict implements Exception {
   addedSeparately,
 }
 
+/// A chosen file with neither a digest nor a revision could not be read to
+/// identify it, so no series decision names it. [name] is its file name.
+final class SeriesFileUnreadable implements Exception {
+  const SeriesFileUnreadable(this.name);
+  final String name;
+}
+
 /// A discovered file is not yet an identified book. Only opening it reads its
 /// bytes and associates its content identity with this device-local locator.
 final class LibrarySourceFile {
@@ -901,6 +908,38 @@ final class LibraryFolders {
     );
   });
 
+  /// Read [files], which have neither a digest nor a revision, so series
+  /// decisions can name their bytes. A file that cannot be read stays
+  /// unread; [LibraryEditions.resolveUnread] reports which.
+  Future<void> readSeriesFiles(
+    List<UnreadSeriesFile> files, {
+    CancellationToken? cancellation,
+  }) => _serial(() async {
+    await _load(cancellation: cancellation);
+    final byLocation = <String, List<String>>{};
+    for (final file in files) {
+      (byLocation[file.locationId] ??= []).add(file.key);
+    }
+    for (final MapEntry(key: id, value: keys) in byLocation.entries) {
+      final grant = _grants.where((grant) => grant.id == id).firstOrNull;
+      final generation = _generations[id];
+      if (grant == null || generation == null || !_scans(grant)) continue;
+      try {
+        final location = await _provider(grant.provider).open(grant);
+        await _locations.readSeriesDigests(
+          location,
+          generation,
+          keys: keys,
+          cancellation: cancellation,
+        );
+      } on LocationException {
+        // The caller reports the file that could not be read.
+      } on CoreException catch (error) {
+        if (error.kind == CoreErrorKind.cancelled) rethrow;
+      }
+    }
+  });
+
   /// The longest name a reader can give a connection, in characters.
   static const maxNameLength = 80;
 
@@ -1122,6 +1161,12 @@ final class LibraryFolders {
         cancellation.throwIfCancelled();
         await _locations.scan(grant.id, generation, entries.values.toList());
         await _locations.hideRemovedCopies(
+          location,
+          generation,
+          cancellation: cancellation,
+        );
+        // Series decisions name such files by bytes this scan forgot.
+        await _locations.readSeriesDigests(
           location,
           generation,
           cancellation: cancellation,

@@ -1,0 +1,610 @@
+part of 'view.dart';
+
+// The reader's own series grouping (RFD 24): select mode on the shelf, its
+// capsule, and the series picker. Covers gain a check; the head shows the
+// count, Cancel and Select all; an `inverse` capsule floats over the shelf's
+// end with Select through… and the action.
+
+/// The room the shelf leaves under its last row so the capsule covers none.
+const double _selectionCapsuleRoom = 88;
+
+/// A select-mode check on a cover or row: an `accent` disc with a check when
+/// chosen, an outlined disc otherwise.
+class _SelectionMark extends StatelessWidget {
+  const _SelectionMark({required this.selected});
+
+  final bool selected;
+
+  static const double size = 24;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ShellPalette.of(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: selected
+            ? palette.accent
+            : palette.surface.withValues(alpha: .9),
+        border: Border.all(
+          color: selected ? palette.surface : palette.inkMuted,
+          width: 1.5,
+        ),
+        boxShadow: palette.thumbShadow,
+      ),
+      child: selected
+          ? Icon(LucideIcons.check, size: 15, color: palette.surface)
+          : null,
+    );
+  }
+}
+
+/// The section head in select mode: **Cancel**, the count (or, after Select
+/// through…, what to tap next) and **Select all**.
+class _SelectionHeader extends StatelessWidget {
+  const _SelectionHeader({required this.model, required this.select});
+
+  final LibraryModel model;
+  final ValueChanged<LibraryMessage> select;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final label = model.selectingThrough
+        ? l10n.librarySelectThroughHint
+        : l10n.librarySelectionCount(model.selection?.length ?? 0);
+    final touch = ShellLayout.forWidth(MediaQuery.sizeOf(context).width).touch;
+    final height = touch
+        ? ShosaiTokens.sizeTouchTarget
+        : ShosaiTokens.sizeControlHeight;
+    final action = shellInterfaceStyle(15, 20, weight: FontWeight.w500);
+    return Row(
+      children: [
+        ShadButton.ghost(
+          key: const ValueKey('library-select-cancel'),
+          height: height,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          onPressed: () => select(const LibrarySelectionCancelled()),
+          child: Text(l10n.locationCancel, style: action),
+        ),
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              label,
+              key: const ValueKey('library-selection-count'),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: shosaiInterfaceStyleForText(
+                shellInterfaceStyle(15, 20, weight: FontWeight.w600),
+                label,
+              ).copyWith(color: palette.ink),
+            ),
+          ),
+        ),
+        ShadButton.ghost(
+          key: const ValueKey('library-select-all'),
+          height: height,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          onPressed: model.busy
+              ? null
+              : () => select(const LibrarySelectAllRequested()),
+          child: Text(l10n.librarySelectAll, style: action),
+        ),
+      ],
+    );
+  }
+}
+
+/// The select-mode capsule (`inverse`, `shadow-menu`): the count, **Select
+/// through…**, the action, and a close button. In an open series the action
+/// is **Remove from series**; elsewhere it is **Add to series**.
+class _SelectionCapsule extends StatelessWidget {
+  const _SelectionCapsule({required this.model, required this.select});
+
+  final LibraryModel model;
+  final ValueChanged<LibraryMessage> select;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final background = palette.dark
+        ? ShosaiTokens.colorDarkInverse
+        : ShosaiTokens.colorLightInverse;
+    final foreground = palette.dark
+        ? ShosaiTokens.colorDarkOnInverse
+        : ShosaiTokens.colorLightOnInverse;
+    final count = model.selection?.length ?? 0;
+    final idle = !model.busy;
+    final style = shellInterfaceStyle(
+      14,
+      18,
+      weight: FontWeight.w500,
+    ).copyWith(color: foreground);
+    final inSeries = model.activeSeries != null;
+    Widget pill({
+      required Key key,
+      required String label,
+      IconData? icon,
+      required VoidCallback? onTap,
+      bool filled = false,
+    }) => Material(
+      color: filled
+          ? foreground.withValues(alpha: .14)
+          : const Color(0x00000000),
+      shape: const StadiumBorder(),
+      child: InkWell(
+        key: key,
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: ShosaiTokens.sizeTouchTarget,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                if (icon != null)
+                  Icon(
+                    icon,
+                    size: 16,
+                    color: onTap == null
+                        ? foreground.withValues(alpha: .4)
+                        : foreground,
+                  ),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: shosaiInterfaceStyleForText(style, label).copyWith(
+                      color: onTap == null
+                          ? foreground.withValues(alpha: .4)
+                          : foreground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Semantics(
+      key: const ValueKey('library-selection-capsule'),
+      container: true,
+      explicitChildNodes: true,
+      // The shadow sits under the capsule's own fill, never over it.
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: background,
+          shape: const StadiumBorder(),
+          shadows: palette.menu,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const StadiumBorder(),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+                  child: Text(
+                    '$count',
+                    style: style.copyWith(
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                Flexible(
+                  child: pill(
+                    key: const ValueKey('library-select-through'),
+                    label: l10n.librarySelectThrough,
+                    filled: model.selectingThrough,
+                    onTap: model.selectionAnchor == null
+                        ? null
+                        : () => select(const LibrarySelectThroughRequested()),
+                  ),
+                ),
+                Flexible(
+                  child: pill(
+                    key: const ValueKey('library-selection-action'),
+                    // The series page names the series, so a phone fits
+                    // the short label.
+                    label: inSeries
+                        ? l10n.librarySelectionRemove
+                        : l10n.librarySeriesAdd,
+                    icon: inSeries ? LucideIcons.listMinus : LucideIcons.layers,
+                    filled: true,
+                    onTap: count == 0 || !idle
+                        ? null
+                        : () => select(
+                            inSeries
+                                ? const LibrarySeriesRemoveRequested()
+                                : const LibrarySeriesAddRequested(),
+                          ),
+                  ),
+                ),
+                Tooltip(
+                  message: l10n.librarySelectionEnd,
+                  child: InkWell(
+                    key: const ValueKey('library-selection-end'),
+                    customBorder: const CircleBorder(),
+                    onTap: () => select(const LibrarySelectionCancelled()),
+                    child: SizedBox.square(
+                      dimension: ShosaiTokens.sizeTouchTarget,
+                      child: Icon(LucideIcons.x, size: 18, color: foreground),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The series picker: a bottom sheet on phones and a dialog elsewhere, the
+/// same shape as Add books. Lists series by name, bounded and searchable, and
+/// when adding books offers **New series…**, which asks for a name.
+class _SeriesPicker extends StatefulWidget {
+  const _SeriesPicker({required this.request});
+
+  final SeriesPickerRequest request;
+
+  @override
+  State<_SeriesPicker> createState() => _SeriesPickerState();
+}
+
+class _SeriesPickerState extends State<_SeriesPicker> {
+  Timer? _debounce;
+  bool _naming = false;
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _queryChanged(String query) {
+    _debounce?.cancel();
+    _debounce = Timer(
+      const Duration(milliseconds: 150),
+      () => widget.request.search(query),
+    );
+  }
+
+  void _create() {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    Navigator.pop<SeriesPick>(context, (id: null, name: name));
+  }
+
+  // The controller runs each search; the picker shows its latest state.
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.request.changes,
+    builder: (context, _) => _content(context),
+  );
+
+  Widget _content(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final request = widget.request;
+    final merging = request.merging;
+    final title = merging != null
+        ? l10n.librarySeriesPickerMergeTitle(merging)
+        : l10n.librarySeriesPickerAddTitle(request.books);
+    final hint = merging != null
+        ? l10n.librarySeriesPickerMergeHint
+        : l10n.librarySeriesPickerAddHint;
+    final muted = shellInterfaceStyle(13, 19).copyWith(color: palette.inkMuted);
+    final state = request.current();
+    final choices = state?.choices;
+    final List<Widget> body;
+    if (_naming) {
+      body = [
+        ShadInput(
+          key: const ValueKey('series-picker-name'),
+          controller: _name,
+          autofocus: true,
+          maxLength: seriesNameLimit,
+          placeholder: Text(l10n.librarySeriesPickerName),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) => _create(),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            ShadButton.outline(
+              height: shosaiShadButtonHeight(context),
+              onPressed: () => setState(() => _naming = false),
+              child: Text(l10n.locationCancel),
+            ),
+            ShadButton(
+              key: const ValueKey('series-picker-create'),
+              height: shosaiShadButtonHeight(context),
+              onPressed: _name.text.trim().isEmpty ? null : _create,
+              child: Text(l10n.librarySeriesPickerCreate),
+            ),
+          ],
+        ),
+      ];
+    } else {
+      body = [
+        ShadInput(
+          key: const ValueKey('series-picker-search'),
+          leading: Icon(LucideIcons.search, size: 16, color: palette.inkMuted),
+          placeholder: Text(l10n.librarySeriesPickerSearch),
+          onChanged: _queryChanged,
+        ),
+        const SizedBox(height: 8),
+        if (merging == null)
+          _SeriesPickerRow(
+            key: const ValueKey('series-picker-new'),
+            leading: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: palette.lineStrong),
+                borderRadius: BorderRadius.circular(ShosaiTokens.radiusSmall),
+              ),
+              child: Icon(LucideIcons.plus, size: 18, color: palette.accent),
+            ),
+            title: l10n.librarySeriesPickerNew,
+            titleColor: palette.accent,
+            subtitle: l10n.librarySeriesPickerNewHint,
+            onTap: () => setState(() => _naming = true),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
+          child: Text(
+            l10n.librarySeriesPickerYours.toUpperCase(),
+            style: shellInterfaceStyle(
+              11,
+              16,
+              weight: FontWeight.w600,
+            ).copyWith(color: palette.inkMuted, letterSpacing: .6),
+          ),
+        ),
+        Flexible(
+          child: state?.failed ?? false
+              ? Padding(
+                  key: const ValueKey('series-picker-failed'),
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    l10n.librarySeriesPickerFailed,
+                    style: muted.copyWith(color: palette.ink),
+                  ),
+                )
+              : choices == null
+              ? const SizedBox(height: 96)
+              : choices.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(l10n.librarySeriesPickerNone, style: muted),
+                )
+              : ListView.builder(
+                  // A list adds the screen's safe-area insets by default,
+                  // which on a phone opened a gap under the heading.
+                  padding: EdgeInsets.zero,
+                  shrinkWrap: true,
+                  itemCount: choices.length,
+                  itemBuilder: (context, index) {
+                    final choice = choices[index];
+                    return _SeriesPickerRow(
+                      key: ValueKey('series-picker-${choice.id}'),
+                      leading: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: palette.surfaceSunken,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                        child: Icon(
+                          LucideIcons.layers,
+                          size: 16,
+                          color: palette.inkMuted,
+                        ),
+                      ),
+                      title: choice.name,
+                      editorial: true,
+                      // A creator and run tell namesakes apart.
+                      subtitle: [
+                        l10n.librarySeriesBadge,
+                        if (choice.author case final author?
+                            when choices.any(
+                              (other) =>
+                                  other != choice && other.name == choice.name,
+                            ))
+                          author,
+                        switch (choice.run) {
+                          final run? => l10n.librarySeriesCandidateRunBooks(
+                            run,
+                            choice.memberCount,
+                          ),
+                          null => l10n.librarySeriesBooks(choice.memberCount),
+                        },
+                      ].join(' · '),
+                      onTap: () => Navigator.pop<SeriesPick>(context, (
+                        id: choice.id,
+                        name: null,
+                      )),
+                    );
+                  },
+                ),
+        ),
+      ];
+    }
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(hint, style: muted),
+        const SizedBox(height: 12),
+        ...body,
+      ],
+    );
+    final phone =
+        ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+        ShellLayout.phone;
+    if (!phone) {
+      return ShadDialog(
+        constraints: BoxConstraints(
+          maxWidth: 520,
+          maxHeight: MediaQuery.sizeOf(context).height * .8,
+        ),
+        title: Text(title),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SizedBox(width: 480, child: content),
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .88,
+        ),
+        child: Material(
+          color: palette.chrome,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(ShosaiTokens.radiusLg),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            // The keyboard lifts the sheet with the name field.
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: 16),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: palette.line,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Semantics(
+                      header: true,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          title,
+                          style: shellEditorialStyle(
+                            20,
+                            24,
+                          ).copyWith(color: palette.ink),
+                        ),
+                      ),
+                    ),
+                    Flexible(child: content),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SeriesPickerRow extends StatelessWidget {
+  const _SeriesPickerRow({
+    super.key,
+    required this.leading,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.titleColor,
+    this.editorial = false,
+  });
+
+  final Widget leading;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final Color? titleColor;
+
+  /// A series name, which names books, is set in the editorial face.
+  final bool editorial;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ShellPalette.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(ShosaiTokens.radiusSmall),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Row(
+          spacing: 12,
+          children: [
+            SizedBox(width: 32, height: 44, child: leading),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        (editorial
+                                ? shellEditorialStyle(15, 20)
+                                : shosaiInterfaceStyleForText(
+                                    shellInterfaceStyle(
+                                      15,
+                                      20,
+                                      weight: FontWeight.w600,
+                                    ),
+                                    title,
+                                  ))
+                            .copyWith(color: titleColor ?? palette.ink),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: shosaiInterfaceStyleForText(
+                      shellInterfaceStyle(12, 16),
+                      subtitle,
+                    ).copyWith(color: palette.inkMuted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

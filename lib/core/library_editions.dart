@@ -1,5 +1,6 @@
 library;
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:shosai_core/shosai_core.dart';
 
 import 'bridge.dart';
@@ -7,6 +8,10 @@ import 'bridge.dart';
 /// The production shelf's core, alongside the file-based reader records.
 abstract interface class LibraryEditionsHost {
   LibraryEditions get editions;
+
+  /// The saved Hide 18+ choice every shelf query applies.
+  Future<bool> hideAdultBooks();
+
   FlutterLibraryBook editionBook(Book book);
 
   Future<EditionPage> editionPage({
@@ -24,7 +29,22 @@ abstract interface class LibraryEditionsHost {
   });
 }
 
-enum EditionAction { read, separate, group, remove, keep }
+enum EditionAction {
+  read,
+  separate,
+  group,
+  remove,
+  keep,
+
+  /// Place the edition in a series the reader picks.
+  addToSeries,
+
+  /// Take the edition out of the open series.
+  removeFromSeries,
+
+  /// Open the series the edition belongs to.
+  openSeries,
+}
 
 final class EditionChoice {
   const EditionChoice(this.action, [this.fileKey]);
@@ -32,11 +52,53 @@ final class EditionChoice {
   final String? fileKey;
 }
 
+/// Asks which file to read or what to do with [edition]. [series] is the
+/// series a book outside its series page belongs to, which it can open.
 typedef LibraryEditionPicker = Future<EditionChoice?> Function(
   BookEdition edition,
-  FlutterBookFormat? format,
-);
+  FlutterBookFormat? format, {
+  SeriesSummary? series,
+});
 typedef LibraryEditionGrouper = Future<String?> Function(
   BookEdition edition,
   List<BookEdition> choices,
+);
+
+/// What the reader picked in the series picker: an existing series' [id], or
+/// the [name] of a new one.
+typedef SeriesPick = ({String? id, String? name});
+
+/// The open series picker's latest search, as the controller ran it.
+final class SeriesPickerState {
+  const SeriesPickerState(this.query, {this.choices, this.failed = false});
+  final String query;
+
+  /// The series found, or null before the first search ends.
+  final List<SeriesChoice>? choices;
+
+  /// The search failed, which differs from finding nothing.
+  final bool failed;
+}
+
+/// One series picker: adding [books] books to a series, or merging the
+/// series named [merging] into another. The picker shows [current] and
+/// rebuilds on [changes]; typing dispatches [search], which the controller
+/// runs.
+final class SeriesPickerRequest {
+  const SeriesPickerRequest({
+    required this.changes,
+    required this.current,
+    required this.search,
+    this.books = 0,
+    this.merging,
+  });
+  final Listenable changes;
+  final SeriesPickerState? Function() current;
+  final void Function(String query) search;
+  final int books;
+  final String? merging;
+}
+
+typedef LibrarySeriesPicker = Future<SeriesPick?> Function(
+  SeriesPickerRequest request,
 );
