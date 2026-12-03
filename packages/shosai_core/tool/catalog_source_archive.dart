@@ -68,8 +68,9 @@ final class CatalogSourceArchive {
 
   /// Collectors and projections refuse competing access to the same root.
   /// Never delete/replace the lock file: its inode is the cross-process lock.
-  /// POSIX locks are process-owned, so also guard this tool's single isolate
-  /// before opening any handle that could release an existing process lock.
+  /// Callers must use one isolate per process: POSIX locks are process-owned
+  /// and the in-process guard below is isolate-local. It runs before opening
+  /// any handle that could release an existing process lock.
   Future<T> withLock<T>(Future<T> Function() action) async {
     directory.createSync(recursive: true);
     final root = directory.resolveSymbolicLinksSync();

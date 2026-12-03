@@ -74,6 +74,7 @@ void main() {
       final before = output
           .listSync()
           .whereType<File>()
+          .where((file) => file.path.endsWith('.jsonl'))
           .single
           .readAsBytesSync();
       expect(
@@ -81,7 +82,12 @@ void main() {
         1,
       );
       expect(
-        output.listSync().whereType<File>().single.readAsBytesSync(),
+        output
+            .listSync()
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.jsonl'))
+            .single
+            .readAsBytesSync(),
         before,
       );
       await expectLater(
@@ -90,6 +96,64 @@ void main() {
       );
     },
   );
+
+  test('concurrent exports cannot mix snapshots in a shared output', () async {
+    final root = tempDataDirectory();
+    final inputs = <String, Directory>{};
+    for (final id in ['7', '8']) {
+      final source = Directory('${root.path}/source-$id')..createSync();
+      File('${source.path}/00$id.jsonl').writeAsStringSync(
+        '${jsonEncode({'card': 'https://www.aozora.gr.jp/cards/000001/card$id.html', 'xhtml': 'https://www.aozora.gr.jp/cards/000001/files/$id.html', 'fields': [], 'text': 'Opening $id.'})}\n',
+      );
+      inputs[id] = source;
+    }
+    final output = Directory('${root.path}/evidence');
+    final completed = <String>[];
+    await Future.wait([
+      for (final entry in inputs.entries)
+        () async {
+          try {
+            final result = await buildCatalogEvidence(
+              'aozora',
+              entry.value,
+              entry.value,
+              output,
+            );
+            expect(result.works, 1);
+            completed.add(entry.key);
+          } on StateError catch (error) {
+            expect(error.message, contains('busy'));
+          }
+        }(),
+    ]);
+    expect(completed, isNotEmpty);
+    final records = await CatalogSourceArchive(output).records().toList();
+    expect(records, hasLength(1));
+    expect(completed, contains(records.single['id']));
+    expect(
+      records.single['data']['opening_text'],
+      'Opening ${records.single['id']}.',
+    );
+
+    // Separate destinations and sources must still work concurrently.
+    await Future.wait([
+      for (final entry in inputs.entries)
+        () async {
+          final independent = Directory('${root.path}/evidence-${entry.key}');
+          final result = await buildCatalogEvidence(
+            'aozora',
+            entry.value,
+            entry.value,
+            independent,
+          );
+          expect(result.works, 1);
+          final records = await CatalogSourceArchive(
+            independent,
+          ).records().toList();
+          expect(records.map((record) => record['id']), [entry.key]);
+        }(),
+    ]);
+  });
 
   test(
     'Gutenberg uses real synopses, removes licenses, and flags uncertain or stale starts',
