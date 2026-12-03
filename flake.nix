@@ -21,16 +21,6 @@
           config = {
             allowUnfree = true;
             android_sdk.accept_license = true;
-
-            # The pinned bmake archive was removed upstream. Rewrite its URL
-            # even in Darwin bootstrap fetchers, keeping the original hash and
-            # cached outputs. Drop this when the nixpkgs pin no longer needs it.
-            rewriteURL =
-              url:
-              if url == "https://www.crufty.net/ftp/pub/sjg/bmake-20251111.tar.gz" then
-                "https://distfiles.alpinelinux.org/distfiles/v3.23/bmake-20251111.tar.gz"
-              else
-                url;
           };
         };
         inherit (pkgs) lib stdenv;
@@ -53,26 +43,8 @@
 
         androidJdk = pkgs.jdk17;
 
-        # The Dart VM in libflutter_linux_gtk.so dlopens native assets (SQLite,
-        # PDFium) by bare name, so it needs its upstream RUNPATH `$ORIGIN` to
-        # find them beside it in the bundle's lib/. The pinned nixpkgs patches
-        # the engine artifacts with auto-patchelf, which drops `$ORIGIN`.
-        # Backport nixpkgs 90cf442 (#574475); drop this once the pin includes it.
-        flutter =
-          if stdenv.isLinux then
-            pkgs.flutter.override (prev: {
-              callPackage =
-                path: args:
-                let
-                  package = prev.callPackage path args;
-                in
-                if baseNameOf path == "prepare-artifacts.nix" then
-                  package.overrideAttrs { autoPatchelfFlags = [ "--preserve-origin" ]; }
-                else
-                  package;
-            })
-          else
-            pkgs.flutter;
+        # nixpkgs preserves the engine's $ORIGIN RUNPATH for native assets.
+        flutter = pkgs.flutter;
 
         # CI builds and tests the host desktop only. The engine artifacts for
         # Android alone are 757 MiB on Linux.
@@ -244,7 +216,7 @@
           google-cloud-sdk
 
           # LSP
-          nodePackages.yaml-language-server
+          yaml-language-server
         ];
 
         androidEnv = {
@@ -292,7 +264,7 @@
           lib.optionals stdenv.isDarwin [
             cocoapods
             hostXcrun
-            # Flutter 3.41 relies on GNU rsync's --chmod before in-place lipo.
+            # Flutter relies on GNU rsync's --chmod before in-place lipo.
             rsync
           ];
 

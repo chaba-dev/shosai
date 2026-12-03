@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,9 +127,8 @@ void main() {
                 } else {
                   final match = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
                   final start = int.parse(match[1]!);
-                  final end = int.parse(
-                    match[2]!,
-                  ).clamp(start, bytes.length - 1);
+                  final end = int.parse(match[2]!)
+                      .clamp(start, bytes.length - 1);
                   request.response.statusCode = 206;
                   request.response.headers.set(
                     'content-range',

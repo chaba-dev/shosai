@@ -1,6 +1,7 @@
 library;
 
 import 'package:shosai_core/shosai_core.dart';
+
 import 'bridge.dart';
 
 /// The production shelf's core, alongside the file-based reader records.
@@ -31,10 +32,11 @@ final class EditionChoice {
   final String? fileKey;
 }
 
-typedef LibraryEditionPicker =
-    Future<EditionChoice?> Function(
-      BookEdition edition,
-      FlutterBookFormat? format,
-    );
-typedef LibraryEditionGrouper =
-    Future<String?> Function(BookEdition edition, List<BookEdition> choices);
+typedef LibraryEditionPicker = Future<EditionChoice?> Function(
+  BookEdition edition,
+  FlutterBookFormat? format,
+);
+typedef LibraryEditionGrouper = Future<String?> Function(
+  BookEdition edition,
+  List<BookEdition> choices,
+);

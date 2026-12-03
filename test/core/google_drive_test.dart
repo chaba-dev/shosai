@@ -662,93 +662,87 @@ void main() {
     );
   }
 
-  test(
-    'create-only publication assigns a new ID and never replaces a namesake',
-    () async {
-      final input = [19, 41, 83];
-      handler = (request) async {
-        switch (request.uri.path) {
-          case '/drive/v3/files/generateIds':
-            _json(request, {
-              'ids': ['fresh-id'],
-            });
-          case '/upload/drive/v3/files':
-            expect(request.method, 'POST');
-            expect(jsonDecode(await utf8.decoder.bind(request).join()), {
-              'id': 'fresh-id',
-              'name': 'existing.epub',
-              'parents': ['root'],
-            });
-            request.response.headers.set(
-              'location',
-              'https://www.googleapis.com/session',
-            );
-            await request.response.close();
-          case '/session':
-            expect(
-              await request.fold<List<int>>([], (a, b) => a..addAll(b)),
-              input,
-            );
-            _json(request, {
-              ..._file('fresh-id', size: 3),
-              'sha256Checksum': 'verified-digest',
-            });
-          default:
-            fail(
-              'Unexpected lookup or replacement: ${request.method} ${request.uri}',
-            );
-        }
-      };
-      final result = await location.createFile(
-        'existing.epub',
-        Stream.value(input),
-      );
-      expect(result.key, 'fresh-id');
-      expect(result.sha256, 'verified-digest');
-    },
-  );
+  test('create-only publication assigns a new ID and never replaces a namesake', () async {
+    final input = [19, 41, 83];
+    handler = (request) async {
+      switch (request.uri.path) {
+        case '/drive/v3/files/generateIds':
+          _json(request, {
+            'ids': ['fresh-id'],
+          });
+        case '/upload/drive/v3/files':
+          expect(request.method, 'POST');
+          expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+            'id': 'fresh-id',
+            'name': 'existing.epub',
+            'parents': ['root'],
+          });
+          request.response.headers.set(
+            'location',
+            'https://www.googleapis.com/session',
+          );
+          await request.response.close();
+        case '/session':
+          expect(
+            await request.fold<List<int>>([], (a, b) => a..addAll(b)),
+            input,
+          );
+          _json(request, {
+            ..._file('fresh-id', size: 3),
+            'sha256Checksum': 'verified-digest',
+          });
+        default:
+          fail(
+            'Unexpected lookup or replacement: ${request.method} ${request.uri}',
+          );
+      }
+    };
+    final result = await location.createFile(
+      'existing.epub',
+      Stream.value(input),
+    );
+    expect(result.key, 'fresh-id');
+    expect(result.sha256, 'verified-digest');
+  });
 
-  test(
-    'PKCE desktop authorization validates state and handles denial without a token',
-    () async {
-      final oauth = GoogleDriveAuthorization(
-        desktopClientId: 'fixture-only',
-        desktopClientSecret: 'fixture-companion',
-        launch: (authorization) async {
-          expect(authorization.host, 'accounts.google.com');
-          final query = authorization.queryParameters;
-          expect(query['code_challenge_method'], 'S256');
-          expect(base64Url.decode('${query['code_challenge']}=').length, 32);
-          expect(query.containsKey('client_secret'), false);
-          final redirect = Uri.parse(query['redirect_uri']!);
-          expect(redirect.host, '127.0.0.1');
-          final client = native.createHttpClient(null);
-          try {
-            final bad = await (await client.getUrl(
-              redirect.replace(
-                queryParameters: {'state': 'wrong', 'error': 'access_denied'},
-              ),
-            )).close();
-            expect(bad.statusCode, 400);
-            await bad.drain<void>();
-            final good = await (await client.getUrl(
-              redirect.replace(
-                queryParameters: {
-                  'state': query['state']!,
-                  'error': 'access_denied',
-                },
-              ),
-            )).close();
-            await good.drain<void>();
-          } finally {
-            client.close(force: true);
-          }
-          return true;
-        },
-      );
-      expect(await oauth.authorize(), isNull);
-    },
-  );
+  test('PKCE desktop authorization validates state and handles denial without a token', () async {
+    final oauth = GoogleDriveAuthorization(
+      desktopClientId: 'fixture-only',
+      desktopClientSecret: 'fixture-companion',
+      launch: (authorization) async {
+        expect(authorization.host, 'accounts.google.com');
+        final query = authorization.queryParameters;
+        expect(query['code_challenge_method'], 'S256');
+        expect(base64Url.decode('${query['code_challenge']}=').length, 32);
+        expect(query.containsKey('client_secret'), false);
+        final redirect = Uri.parse(query['redirect_uri']!);
+        expect(redirect.host, '127.0.0.1');
+        final client = native.createHttpClient(null);
+        try {
+          final bad = await (await client.getUrl(
+            redirect.replace(
+              queryParameters: {'state': 'wrong', 'error': 'access_denied'},
+            ),
+          )).close();
+          expect(bad.statusCode, 400);
+          await bad.drain<void>();
+          final good = await (await client.getUrl(
+            redirect.replace(
+              queryParameters: {
+                'state': query['state']!,
+                'error': 'access_denied',
+              },
+            ),
+          )).close();
+          await good.drain<void>();
+        } finally {
+          client.close(force: true);
+        }
+        return true;
+      },
+    );
+    expect(await oauth.authorize(), isNull);
+  });
 
   for (final (sourceDirectory, localDuplicate) in [
     (null, false),
@@ -763,9 +757,8 @@ void main() {
         );
         final database = '${directory.path}/library.sqlite3';
         var store = await Store.open(database);
-        final bytes = File(
-          'packages/shosai_core/test/fixtures/sample.epub',
-        ).readAsBytesSync();
+        final bytes = File('packages/shosai_core/test/fixtures/sample.epub')
+            .readAsBytesSync();
         final credentials = _Credentials();
         var serial = 0;
         var mode = 'initial';
@@ -860,9 +853,8 @@ void main() {
         };
         await HttpOverrides.runZoned(
           () async {
-            final previous = (await provider.setup(
-              'drive',
-            ))!.withDirectory(sourceDirectory, 'Reading');
+            final previous = (await provider.setup('drive'))!
+                .withDirectory(sourceDirectory, 'Reading');
             final other = (await provider.setup('other'))!;
             await folders.add(previous);
             await folders.add(other);
@@ -878,20 +870,17 @@ void main() {
             final book = await folders.importEntry('drive', file.entry);
             if (!localDuplicate) await folders.setKept(book.id, true);
             final kept = (await library.get(book.id))!.keptOnDevice;
-            await Annotations(
-              store,
-            ).createNote(book.id, const BookAnchor(), 'Keep this note');
-            final bookmark = await Bookmarks(
-              store,
-            ).toggle(book.id, 2, offset: 17, title: 'Keep this bookmark');
+            await Annotations(store)
+                .createNote(book.id, const BookAnchor(), 'Keep this note');
+            final bookmark = await Bookmarks(store)
+                .toggle(book.id, 2, offset: 17, title: 'Keep this bookmark');
             const position = ReadingPosition(unit: 2, offset: 33, zoom: 1.7);
             await ReadingState(store).save(book.id, position, unitCount: 5);
             revoked = true;
             await folders.discover(refresh: true);
             expect(
-              (await locations.copies(
-                book.contentHash,
-              )).map((copy) => copy.failure),
+              (await locations.copies(book.contentHash))
+                  .map((copy) => copy.failure),
               localDuplicate ? [] : [LocationFailure.revoked],
             );
             final saved = await preferences.get('device.library.folders');
@@ -1014,9 +1003,8 @@ void main() {
                 );
                 expect(credentials.values, oldCredentials, reason: attempt);
                 expect(
-                  (await locations.copies(
-                    book.contentHash,
-                  )).map((copy) => copy.failure),
+                  (await locations.copies(book.contentHash))
+                      .map((copy) => copy.failure),
                   localDuplicate ? [] : [LocationFailure.revoked],
                 );
               } else {
@@ -1133,61 +1121,58 @@ void main() {
     );
   }
 
-  test(
-    'credential generations isolate release and prevent late renewal resurrection',
-    () async {
-      final credentials = _Credentials();
-      final renewing = Completer<void>();
-      final proceed = Completer<void>();
-      final provider = GoogleDriveConnectionProvider(
-        credentials: credentials,
-        authorize: () async => {
-          'refresh_token': 'fixture-refresh',
-          'access_token': 'fixture-access',
-        },
-        renew: (value, {bool force = false}) async {
-          renewing.complete();
-          await proceed.future;
-          return value;
-        },
-      );
-      final first = (await provider.setup('same'))!;
-      final second = (await provider.setup('same'))!;
-      expect(
-        first.configuration['credential'],
-        isNot(second.configuration['credential']),
-      );
-      expect(jsonEncode(first.toJson()), isNot(contains('fixture-refresh')));
-      final opened = await provider.open(first);
-      final result = HttpOverrides.runZoned(
-        () => opened.stat('book'),
-        createHttpClient: (context) =>
-            _RedirectClient(native.createHttpClient(context), server.port),
-      );
-      final expectation = expectLater(
-        result,
-        throwsA(
-          isA<LocationException>().having(
-            (e) => e.failure,
-            'failure',
-            LocationFailure.revoked,
-          ),
+  test('credential generations isolate release and prevent late renewal resurrection', () async {
+    final credentials = _Credentials();
+    final renewing = Completer<void>();
+    final proceed = Completer<void>();
+    final provider = GoogleDriveConnectionProvider(
+      credentials: credentials,
+      authorize: () async => {
+        'refresh_token': 'fixture-refresh',
+        'access_token': 'fixture-access',
+      },
+      renew: (value, {bool force = false}) async {
+        renewing.complete();
+        await proceed.future;
+        return value;
+      },
+    );
+    final first = (await provider.setup('same'))!;
+    final second = (await provider.setup('same'))!;
+    expect(
+      first.configuration['credential'],
+      isNot(second.configuration['credential']),
+    );
+    expect(jsonEncode(first.toJson()), isNot(contains('fixture-refresh')));
+    final opened = await provider.open(first);
+    final result = HttpOverrides.runZoned(
+      () => opened.stat('book'),
+      createHttpClient: (context) =>
+          _RedirectClient(native.createHttpClient(context), server.port),
+    );
+    final expectation = expectLater(
+      result,
+      throwsA(
+        isA<LocationException>().having(
+          (e) => e.failure,
+          'failure',
+          LocationFailure.revoked,
         ),
-      );
-      await renewing.future;
-      await provider.release(first);
-      proceed.complete();
-      await expectation;
-      expect(
-        credentials.values.containsKey(first.configuration['credential']),
-        false,
-      );
-      expect(
-        credentials.values.containsKey(second.configuration['credential']),
-        true,
-      );
-    },
-  );
+      ),
+    );
+    await renewing.future;
+    await provider.release(first);
+    proceed.complete();
+    await expectation;
+    expect(
+      credentials.values.containsKey(first.configuration['credential']),
+      false,
+    );
+    expect(
+      credentials.values.containsKey(second.configuration['credential']),
+      true,
+    );
+  });
 
   test('a credential the vault could not delete keeps its connection '
       'working once the vault opens', () async {
@@ -1552,108 +1537,105 @@ void main() {
     },
   );
 
-  test(
-    'Android Drive retries offline in the same service and renews only after rejection',
-    () async {
-      final directory = await Directory.systemTemp.createTemp('drive-recovery');
-      final store = await Store.open('${directory.path}/library.sqlite3');
-      addTearDown(() async {
-        await store.close();
-        await directory.delete(recursive: true);
-      });
-      final original = GoogleSignInPlatform.instance;
-      final platform = _NativeGoogleAuthorization()
-        ..accessToken = 'existing-token';
-      GoogleSignInPlatform.instance = platform;
-      addTearDown(() => GoogleSignInPlatform.instance = original);
-      final oauth = GoogleDriveAuthorization(
-        androidServerClientId: 'native-audience',
-      );
-      final provider = GoogleDriveConnectionProvider(
-        authorization: oauth,
-        credentials: _Credentials(),
-        authorize: () async => {
-          'kind': 'android',
-          'account': 'native-account',
-          'email': 'fixture@example.invalid',
-          'access_token': 'existing-token',
-        },
-      );
-      final folders = LibraryFolders(
-        Preferences(store),
-        Library(store, managedDirectory: '${directory.path}/books'),
-        LibraryLocations(store),
-        () async => '${directory.path}/stage',
-        BookFileCache(store, '${directory.path}/cache'),
-        providers: [provider],
-      );
-      final grant = (await provider.setup('drive'))!;
-      var listedKey = 'before';
-      var rejectExisting = false;
-      handler = (request) async {
-        if (rejectExisting &&
-            request.headers.value(HttpHeaders.authorizationHeader) ==
-                'Bearer existing-token') {
-          _json(request, {}, status: 401);
-        } else if (request.uri.path == '/drive/v3/files') {
-          _json(request, {
-            'files': [_file(listedKey)],
-          });
-        } else {
-          _json(request, _file('book'));
-        }
-      };
-      var port = server.port;
-      await HttpOverrides.runZoned(
-        () async {
-          await folders.add(grant);
-          expect((await folders.discover()).single.entry.key, 'before');
+  test('Android Drive retries offline in the same service and renews only after rejection', () async {
+    final directory = await Directory.systemTemp.createTemp('drive-recovery');
+    final store = await Store.open('${directory.path}/library.sqlite3');
+    addTearDown(() async {
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+    final original = GoogleSignInPlatform.instance;
+    final platform = _NativeGoogleAuthorization()
+      ..accessToken = 'existing-token';
+    GoogleSignInPlatform.instance = platform;
+    addTearDown(() => GoogleSignInPlatform.instance = original);
+    final oauth = GoogleDriveAuthorization(
+      androidServerClientId: 'native-audience',
+    );
+    final provider = GoogleDriveConnectionProvider(
+      authorization: oauth,
+      credentials: _Credentials(),
+      authorize: () async => {
+        'kind': 'android',
+        'account': 'native-account',
+        'email': 'fixture@example.invalid',
+        'access_token': 'existing-token',
+      },
+    );
+    final folders = LibraryFolders(
+      Preferences(store),
+      Library(store, managedDirectory: '${directory.path}/books'),
+      LibraryLocations(store),
+      () async => '${directory.path}/stage',
+      BookFileCache(store, '${directory.path}/cache'),
+      providers: [provider],
+    );
+    final grant = (await provider.setup('drive'))!;
+    var listedKey = 'before';
+    var rejectExisting = false;
+    handler = (request) async {
+      if (rejectExisting &&
+          request.headers.value(HttpHeaders.authorizationHeader) ==
+              'Bearer existing-token') {
+        _json(request, {}, status: 401);
+      } else if (request.uri.path == '/drive/v3/files') {
+        _json(request, {
+          'files': [_file(listedKey)],
+        });
+      } else {
+        _json(request, _file('book'));
+      }
+    };
+    var port = server.port;
+    await HttpOverrides.runZoned(
+      () async {
+        await folders.add(grant);
+        expect((await folders.discover()).single.entry.key, 'before');
 
-          // No HTTP service and no silent SDK authorization are available.
-          // The stored bearer must reach the transport, which reports offline,
-          // rather than permanently invalidating the location generation.
-          platform.accessToken = null;
-          await server.close(force: true);
-          final offline = (await folders.discover(refresh: true)).single;
-          expect(offline.entry.key, 'before');
-          expect(offline.failure, LocationFailure.offline);
-          expect(folders.scanWarnings, [
-            (source: 'Google Drive', failure: LocationFailure.offline),
-          ]);
+        // No HTTP service and no silent SDK authorization are available.
+        // The stored bearer must reach the transport, which reports offline,
+        // rather than permanently invalidating the location generation.
+        platform.accessToken = null;
+        await server.close(force: true);
+        final offline = (await folders.discover(refresh: true)).single;
+        expect(offline.entry.key, 'before');
+        expect(offline.failure, LocationFailure.offline);
+        expect(folders.scanWarnings, [
+          (source: 'Google Drive', failure: LocationFailure.offline),
+        ]);
 
-          server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-          port = server.port;
-          server.listen((request) => unawaited(handler(request)));
-          listedKey = 'after';
-          // The same service must publish fresh metadata, not hide the warning
-          // while serving its old catalog, and must not need reconnection.
-          final recovered = (await folders.discover(refresh: true)).single;
-          expect(recovered.entry.key, 'after');
-          expect(recovered.failure, isNull);
-          expect(folders.scanWarnings, isEmpty);
+        server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        port = server.port;
+        server.listen((request) => unawaited(handler(request)));
+        listedKey = 'after';
+        // The same service must publish fresh metadata, not hide the warning
+        // while serving its old catalog, and must not need reconnection.
+        final recovered = (await folders.discover(refresh: true)).single;
+        expect(recovered.entry.key, 'after');
+        expect(recovered.failure, isNull);
+        expect(folders.scanWarnings, isEmpty);
 
-          // A real 401 still requires native authorization. Missing permission
-          // remains revoked; a replacement token retries the actual request.
-          rejectExisting = true;
-          final location = await provider.open(grant);
-          await expectLater(
-            location.stat('book'),
-            throwsA(
-              isA<LocationException>().having(
-                (error) => error.failure,
-                'rejected access needs authorization',
-                LocationFailure.revoked,
-              ),
+        // A real 401 still requires native authorization. Missing permission
+        // remains revoked; a replacement token retries the actual request.
+        rejectExisting = true;
+        final location = await provider.open(grant);
+        await expectLater(
+          location.stat('book'),
+          throwsA(
+            isA<LocationException>().having(
+              (error) => error.failure,
+              'rejected access needs authorization',
+              LocationFailure.revoked,
             ),
-          );
-          platform.accessToken = 'renewed-native-token';
-          expect((await location.stat('book')).key, 'book');
-        },
-        createHttpClient: (context) =>
-            _RedirectClient(native.createHttpClient(context), port),
-      );
-    },
-  );
+          ),
+        );
+        platform.accessToken = 'renewed-native-token';
+        expect((await location.stat('book')).key, 'book');
+      },
+      createHttpClient: (context) =>
+          _RedirectClient(native.createHttpClient(context), port),
+    );
+  });
 
   test(
     'setup distinguishes secure-store failure from authorization rejection',
@@ -1681,155 +1663,145 @@ void main() {
     },
   );
 
-  test(
-    'vault/GIS/timeout failures isolate discovery, copies recover, Keep stays offline',
-    () async {
-      final directory = await Directory.systemTemp.createTemp('drive-seams');
-      final store = await Store.open('${directory.path}/library.sqlite3');
-      addTearDown(() async {
-        await store.close();
-        await directory.delete(recursive: true);
-      });
-      final bytes = File(
-        'packages/shosai_core/test/fixtures/sample.epub',
-      ).readAsBytesSync();
-      handler = (request) async {
-        if (request.uri.queryParameters['alt'] == 'media') {
-          request.response.add(bytes);
-          await request.response.close();
-        } else if (request.uri.path == '/drive/v3/files') {
-          _json(request, {
-            'files': [_file('book', size: bytes.length)],
-          });
-        } else {
-          _json(request, _file('book', size: bytes.length));
+  test('vault/GIS/timeout failures isolate discovery, copies recover, Keep stays offline', () async {
+    final directory = await Directory.systemTemp.createTemp('drive-seams');
+    final store = await Store.open('${directory.path}/library.sqlite3');
+    addTearDown(() async {
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+    final bytes = File('packages/shosai_core/test/fixtures/sample.epub')
+        .readAsBytesSync();
+    handler = (request) async {
+      if (request.uri.queryParameters['alt'] == 'media') {
+        request.response.add(bytes);
+        await request.response.close();
+      } else if (request.uri.path == '/drive/v3/files') {
+        _json(request, {
+          'files': [_file('book', size: bytes.length)],
+        });
+      } else {
+        _json(request, _file('book', size: bytes.length));
+      }
+    };
+    final credentials = _Credentials();
+    Object? renewalFailure;
+    var account = 0;
+    final provider = GoogleDriveConnectionProvider(
+      credentials: credentials,
+      authorize: () async => {'access_token': 'account-${account++}'},
+      renew: (credential, {bool force = false}) async {
+        if (credential['access_token'] == 'account-0' &&
+            renewalFailure != null) {
+          throw renewalFailure!;
         }
-      };
-      final credentials = _Credentials();
-      Object? renewalFailure;
-      var account = 0;
-      final provider = GoogleDriveConnectionProvider(
-        credentials: credentials,
-        authorize: () async => {'access_token': 'account-${account++}'},
-        renew: (credential, {bool force = false}) async {
-          if (credential['access_token'] == 'account-0' &&
-              renewalFailure != null) {
-            throw renewalFailure!;
-          }
-          return credential;
-        },
-      );
-      final library = Library(
-        store,
-        managedDirectory: '${directory.path}/books',
-        inspectors: {BookFormat.epub: const EpubInspector()},
-      );
-      final cache = BookFileCache(store, '${directory.path}/cache');
-      final preferences = Preferences(store);
-      final locations = LibraryLocations(store);
-      LibraryFolders open() => LibraryFolders(
-        preferences,
-        library,
-        locations,
-        () async => '${directory.path}/stage',
-        cache,
-        providers: [provider],
-      );
-      await HttpOverrides.runZoned(
-        () async {
-          final folders = open();
-          final first = (await provider.setup('one'))!;
-          final second = (await provider.setup('two'))!;
-          final key = first.configuration['credential']!;
-          await folders.add(first);
-          await folders.add(second);
-          final initial = await folders.discover();
-          expect(initial.length, 2);
-          final saved = credentials.values[key]!;
-          for (final failure in [
-            'read',
-            'write',
-            'malformed',
-            'gis',
-            'timeout',
-          ]) {
-            credentials.values[key] = saved;
-            credentials.readFailures.clear();
-            credentials.writeFailures.clear();
-            renewalFailure = null;
-            switch (failure) {
-              case 'read':
-                credentials.readFailures[key] = PlatformException(
-                  code: 'locked',
-                );
-              case 'write':
-                credentials.writeFailures[key] = PlatformException(
-                  code: 'locked',
-                );
-              case 'malformed':
-                credentials.values[key] = 'not-json';
-              case 'gis':
-                renewalFailure = const GoogleSignInException(
-                  code: GoogleSignInExceptionCode.unknownError,
-                );
-              case 'timeout':
-                renewalFailure = TimeoutException('fixture');
-            }
-            final catalog = await folders.discover(refresh: true);
-            expect(catalog.length, 2, reason: failure);
-            expect(
-              catalog.singleWhere((e) => e.locationId == 'two').failure,
-              isNull,
-            );
-            expect(
-              catalog.singleWhere((e) => e.locationId == 'one').failure,
-              failure == 'malformed'
-                  ? LocationFailure.revoked
-                  : LocationFailure.offline,
-            );
-            expect(folders.scanWarnings.length, 1);
-          }
+        return credential;
+      },
+    );
+    final library = Library(
+      store,
+      managedDirectory: '${directory.path}/books',
+      inspectors: {BookFormat.epub: const EpubInspector()},
+    );
+    final cache = BookFileCache(store, '${directory.path}/cache');
+    final preferences = Preferences(store);
+    final locations = LibraryLocations(store);
+    LibraryFolders open() => LibraryFolders(
+      preferences,
+      library,
+      locations,
+      () async => '${directory.path}/stage',
+      cache,
+      providers: [provider],
+    );
+    await HttpOverrides.runZoned(
+      () async {
+        final folders = open();
+        final first = (await provider.setup('one'))!;
+        final second = (await provider.setup('two'))!;
+        final key = first.configuration['credential']!;
+        await folders.add(first);
+        await folders.add(second);
+        final initial = await folders.discover();
+        expect(initial.length, 2);
+        final saved = credentials.values[key]!;
+        for (final failure in [
+          'read',
+          'write',
+          'malformed',
+          'gis',
+          'timeout',
+        ]) {
           credentials.values[key] = saved;
           credentials.readFailures.clear();
           credentials.writeFailures.clear();
           renewalFailure = null;
-          // Revocation invalidates the core grant generation. Explicitly
-          // reconnect after restoring authorization; retry alone cannot undo it.
-          await folders.add(first);
+          switch (failure) {
+            case 'read':
+              credentials.readFailures[key] = PlatformException(code: 'locked');
+            case 'write':
+              credentials.writeFailures[key] = PlatformException(
+                code: 'locked',
+              );
+            case 'malformed':
+              credentials.values[key] = 'not-json';
+            case 'gis':
+              renewalFailure = const GoogleSignInException(
+                code: GoogleSignInExceptionCode.unknownError,
+              );
+            case 'timeout':
+              renewalFailure = TimeoutException('fixture');
+          }
+          final catalog = await folders.discover(refresh: true);
+          expect(catalog.length, 2, reason: failure);
           expect(
-            (await folders.discover(
-              refresh: true,
-            )).every((e) => e.failure == null),
-            true,
+            catalog.singleWhere((e) => e.locationId == 'two').failure,
+            isNull,
           );
-          final book = await folders.importEntry('one', initial.first.entry);
-          final other = await folders.importEntry('two', initial.last.entry);
           expect(
-            other.id,
-            book.id,
-            reason: 'provider keys never become content identity',
+            catalog.singleWhere((e) => e.locationId == 'one').failure,
+            failure == 'malformed'
+                ? LocationFailure.revoked
+                : LocationFailure.offline,
           );
-          await cache.discardUnkept(book.contentHash, book.format);
-          credentials.readFailures[key] = PlatformException(code: 'locked');
-          expect(
-            await folders.withBookFile(
-              book,
-              (path) => File(path).readAsBytes(),
-            ),
-            bytes,
-          );
-          await folders.setKept(book.id, true);
-          credentials.readFailures[second.configuration['credential']!] =
-              PlatformException(code: 'locked');
-          expect(
-            await open().withBookFile(book, (path) => File(path).readAsBytes()),
-            bytes,
-          );
-          expect((await library.get(book.id))!.keptOnDevice, true);
-        },
-        createHttpClient: (context) =>
-            _RedirectClient(native.createHttpClient(context), server.port),
-      );
-    },
-  );
+          expect(folders.scanWarnings.length, 1);
+        }
+        credentials.values[key] = saved;
+        credentials.readFailures.clear();
+        credentials.writeFailures.clear();
+        renewalFailure = null;
+        // Revocation invalidates the core grant generation. Explicitly
+        // reconnect after restoring authorization; retry alone cannot undo it.
+        await folders.add(first);
+        expect(
+          (await folders.discover(refresh: true))
+              .every((e) => e.failure == null),
+          true,
+        );
+        final book = await folders.importEntry('one', initial.first.entry);
+        final other = await folders.importEntry('two', initial.last.entry);
+        expect(
+          other.id,
+          book.id,
+          reason: 'provider keys never become content identity',
+        );
+        await cache.discardUnkept(book.contentHash, book.format);
+        credentials.readFailures[key] = PlatformException(code: 'locked');
+        expect(
+          await folders.withBookFile(book, (path) => File(path).readAsBytes()),
+          bytes,
+        );
+        await folders.setKept(book.id, true);
+        credentials.readFailures[second.configuration['credential']!] =
+            PlatformException(code: 'locked');
+        expect(
+          await open().withBookFile(book, (path) => File(path).readAsBytes()),
+          bytes,
+        );
+        expect((await library.get(book.id))!.keptOnDevice, true);
+      },
+      createHttpClient: (context) =>
+          _RedirectClient(native.createHttpClient(context), server.port),
+    );
+  });
 }

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_epub/shosai_epub.dart';
@@ -398,11 +398,9 @@ void main() {
     expect(sessions.length, greaterThan(1), reason: 'the resize relaid out');
     final installedSession = sessions.last;
     expect(installedSession.isDisposed, isFalse);
-    expect(
-      sessions.where((session) => !session.isDisposed),
-      [installedSession],
-      reason: 'every replaced session is retired',
-    );
+    expect(sessions.where((session) => !session.isDisposed), [
+      installedSession,
+    ], reason: 'every replaced session is retired');
 
     final start = page.canonicalStart + 2;
     held.complete([
@@ -419,11 +417,9 @@ void main() {
     ]);
     await settleNative(tester);
     expect(tester.takeException(), isNull);
-    expect(
-      painted(tester),
-      [(start, start + 6)],
-      reason: "the document's list survives the superseded relayouts",
-    );
+    expect(painted(tester), [
+      (start, start + 6),
+    ], reason: "the document's list survives the superseded relayouts");
     expect(installedSession.isDisposed, isFalse);
 
     await tester.pumpWidget(const SizedBox());
@@ -739,8 +735,7 @@ void main() {
             '<h1>Long opening</h1>${'<p>The river winds past the old library and into the hills.</p>' * 100}',
         'OPS/Text/two.xhtml': '<h1>Short ending</h1><p>Home again.</p>',
       },
-      nav:
-          '<ol><li><a href="../Text/one.xhtml">Long opening</a></li><li><a href="../Text/two.xhtml">Short ending</a></li></ol>',
+      nav: '<ol><li><a href="../Text/one.xhtml">Long opening</a></li><li><a href="../Text/two.xhtml">Short ending</a></li></ol>',
     );
     final book = openEpubBytes(bytes);
     final total = book.chapters.fold<int>(

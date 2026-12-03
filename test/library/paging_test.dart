@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -312,11 +312,11 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pump();
     await tester.pump();
-    expect(
-      bridge.offsets,
-      [0, 50, 50],
-      reason: 'the paging Retry asks for the page that failed, not page one',
-    );
+    expect(bridge.offsets, [
+      0,
+      50,
+      50,
+    ], reason: 'the paging Retry asks for the page that failed, not page one');
     position.jumpTo(position.maxScrollExtent);
     await tester.pump();
     await tester.pump();

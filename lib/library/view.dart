@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/shosai_core.dart'
@@ -65,19 +65,18 @@ part 'view_list.dart';
 part 'view_navigation.dart';
 part 'view_settings.dart';
 
-typedef ProductReaderBuilder =
-    Widget Function(
-      FlutterBridge bridge,
-      FlutterLibraryBook book,
-      FlutterReaderSettings? settings,
-      String initialPath,
-      int? initialBookId,
-      void Function(String path, int? bookId) locatorChanged,
-      ReaderNoticeReporter noticeReporter,
-      Widget openBooksAction,
-      ReaderDisplaySink displayChanged,
-      ReaderPlaceRequests placeRequests,
-    );
+typedef ProductReaderBuilder = Widget Function(
+  FlutterBridge bridge,
+  FlutterLibraryBook book,
+  FlutterReaderSettings? settings,
+  String initialPath,
+  int? initialBookId,
+  void Function(String path, int? bookId) locatorChanged,
+  ReaderNoticeReporter noticeReporter,
+  Widget openBooksAction,
+  ReaderDisplaySink displayChanged,
+  ReaderPlaceRequests placeRequests,
+);
 
 class ProductShell extends StatefulWidget {
   const ProductShell({
@@ -547,11 +546,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     }
     final shell = _shell.model;
     if (shell.reading) {
-      if (_reader case (
-        final id,
-        _,
-        final requests,
-      ) when id == book.bookId && shell.currentBookId == id) {
+      if (_reader case (final id, _, final requests)
+          when id == book.bookId && shell.currentBookId == id) {
         if (place != null) requests.go(place);
         return;
       }
@@ -984,9 +980,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     final directory = choice == _AddBooksChoice.folderCopy;
     final l10n = AppLocalizations.of(context);
     final paths = directory
-        ? [
-            await getDirectoryPath(confirmButtonText: l10n.importReviewBooks),
-          ].whereType<String>().toList()
+        ? [await getDirectoryPath(confirmButtonText: l10n.importReviewBooks)]
+              .whereType<String>()
+              .toList()
         : (await openFiles(
             acceptedTypeGroups: [
               XTypeGroup(

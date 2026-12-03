@@ -181,9 +181,8 @@ final class DropboxConnectionProvider implements ConnectionProvider {
         'x-www-form-urlencoded',
       );
       request.write(
-        Uri(
-          queryParameters: {'client_id': appKey ?? clientId, ...fields},
-        ).query,
+        Uri(queryParameters: {'client_id': appKey ?? clientId, ...fields})
+            .query,
       );
       final response = await request.close();
       if (response.statusCode == 400 || response.statusCode == 401) {

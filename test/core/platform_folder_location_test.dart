@@ -134,27 +134,24 @@ void main() {
     },
   );
 
-  test(
-    'expected provider failures are typed and invalid ranges never open resources',
-    () async {
-      for (final value in LocationFailure.values) {
-        failure = value.name;
-        await expectLater(
-          location.stat('opaque-id'),
-          throwsA(
-            isA<LocationException>().having(
-              (error) => error.failure,
-              'failure',
-              value,
-            ),
-          ),
-        );
-      }
+  test('expected provider failures are typed and invalid ranges never open resources', () async {
+    for (final value in LocationFailure.values) {
+      failure = value.name;
       await expectLater(
-        location.read('opaque-id', start: 9, end: 3).drain<void>(),
-        throwsA(isA<CoreException>()),
+        location.stat('opaque-id'),
+        throwsA(
+          isA<LocationException>().having(
+            (error) => error.failure,
+            'failure',
+            value,
+          ),
+        ),
       );
-      expect(offset, isNull);
-    },
-  );
+    }
+    await expectLater(
+      location.read('opaque-id', start: 9, end: 3).drain<void>(),
+      throwsA(isA<CoreException>()),
+    );
+    expect(offset, isNull);
+  });
 }

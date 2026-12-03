@@ -146,9 +146,8 @@ final class DocumentSnapshots {
           );
         }
       }
-      final lock = await File(
-        '${staging.path}/$_lockName',
-      ).open(mode: FileMode.append);
+      final lock = await File('${staging.path}/$_lockName')
+          .open(mode: FileMode.append);
       final published =
           '$root/$_published${_basename(staging.path).substring(_staging.length)}';
       try {
@@ -511,10 +510,9 @@ final class OpenDocument {
     this.path, {
     required this.contentHash,
     this.epub,
-    String? snapshot,
-    PdfEngine? pdfEngine,
-  }) : _snapshot = snapshot,
-       _pdfEngine = pdfEngine;
+    this._snapshot,
+    this._pdfEngine,
+  });
 
   final FlutterDocumentSummary summary;
 

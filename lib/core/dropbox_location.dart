@@ -111,9 +111,8 @@ final class DropboxClient {
         cancellation.throwIfCancelled();
         if (response.statusCode == 401 && attempt == 0) continue;
         if (download && start != null && response.statusCode == 416) {
-          final total = RegExp(
-            r'^bytes \*/(\d+)$',
-          ).firstMatch(response.headers.value('content-range') ?? '');
+          final total = RegExp(r'^bytes \*/(\d+)$')
+              .firstMatch(response.headers.value('content-range') ?? '');
           if (total != null && start >= int.parse(total[1]!)) return;
         }
         if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -121,9 +120,8 @@ final class DropboxClient {
         }
         int? expectedBytes;
         if (start != null) {
-          final range = RegExp(
-            r'^bytes (\d+)-(\d+)/(\d+)$',
-          ).firstMatch(response.headers.value('content-range') ?? '');
+          final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
+              .firstMatch(response.headers.value('content-range') ?? '');
           if (response.statusCode != 206 ||
               range == null ||
               int.parse(range[1]!) != start) {

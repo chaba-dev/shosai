@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,9 +36,8 @@ void main() {
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     await Directory(artifacts).create(recursive: true);
-    await File(
-      '$artifacts/$name.png',
-    ).writeAsBytes(bytes!.buffer.asUint8List());
+    await File('$artifacts/$name.png')
+        .writeAsBytes(bytes!.buffer.asUint8List());
   }
 
   Future<void> until(WidgetTester tester, bool Function() ready) async {
@@ -168,9 +167,8 @@ void main() {
       await until(tester, () => epub(tester)!.page.pageIndex > 0);
       // Hide chrome without losing the jump's return point.
       await mouse?.moveTo(const Offset(-1, -1));
-      Focus.of(
-        tester.element(keyed('reader-selection-surface')),
-      ).requestFocus();
+      Focus.of(tester.element(keyed('reader-selection-surface')))
+          .requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(seconds: 4));
@@ -186,9 +184,8 @@ void main() {
           expect(pill.overlaps(tester.getRect(keyed(key))), isFalse);
         }
       }
-      Focus.of(
-        tester.element(keyed('reader-selection-surface')),
-      ).requestFocus();
+      Focus.of(tester.element(keyed('reader-selection-surface')))
+          .requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
       await until(tester, () => epub(tester)!.page.canonicalStart < start);
@@ -352,9 +349,8 @@ void main() {
         final bytes = await frames[i].image.toByteData(
           format: ui.ImageByteFormat.png,
         );
-        await File(
-          '${directory.path}/frames/$i.png',
-        ).writeAsBytes(bytes!.buffer.asUint8List());
+        await File('${directory.path}/frames/$i.png')
+            .writeAsBytes(bytes!.buffer.asUint8List());
         sequence.writeln("file 'frames/$i.png'");
         sequence.writeln(
           'duration ${i + 1 < frames.length ? frames[i + 1].time - frames[i].time : .1}',

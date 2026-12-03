@@ -15,6 +15,11 @@ analyzer:
     - third_party/**
     # Downloaded SDKs and other generated native-build artifacts.
     - target/**
+    - build/**
+    - android/**
+    - ios/**
+    - macos/**
+    - linux/**
 
 linter:
   # The lint rules applied to this project can be customized in the

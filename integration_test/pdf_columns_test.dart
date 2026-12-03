@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,9 +55,8 @@ void main() {
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     await Directory(artifacts).create(recursive: true);
-    await File(
-      '$artifacts/$name.png',
-    ).writeAsBytes(bytes!.buffer.asUint8List());
+    await File('$artifacts/$name.png')
+        .writeAsBytes(bytes!.buffer.asUint8List());
   }
 
   Future<void> until(
@@ -537,160 +536,156 @@ void main() {
       path: Platform.environment['RESNET_PDF'],
     ),
   ]) {
-    testWidgets(
-      '${paper.name}: body scale survives column and page turns',
-      (tester) async {
-        tester.view.physicalSize = const Size(880, 1800);
-        tester.view.devicePixelRatio = 2;
-        tester.view.viewPadding = const FakeViewPadding(top: 118, bottom: 68);
-        addTearDown(tester.view.reset);
-        final directory = await Directory.systemTemp.createTemp('body-scale-');
-        final path = '${directory.path}/${paper.name}.pdf';
-        await File(paper.path!).copy(path);
-        final bridge = await createApplicationBridge(
-          applicationSupportDirectory: () async => directory,
-        );
-        await tester.pumpWidget(
-          ShosaiShell(
-            locale: const Locale('ja'),
-            home: RepaintBoundary(
-              key: captureKey,
-              child: ReaderScreen(
-                bridge: bridge,
-                initialPath: path,
-                initialPlace: ReaderPlace(paper.page),
-                initialSettings: const FlutterReaderSettings(
-                  continuous: false,
-                  theme: 'light',
-                  epubFontSize: 18,
-                  epubLineSpacing: 1.6,
-                  pdfZoom: 0,
-                  pdfFit: FlutterPdfFit.columns,
-                  twoPages: false,
-                  zonesHintDismissed: true,
-                ),
+    testWidgets('${paper.name}: body scale survives column and page turns', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(880, 1800);
+      tester.view.devicePixelRatio = 2;
+      tester.view.viewPadding = const FakeViewPadding(top: 118, bottom: 68);
+      addTearDown(tester.view.reset);
+      final directory = await Directory.systemTemp.createTemp('body-scale-');
+      final path = '${directory.path}/${paper.name}.pdf';
+      await File(paper.path!).copy(path);
+      final bridge = await createApplicationBridge(
+        applicationSupportDirectory: () async => directory,
+      );
+      await tester.pumpWidget(
+        ShosaiShell(
+          locale: const Locale('ja'),
+          home: RepaintBoundary(
+            key: captureKey,
+            child: ReaderScreen(
+              bridge: bridge,
+              initialPath: path,
+              initialPlace: ReaderPlace(paper.page),
+              initialSettings: const FlutterReaderSettings(
+                continuous: false,
+                theme: 'light',
+                epubFontSize: 18,
+                epubLineSpacing: 1.6,
+                pdfZoom: 0,
+                pdfFit: FlutterPdfFit.columns,
+                twoPages: false,
+                zonesHintDismissed: true,
               ),
             ),
           ),
-        );
-        await until(tester, () => raster.evaluate().isNotEmpty);
-        final pdf = await PdfrxPdfEngine().open(path);
-        final geometry = [
-          for (var p = 0; p < pdf.pageCount; p++) await pdf.pageGeometry(p),
-        ];
-        final regions = analyzePdfColumns(geometry);
-        await pdf.dispose();
-        double? bodyScale;
-        var checkedOverflow = false;
-        final bodyPages = <int>{};
-        for (var turn = 0; turn < paper.turns; turn++) {
-          final screen = painting(tester)!.columns!;
-          for (final piece in screen.pieces) {
-            if (regions[piece.page].regions[piece.region].kind !=
-                PdfRegionKind.column) {
-              continue;
-            }
-            bodyScale ??= piece.scale;
-            expect(
-              piece.scale,
-              bodyScale,
-              reason:
-                  '${paper.name}: one body scale, including the first column',
-            );
-            expect(piece.scale, inInclusiveRange(1.65, 1.95));
-            bodyPages.add(piece.page);
+        ),
+      );
+      await until(tester, () => raster.evaluate().isNotEmpty);
+      final pdf = await PdfrxPdfEngine().open(path);
+      final geometry = [
+        for (var p = 0; p < pdf.pageCount; p++) await pdf.pageGeometry(p),
+      ];
+      final regions = analyzePdfColumns(geometry);
+      await pdf.dispose();
+      double? bodyScale;
+      var checkedOverflow = false;
+      final bodyPages = <int>{};
+      for (var turn = 0; turn < paper.turns; turn++) {
+        final screen = painting(tester)!.columns!;
+        for (final piece in screen.pieces) {
+          if (regions[piece.page].regions[piece.region].kind !=
+              PdfRegionKind.column) {
+            continue;
           }
-          expect(tester.getTopLeft(folio).dy, greaterThanOrEqualTo(59));
-          expect(tester.getBottomRight(raster).dy, lessThanOrEqualTo(866));
-          await capture('${paper.name}-body-$turn');
-          if (paper.name == 'thrift' && !checkedOverflow) {
-            final reported = geometry[6].lines.singleWhere(
-              (line) => line.text.contains('libevent and the TFramed'),
-            );
-            final overflow = screen.pieces
-                .where(
-                  (piece) =>
-                      piece.page == 6 && piece.source.contains(reported.bounds),
-                )
-                .firstOrNull;
-            if (overflow != null) {
-              checkedOverflow = true;
-              const viewportWidth = 440 - 2 * 16.0;
-              final right = overflow.fromPage(
-                reported.bounds.right,
-                reported.bounds.bottom,
-              );
-              expect(right.x, greaterThan(viewportWidth + 20));
-              expect(right.x, lessThanOrEqualTo(screen.width));
-              final image = tester.widget<RawImage>(raster).image!;
-              final pixels = (await image.toByteData())!.buffer.asUint8List();
-              final density = image.width / screen.width;
-              final top = overflow
-                  .fromPage(reported.bounds.left, reported.bounds.top)
-                  .y;
-              var trailingInk = 0;
-              for (
-                var y = (top * density).ceil();
-                y < (right.y * density).floor();
-                y++
-              ) {
-                for (
-                  var x = (viewportWidth * density).ceil();
-                  x < (right.x * density).floor();
-                  x++
-                ) {
-                  if (pixels[(y * image.width + x) * 4] < 200) trailingInk++;
-                }
-              }
-              expect(
-                trailingInk,
-                greaterThan(20),
-                reason:
-                    'the reported p7 line retains actual trailing raster ink',
-              );
-              await capture('thrift-overflow-leading');
-              final origin = tester.getTopLeft(raster);
-              await tester.timedDragFrom(
-                Offset(350, origin.dy + 180),
-                const Offset(-200, 0),
-                const Duration(milliseconds: 600),
-              );
-              await tester.pumpAndSettle();
-              expect(
-                painting(tester)!.columns,
-                same(screen),
-                reason: 'revealing overflow must not also turn the page',
-              );
-              expect(tester.getRect(raster).right, closeTo(440 - 16, 1));
-              await capture('thrift-overflow-trailing');
-              await tester.timedDragFrom(
-                Offset(150, origin.dy + 180),
-                const Offset(200, 0),
-                const Duration(milliseconds: 600),
-              );
-              await tester.pumpAndSettle();
-              expect(painting(tester)!.columns, same(screen));
-              expect(tester.getTopLeft(raster).dx, closeTo(origin.dx, 1));
-            }
-          }
-          if (turn + 1 == paper.turns) break;
-          final before = tester.widget<RawImage>(raster).image;
-          await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
-          await until(
-            tester,
-            () => tester.widget<RawImage>(raster).image != before,
+          bodyScale ??= piece.scale;
+          expect(
+            piece.scale,
+            bodyScale,
+            reason: '${paper.name}: one body scale, including the first column',
           );
+          expect(piece.scale, inInclusiveRange(1.65, 1.95));
+          bodyPages.add(piece.page);
         }
-        if (paper.name == 'thrift') expect(checkedOverflow, isTrue);
-        expect(bodyPages, containsAll([paper.page, paper.page + 1]));
-        await tester.pumpWidget(const SizedBox());
-        await tester.pumpAndSettle();
-        await closeApplicationCores();
-        await directory.delete(recursive: true);
-        expect(tester.takeException(), isNull);
-      },
-      skip: paper.path == null,
-    );
+        expect(tester.getTopLeft(folio).dy, greaterThanOrEqualTo(59));
+        expect(tester.getBottomRight(raster).dy, lessThanOrEqualTo(866));
+        await capture('${paper.name}-body-$turn');
+        if (paper.name == 'thrift' && !checkedOverflow) {
+          final reported = geometry[6].lines.singleWhere(
+            (line) => line.text.contains('libevent and the TFramed'),
+          );
+          final overflow = screen.pieces
+              .where(
+                (piece) =>
+                    piece.page == 6 && piece.source.contains(reported.bounds),
+              )
+              .firstOrNull;
+          if (overflow != null) {
+            checkedOverflow = true;
+            const viewportWidth = 440 - 2 * 16.0;
+            final right = overflow.fromPage(
+              reported.bounds.right,
+              reported.bounds.bottom,
+            );
+            expect(right.x, greaterThan(viewportWidth + 20));
+            expect(right.x, lessThanOrEqualTo(screen.width));
+            final image = tester.widget<RawImage>(raster).image!;
+            final pixels = (await image.toByteData())!.buffer.asUint8List();
+            final density = image.width / screen.width;
+            final top = overflow
+                .fromPage(reported.bounds.left, reported.bounds.top)
+                .y;
+            var trailingInk = 0;
+            for (
+              var y = (top * density).ceil();
+              y < (right.y * density).floor();
+              y++
+            ) {
+              for (
+                var x = (viewportWidth * density).ceil();
+                x < (right.x * density).floor();
+                x++
+              ) {
+                if (pixels[(y * image.width + x) * 4] < 200) trailingInk++;
+              }
+            }
+            expect(
+              trailingInk,
+              greaterThan(20),
+              reason: 'the reported p7 line retains actual trailing raster ink',
+            );
+            await capture('thrift-overflow-leading');
+            final origin = tester.getTopLeft(raster);
+            await tester.timedDragFrom(
+              Offset(350, origin.dy + 180),
+              const Offset(-200, 0),
+              const Duration(milliseconds: 600),
+            );
+            await tester.pumpAndSettle();
+            expect(
+              painting(tester)!.columns,
+              same(screen),
+              reason: 'revealing overflow must not also turn the page',
+            );
+            expect(tester.getRect(raster).right, closeTo(440 - 16, 1));
+            await capture('thrift-overflow-trailing');
+            await tester.timedDragFrom(
+              Offset(150, origin.dy + 180),
+              const Offset(200, 0),
+              const Duration(milliseconds: 600),
+            );
+            await tester.pumpAndSettle();
+            expect(painting(tester)!.columns, same(screen));
+            expect(tester.getTopLeft(raster).dx, closeTo(origin.dx, 1));
+          }
+        }
+        if (turn + 1 == paper.turns) break;
+        final before = tester.widget<RawImage>(raster).image;
+        await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+        await until(
+          tester,
+          () => tester.widget<RawImage>(raster).image != before,
+        );
+      }
+      if (paper.name == 'thrift') expect(checkedOverflow, isTrue);
+      expect(bodyPages, containsAll([paper.page, paper.page + 1]));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      await closeApplicationCores();
+      await directory.delete(recursive: true);
+      expect(tester.takeException(), isNull);
+    }, skip: paper.path == null);
   }
 
   testWidgets('body scale after front matter survives jumps and reopen', (
@@ -1518,9 +1513,9 @@ void main() {
                 initialPath:
                     Platform
                         .environment['${scenario.file.toUpperCase()}_PDF'] ??
-                    File(
-                      '$fixtureRoot/pdf-columns/${scenario.file}.pdf',
-                    ).absolute.path,
+                    File('$fixtureRoot/pdf-columns/${scenario.file}.pdf')
+                        .absolute
+                        .path,
                 initialSettings: settings,
               ),
             ),
@@ -2245,9 +2240,10 @@ void main() {
     final namedPages = <int>{};
     var sawRange = false;
     for (var i = 0; i < 40; i++) {
-      final numbers = RegExp(
-        r'\d+',
-      ).allMatches(place()).map((m) => int.parse(m.group(0)!)).toList();
+      final numbers = RegExp(r'\d+')
+          .allMatches(place())
+          .map((m) => int.parse(m.group(0)!))
+          .toList();
       final first = numbers.first;
       final last = numbers.length == 3 ? numbers[1] : first;
       sawRange |= last > first;
@@ -2264,8 +2260,7 @@ void main() {
     expect(
       namedPages,
       containsAll([2, 3, 4, 5, 6, 7, 8]),
-      reason:
-          'Every traversed PDF page must be named, even when it never starts a screen',
+      reason: 'Every traversed PDF page must be named, even when it never starts a screen',
     );
     expect(sawRange, isTrue);
     expect(place(), isNot('page 1 of 8'));
@@ -2493,9 +2488,8 @@ void main() {
         'shosai-columns-figure-',
       );
       final path = '${directory.path}/Figure.pdf';
-      await File(
-        '$fixtureRoot/pdf-columns/content-preservation.pdf',
-      ).copy(path);
+      await File('$fixtureRoot/pdf-columns/content-preservation.pdf')
+          .copy(path);
       final bridge = await createApplicationBridge(
         applicationSupportDirectory: () async => directory,
       );
@@ -2587,9 +2581,8 @@ void main() {
       await until(tester, () => painting(tester)!.columns != pinned);
       // The outer quarters turn pages at once, so double tap the figure in
       // the middle of the screen, where double tap opens detail.
-      final shown = painting(tester)!.columns!.pieces.singleWhere(
-        (piece) => piece.kind == PdfRegionKind.figure,
-      );
+      final shown = painting(tester)!.columns!.pieces
+          .singleWhere((piece) => piece.kind == PdfRegionKind.figure);
       final figureCenter =
           tester.getTopLeft(raster) +
           Offset(shown.left + shown.width / 2, shown.top + shown.height / 2);

@@ -2,9 +2,8 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/shosai_core.dart' show GenreAliasTable;
@@ -241,9 +240,7 @@ class _ShosaiShellState extends State<ShosaiShell> {
         localizationsDelegates: const [
           AppLocalizations.delegate,
           GlobalShadLocalizations.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
         ],
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => ShadAppBuilder(child: child!),

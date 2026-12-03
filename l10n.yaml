@@ -9,3 +9,6 @@ template-arb-file: app_en.arb
 output-localization-file: app_localizations.dart
 output-class: AppLocalizations
 nullable-getter: false
+# Flutter 3.50's generator still emits legacy delegates. The app uses the
+# standalone UI delegates instead. Remove after flutter/flutter#191072 lands.
+header: '// ignore_for_file: deprecated_member_use'

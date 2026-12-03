@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_flutter/core/document_access.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
@@ -96,9 +96,8 @@ class _PdfPasswordDialogState extends State<PdfPasswordDialog> {
                     label: l10n.pdfPasswordLabel,
                     child: ShadInput(
                       controller: _password,
-                      style: ShadTheme.of(
-                        context,
-                      ).textTheme.small.copyWith(fontSize: 13, height: 18 / 13),
+                      style: ShadTheme.of(context).textTheme.small
+                          .copyWith(fontSize: 13, height: 18 / 13),
                       padding: EdgeInsets.symmetric(
                         horizontal: ShosaiTokens.space3,
                         // Include the field's 1 px border in its height.

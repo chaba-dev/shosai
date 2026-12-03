@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -53,9 +53,9 @@ void main() {
   /// Read from the localization scope below `MaterialApp`, so a capture records
   /// the resolved language rather than the requested one (an unsupported
   /// request would otherwise be recorded despite falling back).
-  String renderedLocale(WidgetTester tester) => Localizations.localeOf(
-    tester.element(find.byType(LibraryHeader)),
-  ).toLanguageTag();
+  String renderedLocale(WidgetTester tester) =>
+      Localizations.localeOf(tester.element(find.byType(LibraryHeader)))
+          .toLanguageTag();
 
   Future<HarnessBridge> render(
     WidgetTester tester,

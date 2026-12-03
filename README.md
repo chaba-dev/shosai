@@ -36,7 +36,7 @@ without network access. On iOS, PDFium instead comes from the existing
 checksum-pinned CocoaPods XCFramework, and OpenSSL and SQLite are compiled from
 the pinned sources the macOS development shell supplies.
 
-To use a standalone Flutter SDK (3.41 or newer) and native desktop tools,
+To use a standalone Flutter SDK (3.50.1, matching the repository pin) and native desktop tools,
 install those platform dependencies, then acquire the host native inputs
 without entering the development shell:
 

@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,9 +33,8 @@ void main() {
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     await Directory(directory).create(recursive: true);
-    await File(
-      '$directory/$name.png',
-    ).writeAsBytes(bytes!.buffer.asUint8List());
+    await File('$directory/$name.png')
+        .writeAsBytes(bytes!.buffer.asUint8List());
   }
 
   Future<void> until(WidgetTester tester, bool Function() ready) async {
@@ -88,8 +87,7 @@ void main() {
           'OPS/Text/chapter-2.xhtml':
               '<h1>The walk continues</h1><p>Another quiet place.</p>',
         },
-        nav:
-            '<ol><li><a href="../Text/chapter-1.xhtml">The quiet page</a></li><li><a href="../Text/chapter-2.xhtml">The walk continues</a></li></ol>',
+        nav: '<ol><li><a href="../Text/chapter-1.xhtml">The quiet page</a></li><li><a href="../Text/chapter-2.xhtml">The walk continues</a></li></ol>',
         pageProgression: rtl ? 'rtl' : 'ltr',
         bodyAttributes: variant == 'epub-vertical'
             ? ' style="writing-mode: vertical-rl"'

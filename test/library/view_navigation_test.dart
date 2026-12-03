@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -837,51 +837,42 @@ void main() {
       );
     });
 
-    testWidgets(
-      'the dark cancel action keeps a legible hovered surface',
-      (tester) async {
-        tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
-        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-        final picker = _PickerStub(tester, const ['/books/new.epub']);
-        final bridge = _ControlledBridge();
-        bridge.importCompleter = Completer<FlutterImportReport>();
-        await pumpControlledLibrary(
-          tester,
-          const Size(390, 844),
-          bridge: bridge,
-        );
+    testWidgets('the dark cancel action keeps a legible hovered surface', (
+      tester,
+    ) async {
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final picker = _PickerStub(tester, const ['/books/new.epub']);
+      final bridge = _ControlledBridge();
+      bridge.importCompleter = Completer<FlutterImportReport>();
+      await pumpControlledLibrary(tester, const Size(390, 844), bridge: bridge);
 
-        await tester.tap(headerAction('Add books'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.tap(find.text('Choose files'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.tap(find.text('Import'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(picker.calls, ['openFile']);
-        expect(headerAction('Cancel'), findsOneWidget);
+      await tester.tap(headerAction('Add books'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Choose files'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Import'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(picker.calls, ['openFile']);
+      expect(headerAction('Cancel'), findsOneWidget);
 
-        final hovered = await hoverPaintedSurface(
-          tester,
-          headerAction('Cancel'),
-        );
-        expect(hovered.computeLuminance(), greaterThan(0.5));
+      final hovered = await hoverPaintedSurface(tester, headerAction('Cancel'));
+      expect(hovered.computeLuminance(), greaterThan(0.5));
 
-        bridge.importCompleter!.complete(
-          FlutterImportReport(
-            imported: BigInt.zero,
-            failed: BigInt.zero,
-            cancelled: true,
-            items: const [],
-          ),
-        );
-        await tester.pumpAndSettle();
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.linux),
-    );
+      bridge.importCompleter!.complete(
+        FlutterImportReport(
+          imported: BigInt.zero,
+          failed: BigInt.zero,
+          cancelled: true,
+          items: const [],
+        ),
+      );
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
 
   group('selected state', () {
@@ -1141,120 +1132,112 @@ void main() {
   });
 
   group('operation cancellation', () {
-    testWidgets(
-      'the header cancels an import that is in flight',
-      (tester) async {
-        final picker = _PickerStub(tester, const ['/books/new.epub']);
-        final bridge = _ControlledBridge();
-        bridge.importCompleter = Completer<FlutterImportReport>();
-        await pumpControlledLibrary(
-          tester,
-          const Size(390, 844),
-          bridge: bridge,
-        );
+    testWidgets('the header cancels an import that is in flight', (
+      tester,
+    ) async {
+      final picker = _PickerStub(tester, const ['/books/new.epub']);
+      final bridge = _ControlledBridge();
+      bridge.importCompleter = Completer<FlutterImportReport>();
+      await pumpControlledLibrary(tester, const Size(390, 844), bridge: bridge);
 
-        await tester.tap(headerAction('Add books'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.tap(find.text('Choose files'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.tap(find.text('Import'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(headerAction('Add books'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Choose files'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Import'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-        // The import is in flight with no dialog covering the header, and the
-        // add-books action is the cancel action for it.
-        expect(picker.calls, ['openFile']);
-        expect(bridge.importCalls, 1);
-        expect(headerAction('Cancel'), findsOneWidget);
-        expect(headerAction('Add books'), findsNothing);
-        expect(
-          find.byTooltip('Cancel operation'),
-          findsNothing,
-          reason: 'the import owns the header cancel action',
-        );
+      // The import is in flight with no dialog covering the header, and the
+      // add-books action is the cancel action for it.
+      expect(picker.calls, ['openFile']);
+      expect(bridge.importCalls, 1);
+      expect(headerAction('Cancel'), findsOneWidget);
+      expect(headerAction('Add books'), findsNothing);
+      expect(
+        find.byTooltip('Cancel operation'),
+        findsNothing,
+        reason: 'the import owns the header cancel action',
+      );
 
-        await tester.tap(headerAction('Cancel'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(headerAction('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-        expect(
-          bridge.cancelled,
-          contains(bridge.importCancellations.single),
-          reason: 'the header action cancels the import cancellation token',
-        );
+      expect(
+        bridge.cancelled,
+        contains(bridge.importCancellations.single),
+        reason: 'the header action cancels the import cancellation token',
+      );
 
-        bridge.importCompleter!.complete(
-          FlutterImportReport(
-            imported: BigInt.zero,
-            failed: BigInt.zero,
-            cancelled: true,
-            items: const [],
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(headerAction('Add books'), findsOneWidget);
-        expect(headerAction('Cancel'), findsNothing);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.linux),
-    );
+      bridge.importCompleter!.complete(
+        FlutterImportReport(
+          imported: BigInt.zero,
+          failed: BigInt.zero,
+          cancelled: true,
+          items: const [],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(headerAction('Add books'), findsOneWidget);
+      expect(headerAction('Cancel'), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-    testWidgets(
-      'a Japanese interface labels the import cancel action',
-      (tester) async {
-        final picker = _PickerStub(tester, const ['/books/new.epub']);
-        final bridge = _ControlledBridge();
-        bridge.importCompleter = Completer<FlutterImportReport>();
-        await pumpControlledLibrary(
-          tester,
-          const Size(390, 844),
-          bridge: bridge,
-          locale: const Locale('ja'),
-        );
+    testWidgets('a Japanese interface labels the import cancel action', (
+      tester,
+    ) async {
+      final picker = _PickerStub(tester, const ['/books/new.epub']);
+      final bridge = _ControlledBridge();
+      bridge.importCompleter = Completer<FlutterImportReport>();
+      await pumpControlledLibrary(
+        tester,
+        const Size(390, 844),
+        bridge: bridge,
+        locale: const Locale('ja'),
+      );
 
-        await tester.tap(headerAction('本を追加'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.tap(find.text('ファイルを選択'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.pump(const Duration(milliseconds: 400));
-        await tester.tap(find.text('追加'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(headerAction('本を追加'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('ファイルを選択'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('追加'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-        // The import owns the header action, and that action carries the
-        // catalog's Japanese label rather than the English one.
-        expect(picker.calls, ['openFile']);
-        expect(headerAction('キャンセル'), findsOneWidget);
-        expect(headerAction('Cancel'), findsNothing);
-        expect(headerAction('本を追加'), findsNothing);
+      // The import owns the header action, and that action carries the
+      // catalog's Japanese label rather than the English one.
+      expect(picker.calls, ['openFile']);
+      expect(headerAction('キャンセル'), findsOneWidget);
+      expect(headerAction('Cancel'), findsNothing);
+      expect(headerAction('本を追加'), findsNothing);
 
-        await tester.tap(headerAction('キャンセル'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(
-          bridge.cancelled,
-          contains(bridge.importCancellations.single),
-          reason: 'the Japanese action cancels the import token',
-        );
+      await tester.tap(headerAction('キャンセル'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        bridge.cancelled,
+        contains(bridge.importCancellations.single),
+        reason: 'the Japanese action cancels the import token',
+      );
 
-        bridge.importCompleter!.complete(
-          FlutterImportReport(
-            imported: BigInt.zero,
-            failed: BigInt.zero,
-            cancelled: true,
-            items: const [],
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(headerAction('本を追加'), findsOneWidget);
-        expect(headerAction('キャンセル'), findsNothing);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.linux),
-    );
+      bridge.importCompleter!.complete(
+        FlutterImportReport(
+          imported: BigInt.zero,
+          failed: BigInt.zero,
+          cancelled: true,
+          items: const [],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(headerAction('本を追加'), findsOneWidget);
+      expect(headerAction('キャンセル'), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a load keeps its own cancel action', (tester) async {
       final bridge = _ControlledBridge();

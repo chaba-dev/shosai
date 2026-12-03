@@ -81,9 +81,8 @@ void main() {
       BookFileCache(store, '${root.path}/cache'),
     );
     catalog = createCatalogFixture(Directory('${root.path}/catalog'));
-    bytes = File(
-      'packages/shosai_core/test/fixtures/sample.epub',
-    ).readAsBytesSync();
+    bytes = File('packages/shosai_core/test/fixtures/sample.epub')
+        .readAsBytesSync();
     requests.clear();
     bodies.clear();
     redirects.clear();
@@ -225,9 +224,8 @@ void main() {
     const page = '/www.aozora.gr.jp/cards/000879/files/43016_16836.html';
     const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
     // Work 43016, トロッコ: a Shift_JIS page whose one gaiji reads as text.
-    final torokko = File(
-      'packages/shosai_core/test/fixtures/aozora_43016.html',
-    ).readAsBytesSync();
+    final torokko = File('packages/shosai_core/test/fixtures/aozora_43016.html')
+        .readAsBytesSync();
     // An ASCII page, which Shift_JIS shares, showing one illustration.
     final illustrated =
         '<?xml version="1.0" encoding="Shift_JIS"?>'
@@ -285,9 +283,9 @@ void main() {
       expect(saved.book.path, endsWith('.epub'));
       // Its gaiji needs no image.
       expect(paths(), ['/cards/000879/files/43016_16836.html']);
-      final chapter = openEpubBytes(
-        File(saved.book.path).readAsBytesSync(),
-      ).chapters.single;
+      final chapter = openEpubBytes(File(saved.book.path).readAsBytesSync())
+          .chapters
+          .single;
       expect(chapter.writingMode, EpubWritingMode.verticalRl);
       expect(chapter.canonicalText, contains('石油の匀がしみついていた。'));
       // The same page adds the same bytes, so a second add finds the book.
@@ -306,9 +304,10 @@ void main() {
         '/cards/000879/files/moved/fig1.png',
       ]);
       expect(files(saved.book)['OEBPS/images/0.png'], png);
-      final blocks = openEpubBytes(
-        File(saved.book.path).readAsBytesSync(),
-      ).chapters.single.blocks;
+      final blocks = openEpubBytes(File(saved.book.path).readAsBytesSync())
+          .chapters
+          .single
+          .blocks;
       expect(blocks.whereType<EpubImage>().single.alt, 'A trolley');
     });
 
@@ -537,88 +536,76 @@ void main() {
     );
   }
 
-  test(
-    'Add is content-idempotent, preserves reading state and writes no duplicate to a new destination',
-    () async {
-      final first = await add();
-      expect(first.existing, false);
-      expect(first.book.storageKind, StorageKind.managed);
-      expect(first.book.lastRead, isNull);
-      final original = File(first.book.path).statSync();
-      final target = await connect();
-      final again = await add(location: 'folder');
-      expect(again.existing, true);
-      expect(again.book.id, first.book.id);
-      expect(again.book.lastRead, isNull);
-      expect(File(first.book.path).statSync().modified, original.modified);
-      expect(target.listSync(), isEmpty);
-      expect(
-        root.listSync().where((f) => f.path.contains('/download-')),
-        isEmpty,
-      );
-      expect((await library.page()).books, hasLength(1));
-    },
-  );
+  test('Add is content-idempotent, preserves reading state and writes no duplicate to a new destination', () async {
+    final first = await add();
+    expect(first.existing, false);
+    expect(first.book.storageKind, StorageKind.managed);
+    expect(first.book.lastRead, isNull);
+    final original = File(first.book.path).statSync();
+    final target = await connect();
+    final again = await add(location: 'folder');
+    expect(again.existing, true);
+    expect(again.book.id, first.book.id);
+    expect(again.book.lastRead, isNull);
+    expect(File(first.book.path).statSync().modified, original.modified);
+    expect(target.listSync(), isEmpty);
+    expect(
+      root.listSync().where((f) => f.path.contains('/download-')),
+      isEmpty,
+    );
+    expect((await library.page()).books, hasLength(1));
+  });
 
-  test(
-    'matching preferred filename is adopted without rewriting; a differing collision gets the lowest free suffix',
-    () async {
-      final target = await connect();
-      final source = Directory('${target.path}/Project Gutenberg')
-        ..createSync();
-      final name = 'Pride and Prejudice - Jane Austen.epub';
-      final original = File('${source.path}/$name')..writeAsBytesSync(bytes);
-      final modified = original.statSync().modified;
-      final adopted = await add(location: 'folder');
-      expect(source.listSync(), hasLength(1));
-      expect(original.statSync().modified, modified);
-      expect(adopted.book.located, true);
-      expect(
-        await folders.withBookFile(
-          adopted.book,
-          (path) => File(path).readAsBytes(),
-        ),
-        bytes,
-      );
+  test('matching preferred filename is adopted without rewriting; a differing collision gets the lowest free suffix', () async {
+    final target = await connect();
+    final source = Directory('${target.path}/Project Gutenberg')..createSync();
+    final name = 'Pride and Prejudice - Jane Austen.epub';
+    final original = File('${source.path}/$name')..writeAsBytesSync(bytes);
+    final modified = original.statSync().modified;
+    final adopted = await add(location: 'folder');
+    expect(source.listSync(), hasLength(1));
+    expect(original.statSync().modified, modified);
+    expect(adopted.book.located, true);
+    expect(
+      await folders.withBookFile(
+        adopted.book,
+        (path) => File(path).readAsBytes(),
+      ),
+      bytes,
+    );
 
-      // Another valid EPUB with different bytes (ZIP archive comment).
-      final changed = [...bytes, 120];
-      changed[bytes.length - 2] = 1;
-      bytes = changed;
-      final second = await add(location: 'folder');
-      expect(second.book.id, isNot(adopted.book.id));
-      expect(original.readAsBytesSync(), isNot(bytes));
-      expect(
-        File(
-          '${source.path}/Pride and Prejudice - Jane Austen (2).epub',
-        ).readAsBytesSync(),
-        bytes,
-      );
-      expect(source.listSync(), hasLength(2));
-    },
-  );
+    // Another valid EPUB with different bytes (ZIP archive comment).
+    final changed = [...bytes, 120];
+    changed[bytes.length - 2] = 1;
+    bytes = changed;
+    final second = await add(location: 'folder');
+    expect(second.book.id, isNot(adopted.book.id));
+    expect(original.readAsBytesSync(), isNot(bytes));
+    expect(
+      File('${source.path}/Pride and Prejudice - Jane Austen (2).epub')
+          .readAsBytesSync(),
+      bytes,
+    );
+    expect(source.listSync(), hasLength(2));
+  });
 
-  test(
-    'portable case/normalization collisions are not replaced and a file cannot be treated as a source folder',
-    () async {
-      final target = await connect();
-      File('${target.path}/Project Gutenberg').writeAsStringSync('keep me');
-      final source = Directory('${target.path}/Project Gutenberg (2)')
-        ..createSync();
-      final collision = File(
-        '${source.path}/PRIDE AND PREJUDICE - JANE AUSTEN.EPUB',
-      )..writeAsStringSync('different');
-      final saved = await add(location: 'folder');
-      expect(saved.book.located, true);
-      expect(collision.readAsStringSync(), 'different');
-      expect(
-        File(
-          '${source.path}/Pride and Prejudice - Jane Austen (2).epub',
-        ).readAsBytesSync(),
-        bytes,
-      );
-    },
-  );
+  test('portable case/normalization collisions are not replaced and a file cannot be treated as a source folder', () async {
+    final target = await connect();
+    File('${target.path}/Project Gutenberg').writeAsStringSync('keep me');
+    final source = Directory('${target.path}/Project Gutenberg (2)')
+      ..createSync();
+    final collision = File(
+      '${source.path}/PRIDE AND PREJUDICE - JANE AUSTEN.EPUB',
+    )..writeAsStringSync('different');
+    final saved = await add(location: 'folder');
+    expect(saved.book.located, true);
+    expect(collision.readAsStringSync(), 'different');
+    expect(
+      File('${source.path}/Pride and Prejudice - Jane Austen (2).epub')
+          .readAsBytesSync(),
+      bytes,
+    );
+  });
 
   test(
     'invalid bytes and HTTPS downgrade never publish or admit a book',
@@ -655,9 +642,8 @@ void main() {
           stage.deleteSync();
           final source = Directory('${target.path}/Project Gutenberg')
             ..createSync();
-          File(
-            '${source.path}/Pride and Prejudice - Jane Austen.epub',
-          ).writeAsStringSync('occupied');
+          File('${source.path}/Pride and Prejudice - Jane Austen.epub')
+              .writeAsStringSync('occupied');
         }
         await store.transaction(
           (db) => db.execute(
@@ -694,76 +680,62 @@ void main() {
     );
   }
 
-  test(
-    'Add honors the displayed destination even when it changes before catalog lookup',
-    () async {
-      final target = await connect();
-      for (final name in ['Original', 'Changed']) {
-        Directory('${target.path}/$name').createSync();
-      }
-      await folders.configure(
-        'folder',
-        directory: 'Original',
-        label: 'Original',
-      );
-      final option = (await folders.saveOptions()).locations.single;
-      await folders.configure('folder', directory: 'Changed', label: 'Changed');
-      await expectLater(
-        downloads.add(
-          bookId: '0',
-          sourceId: 'gutenberg',
-          editionId: '0:0',
-          locationId: 'folder',
-          destination: (
-            generation: option.generation,
-            directory: option.connection.directory,
-          ),
-          cancellation: CancellationToken(),
+  test('Add honors the displayed destination even when it changes before catalog lookup', () async {
+    final target = await connect();
+    for (final name in ['Original', 'Changed']) {
+      Directory('${target.path}/$name').createSync();
+    }
+    await folders.configure('folder', directory: 'Original', label: 'Original');
+    final option = (await folders.saveOptions()).locations.single;
+    await folders.configure('folder', directory: 'Changed', label: 'Changed');
+    await expectLater(
+      downloads.add(
+        bookId: '0',
+        sourceId: 'gutenberg',
+        editionId: '0:0',
+        locationId: 'folder',
+        destination: (
+          generation: option.generation,
+          directory: option.connection.directory,
         ),
-        throwsA(isA<CatalogDestinationChanged>()),
-      );
-      expect(Directory('${target.path}/Original').listSync(), isEmpty);
-      expect(Directory('${target.path}/Changed').listSync(), isEmpty);
-      expect((await library.page()).books, isEmpty);
-    },
-  );
+        cancellation: CancellationToken(),
+      ),
+      throwsA(isA<CatalogDestinationChanged>()),
+    );
+    expect(Directory('${target.path}/Original').listSync(), isEmpty);
+    expect(Directory('${target.path}/Changed').listSync(), isEmpty);
+    expect((await library.page()).books, isEmpty);
+  });
 
-  test(
-    'changing the selected directory during download requires reselection and writes nowhere',
-    () async {
-      final target = await connect();
-      for (final name in ['Original', 'Changed']) {
-        Directory('${target.path}/$name').createSync();
-      }
-      await folders.configure(
-        'folder',
-        directory: 'Original',
-        label: 'Original',
-      );
-      wait = Completer<void>();
-      final pending = add(location: 'folder');
-      final failure = expectLater(
-        pending,
-        throwsA(isA<CatalogDestinationChanged>()),
-      );
-      await arrived.future;
-      await folders.configure('folder', directory: 'Changed', label: 'Changed');
-      wait!.complete();
-      await failure;
-      expect(Directory('${target.path}/Original').listSync(), isEmpty);
-      expect(Directory('${target.path}/Changed').listSync(), isEmpty);
-      expect((await library.page()).books, isEmpty);
-      final saved = await add(location: 'folder');
-      expect(
-        await folders.withBookFile(
-          saved.book,
-          (path) => File(path).readAsBytes(),
-        ),
-        bytes,
-      );
-      expect(Directory('${target.path}/Original').listSync(), isEmpty);
-    },
-  );
+  test('changing the selected directory during download requires reselection and writes nowhere', () async {
+    final target = await connect();
+    for (final name in ['Original', 'Changed']) {
+      Directory('${target.path}/$name').createSync();
+    }
+    await folders.configure('folder', directory: 'Original', label: 'Original');
+    wait = Completer<void>();
+    final pending = add(location: 'folder');
+    final failure = expectLater(
+      pending,
+      throwsA(isA<CatalogDestinationChanged>()),
+    );
+    await arrived.future;
+    await folders.configure('folder', directory: 'Changed', label: 'Changed');
+    wait!.complete();
+    await failure;
+    expect(Directory('${target.path}/Original').listSync(), isEmpty);
+    expect(Directory('${target.path}/Changed').listSync(), isEmpty);
+    expect((await library.page()).books, isEmpty);
+    final saved = await add(location: 'folder');
+    expect(
+      await folders.withBookFile(
+        saved.book,
+        (path) => File(path).readAsBytes(),
+      ),
+      bytes,
+    );
+    expect(Directory('${target.path}/Original').listSync(), isEmpty);
+  });
 
   test(
     'gzip transfers validate decoded book bytes rather than wire length',
@@ -776,65 +748,62 @@ void main() {
     },
   );
 
-  test(
-    'unsupported destination items reserve portable names without being read or adopted',
-    () async {
-      final target = await connect();
-      final adapter = _InterceptSave(
-        await FolderLocation.open('folder', target.path),
-        true,
-        occupied: [
-          LocationEntry(
-            key: 'unowned-folder',
-            name: 'Project Gutenberg',
-            isDirectory: true,
-            readable: false,
-          ),
-          LocationEntry(
-            key: 'unsupported-item',
-            name: 'PRIDE AND PREJUDICE - JANE AUSTEN.EPUB',
-            isDirectory: false,
-            size: bytes.length,
-            readable: false,
-          ),
-        ],
-      );
-      await folders.close();
-      folders = LibraryFolders(
-        Preferences(store),
-        library,
-        LibraryLocations(store),
-        () async => '${root.path}/stage',
-        BookFileCache(store, '${root.path}/cache'),
-        providers: [_SaveProvider(adapter)],
-      );
-      final result = await folders.saveDownloadedBook(
-        'packages/shosai_core/test/fixtures/sample.epub',
-        locationId: 'folder',
-        destination: (
-          generation: (await folders.saveOptions()).locations.single.generation,
-          directory: null,
+  test('unsupported destination items reserve portable names without being read or adopted', () async {
+    final target = await connect();
+    final adapter = _InterceptSave(
+      await FolderLocation.open('folder', target.path),
+      true,
+      occupied: [
+        LocationEntry(
+          key: 'unowned-folder',
+          name: 'Project Gutenberg',
+          isDirectory: true,
+          readable: false,
         ),
-        source: 'Project Gutenberg',
-        title: 'Pride and Prejudice',
-        author: 'Jane Austen',
-        format: BookFormat.epub,
-      );
-      expect(
-        File(
-          '${target.path}/Project Gutenberg (2)/Pride and Prejudice - Jane Austen (2).epub',
-        ).readAsBytesSync(),
-        bytes,
-      );
-      expect(
-        await folders.withBookFile(
-          result.book,
-          (path) => File(path).readAsBytes(),
+        LocationEntry(
+          key: 'unsupported-item',
+          name: 'PRIDE AND PREJUDICE - JANE AUSTEN.EPUB',
+          isDirectory: false,
+          size: bytes.length,
+          readable: false,
         ),
-        bytes,
-      );
-    },
-  );
+      ],
+    );
+    await folders.close();
+    folders = LibraryFolders(
+      Preferences(store),
+      library,
+      LibraryLocations(store),
+      () async => '${root.path}/stage',
+      BookFileCache(store, '${root.path}/cache'),
+      providers: [_SaveProvider(adapter)],
+    );
+    final result = await folders.saveDownloadedBook(
+      'packages/shosai_core/test/fixtures/sample.epub',
+      locationId: 'folder',
+      destination: (
+        generation: (await folders.saveOptions()).locations.single.generation,
+        directory: null,
+      ),
+      source: 'Project Gutenberg',
+      title: 'Pride and Prejudice',
+      author: 'Jane Austen',
+      format: BookFormat.epub,
+    );
+    expect(
+      File(
+        '${target.path}/Project Gutenberg (2)/Pride and Prejudice - Jane Austen (2).epub',
+      ).readAsBytesSync(),
+      bytes,
+    );
+    expect(
+      await folders.withBookFile(
+        result.book,
+        (path) => File(path).readAsBytes(),
+      ),
+      bytes,
+    );
+  });
 
   test('saving keeps its 100k-entry budget independent of discovery', () async {
     final target = await connect();
@@ -990,9 +959,8 @@ void main() {
       'are saved at the top of the save location under their cleaned names',
       () async {
         final target = await connect();
-        final pdf = File(
-          'packages/shosai_core/test/fixtures/sample.pdf',
-        ).readAsBytesSync();
+        final pdf = File('packages/shosai_core/test/fixtures/sample.pdf')
+            .readAsBytesSync();
         final report = await folders.saveHandedBooks([
           hand('Notes: Draft?.epub'),
           hand('CON.pdf', pdf),
@@ -1118,27 +1086,23 @@ void main() {
       },
     );
 
-    test(
-      'books already kept privately stay there; without a location new ones go private',
-      () async {
-        final private = await folders.saveHandedBooks([hand('Kept.epub')]);
-        final kept = private.items.single.book!;
-        expect(kept.managed, true);
-        expect(kept.path, endsWith('/books/${kept.contentHash}.epub'));
-        final target = await connect();
-        final again = await folders.saveHandedBooks([hand('Again.epub')]);
-        expect(again.items.single.duplicate, true);
-        expect(again.items.single.book!.id, kept.id);
-        expect(target.listSync(), isEmpty);
-        expect(File(kept.path).readAsBytesSync(), bytes);
-      },
-    );
+    test('books already kept privately stay there; without a location new ones go private', () async {
+      final private = await folders.saveHandedBooks([hand('Kept.epub')]);
+      final kept = private.items.single.book!;
+      expect(kept.managed, true);
+      expect(kept.path, endsWith('/books/${kept.contentHash}.epub'));
+      final target = await connect();
+      final again = await folders.saveHandedBooks([hand('Again.epub')]);
+      expect(again.items.single.duplicate, true);
+      expect(again.items.single.book!.id, kept.id);
+      expect(target.listSync(), isEmpty);
+      expect(File(kept.path).readAsBytesSync(), bytes);
+    });
 
     test('a reused handed path saves each new book on its own', () async {
       final target = await connect();
-      final pdf = File(
-        'packages/shosai_core/test/fixtures/sample.pdf',
-      ).readAsBytesSync();
+      final pdf = File('packages/shosai_core/test/fixtures/sample.pdf')
+          .readAsBytesSync();
       final first = await folders.saveHandedBooks([hand('Notes.pdf', pdf)]);
       final second = await folders.saveHandedBooks([
         hand('Notes.pdf', [...pdf, 10]),
@@ -1201,9 +1165,10 @@ void main() {
     );
 
     test('a damaged private copy is repaired where it is', () async {
-      final kept = (await folders.saveHandedBooks([
-        hand('Kept.epub'),
-      ])).items.single.book!;
+      final kept = (await folders.saveHandedBooks([hand('Kept.epub')]))
+          .items
+          .single
+          .book!;
       File(kept.path).writeAsBytesSync([1, 2, 3, 4, 5, 6, 7]);
       final target = await connect();
       final again = await folders.saveHandedBooks([hand('Kept.epub')]);
@@ -1212,25 +1177,21 @@ void main() {
       expect(target.listSync(), isEmpty);
     });
 
-    test(
-      'a dotted handed name keeps its inner dots and its content decides the format',
-      () async {
-        final target = await connect();
-        final pdf = File(
-          'packages/shosai_core/test/fixtures/sample.pdf',
-        ).readAsBytesSync();
-        final report = await folders.saveHandedBooks(
-          [hand('document', pdf), hand('document-2')],
-          names: ['Paper.epub.pdf', 'Report.v2.epub'],
-        );
-        expect(report.failed, 0);
-        expect(target.listSync().map((e) => e.uri.pathSegments.last).toSet(), {
-          'Paper.epub.pdf',
-          'Report.v2.epub',
-        });
-        expect(File('${target.path}/Paper.epub.pdf').readAsBytesSync(), pdf);
-      },
-    );
+    test('a dotted handed name keeps its inner dots and its content decides the format', () async {
+      final target = await connect();
+      final pdf = File('packages/shosai_core/test/fixtures/sample.pdf')
+          .readAsBytesSync();
+      final report = await folders.saveHandedBooks(
+        [hand('document', pdf), hand('document-2')],
+        names: ['Paper.epub.pdf', 'Report.v2.epub'],
+      );
+      expect(report.failed, 0);
+      expect(target.listSync().map((e) => e.uri.pathSegments.last).toSet(), {
+        'Paper.epub.pdf',
+        'Report.v2.epub',
+      });
+      expect(File('${target.path}/Paper.epub.pdf').readAsBytesSync(), pdf);
+    });
 
     test('a failed file is reported and the rest are still saved', () async {
       final target = await connect();

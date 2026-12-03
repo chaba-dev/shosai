@@ -333,11 +333,10 @@ void main() {
         expect(alignedEnd.canonicalEnd, rawEnd.canonicalEnd);
         expect(alignedEnd.facing != null, lastIsFacing);
       }
-      expect(
-        lastPageParities,
-        {false, true},
-        reason: 'the fixture range exercises both final spread shapes',
-      );
+      expect(lastPageParities, {
+        false,
+        true,
+      }, reason: 'the fixture range exercises both final spread shapes');
     },
   );
 

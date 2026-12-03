@@ -1,7 +1,8 @@
 part of 'controller.dart';
 
-typedef LibraryRemovalConfirmer =
-    Future<bool> Function(FlutterLibraryBook book);
+typedef LibraryRemovalConfirmer = Future<bool> Function(
+  FlutterLibraryBook book,
+);
 typedef LibraryImportPicker = Future<LibraryImportSelection?> Function();
 
 /// Asks the reader to confirm they are 18 or older before adult free books
@@ -15,11 +16,10 @@ enum LibraryConnectionKind { folder, dropbox, googleDrive }
 /// Opens the connections in Settings, starting the given connection when
 /// there is one, or else showing one that must be reconnected.
 typedef LibraryConnectionsManager = void Function(LibraryConnectionKind? start);
-typedef LibraryImportRunner =
-    Future<FlutterImportReport> Function(
-      ShosaiRecords records,
-      BigInt cancellation,
-    );
+typedef LibraryImportRunner = Future<FlutterImportReport> Function(
+  ShosaiRecords records,
+  BigInt cancellation,
+);
 typedef LibraryBookOpener = Future<void> Function(FlutterLibraryBook book);
 typedef LibraryReaderSaveDrainer = Future<void> Function(int bookId);
 typedef LibraryImportAdapterCanceller = void Function();

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1822,9 +1822,8 @@ void main() {
                   .border!
               as Border;
       expect(border.top.width, 2);
-      focusOf(
-        find.byKey(const ValueKey('reader-typography-theme-sepia')),
-      ).requestFocus();
+      focusOf(find.byKey(const ValueKey('reader-typography-theme-sepia')))
+          .requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pump();

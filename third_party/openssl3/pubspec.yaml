@@ -24,8 +24,8 @@ topics:
   - native-assets
 
 dependencies:
-  # hooks 2.0.x still resolves with Flutter 3.41/3.44 stable (meta 1.17/1.18);
-  # 2.1+ needs meta 1.19 (Flutter >= 3.47). Keep the floor at 2.0.
+  # Keep upstream's hooks 2.0-compatible floor; the app lock selects the
+  # version compatible with the pinned Flutter SDK.
   code_assets: '>=1.1.0 <3.0.0'
   crypto: ^3.0.6
   ffi: ^2.1.0
