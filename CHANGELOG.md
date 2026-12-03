@@ -121,6 +121,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Group a creator-less ComicInfo series in one tap (#441)
 - *(sync)* Add RFD 11 key protocol vectors (#448)
 - *(catalog)* Export bounded classification evidence (#451)
+- *(library)* Group books into series by hand (#452)
 
 ### 🐛 Bug Fixes
 
