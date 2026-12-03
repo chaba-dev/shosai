@@ -39,7 +39,7 @@ void main() {
       final archive = CatalogSourceArchive(Directory('${output.path}/rdf'));
       await archive.open();
       final first = (await archive.read('1007'))!['data']['metadata'];
-      expect(first['children'], [
+      expect((first['children'] as List).whereType<Map>(), [
         {
           'name': 'x:new',
           'namespace': 'urn:future',
@@ -86,7 +86,10 @@ void main() {
         utf8.encode('''
 <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
  <metadata><dc:title>Title</dc:title><dc:description>&lt;p&gt;One &lt;i&gt;two&lt;/i&gt;.&lt;/p&gt;</dc:description>
- <meta property="future:field">Retained</meta></metadata><manifest/><spine/>
+ <meta property="future:field">Retained</meta>
+ <dc:description>2 &lt; 3</dc:description>
+ <dc:description>&lt;i&gt;First&lt;/i&gt;
+&lt;i&gt;second&lt;/i&gt;</dc:description></metadata><manifest/><spine/>
 </package>'''),
       );
       final repo = (
@@ -102,10 +105,17 @@ void main() {
       final archive = CatalogSourceArchive(Directory('${root.path}/metadata'));
       await archive.open();
       final data = (await archive.read(repo.name))!['data'];
-      final metadata = data['metadata']['children'][0]['children'] as List;
+      final container = (data['metadata']['children'] as List)
+          .whereType<Map>()
+          .first;
+      final metadata = (container['children'] as List)
+          .whereType<Map>()
+          .toList();
       expect(metadata[1]['children'][0]['name'], 'p');
       expect(metadata[1]['children'][0]['children'][0], 'One ');
       expect(metadata[2]['children'], ['Retained']);
+      expect(metadata[3]['children'], ['2 < 3']);
+      expect(metadata[4]['children'][1], '\n');
       expect(
         await archiveStandardEbooksMetadata(root, [
           repo,
@@ -142,9 +152,16 @@ void main() {
       final root = tempDataDirectory();
       var archive = CatalogSourceArchive(root);
       await archive.open();
-      archive.put('1007', 'old', {'text': 'old'});
       archive.put('7', 'first', {'text': 'kept'});
+      archive.put('1007', 'old', {'text': 'old'});
       final shard = File('${root.path}/007.jsonl');
+      archive = CatalogSourceArchive(root);
+      await archive.open();
+      await archive.compact();
+      expect((await archive.records().toList()).map((r) => r['id']), [
+        '1007',
+        '7',
+      ]);
       shard.writeAsBytesSync([123, 34, 0xe3], mode: FileMode.append);
       archive = CatalogSourceArchive(root);
       await archive.open();
@@ -155,6 +172,24 @@ void main() {
       expect(records.map((r) => r['id']), ['1007', '7']);
       expect(records.map((r) => r['data']['text']), ['replacement', 'kept']);
       expect(archive.length, 2);
+    },
+  );
+
+  test(
+    'read-only cache reads ignore unfinished tails but reject bad commits',
+    () async {
+      final root = tempDataDirectory();
+      final saved = CatalogSourceArchive(root);
+      saved.put('7', 'revision', {'text': 'Complete'});
+      final shard = File('${root.path}/007.jsonl');
+      shard.writeAsBytesSync([123, 34, 0xe3], mode: FileMode.append);
+      final original = shard.readAsBytesSync();
+      final reader = CatalogSourceArchive(root);
+      expect((await reader.records().toList()).single['id'], '7');
+      expect((await reader.read('7'))!['data']['text'], 'Complete');
+      expect(shard.readAsBytesSync(), original);
+      shard.writeAsStringSync('not-json\n', mode: FileMode.write);
+      await expectLater(reader.records().toList(), throwsFormatException);
     },
   );
 }

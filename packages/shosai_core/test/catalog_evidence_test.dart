@@ -39,6 +39,8 @@ void main() {
           })}\n',
         );
       final original = file.readAsBytesSync();
+      file.writeAsBytesSync([123, 34, 0xe3], mode: FileMode.append);
+      final interrupted = file.readAsBytesSync();
       final output = Directory('${root.path}/evidence');
       final result = await buildCatalogEvidence(
         'aozora',
@@ -67,7 +69,8 @@ void main() {
       expect(data['description'], 'A description.');
       expect(data.keys, isNot(contains('text')));
       expect(data.keys, isNot(contains('notes')));
-      expect(file.readAsBytesSync(), original);
+      expect(file.readAsBytesSync(), interrupted);
+      file.writeAsBytesSync(original);
       final before = output
           .listSync()
           .whereType<File>()
@@ -94,9 +97,9 @@ void main() {
       final root = tempDataDirectory();
       final csv = File('${root.path}/feed.csv')
         ..writeAsStringSync(
-          'Text#,Type,Title,Authors,Subjects\n7,Text,Seven,Author,History\n'
-          '8,Text,Eight,Other,Poetry\n9,Text,Nine,Third,Travel\n'
-          '10,Sound,Audio,Fourth,Music\n11,Text,Eleven,Fifth,Poetry\n',
+          'Text#,Type,Title,Authors,Subjects,Unselected\n7,Text,Seven,Author,History,Opaque non-catalog payload\n'
+          '8,Text,Eight,Other,Poetry,\n9,Text,Nine,Third,Travel,\n'
+          '10,Sound,Audio,Fourth,Music,\n11,Text,Eleven,Fifth,Poetry,\n',
         );
       final rdf = File('${root.path}/feed.rdf');
       String feed(String modified) =>
@@ -115,6 +118,7 @@ void main() {
  </p:file></d:hasFormat></p:ebook>
  <p:ebook r:about="ebooks/11"><d:hasFormat><p:file r:about="https://www.gutenberg.org/ebooks/11.txt.utf-8">
  <d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+ <d:extent>0</d:extent><d:modified>2026-01-01</d:modified>
  </p:file></d:hasFormat></p:ebook>
 </r:RDF>''';
       rdf.writeAsStringSync(feed('2026-01-01'));
@@ -145,7 +149,7 @@ void main() {
             'url': 'https://www.gutenberg.org/ebooks/$id.txt.utf-8',
             'mime': 'text/plain; charset=utf-8',
             'size': 0,
-            'modified': null,
+            'modified': id == '11' ? '2026-01-01' : null,
           }),
           {
             'text': id == '8'
@@ -176,6 +180,7 @@ void main() {
       final seven = (await archive.read('7'))!['data'];
       expect(seven['description'], 'A real synopsis.');
       expect(seven['metadata']['Subjects'], 'History');
+      expect(seven['metadata'].containsKey('Unselected'), isFalse);
       expect(seven['opening_status'], 'needs_body_check');
       expect(seven['opening_text'], isNull);
       expect(seven['opening_candidate'], 'Title page ${'春' * 1989}');
@@ -203,6 +208,47 @@ void main() {
       await archiveGutenbergMetadata(csv, rdf, metadata);
       await buildCatalogEvidence('gutenberg', metadata, texts, output);
       expect((await archive.read('7'))!['data']['opening_candidate'], isNull);
+
+      // A matching URL/MIME without an upstream revision is not freshness.
+      rdf.writeAsStringSync(feed(''));
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      saved.put(
+        '7',
+        sourceHash({
+          'url': 'https://www.gutenberg.org/ebooks/7.txt.utf-8',
+          'mime': 'text/plain; charset=utf-8',
+          'size': 9999,
+          'modified': '',
+        }),
+        {
+          'text':
+              '*** START OF THE PROJECT GUTENBERG EBOOK SEVEN ***\nOld body.',
+        },
+      );
+      await buildCatalogEvidence('gutenberg', metadata, texts, output);
+      expect((await archive.read('7'))!['data']['opening_candidate'], isNull);
+
+      rdf.writeAsStringSync(feed('2026-01-01'));
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      saved.put(
+        '7',
+        sourceHash({
+          'url': 'https://www.gutenberg.org/ebooks/7.txt.utf-8',
+          'mime': 'text/plain; charset=utf-8',
+          'size': 9999,
+          'modified': '2026-01-01',
+        }),
+        {
+          'text':
+              '*** START OF THE PROJECT GUTENBERG EBOOK SEVEN ***\n'
+              '${'x' * 1980}\n*** END OF THE PROJECT GUTENBERG EBOOK SEVEN ***\nLicense',
+        },
+      );
+      await buildCatalogEvidence('gutenberg', metadata, texts, output);
+      expect(
+        (await archive.read('7'))!['data']['opening_candidate'],
+        'x' * 1980,
+      );
     },
   );
 
@@ -301,6 +347,114 @@ void main() {
         (await archive.read('author_title'))!['data']['opening_text'],
         isNull,
       );
+      await archiveStandardEbooksMetadata(
+        metadata,
+        [],
+        (_) async => throw StateError('Empty listing'),
+      );
+      expect(
+        (await buildCatalogEvidence(
+          'standardebooks',
+          metadata,
+          texts,
+          output,
+        )).works,
+        0,
+      );
+      expect(await archive.read('author_title'), isNull);
     },
+  );
+
+  test('successful feeds replace membership and remove obsolete evidence', () async {
+    final root = tempDataDirectory();
+    final csv = File('${root.path}/feed.csv')
+      ..writeAsStringSync(
+        'Text#,Type,Title\n7,Text,Seven\n8,Text,Eight\n9,Text,Nine\n',
+      );
+    final rdf = File('${root.path}/feed.rdf');
+    String feed(String body) =>
+        '<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        'xmlns:p="http://www.gutenberg.org/2009/pgterms/">$body</r:RDF>';
+    rdf.writeAsStringSync(
+      feed(
+        '<p:ebook r:about="ebooks/7"><p:marc520>Seven synopsis</p:marc520></p:ebook>'
+        '<p:ebook r:about="ebooks/8"><p:marc520>Old eight synopsis</p:marc520></p:ebook>',
+      ),
+    );
+    final metadata = Directory('${root.path}/metadata');
+    final texts = Directory('${root.path}/texts')..createSync();
+    final output = Directory('${root.path}/evidence');
+    await archiveGutenbergMetadata(csv, rdf, metadata);
+    await buildCatalogEvidence('gutenberg', metadata, texts, output);
+    csv.writeAsStringSync(
+      'Text#,Type,Title\n8,Text,Eight\n9,Sound,Nine\n10,Text,Ten\n',
+    );
+    rdf.writeAsStringSync(
+      feed(
+        '<p:ebook r:about="ebooks/10"><p:marc520>Ten synopsis</p:marc520></p:ebook>',
+      ),
+    );
+    await archiveGutenbergMetadata(csv, rdf, metadata);
+    for (final destination in [output, Directory('${root.path}/fresh')]) {
+      await buildCatalogEvidence('gutenberg', metadata, texts, destination);
+      final records = await CatalogSourceArchive(
+        destination,
+      ).records().toList();
+      expect(records.map((r) => r['id']).toSet(), {'8', '10'});
+      expect(
+        records.singleWhere((r) => r['id'] == '8')['data']['description'],
+        isNull,
+      );
+    }
+    // A failed feed must not publish its incomplete membership.
+    csv.writeAsStringSync('Text#,Type,Title\n7,Text,Seven\ninvalid\n');
+    await expectLater(
+      archiveGutenbergMetadata(csv, rdf, metadata),
+      throwsFormatException,
+    );
+    await buildCatalogEvidence('gutenberg', metadata, texts, output);
+    expect(
+      (await CatalogSourceArchive(
+        output,
+      ).records().toList()).map((r) => r['id']).toSet(),
+      {'8', '10'},
+    );
+  });
+
+  test(
+    'output aliases never change saved inputs or predictable temporary targets',
+    () async {
+      final root = tempDataDirectory();
+      final source = Directory('${root.path}/source')..createSync();
+      File('${source.path}/007.jsonl').writeAsStringSync(
+        '${jsonEncode({'card': 'https://www.aozora.gr.jp/cards/000001/card7.html', 'xhtml': 'https://www.aozora.gr.jp/cards/000001/files/7.html', 'fields': [], 'text': 'A useful opening.'})}\n',
+      );
+      final saved = Directory('${root.path}/saved');
+      CatalogSourceArchive(
+        saved,
+      ).put('7', 'original', {'text': 'Preserve this.'});
+      final input = File('${saved.path}/007.jsonl');
+      input.writeAsBytesSync([123, 34, 0xe3], mode: FileMode.append);
+      final before = input.readAsBytesSync();
+      for (final alias in ['symlink', 'hardlink', 'temporary']) {
+        final output = Directory('${root.path}/$alias')..createSync();
+        final path =
+            '${output.path}/007.jsonl${alias == 'temporary' ? '.new' : ''}';
+        if (alias == 'hardlink') {
+          expect(Process.runSync('ln', [input.path, path]).exitCode, 0);
+        } else {
+          Link(path).createSync(input.path);
+        }
+        await buildCatalogEvidence('aozora', source, saved, output);
+        expect(input.readAsBytesSync(), before, reason: alias);
+        expect(
+          (await CatalogSourceArchive(
+            output,
+          ).read('7'))!['data']['opening_text'],
+          'A useful opening.',
+        );
+      }
+    },
+    skip: Platform.isWindows,
   );
 }

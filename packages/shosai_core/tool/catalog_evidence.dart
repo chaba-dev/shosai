@@ -45,7 +45,7 @@ const _opfDc = 'http://purl.org/dc/elements/1.1/';
 const _epub = 'http://www.idpf.org/2007/ops';
 
 String _clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
-String _opening(String text) {
+String _opening(String text, {int limit = _openingCharacters}) {
   // Stop at the bound instead of normalizing the rest of a saved full book.
   final points = <int>[];
   var space = false;
@@ -56,10 +56,10 @@ String _opening(String text) {
     }
     if (space) {
       points.add(32);
-      if (points.length == _openingCharacters) break;
+      if (points.length == limit) break;
     }
     points.add(point);
-    if (points.length == _openingCharacters) break;
+    if (points.length == limit) break;
     space = false;
   }
   return String.fromCharCodes(points);
@@ -140,6 +140,7 @@ buildCatalogEvidence(
   }
   final archive = CatalogSourceArchive(output);
   await archive.open();
+  final ids = <String>{};
   var works = 0, written = 0, descriptions = 0, openings = 0, starts = 0;
   final records = switch (source) {
     'aozora' => _aozora(metadata),
@@ -147,6 +148,7 @@ buildCatalogEvidence(
     _ => _standardEbooks(metadata, savedTexts),
   };
   await for (final record in records) {
+    ids.add(record.id);
     works++;
     final data = record.data;
     final description = data['description'] as String?;
@@ -157,7 +159,16 @@ buildCatalogEvidence(
       written++;
     }
   }
-  if (works == 0) throw const FormatException('No source metadata');
+  if (works == 0 &&
+      !CatalogSourceArchive(
+        Directory(
+          p.join(metadata.path, source == 'gutenberg' ? 'csv' : 'metadata'),
+        ),
+      ).hasActiveIds) {
+    throw const FormatException('No source metadata');
+  }
+  // Only a completed enumeration can remove records from previous exports.
+  archive.retainIds(ids);
   await archive.compact();
   return (
     works: works,
@@ -180,11 +191,7 @@ Stream<_Evidence> _aozora(Directory directory) async* {
           .toList()
         ..sort((a, b) => a.path.compareTo(b.path));
   for (final file in files) {
-    await for (final line
-        in file
-            .openRead()
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())) {
+    await for (final line in readCatalogLines(file)) {
       final row = jsonDecode(line) as Map;
       final card = row['card'] as String;
       final id = RegExp(r'/card([1-9][0-9]*)\.html$').firstMatch(card)?[1];
@@ -232,9 +239,24 @@ Stream<_Evidence> _gutenberg(Directory directory, Directory saved) async* {
   final fields = <String, Map>{};
   await for (final record in CatalogSourceArchive(
     Directory(p.join(directory.path, 'csv')),
-  ).records()) {
+  ).records(activeOnly: true)) {
     final data = record['data']['fields'] as Map;
-    if (data['Type'] == 'Text') fields[record['id'] as String] = data;
+    if (data['Type'] == 'Text') {
+      fields[record['id'] as String] = {
+        for (final name in const [
+          'Text#',
+          'Type',
+          'Issued',
+          'Title',
+          'Language',
+          'Authors',
+          'Subjects',
+          'LoCC',
+          'Bookshelves',
+        ])
+          if (data.containsKey(name)) name: data[name],
+      };
+    }
   }
   // Read large saved shards once, retaining only bounded candidates in memory.
   final starts = <String, ({String input, String text, Map provenance})>{};
@@ -269,10 +291,15 @@ Stream<_Evidence> _gutenberg(Directory directory, Directory saved) async* {
       }
       offset += nested.end;
     }
-    var opening = _opening(text.substring(offset));
-    // Look only inside the bounded opening; a footer beyond it is irrelevant.
+    // Normalize enough lookahead to recognize a footer whose first characters
+    // fall within the retained opening, even if its marker crosses the bound.
+    var opening = _opening(
+      text.substring(offset),
+      limit: _openingCharacters + 80,
+    );
     final end = endMarker.firstMatch(opening);
     if (end != null) opening = opening.substring(0, end.start).trimRight();
+    opening = _opening(opening);
     if (opening.isNotEmpty) {
       starts[record['id'] as String] = (
         input: record['input'] as String,
@@ -283,7 +310,7 @@ Stream<_Evidence> _gutenberg(Directory directory, Directory saved) async* {
   }
   await for (final record in CatalogSourceArchive(
     Directory(p.join(directory.path, 'rdf')),
-  ).records()) {
+  ).records(activeOnly: true)) {
     final id = record['id'] as String;
     final csv = fields.remove(id);
     if (csv == null) continue;
@@ -293,14 +320,19 @@ Stream<_Evidence> _gutenberg(Directory directory, Directory saved) async* {
     final current = <String>{
       for (final format in _elements(metadata, 'hasFormat', _dc))
         for (final file in _elements(format, 'file', _pg))
-          sourceHash({
-            'url': _attribute(file, 'about', _rdf),
-            'mime': _values(file, 'format', _dc).firstOrNull ?? '',
-            'size':
-                int.tryParse(_values(file, 'extent', _dc).firstOrNull ?? '') ??
-                0,
-            'modified': _values(file, 'modified', _dc).firstOrNull,
-          }),
+          // A URL and MIME type cannot distinguish a replacement at that URL.
+          for (final modified in _values(file, 'modified', _dc).take(1))
+            if (DateTime.tryParse(modified) != null)
+              sourceHash({
+                'url': _attribute(file, 'about', _rdf),
+                'mime': _values(file, 'format', _dc).firstOrNull ?? '',
+                'size':
+                    int.tryParse(
+                      _values(file, 'extent', _dc).firstOrNull ?? '',
+                    ) ??
+                    0,
+                'modified': modified,
+              }),
     };
     final candidate = start != null && current.contains(start.input)
         ? start
@@ -383,7 +415,7 @@ Stream<_Evidence> _standardEbooks(Directory directory, Directory saved) async* {
   }
   await for (final record in CatalogSourceArchive(
     Directory(p.join(directory.path, 'metadata')),
-  ).records()) {
+  ).records(activeOnly: true)) {
     final id = record['id'] as String;
     final data = record['data'] as Map;
     final package = data['metadata'] as Map;

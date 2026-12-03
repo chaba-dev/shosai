@@ -15,6 +15,7 @@ final class CatalogSourceArchive {
   final Directory directory;
   final _inputs = <String, String>{};
   final _touched = <String>{};
+  final _owned = <String>{};
   static const version = 1;
   static final _head = RegExp(
     r'^\{"id":("(?:[^"\\]|\\.)*"),"input":("(?:[^"\\]|\\.)*"),"version":1,',
@@ -36,47 +37,55 @@ final class CatalogSourceArchive {
         continue;
       }
       final source = file as File;
-      // An interrupted append may leave a partial UTF-8 codepoint or JSON
-      // record. Remove only that unfinished tail, never complete records.
-      final handle = source.openSync(mode: FileMode.append);
-      try {
-        var end = handle.lengthSync();
-        while (end > 0) {
-          final start = end > 65536 ? end - 65536 : 0;
-          handle.setPositionSync(start);
-          final bytes = handle.readSync(end - start);
-          final newline = bytes.lastIndexOf(10);
-          if (newline >= 0) {
-            handle.truncateSync(start + newline + 1);
-            break;
-          }
-          end = start;
-          if (end == 0) handle.truncateSync(0);
-        }
-      } finally {
-        handle.closeSync();
+      if (_committedLength(source) != source.lengthSync()) {
+        _touched.add(p.basename(file.path));
       }
-      await for (final line in _lines(source)) {
+      String? previous;
+      await for (final line in readCatalogLines(source)) {
         final head = _head.firstMatch(line);
         if (head == null) throw FormatException('Invalid source: ${file.path}');
         final id = jsonDecode(head[1]!) as String;
         if (_shard(id) != p.basename(file.path)) {
           throw FormatException('Source $id is in the wrong shard');
         }
-        if (_inputs.containsKey(id)) _touched.add(p.basename(file.path));
+        if (_inputs.containsKey(id) ||
+            (previous != null && previous.compareTo(id) >= 0)) {
+          _touched.add(p.basename(file.path));
+        }
         _inputs[id] = jsonDecode(head[2]!) as String;
+        previous = id;
       }
     }
   }
 
   bool contains(String id, String input) => _inputs[id] == input;
   int get length => _inputs.length;
+  bool get hasActiveIds =>
+      File(p.join(directory.path, 'active.json')).existsSync();
+
+  /// Publish membership only after a complete successful upstream listing.
+  /// Old source records remain cached, but no longer participate in projections.
+  void setActiveIds(Set<String> ids) {
+    final sorted = ids.toList()..sort();
+    final file = File(p.join(directory.path, 'active.json'));
+    final contents = '${jsonEncode(sorted)}\n';
+    if (file.existsSync() && file.readAsStringSync() == contents) return;
+    _replace(file, (next) => next.writeAsStringSync(contents, flush: true));
+  }
+
+  /// Derived evidence is an exact projection, not a historical source cache.
+  void retainIds(Set<String> ids) {
+    for (final id in _inputs.keys.where((id) => !ids.contains(id)).toList()) {
+      _inputs.remove(id);
+      _touched.add(_shard(id));
+    }
+  }
 
   Future<Map<String, dynamic>?> read(String id) async {
     final file = File(p.join(directory.path, _shard(id)));
     if (!file.existsSync()) return null;
     Map<String, dynamic>? found;
-    await for (final line in _lines(file)) {
+    await for (final line in readCatalogLines(file)) {
       final match = _head.firstMatch(line);
       if (match != null && jsonDecode(match[1]!) == id) {
         found = jsonDecode(line) as Map<String, dynamic>;
@@ -85,8 +94,21 @@ final class CatalogSourceArchive {
     return found;
   }
 
-  Stream<Map<String, dynamic>> records() async* {
+  Stream<Map<String, dynamic>> records({bool activeOnly = false}) async* {
     if (!directory.existsSync()) return;
+    // Legacy one-pass caches predate membership manifests. Subsequent complete
+    // collections publish a manifest rather than deleting historical bytes.
+    final active = activeOnly && hasActiveIds
+        ? (jsonDecode(
+                    File(
+                      p.join(directory.path, 'active.json'),
+                    ).readAsStringSync(),
+                  )
+                  as List)
+              .cast<String>()
+              .toSet()
+        : null;
+    if (active != null && active.isEmpty) return;
     final files =
         directory
             .listSync()
@@ -96,9 +118,10 @@ final class CatalogSourceArchive {
           ..sort((a, b) => a.path.compareTo(b.path));
     for (final file in files) {
       final latest = <String, Map<String, dynamic>>{};
-      await for (final line in _lines(file)) {
+      await for (final line in readCatalogLines(file)) {
         final record = jsonDecode(line) as Map<String, dynamic>;
-        latest[record['id'] as String] = record;
+        final id = record['id'] as String;
+        if (active == null || active.contains(id)) latest[id] = record;
       }
       yield* Stream.fromIterable(latest.values);
     }
@@ -108,6 +131,31 @@ final class CatalogSourceArchive {
     if (contains(id, input)) return false;
     directory.createSync(recursive: true);
     final shard = _shard(id);
+    if (!_owned.contains(shard)) {
+      final file = File(p.join(directory.path, shard));
+      // Detach pre-existing hardlinks/symlinks before any append or tail repair.
+      _replace(file, (next) {
+        if (!file.existsSync()) return;
+        final input = file.openSync();
+        final output = next.openSync(mode: FileMode.write);
+        try {
+          var remaining = _committedLength(file);
+          while (remaining > 0) {
+            final bytes = input.readSync(remaining > 65536 ? 65536 : remaining);
+            if (bytes.isEmpty) {
+              throw const FileSystemException('Source changed during copy');
+            }
+            output.writeFromSync(bytes);
+            remaining -= bytes.length;
+          }
+          output.flushSync();
+        } finally {
+          input.closeSync();
+          output.closeSync();
+        }
+      });
+      _owned.add(shard);
+    }
     File(p.join(directory.path, shard)).writeAsStringSync(
       '${jsonEncode({'id': id, 'input': input, 'version': version, 'data': data})}\n',
       mode: FileMode.append,
@@ -122,30 +170,72 @@ final class CatalogSourceArchive {
     for (final shard in _touched) {
       final file = File(p.join(directory.path, shard));
       final latest = <String, String>{};
-      await for (final line in _lines(file)) {
+      await for (final line in readCatalogLines(file)) {
         final head = _head.firstMatch(line);
         if (head == null) throw FormatException('Invalid source: ${file.path}');
         // Validate complete JSON before replacing an existing shard.
         jsonDecode(line);
-        latest[jsonDecode(head[1]!) as String] = line;
+        final id = jsonDecode(head[1]!) as String;
+        if (_inputs.containsKey(id)) latest[id] = line;
       }
       final keys = latest.keys.toList()..sort();
-      final next = File('${file.path}.new').openWrite();
-      try {
-        for (final id in keys) {
-          next.writeln(latest[id]);
-        }
-        await next.flush();
-      } finally {
-        await next.close();
+      if (keys.isEmpty) {
+        file.deleteSync();
+        _owned.remove(shard);
+        continue;
       }
-      File('${file.path}.new').renameSync(file.path);
+      _replace(file, (next) {
+        final handle = next.openSync(mode: FileMode.write);
+        try {
+          for (final id in keys) {
+            handle.writeStringSync('${latest[id]}\n');
+          }
+          handle.flushSync();
+        } finally {
+          handle.closeSync();
+        }
+      });
+      _owned.add(shard);
     }
     _touched.clear();
   }
 
-  Stream<String> _lines(File file) =>
-      file.openRead().transform(utf8.decoder).transform(const LineSplitter());
+  void _replace(File file, void Function(File) write) {
+    directory.createSync(recursive: true);
+    final temporary = directory.createTempSync('.write-');
+    try {
+      final next = File(p.join(temporary.path, 'record'))
+        ..createSync(exclusive: true);
+      write(next);
+      next.renameSync(file.path);
+    } finally {
+      temporary.deleteSync(recursive: true);
+    }
+  }
+}
+
+/// Writers commit a record with LF. Ignore an interrupted tail, including a
+/// partial UTF-8 character, without modifying input or tolerating bad full rows.
+Stream<String> readCatalogLines(File file) => file
+    .openRead(0, _committedLength(file))
+    .transform(utf8.decoder)
+    .transform(const LineSplitter());
+
+int _committedLength(File file) {
+  final handle = file.openSync();
+  try {
+    var end = handle.lengthSync();
+    while (end > 0) {
+      final start = end > 65536 ? end - 65536 : 0;
+      handle.setPositionSync(start);
+      final newline = handle.readSync(end - start).lastIndexOf(10);
+      if (newline >= 0) return start + newline + 1;
+      end = start;
+    }
+    return 0;
+  } finally {
+    handle.closeSync();
+  }
 }
 
 String sourceHash(Object data) =>
@@ -158,12 +248,20 @@ Map<String, Object?> sourceXml(XmlElement element) {
   final description =
       element.localName == 'description' &&
       element.namespaceUri == 'http://purl.org/dc/elements/1.1/';
-  final children = description && element.innerText.contains('<')
-      ? XmlDocumentFragment.parse(
-          element.innerText,
-          entityMapping: const XmlDefaultEntityMapping.html5(),
-        ).children
-      : element.children;
+  Iterable<XmlNode> children = element.children;
+  if (description &&
+      !element.children.any((node) => node is XmlElement) &&
+      element.innerText.contains('<')) {
+    try {
+      children = XmlDocumentFragment.parse(
+        element.innerText,
+        entityMapping: const XmlDefaultEntityMapping.html5(),
+      ).children;
+    } on XmlException {
+      // A valid text description such as "2 < 3" is not escaped XHTML.
+      children = element.children;
+    }
+  }
   return {
     'name': element.name.qualified,
     'namespace': element.namespaceUri,
@@ -179,8 +277,7 @@ Map<String, Object?> sourceXml(XmlElement element) {
       for (final child in children)
         if (child is XmlElement)
           sourceXml(child)
-        else if ((child is XmlText || child is XmlCDATA) &&
-            (child.value!.trim().isNotEmpty || child.value == ' '))
+        else if (child is XmlText || child is XmlCDATA)
           child.value,
     ],
   };

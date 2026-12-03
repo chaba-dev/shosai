@@ -70,6 +70,7 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
   await rdfArchive.open();
   List<String>? header;
   var rows = 0;
+  final csvIds = <String>{};
   await for (final row in readGutenbergCsv(csv)) {
     if (header == null) {
       if (!row.contains('Text#') || row.toSet().length != row.length) {
@@ -87,11 +88,14 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
       throw FormatException('Invalid Gutenberg ID: $id');
     }
     csvArchive.put(id, sourceHash(data), {'fields': data});
+    csvIds.add(id);
     rows++;
   }
   if (rows == 0) throw const FormatException('Empty Gutenberg CSV');
   await csvArchive.compact();
+  csvArchive.setActiveIds(csvIds);
   var ebooks = 0;
+  final rdfIds = <String>{};
   await for (final ebook in readGutenbergRdf(rdf)) {
     final about = ebook.getAttribute('about', namespaceUri: _rdf);
     final match = RegExp(r'^ebooks/([1-9][0-9]*)$').firstMatch(about ?? '');
@@ -102,10 +106,12 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
       'metadata': sourceXml(ebook),
     };
     rdfArchive.put(id, sourceHash(data), data);
+    rdfIds.add(id);
     ebooks++;
   }
   if (ebooks == 0) throw const FormatException('Empty Gutenberg RDF');
   await rdfArchive.compact();
+  rdfArchive.setActiveIds(rdfIds);
   return (csv: rows, rdf: ebooks);
 }
 
@@ -147,6 +153,7 @@ Future<int> archiveStandardEbooksMetadata(
     });
   }
   await archive.compact();
+  archive.setActiveIds({for (final repo in repositories) repo.name});
   return repositories.length;
 }
 
