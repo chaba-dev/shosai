@@ -102,8 +102,8 @@ List<String> _values(Map node, String name, String namespace) => [
     if (_clean(_text(child)).isNotEmpty) _clean(_text(child)),
 ];
 
-/// Inputs stay read-only, including interrupted tails: unlike a writable cache,
-/// opening a saved dataset must not truncate or compact somebody's source.
+/// Source payloads stay read-only, including interrupted tails. The empty lock
+/// sidecar coordinates readers and collectors without truncating source data.
 Future<
   ({
     int works,
@@ -123,7 +123,6 @@ buildCatalogEvidence(
   if (!{'aozora', 'gutenberg', 'standardebooks'}.contains(source)) {
     throw ArgumentError.value(source, 'source');
   }
-  CatalogSourceArchive(metadata).requireComplete();
   String canonical(Directory directory) => directory.existsSync()
       ? directory.resolveSymbolicLinksSync()
       : p.join(
@@ -156,46 +155,65 @@ buildCatalogEvidence(
       }
     }
   }
-  final archive = CatalogSourceArchive(output);
-  await archive.open();
-  final ids = <String>{};
-  var works = 0, written = 0, descriptions = 0, openings = 0, starts = 0;
-  final records = switch (source) {
-    'aozora' => _aozora(metadata),
-    'gutenberg' => _gutenberg(metadata, savedTexts),
-    _ => _standardEbooks(metadata, savedTexts),
-  };
-  await for (final record in records) {
-    ids.add(record.id);
-    works++;
-    final data = record.data;
-    final description = data['description'] as String?;
-    if (description != null && description.isNotEmpty) descriptions++;
-    if (data['opening_text'] != null) openings++;
-    if (data['opening_candidate'] != null) starts++;
-    if (archive.put(record.id, sourceHash({'policy': 1, 'data': data}), data)) {
-      written++;
+  final collection = CatalogSourceArchive(metadata);
+  return collection.withLock(() async {
+    collection.requireComplete(source);
+    if (source == 'gutenberg' &&
+        CatalogSourceArchive(
+              Directory(p.join(metadata.path, 'csv')),
+            ).hasActiveIds !=
+            CatalogSourceArchive(
+              Directory(p.join(metadata.path, 'rdf')),
+            ).hasActiveIds) {
+      throw const FormatException(
+        'Incomplete Gutenberg membership manifest pair',
+      );
     }
-  }
-  if (works == 0 &&
-      !CatalogSourceArchive(
-        Directory(
-          p.join(metadata.path, source == 'gutenberg' ? 'csv' : 'metadata'),
-        ),
-      ).hasActiveIds) {
-    throw const FormatException('No source metadata');
-  }
-  // Only a completed enumeration can remove records from previous exports.
-  archive.retainIds(ids);
-  await archive.compact();
-  return (
-    works: works,
-    written: written,
-    reused: works - written,
-    descriptions: descriptions,
-    openings: openings,
-    unverifiedStarts: starts,
-  );
+    final archive = CatalogSourceArchive(output);
+    await archive.open();
+    final ids = <String>{};
+    var works = 0, written = 0, descriptions = 0, openings = 0, starts = 0;
+    final records = switch (source) {
+      'aozora' => _aozora(metadata),
+      'gutenberg' => _gutenberg(metadata, savedTexts),
+      _ => _standardEbooks(metadata, savedTexts),
+    };
+    await for (final record in records) {
+      ids.add(record.id);
+      works++;
+      final data = record.data;
+      final description = data['description'] as String?;
+      if (description != null && description.isNotEmpty) descriptions++;
+      if (data['opening_text'] != null) openings++;
+      if (data['opening_candidate'] != null) starts++;
+      if (archive.put(
+        record.id,
+        sourceHash({'policy': 1, 'data': data}),
+        data,
+      )) {
+        written++;
+      }
+    }
+    if (works == 0 &&
+        !CatalogSourceArchive(
+          Directory(
+            p.join(metadata.path, source == 'gutenberg' ? 'csv' : 'metadata'),
+          ),
+        ).hasActiveIds) {
+      throw const FormatException('No source metadata');
+    }
+    // Only a completed enumeration can remove records from previous exports.
+    archive.retainIds(ids);
+    await archive.compact();
+    return (
+      works: works,
+      written: written,
+      reused: works - written,
+      descriptions: descriptions,
+      openings: openings,
+      unverifiedStarts: starts,
+    );
+  });
 }
 
 typedef _Evidence = ({String id, Map<String, Object?> data});

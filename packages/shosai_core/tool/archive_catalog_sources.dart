@@ -69,60 +69,62 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
     Directory(p.join(output.path, 'rdf')),
   );
   final collection = CatalogSourceArchive(output);
-  await csvArchive.open();
-  await rdfArchive.open();
-  List<String>? header;
-  var rows = 0;
-  final csvIds = <String>{};
-  await for (final row in readGutenbergCsv(csv)) {
-    if (header == null) {
-      if (!row.contains('Text#') ||
-          !row.contains('Type') ||
-          row.toSet().length != row.length) {
-        throw const FormatException('Invalid Gutenberg CSV header');
+  return collection.withLock(() async {
+    await csvArchive.open();
+    await rdfArchive.open();
+    List<String>? header;
+    var rows = 0;
+    final csvIds = <String>{};
+    await for (final row in readGutenbergCsv(csv)) {
+      if (header == null) {
+        if (!row.contains('Text#') ||
+            !row.contains('Type') ||
+            row.toSet().length != row.length) {
+          throw const FormatException('Invalid Gutenberg CSV header');
+        }
+        header = row;
+        collection.beginCollection('gutenberg');
+        continue;
       }
-      header = row;
-      collection.beginCollection();
-      continue;
+      if (row.length != header.length) {
+        throw const FormatException('Invalid CSV row');
+      }
+      final data = {for (var i = 0; i < row.length; i++) header[i]: row[i]};
+      final id = data['Text#']!;
+      if (data['Type']!.trim().isEmpty) {
+        throw FormatException('Missing Gutenberg Type: $id');
+      }
+      if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id)) {
+        throw FormatException('Invalid Gutenberg ID: $id');
+      }
+      csvArchive.put(id, sourceHash(data), {'fields': data});
+      csvIds.add(id);
+      rows++;
     }
-    if (row.length != header.length) {
-      throw const FormatException('Invalid CSV row');
+    if (rows == 0) throw const FormatException('Empty Gutenberg CSV');
+    await csvArchive.compact();
+    csvArchive.setActiveIds(csvIds);
+    var ebooks = 0;
+    final rdfIds = <String>{};
+    await for (final ebook in readGutenbergRdf(rdf)) {
+      final about = ebook.getAttribute('about', namespaceUri: _rdf);
+      final match = RegExp(r'^ebooks/([1-9][0-9]*)$').firstMatch(about ?? '');
+      if (match == null) throw FormatException('Invalid RDF ebook ID: $about');
+      final id = match[1]!;
+      final data = <String, Object?>{
+        'url': 'https://www.gutenberg.org/ebooks/$id',
+        'metadata': sourceXml(ebook),
+      };
+      rdfArchive.put(id, sourceHash(data), data);
+      rdfIds.add(id);
+      ebooks++;
     }
-    final data = {for (var i = 0; i < row.length; i++) header[i]: row[i]};
-    final id = data['Text#']!;
-    if (data['Type']!.trim().isEmpty) {
-      throw FormatException('Missing Gutenberg Type: $id');
-    }
-    if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id)) {
-      throw FormatException('Invalid Gutenberg ID: $id');
-    }
-    csvArchive.put(id, sourceHash(data), {'fields': data});
-    csvIds.add(id);
-    rows++;
-  }
-  if (rows == 0) throw const FormatException('Empty Gutenberg CSV');
-  await csvArchive.compact();
-  csvArchive.setActiveIds(csvIds);
-  var ebooks = 0;
-  final rdfIds = <String>{};
-  await for (final ebook in readGutenbergRdf(rdf)) {
-    final about = ebook.getAttribute('about', namespaceUri: _rdf);
-    final match = RegExp(r'^ebooks/([1-9][0-9]*)$').firstMatch(about ?? '');
-    if (match == null) throw FormatException('Invalid RDF ebook ID: $about');
-    final id = match[1]!;
-    final data = <String, Object?>{
-      'url': 'https://www.gutenberg.org/ebooks/$id',
-      'metadata': sourceXml(ebook),
-    };
-    rdfArchive.put(id, sourceHash(data), data);
-    rdfIds.add(id);
-    ebooks++;
-  }
-  if (ebooks == 0) throw const FormatException('Empty Gutenberg RDF');
-  await rdfArchive.compact();
-  rdfArchive.setActiveIds(rdfIds);
-  collection.finishCollection();
-  return (csv: rows, rdf: ebooks);
+    if (ebooks == 0) throw const FormatException('Empty Gutenberg RDF');
+    await rdfArchive.compact();
+    rdfArchive.setActiveIds(rdfIds);
+    collection.finishCollection('gutenberg');
+    return (csv: rows, rdf: ebooks);
+  });
 }
 
 typedef SourceFetch = Future<Uint8List> Function(Uri uri);
@@ -135,40 +137,43 @@ Future<int> archiveStandardEbooksMetadata(
   final archive = CatalogSourceArchive(
     Directory(p.join(output.path, 'metadata')),
   );
-  final collection = CatalogSourceArchive(output)..beginCollection();
-  await archive.open();
-  for (final repo in repositories) {
-    final input = '${repo.commit}:${repo.opf}:$_opfExtractionVersion';
-    if (archive.contains(repo.name, input)) continue;
-    final old = await archive.read(repo.name);
-    final previous = old?['data'] as Map<String, dynamic>?;
-    final Map<String, Object?> metadata;
-    if (previous?['opf_blob'] == repo.opf &&
-        previous?['extraction_version'] == _opfExtractionVersion) {
-      metadata = previous!['metadata'] as Map<String, dynamic>;
-    } else {
-      final bytes = await fetch(
-        Uri.https(
-          'raw.githubusercontent.com',
-          '/standardebooks/${repo.name}/${repo.commit}/src/epub/content.opf',
-        ),
-      );
-      verifySourceBlob(bytes, repo.opf);
-      metadata = sourceXml(XmlDocument.parse(utf8.decode(bytes)).rootElement);
+  final collection = CatalogSourceArchive(output);
+  return collection.withLock(() async {
+    collection.beginCollection('standardebooks');
+    await archive.open();
+    for (final repo in repositories) {
+      final input = '${repo.commit}:${repo.opf}:$_opfExtractionVersion';
+      if (archive.contains(repo.name, input)) continue;
+      final old = await archive.read(repo.name);
+      final previous = old?['data'] as Map<String, dynamic>?;
+      final Map<String, Object?> metadata;
+      if (previous?['opf_blob'] == repo.opf &&
+          previous?['extraction_version'] == _opfExtractionVersion) {
+        metadata = previous!['metadata'] as Map<String, dynamic>;
+      } else {
+        final bytes = await fetch(
+          Uri.https(
+            'raw.githubusercontent.com',
+            '/standardebooks/${repo.name}/${repo.commit}/src/epub/content.opf',
+          ),
+        );
+        verifySourceBlob(bytes, repo.opf);
+        metadata = sourceXml(XmlDocument.parse(utf8.decode(bytes)).rootElement);
+      }
+      archive.put(repo.name, input, {
+        'repository': 'https://github.com/standardebooks/${repo.name}',
+        'commit': repo.commit,
+        'opf_blob': repo.opf,
+        'cover_blob': repo.cover,
+        'extraction_version': _opfExtractionVersion,
+        'metadata': metadata,
+      });
     }
-    archive.put(repo.name, input, {
-      'repository': 'https://github.com/standardebooks/${repo.name}',
-      'commit': repo.commit,
-      'opf_blob': repo.opf,
-      'cover_blob': repo.cover,
-      'extraction_version': _opfExtractionVersion,
-      'metadata': metadata,
-    });
-  }
-  await archive.compact();
-  archive.setActiveIds({for (final repo in repositories) repo.name});
-  collection.finishCollection();
-  return repositories.length;
+    await archive.compact();
+    archive.setActiveIds({for (final repo in repositories) repo.name});
+    collection.finishCollection('standardebooks');
+    return repositories.length;
+  });
 }
 
 void verifySourceBlob(List<int> bytes, String expected) {

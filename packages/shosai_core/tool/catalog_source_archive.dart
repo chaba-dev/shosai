@@ -16,6 +16,7 @@ final class CatalogSourceArchive {
   final _inputs = <String, String>{};
   final _touched = <String>{};
   final _owned = <String>{};
+  static final _locks = <String>{};
   static const version = 1;
   static final _head = RegExp(
     r'^\{"id":("(?:[^"\\]|\\.)*"),"input":("(?:[^"\\]|\\.)*"),"version":1,',
@@ -65,25 +66,65 @@ final class CatalogSourceArchive {
   bool get hasActiveIds =>
       File(p.join(directory.path, 'active.json')).existsSync();
 
-  /// Membership alone cannot pin the values appended during a failed refresh.
-  /// Keep projection blocked until the entire metadata collection completes.
-  void beginCollection() => _replace(
-    File(p.join(directory.path, 'in-progress')),
-    (next) => next.writeAsStringSync('metadata\n', flush: true),
-  );
+  /// Collectors and projections refuse competing access to the same root.
+  /// Never delete/replace the lock file: its inode is the cross-process lock.
+  /// POSIX locks are process-owned, so also guard this tool's single isolate
+  /// before opening any handle that could release an existing process lock.
+  Future<T> withLock<T>(Future<T> Function() action) async {
+    directory.createSync(recursive: true);
+    final root = directory.resolveSymbolicLinksSync();
+    if (!_locks.add(root)) throw StateError('Source archive is busy: $root');
+    RandomAccessFile? lock;
+    try {
+      final path = p.join(root, '.catalog.lock');
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw FileSystemException('Source lock must not be a symlink', path);
+      }
+      lock = await File(path).open(mode: FileMode.append);
+      await lock.lock(FileLock.exclusive);
+      return await action();
+    } finally {
+      try {
+        await lock?.close();
+      } finally {
+        _locks.remove(root);
+      }
+    }
+  }
 
-  void finishCollection() =>
-      File(p.join(directory.path, 'in-progress')).deleteSync();
-
-  void requireComplete() {
-    if (FileSystemEntity.typeSync(
-          p.join(directory.path, 'in-progress'),
-          followLinks: false,
-        ) !=
-        FileSystemEntityType.notFound) {
-      throw StateError(
-        'Incomplete metadata collection: ${directory.path}; rerun collection',
+  /// Call while locked, before updating cached values. Each source
+  /// owns its failure marker even when several sources share an archive root.
+  void beginCollection(String source) {
+    final legacy = File(p.join(directory.path, 'in-progress'));
+    // An old unowned marker cannot prove which collection failed. Preserve
+    // both failures until each source has completed its own explicit retry.
+    for (final name in {
+      source,
+      if (legacy.existsSync()) ...['gutenberg', 'standardebooks'],
+    }) {
+      _replace(
+        File(p.join(directory.path, '$name.in-progress')),
+        (next) => next.writeAsStringSync('metadata\n', flush: true),
       );
+    }
+    if (legacy.existsSync()) legacy.deleteSync();
+  }
+
+  void finishCollection(String source) =>
+      File(p.join(directory.path, '$source.in-progress')).deleteSync();
+
+  void requireComplete(String source) {
+    for (final name in ['in-progress', '$source.in-progress']) {
+      if (FileSystemEntity.typeSync(
+            p.join(directory.path, name),
+            followLinks: false,
+          ) !=
+          FileSystemEntityType.notFound) {
+        throw StateError(
+          'Incomplete $source collection: ${directory.path}; rerun collection',
+        );
+      }
     }
   }
 

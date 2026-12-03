@@ -420,6 +420,16 @@ void main() {
       buildCatalogEvidence('gutenberg', metadata, texts, output),
       throwsStateError,
     );
+    // A successful collection for another source cannot clear this failure.
+    await archiveStandardEbooksMetadata(
+      metadata,
+      [],
+      (_) async => throw StateError('Empty listing must not fetch'),
+    );
+    await expectLater(
+      buildCatalogEvidence('gutenberg', metadata, texts, output),
+      throwsStateError,
+    );
     expect({
       for (final file in output.listSync().whereType<File>())
         file.path: file.readAsBytesSync(),
@@ -429,6 +439,66 @@ void main() {
     expect(
       (await buildCatalogEvidence('gutenberg', metadata, texts, output)).works,
       2,
+    );
+  });
+
+  test('a copied Gutenberg cache must keep both membership manifests', () async {
+    final root = tempDataDirectory();
+    final csv = File('${root.path}/feed.csv')
+      ..writeAsStringSync('Text#,Type,Title\n7,Text,Seven\n8,Text,Eight\n');
+    final rdf = File('${root.path}/feed.rdf');
+    String feed(String body) =>
+        '<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        'xmlns:p="http://www.gutenberg.org/2009/pgterms/">$body</r:RDF>';
+    rdf.writeAsStringSync(
+      feed(
+        '<p:ebook r:about="ebooks/7"><p:marc520>Synopsis 7</p:marc520></p:ebook><p:ebook r:about="ebooks/8"/>',
+      ),
+    );
+    final metadata = Directory('${root.path}/metadata');
+    final texts = Directory('${root.path}/texts')..createSync();
+    final output = Directory('${root.path}/evidence');
+    await archiveGutenbergMetadata(csv, rdf, metadata);
+    rdf.writeAsStringSync(feed('<p:ebook r:about="ebooks/8"/>'));
+    await archiveGutenbergMetadata(csv, rdf, metadata);
+    await buildCatalogEvidence('gutenberg', metadata, texts, output);
+    expect(
+      (await CatalogSourceArchive(output).read('7'))!['data']['description'],
+      isNull,
+    );
+    final before = {
+      for (final file in output.listSync().whereType<File>())
+        file.path: file.readAsBytesSync(),
+    };
+    for (final part in ['rdf', 'csv']) {
+      final manifest = File('${metadata.path}/$part/active.json');
+      final contents = manifest.readAsStringSync();
+      manifest.deleteSync();
+      await expectLater(
+        buildCatalogEvidence('gutenberg', metadata, texts, output),
+        throwsFormatException,
+      );
+      expect({
+        for (final file in output.listSync().whereType<File>())
+          file.path: file.readAsBytesSync(),
+      }, before);
+      manifest.writeAsStringSync(contents);
+    }
+    // A genuine pre-manifest snapshot remains supported.
+    for (final part in ['csv', 'rdf']) {
+      File('${metadata.path}/$part/active.json').deleteSync();
+    }
+    await buildCatalogEvidence(
+      'gutenberg',
+      metadata,
+      texts,
+      Directory('${root.path}/legacy'),
+    );
+    expect(
+      (await CatalogSourceArchive(
+        Directory('${root.path}/legacy'),
+      ).read('7'))!['data']['description'],
+      'Synopsis 7',
     );
   });
 

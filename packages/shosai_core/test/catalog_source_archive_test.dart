@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -202,6 +203,167 @@ void main() {
   );
 
   test(
+    'process death releases the lock but not the failed collection marker',
+    () async {
+      final root = tempDataDirectory();
+      final source = Directory('${root.path}/source');
+      final saved = Directory('${root.path}/text')..createSync();
+      final output = Directory('${root.path}/evidence');
+      final bytes = Uint8List.fromList(
+        utf8.encode('<package><metadata/><manifest/><spine/></package>'),
+      );
+      final repo = (
+        name: 'author_title',
+        commit: 'a' * 40,
+        opf: _blob(bytes),
+        cover: null as String?,
+      );
+      await archiveStandardEbooksMetadata(source, [repo], (_) async => bytes);
+      await buildCatalogEvidence('standardebooks', source, saved, output);
+      final script = File('${root.path}/collect.dart')
+        ..writeAsStringSync('''
+import 'dart:io';
+import 'dart:typed_data';
+import '${Directory.current.uri.resolve('tool/archive_catalog_sources.dart')}';
+Future<void> main(List<String> args) async {
+  await archiveStandardEbooksMetadata(Directory(args.single), [
+    (name: 'pending_book', commit: 'b' * 40, opf: 'c' * 40, cover: null),
+  ], (_) async {
+    stdout.writeln('collecting');
+    await stdin.drain<void>();
+    return Uint8List(0);
+  });
+}
+''');
+      final process = await Process.start(Platform.resolvedExecutable, [
+        '--packages=${File('.dart_tool/package_config.json').absolute.path}',
+        script.path,
+        source.path,
+      ]);
+      final errors = process.stderr.transform(utf8.decoder).join();
+      try {
+        expect(
+          await process.stdout
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())
+              .first,
+          'collecting',
+        );
+        await expectLater(
+          archiveStandardEbooksMetadata(source, [repo], (_) async => bytes),
+          throwsA(isA<FileSystemException>()),
+        );
+        await expectLater(
+          buildCatalogEvidence('standardebooks', source, saved, output),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(process.kill(ProcessSignal.sigkill), isTrue);
+        expect(await process.exitCode, isNot(0));
+        await expectLater(
+          buildCatalogEvidence('standardebooks', source, saved, output),
+          throwsStateError,
+        );
+        await archiveStandardEbooksMetadata(source, [
+          repo,
+        ], (_) async => throw StateError('Unchanged metadata must not fetch'));
+        expect(
+          (await buildCatalogEvidence(
+            'standardebooks',
+            source,
+            saved,
+            output,
+          )).works,
+          1,
+        );
+      } finally {
+        process.kill();
+        await process.exitCode;
+        expect(await errors, isEmpty);
+      }
+    },
+    skip: Platform.isWindows,
+  );
+
+  test(
+    'overlapping collectors and readers cannot expose an uncommitted revision',
+    () async {
+      final root = tempDataDirectory();
+      final source = Directory('${root.path}/source');
+      final saved = Directory('${root.path}/text')..createSync();
+      final output = Directory('${root.path}/evidence');
+      final a = Uint8List.fromList(
+        utf8.encode('<package><metadata/><manifest/><spine/></package>'),
+      );
+      final b = Uint8List.fromList(
+        utf8.encode(
+          '<package><metadata>New</metadata><manifest/><spine/></package>',
+        ),
+      );
+      final repo = (
+        name: 'author_title',
+        commit: 'a' * 40,
+        opf: _blob(a),
+        cover: null as String?,
+      );
+      await archiveStandardEbooksMetadata(source, [repo], (_) async => a);
+      await buildCatalogEvidence('standardebooks', source, saved, output);
+      final fetching = Completer<void>();
+      final resume = Completer<void>();
+      final pending = archiveStandardEbooksMetadata(
+        source,
+        [
+          (name: repo.name, commit: 'b' * 40, opf: _blob(b), cover: null),
+          (
+            name: 'unavailable_book',
+            commit: 'c' * 40,
+            opf: 'd' * 40,
+            cover: null,
+          ),
+        ],
+        (uri) async {
+          if (!uri.path.contains(repo.name)) throw StateError('Unavailable');
+          fetching.complete();
+          await resume.future;
+          return b;
+        },
+      );
+      final failed = expectLater(pending, throwsStateError);
+      await fetching.future;
+      try {
+        await expectLater(
+          archiveStandardEbooksMetadata(source, [repo], (_) async => a),
+          throwsStateError,
+        );
+        await expectLater(
+          buildCatalogEvidence('standardebooks', source, saved, output),
+          throwsStateError,
+        );
+      } finally {
+        resume.complete();
+        await failed;
+      }
+      await expectLater(
+        buildCatalogEvidence('standardebooks', source, saved, output),
+        throwsStateError,
+      );
+      expect(
+        (await CatalogSourceArchive(
+          output,
+        ).read(repo.name))!['data']['provenance']['commit'],
+        repo.commit,
+      );
+      await archiveStandardEbooksMetadata(source, [repo], (_) async => a);
+      await buildCatalogEvidence('standardebooks', source, saved, output);
+      expect(
+        (await CatalogSourceArchive(
+          output,
+        ).read(repo.name))!['data']['provenance']['commit'],
+        repo.commit,
+      );
+    },
+  );
+
+  test(
     'explicit metadata collection repairs legacy OPF descriptions even when the blob is unchanged',
     () async {
       final bytes = Uint8List.fromList(
@@ -255,6 +417,12 @@ void main() {
             output,
           ).read(repo.name))!['data']['description'],
           'Firstsecond',
+        );
+        // A pre-locking failure marker has no trustworthy source owner.
+        File('${source.path}/in-progress').writeAsStringSync('metadata\n');
+        await expectLater(
+          buildCatalogEvidence('standardebooks', source, saved, output),
+          throwsStateError,
         );
         await archiveStandardEbooksMetadata(source, [repo], (_) async => bytes);
         await buildCatalogEvidence('standardebooks', source, saved, output);
