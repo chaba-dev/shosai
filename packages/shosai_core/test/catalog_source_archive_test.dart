@@ -278,6 +278,135 @@ void main() {
   );
 
   test(
+    'rsync retries transient failures serially and preserves partials',
+    () async {
+      final root = tempDataDirectory();
+      final partial = File('${root.path}/.rsync-partial/book.txt')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('retained prefix');
+      final delays = <Duration>[];
+      var attempts = 0;
+      var running = false;
+      await syncGutenbergFiles(
+        'gutenberg-epub',
+        ['7/pg7.txt'],
+        root,
+        startProcess: (executable, arguments) async {
+          expect(running, isFalse, reason: 'Only one transfer may be active');
+          expect(executable, 'rsync');
+          expect(
+            arguments,
+            containsAll([
+              '--partial',
+              '--partial-dir=.rsync-partial',
+              '--contimeout=30',
+              '--timeout=120',
+            ]),
+          );
+          expect(partial.readAsStringSync(), 'retained prefix');
+          final code = [10, 12, 30, 35, 0][attempts++];
+          running = true;
+          final process = await Process.start('sh', ['-c', 'exit $code']);
+          process.exitCode.then((_) => running = false);
+          return process;
+        },
+        wait: (delay) async => delays.add(delay),
+      );
+      expect(attempts, 5);
+      expect(delays.map((d) => d.inMinutes), [1, 2, 4, 8]);
+      expect(partial.readAsStringSync(), 'retained prefix');
+    },
+  );
+
+  test(
+    'rsync bounds retries and does not retry missing files or refusals',
+    () async {
+      for (final code in [12, 5, 11, 23, 24]) {
+        final root = tempDataDirectory();
+        var attempts = 0;
+        final delays = <Duration>[];
+        final transfer = syncGutenbergFiles(
+          'gutenberg-epub',
+          ['7/pg7.txt'],
+          root,
+          startProcess: (_, _) async {
+            attempts++;
+            return Process.start('sh', ['-c', 'exit $code']);
+          },
+          wait: (delay) async => delays.add(delay),
+        );
+        if (code == 23 || code == 24) {
+          await transfer;
+        } else {
+          await expectLater(
+            transfer,
+            throwsA(
+              isA<ProcessException>().having((e) => e.errorCode, 'code', code),
+            ),
+          );
+        }
+        expect(attempts, code == 12 ? 5 : 1);
+        expect(delays.length, code == 12 ? 4 : 0);
+      }
+    },
+  );
+
+  test(
+    'Gutenberg text checkpoints serial batches of at most 100 works',
+    () async {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync(
+          'Text#,Type\n${[for (var i = 1; i <= 201; i++) '$i,Text'].join('\n')}\n',
+        );
+      final rdf = File('${root.path}/feed.rdf')
+        ..writeAsStringSync('''
+<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:p="http://www.gutenberg.org/2009/pgterms/" xmlns:d="http://purl.org/dc/terms/">
+${[for (var i = 1; i <= 201; i++) '''
+<p:ebook r:about="ebooks/$i"><d:hasFormat><p:file r:about="https://www.gutenberg.org/ebooks/$i.txt.utf-8">
+<d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+</p:file></d:hasFormat></p:ebook>'''].join()}
+</r:RDF>''');
+      final metadata = Directory('${root.path}/metadata');
+      final output = Directory('${root.path}/text');
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      var active = false;
+      final result = await backfillGutenbergText(
+        metadata,
+        Directory('${root.path}/work'),
+        output,
+        (_, paths, destination) async {
+          expect(active, isFalse);
+          expect(paths.length, lessThanOrEqualTo(100));
+          active = true;
+          await Future<void>.delayed(Duration.zero);
+          for (final path in paths) {
+            File('${destination.path}/$path')
+              ..parent.createSync(recursive: true)
+              ..writeAsStringSync('Full text for $path');
+          }
+          active = false;
+        },
+      );
+      expect(result, (
+        kept: 201,
+        reused: 0,
+        missing: 0,
+        unsupported: 0,
+        failed: 0,
+      ));
+      final archive = CatalogSourceArchive(output);
+      await archive.open();
+      expect(archive.length, 201);
+      expect(
+        (await archive.read('201'))!['data']['text'],
+        'Full text for 201/pg201.txt',
+      );
+    },
+  );
+
+  test(
     'Standard Ebooks text preserves spine order, notes, and unchanged blobs',
     () async {
       final root = tempDataDirectory();

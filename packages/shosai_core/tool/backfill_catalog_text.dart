@@ -226,8 +226,10 @@ backfillGutenbergText(
     '$unsupported unsupported, $missing missing RDF; '
     '${pending.fold<int>(0, (sum, f) => sum + f.size)} listed bytes pending.',
   );
-  for (var start = 0; start < pending.length; start += 500) {
-    final batch = pending.skip(start).take(500).toList();
+  // Keep transfers short and checkpoint more often when a mirror disconnects.
+  const batchSize = 100;
+  for (var start = 0; start < pending.length; start += batchSize) {
+    final batch = pending.skip(start).take(batchSize).toList();
     for (final module in batch.map((file) => file.module).toSet()) {
       final directory = Directory(p.join(work.path, module))
         ..createSync(recursive: true);
@@ -300,28 +302,42 @@ backfillGutenbergText(
 Future<void> syncGutenbergFiles(
   String module,
   List<String> paths,
-  Directory destination,
-) async {
+  Directory destination, {
+  Future<Process> Function(String, List<String>) startProcess = Process.start,
+  Future<void> Function(Duration) wait = Future<void>.delayed,
+}) async {
   final list = File(p.join(destination.path, 'files.txt'));
   list.writeAsStringSync('${paths.join('\n')}\n');
-  final process = await Process.start('rsync', [
-    '-rt',
-    '--partial-dir=.rsync-partial',
-    '--contimeout=30',
-    '--timeout=120',
-    '--files-from=${list.path}',
-    'gutenberg.pglaf.org::$module/',
-    '${destination.path}/',
-  ]);
-  final errors = process.stderr.transform(utf8.decoder).join();
-  await stdout.addStream(process.stdout);
-  final code = await process.exitCode;
-  final detail = await errors;
-  if (detail.isNotEmpty) stderr.write(detail);
-  // A stale feed may name vanished files. Preserve successful downloads and
-  // report each missing member; this is not a successful complete backfill.
-  if (code != 0 && code != 23 && code != 24) {
-    throw ProcessException('rsync', [], 'Mirror sync failed', code);
+  for (var attempt = 0; ; attempt++) {
+    // Await the complete process before another attempt or module: rsync may
+    // fork locally, but only one mirror connection is active at a time.
+    final process = await startProcess('rsync', [
+      '-rt',
+      '--partial',
+      '--partial-dir=.rsync-partial',
+      '--contimeout=30',
+      '--timeout=120',
+      '--files-from=${list.path}',
+      'gutenberg.pglaf.org::$module/',
+      '${destination.path}/',
+    ]);
+    final errors = process.stderr.transform(utf8.decoder).join();
+    await stdout.addStream(process.stdout);
+    final code = await process.exitCode;
+    final detail = await errors;
+    if (detail.isNotEmpty) stderr.write(detail);
+    // Missing/vanished files are reported individually by the caller. Do not
+    // reconnect repeatedly for them, authentication failures, or local IO errors.
+    if (code == 0 || code == 23 || code == 24) return;
+    if (!{10, 12, 30, 35}.contains(code) || attempt == 4) {
+      throw ProcessException('rsync', [], 'Mirror sync failed', code);
+    }
+    final delay = Duration(minutes: 1 << attempt);
+    stderr.writeln(
+      'Gutenberg rsync exit $code; retry ${attempt + 2}/5 in '
+      '${delay.inSeconds}s. Completed and partial files are retained.',
+    );
+    await wait(delay);
   }
 }
 
