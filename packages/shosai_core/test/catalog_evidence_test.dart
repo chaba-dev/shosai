@@ -95,7 +95,8 @@ void main() {
       final csv = File('${root.path}/feed.csv')
         ..writeAsStringSync(
           'Text#,Type,Title,Authors,Subjects\n7,Text,Seven,Author,History\n'
-          '8,Text,Eight,Other,Poetry\n9,Text,Nine,Third,Travel\n10,Sound,Audio,Fourth,Music\n',
+          '8,Text,Eight,Other,Poetry\n9,Text,Nine,Third,Travel\n'
+          '10,Sound,Audio,Fourth,Music\n11,Text,Eleven,Fifth,Poetry\n',
         );
       final rdf = File('${root.path}/feed.rdf');
       String feed(String modified) =>
@@ -108,7 +109,13 @@ void main() {
  <d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
  <d:extent>9999</d:extent><d:modified>$modified</d:modified>
  </p:file></d:hasFormat></p:ebook>
- <p:ebook r:about="ebooks/8"><d:description>https://en.wikipedia.org/wiki/Eight</d:description></p:ebook>
+ <p:ebook r:about="ebooks/8"><d:description>https://en.wikipedia.org/wiki/Eight</d:description>
+ <d:hasFormat><p:file r:about="https://www.gutenberg.org/ebooks/8.txt.utf-8">
+ <d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+ </p:file></d:hasFormat></p:ebook>
+ <p:ebook r:about="ebooks/11"><d:hasFormat><p:file r:about="https://www.gutenberg.org/ebooks/11.txt.utf-8">
+ <d:format><r:Description><r:value>text/plain; charset=utf-8</r:value></r:Description></d:format>
+ </p:file></d:hasFormat></p:ebook>
 </r:RDF>''';
       rdf.writeAsStringSync(feed('2026-01-01'));
       final metadata = Directory('${root.path}/metadata');
@@ -131,7 +138,25 @@ void main() {
               'Title page\n\n${'春' * 2100}\n*** END OF THE PROJECT GUTENBERG EBOOK SEVEN ***\nLicense footer',
         },
       );
-      saved.put('8', 'unrecognized', {'text': 'No reliable license boundary.'});
+      for (final id in ['8', '11']) {
+        saved.put(
+          id,
+          sourceHash({
+            'url': 'https://www.gutenberg.org/ebooks/$id.txt.utf-8',
+            'mime': 'text/plain; charset=utf-8',
+            'size': 0,
+            'modified': null,
+          }),
+          {
+            'text': id == '8'
+                ? 'No reliable license boundary.'
+                : 'Header\n*** START OF THIS PROJECT GUTENBERG EBOOK ELEVEN ***\n'
+                      'The Project Gutenberg eBook of Eleven\nAn older license header.\n'
+                      '*** START OF THE PROJECT GUTENBERG EBOOK ELEVEN ***\n'
+                      'A short poem.\n*** END OF THIS PROJECT GUTENBERG EBOOK ELEVEN ***\nFooter',
+          },
+        );
+      }
       final output = Directory('${root.path}/evidence');
       final result = await buildCatalogEvidence(
         'gutenberg',
@@ -140,12 +165,12 @@ void main() {
         output,
       );
       expect(result, (
-        works: 3,
-        written: 3,
+        works: 4,
+        written: 4,
         reused: 0,
         descriptions: 1,
         openings: 0,
-        unverifiedStarts: 1,
+        unverifiedStarts: 2,
       ));
       final archive = CatalogSourceArchive(output);
       final seven = (await archive.read('7'))!['data'];
@@ -156,6 +181,10 @@ void main() {
       expect(seven['opening_candidate'], 'Title page ${'春' * 1989}');
       expect((await archive.read('8'))!['data']['description'], '');
       expect((await archive.read('8'))!['data']['opening_candidate'], isNull);
+      expect(
+        (await archive.read('11'))!['data']['opening_candidate'],
+        'A short poem.',
+      );
       expect(
         (await archive.read('9'))!['data']['opening_status'],
         'missing_rdf',
@@ -168,7 +197,7 @@ void main() {
           texts,
           output,
         )).reused,
-        3,
+        4,
       );
       rdf.writeAsStringSync(feed('2026-02-01'));
       await archiveGutenbergMetadata(csv, rdf, metadata);

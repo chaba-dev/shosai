@@ -45,8 +45,25 @@ const _opfDc = 'http://purl.org/dc/elements/1.1/';
 const _epub = 'http://www.idpf.org/2007/ops';
 
 String _clean(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
-String _opening(String text) =>
-    String.fromCharCodes(_clean(text).runes.take(_openingCharacters));
+String _opening(String text) {
+  // Stop at the bound instead of normalizing the rest of a saved full book.
+  final points = <int>[];
+  var space = false;
+  for (final point in text.runes) {
+    if (String.fromCharCode(point).trim().isEmpty) {
+      space = points.isNotEmpty;
+      continue;
+    }
+    if (space) {
+      points.add(32);
+      if (points.length == _openingCharacters) break;
+    }
+    points.add(point);
+    if (points.length == _openingCharacters) break;
+    space = false;
+  }
+  return String.fromCharCodes(points);
+}
 
 Iterable<Map> _elements(Map node, String name, [String? namespace]) =>
     (node['children'] as List).whereType<Map>().where(
@@ -226,7 +243,11 @@ Stream<_Evidence> _gutenberg(Directory directory, Directory saved) async* {
     caseSensitive: false,
   );
   final endMarker = RegExp(
-    r'\*{3}\s*END OF (?:(?:THE|THIS) )?PROJECT GUTENBERG[^\r\n]*?\*{3}',
+    r'\*{3}\s*END OF (?:(?:THE|THIS) )?PROJECT GUTENBERG\b',
+    caseSensitive: false,
+  );
+  final nestedHeader = RegExp(
+    r'^(?:The )?Project Gutenberg eBook\b',
     caseSensitive: false,
   );
   await for (final record in CatalogSourceArchive(saved).records()) {
@@ -234,13 +255,24 @@ Stream<_Evidence> _gutenberg(Directory directory, Directory saved) async* {
     final text = data['text'] as String;
     final start = marker.firstMatch(text);
     if (start == null) continue;
-    final end = endMarker.firstMatch(text.substring(start.end));
-    final opening = _opening(
-      text.substring(
-        start.end,
-        end == null ? text.length : start.end + end.start,
-      ),
-    );
+    var offset = start.end;
+    // Some new PG wrappers retain the previous edition's license header.
+    // Skip only an immediately nested header, not later concatenated works.
+    while (true) {
+      final limit = offset + 65536 < text.length ? offset + 65536 : text.length;
+      final prefix = text.substring(offset, limit);
+      if (!nestedHeader.hasMatch(prefix.trimLeft())) break;
+      final nested = marker.firstMatch(prefix);
+      if (nested == null) {
+        offset = text.length;
+        break;
+      }
+      offset += nested.end;
+    }
+    var opening = _opening(text.substring(offset));
+    // Look only inside the bounded opening; a footer beyond it is irrelevant.
+    final end = endMarker.firstMatch(opening);
+    if (end != null) opening = opening.substring(0, end.start).trimRight();
     if (opening.isNotEmpty) {
       starts[record['id'] as String] = (
         input: record['input'] as String,
