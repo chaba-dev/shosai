@@ -31,9 +31,8 @@ void main() {
         'maximumAcquisitions': 2,
         'maximumBytesPerFile': 536870912,
       };
-    final value = await AndroidDocumentImportAdapter(
-      channel: channel,
-    ).capabilities();
+    final value = await AndroidDocumentImportAdapter(channel: channel)
+        .capabilities();
     expect(value.folders, isFalse);
     expect(value.referencedImports, isFalse);
     expect(value.managedImports, isTrue);

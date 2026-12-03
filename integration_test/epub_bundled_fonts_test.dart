@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -117,9 +117,8 @@ void main() {
     };
     for (final MapEntry(key: name, value: body) in books.entries) {
       final path = '${directory.path}/$name.epub';
-      await File(
-        path,
-      ).writeAsBytes(_epub(chapters: {'OPS/chapter-1.xhtml': body}));
+      await File(path)
+          .writeAsBytes(_epub(chapters: {'OPS/chapter-1.xhtml': body}));
       final bridge = await createApplicationBridge(
         applicationSupportDirectory: () async =>
             Directory('${directory.path}/$name')..createSync(),
@@ -227,9 +226,8 @@ Future<void> _capture(
     image.dispose();
     if (bytes == null) return;
     final dir = Directory(artifacts)..createSync(recursive: true);
-    File(
-      '${dir.path}/$name.png',
-    ).writeAsBytesSync(bytes.buffer.asUint8List(), flush: true);
+    File('${dir.path}/$name.png')
+        .writeAsBytesSync(bytes.buffer.asUint8List(), flush: true);
   } catch (_) {}
 }
 

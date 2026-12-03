@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -110,9 +110,8 @@ void main() {
         final data = await image.toByteData(format: ui.ImageByteFormat.png);
         image.dispose();
         await Directory(output).create(recursive: true);
-        await File(
-          '$output/page-${page + 1}-$name.png',
-        ).writeAsBytes(data!.buffer.asUint8List());
+        await File('$output/page-${page + 1}-$name.png')
+            .writeAsBytes(data!.buffer.asUint8List());
       }
 
       Future<void> open({bool jump = false}) async {

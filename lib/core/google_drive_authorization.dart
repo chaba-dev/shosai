@@ -100,9 +100,9 @@ final class GoogleDriveAuthorization {
   Future<void> _android() => _androidInitialization ??= GoogleSignIn.instance
       .initialize(serverClientId: androidServerClientId);
 
-  static String nonce() => base64UrlEncode(
-    List.generate(32, (_) => Random.secure().nextInt(256)),
-  ).replaceAll('=', '');
+  static String nonce() =>
+      base64UrlEncode(List.generate(32, (_) => Random.secure().nextInt(256)))
+          .replaceAll('=', '');
 
   static Never _unconfigured() => throw const GoogleDriveRegistrationRequired();
 

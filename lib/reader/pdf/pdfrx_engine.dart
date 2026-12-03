@@ -542,9 +542,8 @@ PdfDocumentInfo _infoOnWorker(int address) {
     if (length <= 2 || length > 64 * 1024) return null;
     final buffer = arena<Uint16>(length ~/ 2);
     pdfium.FPDF_GetMetaText(document, key, buffer.cast(), length);
-    final value = String.fromCharCodes(
-      buffer.asTypedList(length ~/ 2 - 1),
-    ).trim();
+    final value = String.fromCharCodes(buffer.asTypedList(length ~/ 2 - 1))
+        .trim();
     return value.isEmpty ? null : value;
   });
   return PdfDocumentInfo(

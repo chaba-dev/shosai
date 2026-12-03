@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_flutter/core/bridge.dart';
@@ -67,9 +67,8 @@ Future<_Book> _open(
   addTearDown(tester.view.reset);
   final bridge = _Book(rtl: rtl, links: links);
   if (longChapter) {
-    bridge.epubBytes = File(
-      'fixtures/epub-layout/long-chapter.epub',
-    ).readAsBytesSync();
+    bridge.epubBytes = File('fixtures/epub-layout/long-chapter.epub')
+        .readAsBytesSync();
   }
   if (epubBytes != null) bridge.epubBytes = epubBytes;
   final reader = ReaderScreen(
@@ -123,15 +122,13 @@ Future<_Book> _open(
     productionShell(
       home: Builder(
         builder: (context) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(disableAnimations: reducedMotion),
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reducedMotion),
           child: pushRoute
               ? Builder(
                   builder: (context) => TextButton(
-                    onPressed: () => Navigator.of(
-                      context,
-                    ).push(MaterialPageRoute<void>(builder: (_) => reader)),
+                    onPressed: () => Navigator.of(context)
+                        .push(MaterialPageRoute<void>(builder: (_) => reader)),
                     child: const Text('Open reader'),
                   ),
                 )
@@ -339,9 +336,9 @@ void main() {
     final root = tester.getTopLeft(find.byKey(harnessBoundaryKey));
     final width = tester.getSize(find.byKey(harnessBoundaryKey)).width.ceil();
     final line = tester.getRect(_folio).shift(-root);
-    int change(List<int> a, List<int> b) => [
-      for (var i = 0; i < a.length; i++) (a[i] - b[i]).abs(),
-    ].reduce(math.max);
+    int change(List<int> a, List<int> b) =>
+        [for (var i = 0; i < a.length; i++) (a[i] - b[i]).abs()]
+            .reduce(math.max);
     Future<List<int>> place() async {
       final pixels = await captureHarnessRgba(tester);
       return [
@@ -633,55 +630,53 @@ void main() {
     );
   }
 
-  testWidgets(
-    'system Back restores bars before the reader route is disposed',
-    (tester) async {
-      const channel = MethodChannel('dev.shosai/reader_system_bars');
-      final calls = <bool>[];
-      final edges = <bool>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-        call,
-      ) async {
-        if (call.method == 'setShown') calls.add(call.arguments as bool);
-        if (call.method == 'setTurnEdges') edges.add(call.arguments as bool);
-        return null;
-      });
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          channel,
-          null,
-        ),
-      );
-      await _open(tester, const Size(390, 844), pushRoute: true);
-      expect(calls.last, isFalse);
-      // The quiet page takes the middle of the side edges from the back
-      // gesture, and gives them back with the bars.
-      expect(edges.last, isTrue);
-      // A pending keyboard cooldown must not hide bars on the library later.
-      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-      await tester.pumpAndSettle();
-      tester.view.viewInsets = FakeViewPadding.zero;
-      await tester.pump();
-      await tester.binding.handlePopRoute();
-      await tester.pump();
-      expect(
-        find.byType(ReaderScreen),
-        findsOneWidget,
-        reason: 'the outgoing route is still animating',
-      );
-      expect(calls.last, isTrue);
-      expect(edges.last, isFalse);
-      final restored = calls.length;
-      await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 2));
-      expect(
-        calls.length,
-        restored,
-        reason: 'neither cooldown nor disposal takes ownership again',
-      );
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
+  testWidgets('system Back restores bars before the reader route is disposed', (
+    tester,
+  ) async {
+    const channel = MethodChannel('dev.shosai/reader_system_bars');
+    final calls = <bool>[];
+    final edges = <bool>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'setShown') calls.add(call.arguments as bool);
+      if (call.method == 'setTurnEdges') edges.add(call.arguments as bool);
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    await _open(tester, const Size(390, 844), pushRoute: true);
+    expect(calls.last, isFalse);
+    // The quiet page takes the middle of the side edges from the back
+    // gesture, and gives them back with the bars.
+    expect(edges.last, isTrue);
+    // A pending keyboard cooldown must not hide bars on the library later.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(
+      find.byType(ReaderScreen),
+      findsOneWidget,
+      reason: 'the outgoing route is still animating',
+    );
+    expect(calls.last, isTrue);
+    expect(edges.last, isFalse);
+    final restored = calls.length;
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      calls.length,
+      restored,
+      reason: 'neither cooldown nor disposal takes ownership again',
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   for (final tablet in [false, true]) {
     testWidgets(
@@ -1311,8 +1306,7 @@ void main() {
               '<p><a href="#target">${'Fig. 2 reference text. ' * 1000}</a></p>'
               '<h1 id="target">Destination</h1>',
         },
-        nav:
-            '<ol><li><a href="../Text/chapter-1.xhtml">References</a></li></ol>',
+        nav: '<ol><li><a href="../Text/chapter-1.xhtml">References</a></li></ol>',
       ),
     );
     ReaderEpubPage page() => tester

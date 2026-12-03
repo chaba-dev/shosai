@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/shosai_core.dart' as core;
@@ -24,16 +24,13 @@ final class _UnusedPdf implements PdfEngine {
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
 
-Future<void> _recordOfflineLocator(
-  core.Store store,
-  String hash,
-  String key,
-) => store.transaction(
-  (db) => db.execute(
-    "INSERT INTO book_locators (content_hash, location_id, locator_key) VALUES (?, 'offline', ?)",
-    [hash, key],
-  ),
-);
+Future<void> _recordOfflineLocator(core.Store store, String hash, String key) =>
+    store.transaction(
+      (db) => db.execute(
+        "INSERT INTO book_locators (content_hash, location_id, locator_key) VALUES (?, 'offline', ?)",
+        [hash, key],
+      ),
+    );
 
 /// Imports creator-less ComicInfo chapters of [series], one CBZ per number.
 Future<void> _importChapters(
@@ -260,74 +257,64 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  test(
-    'startup backfills admitted and kept offline comics with pre-series metadata',
-    () async {
-      await data.store.transaction((db) => db.execute('DELETE FROM books'));
-      final sample = ZipDecoder().decodeBytes(
-        File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
-      );
-      final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
-      await data.locations.connect('offline', 'Offline');
-      for (final issue in [1, 2, 3, 4]) {
-        final archive = Archive()
-          ..addFile(ArchiveFile('01.png', image.size, image.content))
-          ..addFile(
-            ArchiveFile.string(
-              'ComicInfo.xml',
-              '<ComicInfo><Series>${issue <= 2 ? 'Legacy Trails' : 'Offline Trails'}</Series>'
-                  '<Number>$issue</Number><Writer>Ada Lee</Writer></ComicInfo>',
-            ),
-          );
-        final file = File('${directory.path}/$issue.cbz')
-          ..writeAsBytesSync(ZipEncoder().encode(archive));
-        final book = (await data.library.importFile(
-          file.path,
-          managed: false,
-        )).book!;
-        if (issue > 2) {
-          await _recordOfflineLocator(
-            data.store,
-            book.contentHash,
-            '$issue.cbz',
-          );
-          await data.fileCache.withFile(
-            book,
-            file.openRead,
-            (_) async {},
-            keep: true,
-          );
-          await file.delete();
-        }
+  test('startup backfills admitted and kept offline comics with pre-series metadata', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    final sample = ZipDecoder().decodeBytes(
+      File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+    );
+    final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+    await data.locations.connect('offline', 'Offline');
+    for (final issue in [1, 2, 3, 4]) {
+      final archive = Archive()
+        ..addFile(ArchiveFile('01.png', image.size, image.content))
+        ..addFile(
+          ArchiveFile.string(
+            'ComicInfo.xml',
+            '<ComicInfo><Series>${issue <= 2 ? 'Legacy Trails' : 'Offline Trails'}</Series>'
+                '<Number>$issue</Number><Writer>Ada Lee</Writer></ComicInfo>',
+          ),
+        );
+      final file = File('${directory.path}/$issue.cbz')
+        ..writeAsBytesSync(ZipEncoder().encode(archive));
+      final book = (await data.library.importFile(
+        file.path,
+        managed: false,
+      )).book!;
+      if (issue > 2) {
+        await _recordOfflineLocator(data.store, book.contentHash, '$issue.cbz');
+        await data.fileCache.withFile(
+          book,
+          file.openRead,
+          (_) async {},
+          keep: true,
+        );
+        await file.delete();
       }
-      await data.store.transaction(
-        (db) => db.execute(
-          '''UPDATE books SET publication_metadata =
+    }
+    await data.store.transaction(
+      (db) => db.execute(
+        '''UPDATE books SET publication_metadata =
       json_remove(publication_metadata, '\$.comic_series', '\$.comic_number', '\$.comic_inspected')''',
-        ),
-      );
-      expect(
-        (await shelf.page(sources: [], groupSeries: true)).series,
-        isEmpty,
-      );
-      await data.close();
-      dataClosed = true;
-      data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
-      dataClosed = false;
-      final bridge = ApplicationBridge(data);
-      await bridge.seriesBackfill;
-      final page = await bridge.editions.page(sources: [], groupSeries: true);
-      expect(
-        {
-          for (final series in page.series.values)
-            series.name: series.memberCount,
-        },
-        {'Legacy Trails': 2, 'Offline Trails': 2},
-      );
-      bridge.dispose();
-      await bridge.drain();
-    },
-  );
+      ),
+    );
+    expect((await shelf.page(sources: [], groupSeries: true)).series, isEmpty);
+    await data.close();
+    dataClosed = true;
+    data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
+    dataClosed = false;
+    final bridge = ApplicationBridge(data);
+    await bridge.seriesBackfill;
+    final page = await bridge.editions.page(sources: [], groupSeries: true);
+    expect(
+      {
+        for (final series in page.series.values)
+          series.name: series.memberCount,
+      },
+      {'Legacy Trails': 2, 'Offline Trails': 2},
+    );
+    bridge.dispose();
+    await bridge.drain();
+  });
 
   test('oversized series evidence does not make a comic unreadable', () async {
     final sample = ZipDecoder().decodeBytes(
@@ -393,9 +380,8 @@ void main() {
               <Number>$number</Number><Volume>$run</Volume><Writer></Writer>
               </ComicInfo>'''),
             );
-          File(
-            '${source.path}/$run-$number.cbz',
-          ).writeAsBytesSync(ZipEncoder().encode(archive));
+          File('${source.path}/$run-$number.cbz')
+              .writeAsBytesSync(ZipEncoder().encode(archive));
         }
         await data.folders.add(
           LibraryConnection('test', 'Test', 'folder', {
@@ -544,9 +530,8 @@ void main() {
               <Number>$number</Number><Volume>1</Volume><Writer>Ada Lee</Writer>
               </ComicInfo>'''),
             );
-          File(
-            '${source.path}/$number.cbz',
-          ).writeAsBytesSync(ZipEncoder().encode(archive));
+          File('${source.path}/$number.cbz')
+              .writeAsBytesSync(ZipEncoder().encode(archive));
         }
         await data.folders.add(
           LibraryConnection('test', 'Test', 'folder', {
@@ -623,9 +608,8 @@ void main() {
       await data.store.transaction((db) => db.execute('DELETE FROM books'));
       final source = Directory('${directory.path}/source')..createSync();
       for (var i = 0; i < 121; i++) {
-        File(
-          '${source.path}/Synthetic ${i.toString().padLeft(3, '0')}.cbz',
-        ).writeAsBytesSync(const []);
+        File('${source.path}/Synthetic ${i.toString().padLeft(3, '0')}.cbz')
+            .writeAsBytesSync(const []);
       }
       await data.folders.add(
         LibraryConnection('synthetic', 'Synthetic', 'folder', {
@@ -903,13 +887,11 @@ void main() {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
     final source = Directory('${directory.path}/source')..createSync();
     for (var i = 0; i < 120; i++) {
-      File(
-        '${source.path}/A ${i.toString().padLeft(3, '0')}.cbz',
-      ).writeAsBytesSync([]);
+      File('${source.path}/A ${i.toString().padLeft(3, '0')}.cbz')
+          .writeAsBytesSync([]);
     }
-    File(
-      'packages/shosai_core/test/fixtures/sample.epub',
-    ).copySync('${source.path}/Z ISBN.epub');
+    File('packages/shosai_core/test/fixtures/sample.epub')
+        .copySync('${source.path}/Z ISBN.epub');
     await data.folders.add(
       LibraryConnection('test', 'Test', 'folder', {
         'kind': 'path',
@@ -950,9 +932,8 @@ void main() {
         await data.store.transaction((db) => db.execute('DELETE FROM books'));
         final source = Directory('${directory.path}/source')..createSync();
         for (var i = 0; i < 201; i++) {
-          File(
-            '${source.path}/Item ${i.toString().padLeft(3, '0')}.epub',
-          ).writeAsBytesSync([0]);
+          File('${source.path}/Item ${i.toString().padLeft(3, '0')}.epub')
+              .writeAsBytesSync([0]);
         }
         final previewer = _GatedPreviewer()..offline = offline;
         final folders = LibraryFolders(
@@ -1127,9 +1108,10 @@ void main() {
     expect(controller.model.error, isNotNull);
     expect((await data.library.page()).books, isEmpty);
     expect(
-      (await shelf.page(
-        sourceLocations: ['test'],
-      )).editions.single.preferredKey,
+      (await shelf.page(sourceLocations: ['test']))
+          .editions
+          .single
+          .preferredKey,
       isNull,
     );
   });
@@ -1143,9 +1125,8 @@ void main() {
         managed: false,
       );
       final source = Directory('${directory.path}/source')..createSync();
-      final sourceFile = File(
-        'fixtures/cbz/sample-comic.cbz',
-      ).copySync('${source.path}/Print.cbz');
+      final sourceFile = File('fixtures/cbz/sample-comic.cbz')
+          .copySync('${source.path}/Print.cbz');
       await data.folders.add(
         LibraryConnection('test', 'Test', 'folder', {
           'kind': 'path',
@@ -1281,9 +1262,8 @@ void main() {
       for (var i = 0; i <= 100; i++) {
         final path = '${source.path}/Item ${i.toString().padLeft(3, '0')}';
         if (i >= 50 && i < 100) {
-          File(
-            'packages/shosai_core/test/fixtures/sample.epub',
-          ).copySync('$path.epub');
+          File('packages/shosai_core/test/fixtures/sample.epub')
+              .copySync('$path.epub');
         } else {
           File('$path.cbz').writeAsBytesSync([]);
         }
@@ -1364,9 +1344,8 @@ void main() {
       for (var i = 0; i < 58; i++) {
         File('${source.path}/Item $i.cbz').writeAsBytesSync([]);
       }
-      File(
-        'fixtures/cbz/sample-comic.cbz',
-      ).copySync('${source.path}/ZZ offpage.cbz');
+      File('fixtures/cbz/sample-comic.cbz')
+          .copySync('${source.path}/ZZ offpage.cbz');
       await data.library.importFile(
         'packages/shosai_core/test/fixtures/sample.epub',
         managed: false,
@@ -1463,80 +1442,76 @@ void main() {
     });
   }
 
-  test(
-    'controller resumes chosen file and removes only that copy without getting stuck',
-    () async {
-      final opened = <int>[];
-      var choices = 0;
-      var action = EditionAction.read;
-      final controller = LibraryController(
-        bridge: ApplicationBridge(data),
-        confirmRemoval: (_) async => true,
-        pickImport: () async => null,
-        openBook: (book) async {
-          opened.add(book.bookId);
-        },
-        drainReaderSaves: (_) async {},
-        pickEdition: (edition, _) async {
-          choices++;
-          return EditionChoice(action, edition.files[2].key);
-        },
-      );
-      addTearDown(controller.dispose);
-      Future<void> ready() async {
-        for (var attempt = 0; attempt < 200; attempt++) {
-          if (controller.model.loaded &&
-              !controller.model.loading &&
-              !controller.model.busy) {
-            return;
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 10));
+  test('controller resumes chosen file and removes only that copy without getting stuck', () async {
+    final opened = <int>[];
+    var choices = 0;
+    var action = EditionAction.read;
+    final controller = LibraryController(
+      bridge: ApplicationBridge(data),
+      confirmRemoval: (_) async => true,
+      pickImport: () async => null,
+      openBook: (book) async {
+        opened.add(book.bookId);
+      },
+      drainReaderSaves: (_) async {},
+      pickEdition: (edition, _) async {
+        choices++;
+        return EditionChoice(action, edition.files[2].key);
+      },
+    );
+    addTearDown(controller.dispose);
+    Future<void> ready() async {
+      for (var attempt = 0; attempt < 200; attempt++) {
+        if (controller.model.loaded &&
+            !controller.model.loading &&
+            !controller.model.busy) {
+          return;
         }
-        fail('Library did not become ready');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
       }
+      fail('Library did not become ready');
+    }
 
-      controller.dispatch(const LibraryStarted());
-      await ready();
-      expect(controller.model.bookCount, 2);
-      var edition = controller.model.editions!.singleWhere(
-        (e) => e.files.length == 3,
-      );
-      controller.dispatch(LibraryEditionOpened(edition));
-      for (var i = 0; opened.isEmpty && i < 200; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      await ready();
-      expect(opened, [3]);
-      expect(choices, 1);
-      edition = (await shelf.page(
-        sources: [],
-      )).editions.singleWhere((e) => e.files.length == 3);
-      controller.dispatch(LibraryEditionOpened(edition));
-      for (var i = 0; opened.length < 2 && i < 200; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(opened, [3, 3]);
-      expect(choices, 1);
-      await ready();
-      action = EditionAction.remove;
-      controller.dispatch(LibraryEditionOpened(edition, choose: true));
-      for (var i = 0; i < 200 && await data.library.get(3) != null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      await ready();
-      expect(await data.library.get(3), isNull, reason: controller.model.error);
-      expect(await data.library.get(1), isNotNull);
-      expect(await data.library.get(2), isNotNull);
-      expect(controller.model.bookCount, 2);
-      expect(
-        controller.model.editions!
-            .singleWhere((e) => e.files.length == 2)
-            .files
-            .length,
-        2,
-      );
-    },
-  );
+    controller.dispatch(const LibraryStarted());
+    await ready();
+    expect(controller.model.bookCount, 2);
+    var edition = controller.model.editions!.singleWhere(
+      (e) => e.files.length == 3,
+    );
+    controller.dispatch(LibraryEditionOpened(edition));
+    for (var i = 0; opened.isEmpty && i < 200; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await ready();
+    expect(opened, [3]);
+    expect(choices, 1);
+    edition = (await shelf.page(sources: [])).editions
+        .singleWhere((e) => e.files.length == 3);
+    controller.dispatch(LibraryEditionOpened(edition));
+    for (var i = 0; opened.length < 2 && i < 200; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(opened, [3, 3]);
+    expect(choices, 1);
+    await ready();
+    action = EditionAction.remove;
+    controller.dispatch(LibraryEditionOpened(edition, choose: true));
+    for (var i = 0; i < 200 && await data.library.get(3) != null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await ready();
+    expect(await data.library.get(3), isNull, reason: controller.model.error);
+    expect(await data.library.get(1), isNotNull);
+    expect(await data.library.get(2), isNotNull);
+    expect(controller.model.bookCount, 2);
+    expect(
+      controller.model.editions!
+          .singleWhere((e) => e.files.length == 2)
+          .files
+          .length,
+      2,
+    );
+  });
 
   for (final (layout, spanningRefresh) in [
     for (final layout in FlutterLibraryLayout.values)
@@ -1806,9 +1781,8 @@ void main() {
     'a first source Read queued during close reopens its admitted book',
     () async {
       final source = Directory('${directory.path}/source')..createSync();
-      File(
-        'packages/shosai_core/test/fixtures/sample.epub',
-      ).copySync('${source.path}/first.epub');
+      File('packages/shosai_core/test/fixtures/sample.epub')
+          .copySync('${source.path}/first.epub');
       await data.folders.add(
         LibraryConnection('source', 'Books', 'folder', {
           'kind': 'path',
@@ -1873,9 +1847,8 @@ void main() {
         await _addPrecedingEditions(data.store, preceding);
         if (firstSource) {
           final source = Directory('${directory.path}/source')..createSync();
-          File(
-            'packages/shosai_core/test/fixtures/sample.epub',
-          ).copySync('${source.path}/first.epub');
+          File('packages/shosai_core/test/fixtures/sample.epub')
+              .copySync('${source.path}/first.epub');
           await data.folders.add(
             LibraryConnection('source', 'Books', 'folder', {
               'kind': 'path',
@@ -1993,9 +1966,8 @@ void main() {
           FlutterBookFormat.epub,
           firstSource ? FlutterBookFormat.pdf : FlutterBookFormat.epub,
         ]);
-        final stored = (await shelf.all(
-          sources: sources,
-        )).singleWhere((edition) => edition.id == pdf.id);
+        final stored = (await shelf.all(sources: sources))
+            .singleWhere((edition) => edition.id == pdf.id);
         expect(
           stored.preferred?.format,
           firstSource ? core.BookFormat.pdf : core.BookFormat.epub,
@@ -2094,9 +2066,8 @@ void main() {
     final bridge = ApplicationBridge(data);
     final result = (await tester.runAsync(() async {
       final source = Directory('${directory.path}/source')..createSync();
-      final file = File(
-        'packages/shosai_core/test/fixtures/sample.epub',
-      ).copySync('${source.path}/chosen.epub');
+      final file = File('packages/shosai_core/test/fixtures/sample.epub')
+          .copySync('${source.path}/chosen.epub');
       final bytes = file.readAsBytesSync();
       await data.folders.add(
         LibraryConnection('source', 'Books', 'folder', {
@@ -2116,9 +2087,8 @@ void main() {
         throwsA(anything),
       );
       file.writeAsBytesSync(bytes);
-      final edition = (await shelf.page(
-        sources: [],
-      )).editions.singleWhere((e) => e.files.any((f) => f.book?.id == book.id));
+      final edition = (await shelf.page(sources: [])).editions
+          .singleWhere((e) => e.files.any((f) => f.book?.id == book.id));
       expect(edition.files.single.unavailable, isTrue);
       return (edition, book.id);
     }))!;
@@ -2167,9 +2137,9 @@ void main() {
     final semantics = tester.ensureSemantics();
     HarnessView(size: const Size(1440, 900)).apply(tester);
     await tester.runAsync(
-      () => core.LibrarySettingsStore(
-        data.store,
-      ).saveLayout(core.LibraryLayout.list),
+      () =>
+          core.LibrarySettingsStore(data.store)
+              .saveLayout(core.LibraryLayout.list),
     );
     final actions = find.byWidgetPredicate(
       (w) =>
@@ -2226,9 +2196,8 @@ void main() {
       await tester.runAsync(() async {
         await data.library.updateProgress(1, .23);
         await data.library.updateProgress(2, .68);
-        final edition = (await shelf.page(
-          sources: [],
-        )).editions.singleWhere((e) => e.files.length == 3);
+        final edition = (await shelf.page(sources: [])).editions
+            .singleWhere((e) => e.files.length == 3);
         if (textScale == 1) {
           await shelf.prefer(
             edition.id,
@@ -2395,9 +2364,8 @@ void main() {
           key: entry.key,
         ), generation: generation);
       }
-      return (await shelf.page(
-        sources: [],
-      )).editions.singleWhere((e) => e.files.length == 3);
+      return (await shelf.page(sources: [])).editions
+          .singleWhere((e) => e.files.length == 3);
     });
     EditionChoice? choice;
     await tester.pumpWidget(

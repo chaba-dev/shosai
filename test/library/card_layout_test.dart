@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -840,17 +840,15 @@ void main() {
           dateAdded: '2026-09-10',
         ),
       );
-      final bridge =
-          await pumpLibrary(
-                tester,
-                size: const Size(700, 500),
-                books: books,
-                covers: {
-                  for (var index = 1; index <= 120; index += 1)
-                    index: deterministicPng(width: 24, height: 32, seed: index),
-                },
-              )
-              as _RecordingBridge;
+      final bridge = await pumpLibrary(
+        tester,
+        size: const Size(700, 500),
+        books: books,
+        covers: {
+          for (var index = 1; index <= 120; index += 1)
+            index: deterministicPng(width: 24, height: 32, seed: index),
+        },
+      ) as _RecordingBridge;
       // Only the visible cards asked for a cover; the grid did not build the
       // 120-book list.
       expect(bridge.coverRequests, isNotEmpty);
@@ -1261,16 +1259,14 @@ void main() {
           dateAdded: '2026-09-10',
         ),
       );
-      final bridge =
-          await pumpLibrary(
-                tester,
-                bridge: _RecordingBridge(
-                  books: many,
-                  covers: harnessCovers(count: many.length),
-                  hasMore: true,
-                ),
-              )
-              as _RecordingBridge;
+      final bridge = await pumpLibrary(
+        tester,
+        bridge: _RecordingBridge(
+          books: many,
+          covers: harnessCovers(count: many.length),
+          hasMore: true,
+        ),
+      ) as _RecordingBridge;
       expect(bridge.libraryPageCalls, 1);
       expect(find.text('Load more books'), findsNothing);
 

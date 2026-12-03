@@ -39,48 +39,28 @@ part 'model.dart';
 class LibraryController implements Listenable {
   LibraryController({
     required FlutterBridge bridge,
-    required LibraryRemovalConfirmer confirmRemoval,
-    required LibraryImportPicker pickImport,
-    required LibraryBookOpener openBook,
-    required LibraryReaderSaveDrainer drainReaderSaves,
-    void Function(int bookId)? onBookRemoved,
-    VoidCallback? onHideAdultSaved,
-    PdfPasswordPrompt? passwordPrompt,
-    Future<void> Function()? showLockedBook,
-    LibraryEditionPicker? pickEdition,
-    LibraryEditionGrouper? groupEdition,
-    LibraryConnectionsManager? manageConnections,
-    LibraryAdultConfirmer confirmAdult = _declineAdult,
-    LibraryProviderCleanupRetrier retryProviderCleanup =
-        _ignoreProviderCleanupRetry,
-    LibraryImportAdapterCanceller cancelImportAdapter =
-        _ignoreImportAdapterCancellation,
-    LibraryCoverEvicter evictCover = _ignoreCoverEviction,
+    required this._confirmRemoval,
+    required this._pickImport,
+    required this._openBook,
+    required this._drainReaderSaves,
+    this._onBookRemoved,
+    this._onHideAdultSaved,
+    this._passwordPrompt,
+    this._showLockedBook,
+    this._pickEdition,
+    this._groupEdition,
+    this._manageConnections,
+    this._confirmAdult = _declineAdult,
+    this._retryProviderCleanup = _ignoreProviderCleanupRetry,
+    this._cancelImportAdapter = _ignoreImportAdapterCancellation,
+    this._evictCover = _ignoreCoverEviction,
     NoticeReporter noticeReporter = ignoreNotice,
-    AppLocalizations Function() localizations = AppLocalizationsEn.new,
-    OpenedDocuments? openedDocuments,
-    DateTime Function() now = DateTime.now,
+    this._localizations = AppLocalizationsEn.new,
+    this._openedDocuments,
+    this._now = DateTime.now,
   }) : _bridge = bridge,
-       _now = now,
        _records = recordsOf(bridge),
-       _confirmRemoval = confirmRemoval,
-       _confirmAdult = confirmAdult,
-       _pickImport = pickImport,
-       _openBook = openBook,
-       _drainReaderSaves = drainReaderSaves,
-       _onBookRemoved = onBookRemoved,
-       _onHideAdultSaved = onHideAdultSaved,
-       _passwordPrompt = passwordPrompt,
-       _showLockedBook = showLockedBook,
-       _pickEdition = pickEdition,
-       _groupEdition = groupEdition,
-       _manageConnections = manageConnections,
-       _retryProviderCleanup = retryProviderCleanup,
-       _cancelImportAdapter = cancelImportAdapter,
-       _evictCover = evictCover,
-       _reportNotice = noticeReporter,
-       _localizations = localizations,
-       _openedDocuments = openedDocuments;
+       _reportNotice = noticeReporter;
 
   final FlutterBridge _bridge;
   final DateTime Function() _now;
@@ -562,9 +542,8 @@ class LibraryController implements Listenable {
         // An ungrouped series no longer exists, so its open view returns to
         // All books, where it is offered again; an accepted one appears on
         // the shelf in place.
-        if (decision case LibrarySeriesUngrouped(
-          :final series,
-        ) when error == null && _model.activeSeries?.id == series.id) {
+        if (decision case LibrarySeriesUngrouped(:final series)
+            when error == null && _model.activeSeries?.id == series.id) {
           _ungroupedSeries = series.id;
           _showSeries(null);
         } else {
@@ -1867,10 +1846,8 @@ class LibraryController implements Listenable {
         if (edition == null) {
           // Only a vanished provisional edition can use the admission mapping.
           // Resolve its admitted file again rather than reopening stale state.
-          if (_admittedEdition case (
-            final id,
-            final book,
-          ) when !choose && id == requested.id) {
+          if (_admittedEdition case (final id, final book)
+              when !choose && id == requested.id) {
             final resolved = await editions.find(
               bookId: book.bookId,
               sourceLocations: sourceLocations,

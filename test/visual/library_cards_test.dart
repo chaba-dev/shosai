@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,9 +51,9 @@ void main() {
   }
 
   /// The locale the application actually rendered with.
-  String renderedLocale(WidgetTester tester) => Localizations.localeOf(
-    tester.element(find.byType(LibraryCollection)),
-  ).toLanguageTag();
+  String renderedLocale(WidgetTester tester) =>
+      Localizations.localeOf(tester.element(find.byType(LibraryCollection)))
+          .toLanguageTag();
 
   Future<HarnessBridge> render(
     WidgetTester tester,

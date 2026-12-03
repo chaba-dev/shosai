@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -140,9 +140,9 @@ void main() {
       at: const HarnessView(size: Size(900, 700), textScale: 2),
     );
 
-    final labels = clipped(
-      await findClippingDefects(tester),
-    ).map((defect) => defect.label).join('\n');
+    final labels = clipped(await findClippingDefects(tester))
+        .map((defect) => defect.label)
+        .join('\n');
     expect(
       labels,
       allOf(contains('EPUB'), contains('PDF'), contains('CBZ')),
@@ -174,9 +174,9 @@ void main() {
     addTearDown(recorder.dispose);
     await pumpFixture(tester, clippedTabs());
 
-    final labels = clipped(
-      await findClippingDefects(tester),
-    ).map((defect) => defect.label).join('\n');
+    final labels = clipped(await findClippingDefects(tester))
+        .map((defect) => defect.label)
+        .join('\n');
     expect(
       labels,
       allOf(contains('EPUB'), contains('CBZ')),
@@ -199,9 +199,9 @@ void main() {
       metadata: <String, Object?>{
         'fixture': 'clipped-tabs',
         'expected': 'clippedText',
-        'defects': clipped(
-          await findClippingDefects(tester),
-        ).map((defect) => defect.id).toList(),
+        'defects': clipped(await findClippingDefects(tester))
+            .map((defect) => defect.id)
+            .toList(),
       },
     );
   });
@@ -297,9 +297,8 @@ void main() {
     );
 
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
       reason: 'the paragraph box fits but the ancestor clip cuts the glyphs',
     );
@@ -375,9 +374,8 @@ void main() {
     );
 
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
       reason: 'a clip below the viewport still cuts the label',
     );
@@ -447,9 +445,8 @@ void main() {
     );
 
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
     );
   });
@@ -499,9 +496,8 @@ void main() {
     );
 
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
       reason: 'the inner clip does not cut, so the outer cut must still report',
     );
@@ -602,9 +598,8 @@ void main() {
     );
 
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
     );
   });
@@ -724,9 +719,8 @@ void main() {
 
     await pumpFixture(tester, fixture(clipped: true));
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
       reason: 'an ancestor clip cuts the visibly overflowing label',
     );
@@ -880,9 +874,8 @@ void main() {
     );
 
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
     );
   });
@@ -1047,9 +1040,8 @@ void main() {
       ),
     );
     expect(
-      (await findClippingDefects(
-        tester,
-      )).where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
+      (await findClippingDefects(tester))
+          .where((defect) => defect.kind == RenderDefectKind.clippedByAncestor),
       isNotEmpty,
     );
   });
@@ -1149,8 +1141,7 @@ void main() {
     expect(
       defects.where((defect) => defect.kind == RenderDefectKind.clippedText),
       isEmpty,
-      reason:
-          'a fitting line box must not be reported as a self-clipping paragraph',
+      reason: 'a fitting line box must not be reported as a self-clipping paragraph',
     );
   });
 

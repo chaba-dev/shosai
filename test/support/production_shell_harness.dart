@@ -5,16 +5,18 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_flutter/main.dart';
 import 'package:shosai_flutter/reader/view.dart';
 import 'package:shosai_flutter/core/bridge.dart';
+
 import 'bridge_pdf_engine.dart';
 import 'bridge_records.dart';
 import 'epub_navigation_fixture.dart';
+
 import 'package:shosai_epub/shosai_epub.dart' show EpubBook, openEpubBytes;
 
 /// Test support for rendering and inspecting the production shell.

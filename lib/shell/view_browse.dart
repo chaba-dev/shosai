@@ -174,7 +174,7 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
       widget.onChosen(choice);
     }
 
-    final page = ColoredBox(
+    final page = Material(
       color: palette.canvas,
       child: SafeArea(
         bottom: false,
@@ -1034,9 +1034,8 @@ class _CatalogCover extends StatelessWidget {
     final mirror =
         url != null &&
             (url.host == 'www.gutenberg.org' || url.host == 'gutenberg.org') &&
-            RegExp(
-              r'^/cache/epub/[0-9]+/pg[0-9]+\.cover\.(small|medium)\.jpg$',
-            ).hasMatch(url.path)
+            RegExp(r'^/cache/epub/[0-9]+/pg[0-9]+\.cover\.(small|medium)\.jpg$')
+                .hasMatch(url.path)
         ? Uri.https('gutenberg.pglaf.org', url.path)
         : null;
     return ExcludeSemantics(
@@ -1325,6 +1324,7 @@ class _CatalogBookPage extends StatelessWidget {
                             key: const ValueKey('catalog-edition-picker'),
                             button: true,
                             enabled: !model.acquisition.busy,
+                            focused: Focus.of(context).hasFocus,
                             label: l10n.catalogChooseEdition,
                             child: Opacity(
                               opacity: model.acquisition.busy
@@ -2446,13 +2446,9 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
             runSpacing: ShosaiTokens.space2,
             children: [
               if (model.filters.languages.isNotEmpty)
-                _browseFilterMenu(
-                  context,
-                  l10n.catalogLanguage,
-                  c.language,
-                  [for (final value in model.filters.languages) (value, value)],
-                  (v) => onChange(language: () => v),
-                ),
+                _browseFilterMenu(context, l10n.catalogLanguage, c.language, [
+                  for (final value in model.filters.languages) (value, value),
+                ], (v) => onChange(language: () => v)),
               if (model.filters.sources.isNotEmpty)
                 _browseFilterMenu(context, l10n.catalogSource, c.source, [
                   for (final value in model.filters.sources)

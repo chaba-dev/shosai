@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,9 +59,8 @@ void main() {
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     await Directory(captureDirectory).create(recursive: true);
-    await File(
-      '$captureDirectory/$name.png',
-    ).writeAsBytes(data!.buffer.asUint8List());
+    await File('$captureDirectory/$name.png')
+        .writeAsBytes(data!.buffer.asUint8List());
   }
 
   for (final rtl in [false, true]) {
@@ -72,9 +71,8 @@ void main() {
       addTearDown(() => binding.setSurfaceSize(null));
       final directory = await Directory.systemTemp.createTemp('columns-taps-');
       final path = '${directory.path}/Steps.pdf';
-      await File(
-        path,
-      ).writeAsBytes(columnsAfterFrontMatterPdf(rightToLeft: rtl));
+      await File(path)
+          .writeAsBytes(columnsAfterFrontMatterPdf(rightToLeft: rtl));
       var bridge = await createApplicationBridge(
         applicationSupportDirectory: () async => directory,
       );
@@ -619,9 +617,10 @@ void main() {
           matching: find.byType(Text),
         );
         final text = tester.widget<Text>(folio).data!;
-        final numbers = RegExp(
-          r'\d+',
-        ).allMatches(text).map((m) => int.parse(m.group(0)!)).toList();
+        final numbers = RegExp(r'\d+')
+            .allMatches(text)
+            .map((m) => int.parse(m.group(0)!))
+            .toList();
         for (
           var page = numbers.first;
           page <= (numbers.length == 3 ? numbers[1] : numbers.first);
@@ -721,9 +720,8 @@ void main() {
           );
           await File(path).writeAsString(pdf.toString());
         } else if (mode == 'tall') {
-          await File(
-            path,
-          ).writeAsBytes(columnsAfterFrontMatterPdf(tallFigure: true));
+          await File(path)
+              .writeAsBytes(columnsAfterFrontMatterPdf(tallFigure: true));
         } else if (mode == 'refused') {
           // Equal-length replacements preserve xref/stream lengths. This
           // tall fallback admits crisp viewport crops, but not whole detail.

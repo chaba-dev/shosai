@@ -417,9 +417,8 @@ class _ReaderAlertAction extends StatelessWidget {
       horizontal: ShosaiTokens.layoutButtonSecondaryPaddingHorizontal,
     );
     final labelBox =
-        (MediaQuery.textScalerOf(
-                  context,
-                ).scale(ShosaiTokens.layoutButtonLabelSize) *
+        (MediaQuery.textScalerOf(context)
+                    .scale(ShosaiTokens.layoutButtonLabelSize) *
                 1.25)
             .ceilToDouble();
     return ShadButton.outline(

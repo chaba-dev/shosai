@@ -34,8 +34,8 @@ if [[ "$target" == simulator && "$mode" != debug ]]; then
 fi
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-version=3.41.5
-archive_sha256=90d8e7d7e6c2c27ce8634a6c99eb8a218ea63ba29781b61eb9db72c62d027546
+version=3.50.1
+archive_sha256=872883d49965e0cc1d8e477d2d87f2f45930d13f94b34889e53783586f04c715
 sdk_cache="${SHOSAI_FLUTTER_IOS_SDK:-$repository_root/target/flutter-ios-sdk/$version}"
 archive="$sdk_cache/flutter_macos_arm64_${version}-stable.zip"
 flutter_root="$sdk_cache/flutter"

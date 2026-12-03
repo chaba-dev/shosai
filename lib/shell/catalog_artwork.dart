@@ -26,8 +26,7 @@ const catalogCategoryArtwork = <String, String>{
   "gutenberg:Drugs/Alcohol/Pharmacology":
       'assets/catalog/categories/gutenberg-drugs-alcohol-pharmacology.png',
   "gutenberg:Economics": 'assets/catalog/categories/gutenberg-economics.png',
-  "gutenberg:Encyclopedias/Dictionaries/Reference":
-      'assets/catalog/categories/gutenberg-encyclopedias-dictionaries-reference.png',
+  "gutenberg:Encyclopedias/Dictionaries/Reference": 'assets/catalog/categories/gutenberg-encyclopedias-dictionaries-reference.png',
   "gutenberg:Engineering & Technology":
       'assets/catalog/categories/gutenberg-engineering-technology.png',
   "gutenberg:Environmental Issues":
@@ -51,8 +50,7 @@ const catalogCategoryArtwork = <String, String>{
       'assets/catalog/categories/gutenberg-history-ancient.png',
   "gutenberg:History - British":
       'assets/catalog/categories/gutenberg-history-british.png',
-  "gutenberg:History - Early Modern (c. 1450-1750)":
-      'assets/catalog/categories/gutenberg-history-early-modern-c-1450-1750-.png',
+  "gutenberg:History - Early Modern (c. 1450-1750)": 'assets/catalog/categories/gutenberg-history-early-modern-c-1450-1750-.png',
   "gutenberg:History - European":
       'assets/catalog/categories/gutenberg-history-european.png',
   "gutenberg:History - Medieval/Middle Ages":
@@ -105,8 +103,7 @@ const catalogCategoryArtwork = <String, String>{
       'assets/catalog/categories/gutenberg-religion-spirituality.png',
   "gutenberg:Reports & Conference Proceedings":
       'assets/catalog/categories/gutenberg-reports-conference-proceedings.png',
-  "gutenberg:Research Methods/Statistics/Information Sys":
-      'assets/catalog/categories/gutenberg-research-methods-statistics-information-sys.png',
+  "gutenberg:Research Methods/Statistics/Information Sys": 'assets/catalog/categories/gutenberg-research-methods-statistics-information-sys.png',
   "gutenberg:Romance": 'assets/catalog/categories/gutenberg-romance.png',
   "gutenberg:Russian Literature":
       'assets/catalog/categories/gutenberg-russian-literature.png',
@@ -114,8 +111,7 @@ const catalogCategoryArtwork = <String, String>{
       'assets/catalog/categories/gutenberg-science-biology.png',
   "gutenberg:Science - Chemistry/Biochemistry":
       'assets/catalog/categories/gutenberg-science-chemistry-biochemistry.png',
-  "gutenberg:Science - Earth/Agricultural/Farming":
-      'assets/catalog/categories/gutenberg-science-earth-agricultural-farming.png',
+  "gutenberg:Science - Earth/Agricultural/Farming": 'assets/catalog/categories/gutenberg-science-earth-agricultural-farming.png',
   "gutenberg:Science - Physics":
       'assets/catalog/categories/gutenberg-science-physics.png',
   "gutenberg:Science-Fiction & Fantasy":

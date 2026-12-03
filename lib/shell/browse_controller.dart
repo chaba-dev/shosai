@@ -38,21 +38,18 @@ bool browseFreeBooksOnly(BrowseCriteria criteria) =>
 class BrowseController extends ChangeNotifier {
   BrowseController({
     required FlutterBridge bridge,
-    required Future<void> Function(Uri) openLink,
-    void Function(FlutterLibraryBook)? openBook,
-    VoidCallback? libraryChanged,
+    required this._openLink,
+    this._openBook,
+    this._libraryChanged,
   }) : catalog = bridge is CatalogHost ? (bridge as CatalogHost).catalog : null,
        _bridge = bridge,
        _acquisition = bridge is CatalogAcquisitionHost
            ? bridge as CatalogAcquisitionHost
            : null,
-       _openBook = openBook,
-       _libraryChanged = libraryChanged,
        local = ShellSearchController(
          bridge: bridge,
          includeLibraryTitles: true,
-       ),
-       _openLink = openLink {
+       ) {
     local.addListener(_localChanged);
   }
 

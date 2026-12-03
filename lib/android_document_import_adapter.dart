@@ -98,9 +98,8 @@ final class AcquiredProviderDocument extends DocumentAcquisitionResult {
 
 final class AndroidDocumentImportAdapter {
   AndroidDocumentImportAdapter({
-    AndroidDocumentImportChannel channel =
-        const MethodAndroidDocumentImportChannel(),
-  }) : _channel = channel;
+    this._channel = const MethodAndroidDocumentImportChannel(),
+  });
 
   final AndroidDocumentImportChannel _channel;
   final Set<String> _pendingReleases = {};

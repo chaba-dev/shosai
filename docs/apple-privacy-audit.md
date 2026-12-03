@@ -14,6 +14,14 @@ Audited on 2026-11-16 and implemented on 2026-11-17 against `origin/main` at
 Simulator verification used a cloud Mac. No iPhone or iPad was installed
 onto, uninstalled from, or read.
 
+Flutter 3.50.1's iOS Simulator framework was rechecked on 2026-12-02 with
+Xcode 27.2. Its manifest retains file metadata reasons `0A2A.1`, `C617.1`
+and boot-time reason `35F9.1`, with no collected data, tracking or tracking
+domains. The upgraded macOS debug framework also retains no required-reason
+entries, collected data, tracking or tracking domains. These checks cover the
+upgraded debug frameworks, not a new release archive or a full SDK audit;
+release packaging still needs verification.
+
 ## App declarations
 
 Both Runner targets copy the same source file through their Resources phase.

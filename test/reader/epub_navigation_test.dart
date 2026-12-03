@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_epub/shosai_epub.dart';
@@ -1639,66 +1639,57 @@ void main() {
   });
 
   group('link classification', () {
-    test(
-      'a scheme-less reference is internal and allowed schemes are exact',
-      () {
-        expect(classifyEpubLink('#note'), EpubLinkKind.internal);
-        expect(classifyEpubLink('chapter.xhtml#note'), EpubLinkKind.internal);
-        expect(classifyEpubLink('Text/foo:bar.xhtml'), EpubLinkKind.internal);
-        expect(classifyEpubLink('../chapter.xhtml'), EpubLinkKind.internal);
+    test('a scheme-less reference is internal and allowed schemes are exact', () {
+      expect(classifyEpubLink('#note'), EpubLinkKind.internal);
+      expect(classifyEpubLink('chapter.xhtml#note'), EpubLinkKind.internal);
+      expect(classifyEpubLink('Text/foo:bar.xhtml'), EpubLinkKind.internal);
+      expect(classifyEpubLink('../chapter.xhtml'), EpubLinkKind.internal);
+      expect(
+        classifyEpubLink('https://example.invalid'),
+        EpubLinkKind.external,
+      );
+      expect(classifyEpubLink('HTTP://example.invalid'), EpubLinkKind.external);
+      expect(
+        classifyEpubLink('mailto:reader@example.invalid'),
+        EpubLinkKind.external,
+      );
+      for (final href in [
+        'file:///etc/passwd',
+        'data:text/plain,x',
+        'javascript:alert(1)',
+        'ftp://example.invalid/book',
+        'custom:blocked',
+      ]) {
         expect(
-          classifyEpubLink('https://example.invalid'),
-          EpubLinkKind.external,
+          classifyEpubLink(href),
+          EpubLinkKind.unsupported,
+          reason: '$href must never be launched or fetched',
         );
-        expect(
-          classifyEpubLink('HTTP://example.invalid'),
-          EpubLinkKind.external,
-        );
-        expect(
-          classifyEpubLink('mailto:reader@example.invalid'),
-          EpubLinkKind.external,
-        );
-        for (final href in [
-          'file:///etc/passwd',
-          'data:text/plain,x',
-          'javascript:alert(1)',
-          'ftp://example.invalid/book',
-          'custom:blocked',
-        ]) {
-          expect(
-            classifyEpubLink(href),
-            EpubLinkKind.unsupported,
-            reason: '$href must never be launched or fetched',
-          );
-        }
-        // Text before the colon that is not a valid scheme is a path character
-        // to the retained classifier; reference resolution then refuses it, so
-        // it is never launched either.
-        expect(classifyEpubLink('1abc:blocked'), EpubLinkKind.internal);
-        expect(
-          resolveBookLink(
-            book: book,
-            fromResource: 'OPS/Text/chapter-1.xhtml',
-            href: '1abc:blocked',
-          ),
-          isNull,
-        );
-        // A protocol-relative reference has no scheme and is classified internal
-        // like the retained classifier; resolution then refuses its foreign
-        // origin, so it is never fetched either.
-        expect(
-          classifyEpubLink('//example.invalid/book'),
-          EpubLinkKind.internal,
-        );
-        expect(
-          resolveBookLink(
-            book: book,
-            fromResource: 'OPS/Text/chapter-1.xhtml',
-            href: '//example.invalid/book',
-          ),
-          isNull,
-        );
-      },
-    );
+      }
+      // Text before the colon that is not a valid scheme is a path character
+      // to the retained classifier; reference resolution then refuses it, so
+      // it is never launched either.
+      expect(classifyEpubLink('1abc:blocked'), EpubLinkKind.internal);
+      expect(
+        resolveBookLink(
+          book: book,
+          fromResource: 'OPS/Text/chapter-1.xhtml',
+          href: '1abc:blocked',
+        ),
+        isNull,
+      );
+      // A protocol-relative reference has no scheme and is classified internal
+      // like the retained classifier; resolution then refuses its foreign
+      // origin, so it is never fetched either.
+      expect(classifyEpubLink('//example.invalid/book'), EpubLinkKind.internal);
+      expect(
+        resolveBookLink(
+          book: book,
+          fromResource: 'OPS/Text/chapter-1.xhtml',
+          href: '//example.invalid/book',
+        ),
+        isNull,
+      );
+    });
   });
 }

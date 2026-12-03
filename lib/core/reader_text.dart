@@ -32,10 +32,9 @@ final class PdfReaderText implements ReaderText {
 final class EpubReaderText implements ReaderText {
   const EpubReaderText({
     required this.unitCount,
-    required Future<String> Function(int unit) text,
-    required Future<String?> Function(int unit) resourcePath,
-  }) : _text = text,
-       _resourcePath = resourcePath;
+    required this._text,
+    required this._resourcePath,
+  });
 
   @override
   final int unitCount;

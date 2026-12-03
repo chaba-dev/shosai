@@ -6,7 +6,7 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/shosai_core.dart'
@@ -751,9 +751,8 @@ class _SourceNameState extends State<_SourceName> {
                 controller: _name,
                 enabled: widget.enabled,
                 maxLength: LibraryFolders.maxNameLength,
-                style: ShadTheme.of(
-                  context,
-                ).textTheme.small.copyWith(fontSize: 14, height: 20 / 14),
+                style: ShadTheme.of(context).textTheme.small
+                    .copyWith(fontSize: 14, height: 20 / 14),
                 // As tall as the Save button beside it.
                 padding: EdgeInsets.symmetric(
                   horizontal: ShosaiTokens.space3,

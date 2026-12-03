@@ -1144,9 +1144,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
           if (author(a).isEmpty != author(b).isEmpty) {
             return author(a).isEmpty ? 1 : -1;
           }
-          final order = author(
-            a,
-          ).toLowerCase().compareTo(author(b).toLowerCase());
+          final order = author(a)
+              .toLowerCase()
+              .compareTo(author(b).toLowerCase());
           if (order != 0) return order;
         }
         return title(a).toLowerCase().compareTo(title(b).toLowerCase());
@@ -1972,9 +1972,8 @@ class _SourceFileCard extends StatelessWidget {
                     : Text(
                         file.failure == null
                             ? file.source
-                            : AppLocalizations.of(
-                                context,
-                              ).libraryBookUnavailable,
+                            : AppLocalizations.of(context)
+                                  .libraryBookUnavailable,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: _cardMetaStyle(context),
@@ -2062,9 +2061,8 @@ class _SourceFileCoverState extends State<_SourceFileCover> {
       child: Semantics(
         container: true,
         image: true,
-        label: AppLocalizations.of(
-          context,
-        ).cardCoverSemantics(widget.file.title),
+        label: AppLocalizations.of(context)
+            .cardCoverSemantics(widget.file.title),
         child: Image.memory(
           bytes,
           fit: BoxFit.cover,
@@ -2256,9 +2254,8 @@ class LibraryBookCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.start,
                         textHeightBehavior: _cardTitleHeightBehavior,
-                        style: _cardTitleStyle(
-                          shelf,
-                        ).copyWith(color: palette.ink),
+                        style: _cardTitleStyle(shelf)
+                            .copyWith(color: palette.ink),
                       ),
                     ),
                   ),
@@ -2404,9 +2401,8 @@ class _LibraryBookCoverState extends State<LibraryBookCover> {
         cover: widget.cover,
         type: widget.type,
         shadow: widget.shadow,
-        semanticLabel: AppLocalizations.of(
-          context,
-        ).cardCoverSemantics(widget.book.title),
+        semanticLabel: AppLocalizations.of(context)
+            .cardCoverSemantics(widget.book.title),
       ),
     );
   }

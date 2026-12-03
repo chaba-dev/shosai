@@ -2,9 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_flutter/app_theme.dart';
@@ -20,6 +19,7 @@ import 'package:shosai_core/shosai_core.dart'
         Store;
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
+
 import '../support/bridge_pdf_engine.dart';
 import '../support/bridge_records.dart';
 
@@ -235,9 +235,7 @@ Future<void> _pumpShell(
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalShadLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
       home: ProductShell(
@@ -619,46 +617,44 @@ void main() {
     );
   }
 
-  testWidgets(
-    'iOS cancelling pending staging never opens Review or imports',
-    (tester) async {
-      final root = Directory.systemTemp.createTempSync('picker-cancel');
-      addTearDown(() => root.delete(recursive: true));
-      final picked = File('${root.path}/book.epub')..writeAsStringSync('book');
-      _PickerStub(tester, picked: [picked.path]);
-      final support = Directory('${root.path}/support');
-      final gate = Completer<String>();
-      const provider = MethodChannel('plugins.flutter.io/path_provider');
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+  testWidgets('iOS cancelling pending staging never opens Review or imports', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('picker-cancel');
+    addTearDown(() => root.delete(recursive: true));
+    final picked = File('${root.path}/book.epub')..writeAsStringSync('book');
+    _PickerStub(tester, picked: [picked.path]);
+    final support = Directory('${root.path}/support');
+    final gate = Completer<String>();
+    const provider = MethodChannel('plugins.flutter.io/path_provider');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      provider,
+      (_) => gate.future,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         provider,
-        (_) => gate.future,
+        null,
+      ),
+    );
+    final bridge = _Bridge(captureImportBytes: true);
+    await _pumpShell(tester, bridge: bridge);
+    await _openAddBooks(tester);
+    expect(find.text('Review books'), findsNothing);
+    await tester.tap(find.byTooltip('Cancel operation'));
+    gate.complete(support.path);
+    for (var n = 0; n < 100 && picked.existsSync(); n++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          provider,
-          null,
-        ),
-      );
-      final bridge = _Bridge(captureImportBytes: true);
-      await _pumpShell(tester, bridge: bridge);
-      await _openAddBooks(tester);
-      expect(find.text('Review books'), findsNothing);
-      await tester.tap(find.byTooltip('Cancel operation'));
-      gate.complete(support.path);
-      for (var n = 0; n < 100 && picked.existsSync(); n++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
-      expect(picked.existsSync(), isFalse);
-      expect(support.existsSync(), isFalse);
-      expect(find.text('Review books'), findsNothing);
-      expect(bridge.imports, isEmpty);
-      expect(tester.takeException(), isNull);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
-  );
+      await tester.pump();
+    }
+    expect(picked.existsSync(), isFalse);
+    expect(support.existsSync(), isFalse);
+    expect(find.text('Review books'), findsNothing);
+    expect(bridge.imports, isEmpty);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets(
     'imports books another app opens in Shōsai at startup and while running',
@@ -891,50 +887,48 @@ void main() {
     );
   }
 
-  testWidgets(
-    'a phone offers files and storage accounts, never a folder',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final bridge = await _connectedBridge(tester);
-      await _pumpShell(tester, bridge: bridge, settle: false);
-      for (var frame = 0; frame < 20; frame++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      await _openAddBooks(tester);
+  testWidgets('a phone offers files and storage accounts, never a folder', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final bridge = await _connectedBridge(tester);
+    await _pumpShell(tester, bridge: bridge, settle: false);
+    for (var frame = 0; frame < 20; frame++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await _openAddBooks(tester);
 
-      expect(find.text('Choose files'), findsOneWidget);
-      expect(find.text('Connect Dropbox'), findsOneWidget);
-      expect(find.text('Connect Google Drive'), findsOneWidget);
-      expect(find.text('Connect a folder'), findsNothing);
-      expect(find.text('Copy into Shōsai instead'), findsNothing);
-      expect(
-        find.byType(ShadDialog),
-        findsNothing,
-        reason: 'a phone shows the choices as a bottom sheet',
-      );
-      final sheet = tester.getRect(
-        find
-            .ancestor(
-              of: find.text('Connect Google Drive'),
-              matching: find.byType(Material),
-            )
-            .first,
-      );
-      expect(sheet.bottom, 844);
-      // Nothing is imported while the choices are open, so the header keeps
-      // its "+" and shows no activity behind the sheet.
-      expect(find.byTooltip('Add books'), findsOneWidget);
-      expect(find.byTooltip('Cancel'), findsNothing);
-      expect(find.byType(ShadProgress), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
-  );
+    expect(find.text('Choose files'), findsOneWidget);
+    expect(find.text('Connect Dropbox'), findsOneWidget);
+    expect(find.text('Connect Google Drive'), findsOneWidget);
+    expect(find.text('Connect a folder'), findsNothing);
+    expect(find.text('Copy into Shōsai instead'), findsNothing);
+    expect(
+      find.byType(ShadDialog),
+      findsNothing,
+      reason: 'a phone shows the choices as a bottom sheet',
+    );
+    final sheet = tester.getRect(
+      find
+          .ancestor(
+            of: find.text('Connect Google Drive'),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(sheet.bottom, 844);
+    // Nothing is imported while the choices are open, so the header keeps
+    // its "+" and shows no activity behind the sheet.
+    expect(find.byTooltip('Add books'), findsOneWidget);
+    expect(find.byTooltip('Cancel'), findsNothing);
+    expect(find.byType(ShadProgress), findsNothing);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets(
     'desktop connects a folder in place unless its copy is asked for',

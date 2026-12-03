@@ -1,11 +1,10 @@
 part of 'controller.dart';
 
-typedef PageDecoder =
-    Future<ui.Image> Function(
-      Uint8List pixels, {
-      required int width,
-      required int height,
-    });
+typedef PageDecoder = Future<ui.Image> Function(
+  Uint8List pixels, {
+  required int width,
+  required int height,
+});
 
 typedef NoteEditor = Future<String?> Function(String? initialValue);
 
@@ -30,8 +29,9 @@ typedef ReaderNavigationAdapter = Future<void> Function();
 /// The fixture supplies them in 4B; 5G supplies real renderer values. The
 /// controller applies the `none`/`loading` precedence before consulting this
 /// source, so a fixture cannot bypass it.
-typedef ReaderProgressSource =
-    ReaderProgressPresentation Function(ReaderModel model);
+typedef ReaderProgressSource = ReaderProgressPresentation Function(
+  ReaderModel model,
+);
 
 /// Supplies the Contents entries for a loaded document (RD-07).
 ///
@@ -40,8 +40,9 @@ typedef ReaderProgressSource =
 /// contents from the Dart EPUB engine (falling back to the EPUB chapter
 /// fallback). The controller owns the guarded effect and rejects stale
 /// completions.
-typedef ReaderContentsLoader =
-    Future<List<ReaderContentsEntry>> Function(FlutterDocumentSummary document);
+typedef ReaderContentsLoader = Future<List<ReaderContentsEntry>> Function(
+  FlutterDocumentSummary document,
+);
 
 /// Opens one allowed external link through the platform.
 ///
@@ -275,8 +276,10 @@ final _frozenSurfaces = Expando<bool>();
 final _frozenAnnotations = Expando<bool>();
 
 /// Opens [book] at [place] (its saved position when null) in the shell.
-typedef ReaderBookOpener =
-    void Function(FlutterLibraryBook book, ReaderPlace? place);
+typedef ReaderBookOpener = void Function(
+  FlutterLibraryBook book,
+  ReaderPlace? place,
+);
 
 /// Places the shell asks a reader to go to, such as a search hit's or a
 /// note's, from outside it. The latest request wins: a reader still opening

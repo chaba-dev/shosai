@@ -120,19 +120,15 @@ void main() {
     }
   });
 
-  test(
-    'RAR4 PPMd input exhaustion is corruption',
-    () {
-      final archive = RarArchive.fromBytes(
-        File('test/fixtures/ppmd-truncated.rar').readAsBytesSync(),
-      );
-      expect(
-        () => archive.entries.single.read(),
-        throwsA(isA<RarCorruptException>()),
-      );
-    },
-    timeout: const Timeout(Duration(seconds: 5)),
-  );
+  test('RAR4 PPMd input exhaustion is corruption', () {
+    final archive = RarArchive.fromBytes(
+      File('test/fixtures/ppmd-truncated.rar').readAsBytesSync(),
+    );
+    expect(
+      () => archive.entries.single.read(),
+      throwsA(isA<RarCorruptException>()),
+    );
+  }, timeout: const Timeout(Duration(seconds: 5)));
 
   test('RAR4 PPMd with encrypted headers decodes', () {
     final archive = RarArchive.open(

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:ui' show SemanticsAction, Tristate, instantiateImageCodec;
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,13 +61,9 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      final provenance =
-          jsonDecode(
-                await rootBundle.loadString(
-                  'assets/catalog/categories/sources.json',
-                ),
-              )
-              as Map<String, dynamic>;
+      final provenance = jsonDecode(
+        await rootBundle.loadString('assets/catalog/categories/sources.json'),
+      ) as Map<String, dynamic>;
       final categories = provenance['categories'] as List<dynamic>;
       expect(catalogCategoryArtwork, {
         for (final dynamic row in categories)
@@ -1152,9 +1148,8 @@ void main() {
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         final semantics = tester.ensureSemantics();
         final details = await tester.runAsync(() => catalog.book('0'));
-        final options = await CatalogHarnessBridge(
-          catalog,
-        ).catalogSaveOptions();
+        final options = await CatalogHarnessBridge(catalog)
+            .catalogSaveOptions();
         final book = BrowseModel(details: details, saveOptions: options);
         for (final (name, model, message, error) in [
           (
@@ -1243,12 +1238,11 @@ void main() {
           expect(text, findsOneWidget, reason: name);
           await tester.ensureVisible(text);
           await tester.pumpAndSettle();
-          final danger = ShadTheme.of(
-            tester.element(text),
-          ).colorScheme.destructive;
-          final style = DefaultTextStyle.of(
-            tester.element(text),
-          ).style.merge(tester.widget<Text>(text).style);
+          final danger = ShadTheme.of(tester.element(text))
+              .colorScheme
+              .destructive;
+          final style = DefaultTextStyle.of(tester.element(text)).style
+              .merge(tester.widget<Text>(text).style);
           expect(style.color, error ? danger : isNot(danger), reason: name);
           if (error) {
             expect(
@@ -2730,9 +2724,8 @@ void main() {
           File('${stage.path}/manifest.json').readAsStringSync(),
           Uri.parse('http://127.0.0.1:1/'),
         );
-        File(
-          '${stage.path}/catalog.sqlite3',
-        ).copySync('${root.path}/real/catalog.sqlite3');
+        File('${stage.path}/catalog.sqlite3')
+            .copySync('${root.path}/real/catalog.sqlite3');
         final real = CatalogClient(
           '${root.path}/real',
           userAgent: catalogUserAgent,

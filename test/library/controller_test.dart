@@ -7,6 +7,7 @@ import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/document_access.dart';
 import 'package:shosai_flutter/opened_documents.dart';
 import 'package:shosai_flutter/reader/controller.dart' show ReaderPlace;
+
 import '../support/bridge_pdf_engine.dart';
 import '../support/bridge_records.dart';
 
@@ -978,11 +979,10 @@ void main() {
 
     controller.dispatch(const LibraryMoreRequested());
     await _settle();
-    expect(
-      bridge.offsets,
-      [0, 1],
-      reason: 'an appended page asks for the offset after the loaded books',
-    );
+    expect(bridge.offsets, [
+      0,
+      1,
+    ], reason: 'an appended page asks for the offset after the loaded books');
 
     // The append is in flight now. The trigger can fire again before the model
     // it was built with is replaced; the controller refuses those requests, so
@@ -1544,9 +1544,8 @@ void main() {
           'shosai-reader-inbox',
         );
         addTearDown(() => inbox.delete(recursive: true));
-        final file = await File(
-          '${inbox.path}/incoming.epub',
-        ).writeAsString('book');
+        final file = await File('${inbox.path}/incoming.epub')
+            .writeAsString('book');
         final documents = _IncomingDocuments();
         final bridge = _IncomingImportBridge();
         final reader = Completer<void>();
@@ -1602,9 +1601,8 @@ void main() {
       () async {
         final inbox = await Directory.systemTemp.createTemp('shosai-opened');
         addTearDown(() => inbox.delete(recursive: true));
-        final file = await File(
-          '${inbox.path}/opened.epub',
-        ).writeAsString('book');
+        final file = await File('${inbox.path}/opened.epub')
+            .writeAsString('book');
         final documents = _IncomingDocuments();
         final bridge = _OpenedImportBridge(imported: imported);
         final opened = <int>[];

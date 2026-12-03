@@ -28,8 +28,9 @@ final class PdfPasswordRequest {
   final String? error;
 }
 
-typedef PdfPasswordPrompt =
-    Future<String?> Function(PdfPasswordRequest request);
+typedef PdfPasswordPrompt = Future<String?> Function(
+  PdfPasswordRequest request,
+);
 
 /// Called only from a controller effect. Passwords stay out of model state,
 /// messages, logs and the library database.

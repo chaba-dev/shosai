@@ -9,7 +9,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "scripts/build-flutter-ios.sh"
-ARCHIVE_SHA256 = "90d8e7d7e6c2c27ce8634a6c99eb8a218ea63ba29781b61eb9db72c62d027546"
+ARCHIVE_SHA256 = "872883d49965e0cc1d8e477d2d87f2f45930d13f94b34889e53783586f04c715"
 
 
 class FlutterIosBuildTest(unittest.TestCase):

@@ -200,12 +200,10 @@ void main() {
         'opened-documents',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final original = await File(
-        '${directory.path}/original.epub',
-      ).writeAsString('original');
-      final staged = await File(
-        '${directory.path}/copy',
-      ).writeAsString('original');
+      final original = await File('${directory.path}/original.epub')
+          .writeAsString('original');
+      final staged = await File('${directory.path}/copy')
+          .writeAsString('original');
       var pending = [staged.path];
       messenger.setMockMethodCallHandler(_channel, (call) async {
         if (call.method == 'discard') {

@@ -170,11 +170,15 @@ void main() {
     final second = surface.endpoints.skip(3).toList();
     expect([for (final e in second) e.offset.toInt()], [4, 5]);
     expect([for (final e in second) e.rect.left], [100, 110]);
-    expect(
-      surface.graphemeBoundaries.toList(),
-      [0, 1, 2, 3, 4, 5, 6],
-      reason: 'the line break between the pages is a boundary of its own',
-    );
+    expect(surface.graphemeBoundaries.toList(), [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+    ], reason: 'the line break between the pages is a boundary of its own');
     expect(surface.wordBoundaries.toList(), [0, 3, 4, 6]);
     final carets = surface.visualLines.last.carets;
     expect([for (final c in carets) c.offset.toInt()], [4, 5, 6]);

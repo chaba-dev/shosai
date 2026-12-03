@@ -125,9 +125,8 @@ void main() {
       ]),
     ]) {
       final location = _Files({'book.pdf': bytes});
-      final preview = await PdfEnginePreviewer(
-        engine,
-      ).preview(location, _entry('book.pdf', bytes));
+      final preview = await PdfEnginePreviewer(engine)
+          .preview(location, _entry('book.pdf', bytes));
       final import = await inspected(bytes);
       expect(preview.title, import.title);
       expect(preview.author, import.author);
@@ -142,9 +141,8 @@ void main() {
       (rgb: [0.9, 0.2, 0.1], padding: 6 * 1024 * 1024),
     ]);
     final location = _Files({'big.pdf': bytes});
-    final preview = await PdfEnginePreviewer(
-      engine,
-    ).preview(location, _entry('big.pdf', bytes));
+    final preview = await PdfEnginePreviewer(engine)
+        .preview(location, _entry('big.pdf', bytes));
     expect(preview.title, 'A Ranged Report');
     expect(preview.author, 'P. Writer');
     expect(preview.cover, isNotNull);
@@ -174,9 +172,8 @@ void main() {
 
   test('a file without Info keeps no title but still gets a cover', () async {
     final bytes = _pdf([blue], info: false);
-    final preview = await PdfEnginePreviewer(
-      engine,
-    ).preview(_Files({'x.pdf': bytes}), _entry('x.pdf', bytes));
+    final preview = await PdfEnginePreviewer(engine)
+        .preview(_Files({'x.pdf': bytes}), _entry('x.pdf', bytes));
     expect(preview.title, isNull);
     expect(preview.cover, isNotNull);
   });

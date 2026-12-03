@@ -15,13 +15,12 @@ import 'library_connection.dart';
 
 final class GoogleDriveConnectionProvider implements ConnectionProvider {
   GoogleDriveConnectionProvider({
-    ConnectionCredentialStore credentials =
-        const PlatformConnectionCredentialStore(),
+    this._credentials = const PlatformConnectionCredentialStore(),
     GoogleDriveAuthorization? authorization,
     Future<Map<String, dynamic>?> Function()? authorize,
     Future<Map<String, dynamic>> Function(Map<String, dynamic>, {bool force})?
     renew,
-  }) : _credentials = credentials {
+  }) {
     final oauth = authorization ?? GoogleDriveAuthorization();
     _authorize = authorize ?? oauth.authorize;
     _renew = renew ?? oauth.renew;
