@@ -14,6 +14,7 @@ import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/records.dart';
 import 'package:shosai_flutter/l10n/app_localizations_en.dart';
+import 'package:shosai_flutter/l10n/error_text.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/reader/pdf/engine.dart';
 
@@ -102,6 +103,58 @@ Future<void> _waitForPicker(WidgetTester tester) async {
 }
 
 /// A real controller bridge with a writer interposed after one page read.
+/// A connection whose one file has neither a digest nor a revision.
+final class _BareProvider implements ConnectionProvider {
+  final location = _BareLocation();
+  @override
+  String get id => 'bare';
+  @override
+  Future<core.LibraryLocation> open(LibraryConnection connection) async =>
+      location;
+  @override
+  Future<LibraryConnection?> setup(String connectionId) async => null;
+  @override
+  Future<LibraryConnection> refresh(LibraryConnection connection) async =>
+      connection;
+  @override
+  bool sameAccess(LibraryConnection first, LibraryConnection second) =>
+      first.id == second.id;
+  @override
+  Future<void> release(LibraryConnection connection) async {}
+}
+
+final class _BareLocation extends Fake implements core.LibraryLocation {
+  String name = 'Selected.cbz';
+  List<int> bytes = [1, 2];
+  @override
+  String get id => 'bare';
+  core.LocationEntry get _entry => core.LocationEntry(
+    key: 'id:Chosen',
+    name: name,
+    isDirectory: false,
+    size: bytes.length,
+  );
+  @override
+  Future<core.LocationPage> list({
+    String? directory,
+    String? cursor,
+    int limit = 100,
+    core.CancellationToken? cancellation,
+  }) async => core.LocationPage([_entry]);
+  @override
+  Future<core.LocationEntry> stat(
+    String key, {
+    core.CancellationToken? cancellation,
+  }) async => _entry;
+  @override
+  Stream<List<int>> read(
+    String key, {
+    int start = 0,
+    int? end,
+    core.CancellationToken? cancellation,
+  }) => Stream.value(bytes.sublist(start, end));
+}
+
 final class _InterleavingBridge extends Fake
     implements
         FlutterBridge,
@@ -113,6 +166,7 @@ final class _InterleavingBridge extends Fake
   final Future<void> Function() between;
   final LibraryFolders? folderOverride;
   bool armed = true;
+  bool disposed = false;
 
   @override
   LibraryFolders get folders => folderOverride ?? bridge.folders;
@@ -120,6 +174,8 @@ final class _InterleavingBridge extends Fake
   ShosaiRecords get records => bridge.records;
   @override
   core.LibraryEditions get editions => bridge.editions;
+  @override
+  Future<bool> hideAdultBooks() => bridge.hideAdultBooks();
   @override
   FlutterLibraryBook editionBook(core.Book book) => bridge.editionBook(book);
   @override
@@ -135,7 +191,11 @@ final class _InterleavingBridge extends Fake
   @override
   bool cancel({required BigInt id}) => bridge.cancel(id: id);
   @override
-  void dispose() => bridge.dispose();
+  void dispose() {
+    disposed = true;
+    bridge.dispose();
+  }
+
   @override
   Future<core.EditionPage> editionPage({
     List<core.BookLocator>? sources,
@@ -883,6 +943,557 @@ void main() {
     expect(model().series.values.map((s) => s.name), ['Zeta']);
   });
 
+  for (final (dark, width) in [
+    (false, 390.0),
+    (true, 390.0),
+    (false, 1024.0),
+    (true, 1024.0),
+  ]) {
+    testWidgets('select mode and the series picker render '
+        '(dark=$dark, width=$width)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      // A phone's status bar and home indicator, as on the iPhone.
+      if (width < 600) {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      }
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        await _importChapters(data, directory, 'Alpha', ['1', '2', '3', '4']);
+        await _importChapters(data, directory, 'Beta', ['1', '2']);
+        // An existing named series for the picker to list, with a card.
+        final editions = core.LibraryEditions(data.store);
+        final page = await editions.page(sources: [], groupSeries: true);
+        await editions.createSeries('Mountain Trails', [
+          for (final f in (await editions.seriesFiles([
+            for (final e in page.editions.reversed.take(2)) e.id,
+          ])).values)
+            ...f.keys,
+        ]);
+      });
+      final bridge = ApplicationBridge(data);
+      final select = find.byKey(const ValueKey('library-select'));
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => select.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitForModel(bool Function() ready) async {
+        for (var i = 0; i < 30 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      Future<void> tap(Finder finder, {bool long = false}) async {
+        // The long-press deadline runs on the test's fake clock.
+        if (long) await tester.longPress(finder);
+        await tester.runAsync(() async {
+          if (!long) await tester.tap(finder);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        });
+      }
+
+      final books = [
+        for (final e in model().editions!)
+          if (!model().series.containsKey(e.id)) e.id,
+      ];
+      expect(books, hasLength(4));
+      Finder card(String id) => find.byKey(ValueKey('edition-$id'));
+
+      // A long press starts select mode on phones; Select does elsewhere.
+      if (width < 600) {
+        await tap(card(books[0]), long: true);
+      } else {
+        await tap(select);
+        await tap(card(books[0]));
+      }
+      expect(model().selection, {books[0]});
+      await tap(find.byKey(const ValueKey('library-select-through')));
+      expect(find.text('Choose the last book'), findsOneWidget);
+      await tap(card(books[2]));
+      expect(model().selection, books.sublist(0, 3).toSet());
+      expect(find.text('3 selected'), findsOneWidget);
+      expect(find.text('Group as series'), findsNothing);
+      final theme = dark ? 'dark' : 'light';
+      final size = width.toInt();
+      await captureHarnessArtifact(tester, 'series-select-$theme-$size');
+
+      await tap(find.byKey(const ValueKey('library-selection-action')));
+      await waitForModel(
+        () => find
+            .byKey(const ValueKey('series-picker-new'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await waitForModel(
+        () => find.text('Mountain Trails').evaluate().length > 1,
+      );
+      expect(find.text('Add 3 books to a series'), findsOneWidget);
+      // The first series sits right under its heading, whatever the insets.
+      final heading = tester.getRect(find.text('YOUR SERIES'));
+      final first = tester.getRect(
+        find.byKey(
+          ValueKey('series-picker-${model().series.values.single.id}'),
+        ),
+      );
+      expect(first.top - heading.bottom, lessThan(16));
+      await captureHarnessArtifact(tester, 'series-picker-$theme-$size');
+
+      await tap(find.byKey(const ValueKey('series-picker-new')));
+      await tester.runAsync(() async {
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(const ValueKey('series-picker-name')),
+            matching: find.byType(EditableText),
+          ),
+          'Harbour Lights',
+        );
+        await tester.pump();
+      });
+      await captureHarnessArtifact(tester, 'series-picker-new-$theme-$size');
+      await tap(find.byKey(const ValueKey('series-picker-create')));
+      await waitForModel(
+        () =>
+            !model().busy &&
+            model().selection == null &&
+            model().series.values.any((s) => s.name == 'Harbour Lights'),
+      );
+      expect(
+        model().series.values
+            .singleWhere((s) => s.name == 'Harbour Lights')
+            .memberCount,
+        3,
+      );
+      // Books placed in a series are no longer offered under their own
+      // names: five of the six chapters are placed, so no name keeps two.
+      expect(model().seriesCandidates, isEmpty);
+      await captureHarnessArtifact(tester, 'series-created-$theme-$size');
+
+      await tap(find.text('Harbour Lights'));
+      await waitForModel(
+        () => model().activeSeries?.name == 'Harbour Lights' && !model().busy,
+      );
+      // Inside a series, Select in its header starts select mode, and
+      // Select all chooses every chapter.
+      await tap(find.byKey(const ValueKey('library-series-select')));
+      expect(model().selection, isEmpty);
+      await tap(find.byKey(const ValueKey('library-select-all')));
+      await waitForModel(() => model().selection?.length == 3);
+      expect(find.text('3 selected'), findsOneWidget);
+      await captureHarnessArtifact(tester, 'series-inside-select-$theme-$size');
+      await tap(find.byKey(const ValueKey('library-select-cancel')));
+      expect(model().selection, isNull);
+      await tap(find.byKey(const ValueKey('library-series-actions')));
+      expect(find.text('Merge into…'), findsOneWidget);
+      await captureHarnessArtifact(tester, 'series-menu-$theme-$size');
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  test(
+    'select mode groups, removes and merges books the reader chose',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importChapters(data, directory, 'Alpha', ['1', '2', '3', '4']);
+      await _importChapters(data, directory, 'Beta', ['1']);
+      final bridge = ApplicationBridge(data);
+      final picks = <SeriesPick?>[];
+      final requests = <SeriesPickerRequest>[];
+      // A search the fake picker runs through the controller before it
+      // picks, and the names the controller found for it.
+      String? query;
+      var found = <String>[];
+      // The series the book menu offered to open, and whether to open it.
+      core.SeriesSummary? offered;
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+        pickEdition: (edition, _, {series}) async {
+          offered = series;
+          return series == null
+              ? null
+              : const EditionChoice(EditionAction.openSeries);
+        },
+        pickSeries: (request) async {
+          requests.add(request);
+          if (query case final text?) {
+            request.search(text);
+            await _until(
+              () =>
+                  request.current()?.query == text &&
+                  request.current()?.choices != null,
+            );
+            found = [for (final c in request.current()!.choices!) c.name];
+            query = null;
+          }
+          return picks.removeAt(0);
+        },
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      LibraryModel model() => controller.model;
+      controller.dispatch(const LibraryStarted());
+      await _until(() => model().loaded && !model().busy);
+      final shelfIds = [for (final e in model().editions!) e.id];
+      expect(shelfIds, hasLength(5));
+      expect(model().series, isEmpty);
+
+      // A long press chooses one book; Select through… then chooses every
+      // book between it and the next one tapped, in shelf order, either way.
+      controller.dispatch(LibrarySelectionStarted(shelfIds[3]));
+      controller.dispatch(const LibrarySelectThroughRequested());
+      controller.dispatch(LibrarySelectionToggled(shelfIds[1]));
+      expect(model().selection, shelfIds.sublist(1, 4).toSet());
+      expect(model().selectingThrough, isFalse);
+      // A tap without Select through… toggles one book.
+      controller.dispatch(LibrarySelectionToggled(shelfIds[1]));
+      expect(model().selection, {shelfIds[2], shelfIds[3]});
+
+      // A dismissed picker changes nothing and keeps the selection.
+      picks.add(null);
+      controller.dispatch(const LibrarySeriesAddRequested());
+      await _until(() => !model().busy);
+      expect(requests.single.books, 2);
+      expect(model().selection, hasLength(2));
+
+      // New series… names a series with the chosen books and ends select mode.
+      picks.add((id: null, name: 'Mine'));
+      controller.dispatch(const LibrarySeriesAddRequested());
+      await _until(() => !model().busy && model().series.isNotEmpty);
+      expect(model().selection, isNull);
+      final mine = model().series.values.single;
+      expect((mine.name, mine.memberCount, mine.accepted), ('Mine', 2, true));
+      expect(model().seriesPicker, isNull);
+
+      // In the series, Select all reaches every chapter, and Remove from series
+      // returns one to All books.
+      controller.dispatch(LibrarySeriesSelected(mine));
+      await _until(() => model().activeSeries?.id == mine.id && !model().busy);
+      controller.dispatch(const LibrarySelectionStarted());
+      controller.dispatch(const LibrarySelectAllRequested());
+      await _until(() => model().selection?.length == 2 && !model().busy);
+      controller.dispatch(LibrarySeriesRemoveRequested([shelfIds[2]]));
+      await _until(() => !model().busy && model().editions?.length == 1);
+      expect(model().activeSeries?.id, mine.id);
+
+      // The picker's search runs in the controller and finds Mine by name;
+      // dismissing it closes the picker state.
+      query = 'mi';
+      picks.add(null);
+      controller.dispatch(LibrarySeriesAddRequested([shelfIds[0]]));
+      await _until(() => !model().busy && model().seriesPicker == null);
+      expect(found, ['Mine']);
+
+      // Merge into… folds Mine into another named series and returns to All
+      // books, where the merged series no longer exists.
+      controller.dispatch(const LibrarySeriesSelected(null));
+      await _until(() => model().activeSeries == null && !model().busy);
+      // A one-book series has no card: Mine gains a book back, and Other
+      // starts with two.
+      expect(model().series, isEmpty);
+      picks.add((id: mine.id, name: null));
+      controller.dispatch(LibrarySeriesAddRequested([shelfIds[4]]));
+      await _until(() => !model().busy && model().series.length == 1);
+      picks.add((id: null, name: 'Other'));
+      controller.dispatch(
+        LibrarySeriesAddRequested([shelfIds[0], shelfIds[1]]),
+      );
+      await _until(() => !model().busy && model().series.length == 2);
+      final other = model().series.values.singleWhere((s) => s.name == 'Other');
+      controller.dispatch(
+        LibrarySeriesSelected(
+          model().series.values.singleWhere((s) => s.name == 'Mine'),
+        ),
+      );
+      await _until(() => model().activeSeries?.name == 'Mine' && !model().busy);
+      query = '';
+      picks.add((id: other.id, name: null));
+      controller.dispatch(LibrarySeriesMergeRequested(model().activeSeries!));
+      await _until(
+        () =>
+            model().activeSeries == null &&
+            !model().busy &&
+            model().series.length == 1,
+      );
+      expect(requests.last.merging, 'Mine');
+      expect(found, isNot(contains('Mine')));
+      final merged = model().series.values.single;
+      expect((merged.name, merged.memberCount), ('Other', 4));
+      expect(model().error, isNull);
+
+      // Removing every chapter, chosen with Select all under a search that
+      // matches the series' name, returns to All books.
+      controller.dispatch(LibrarySeriesSelected(merged));
+      await _until(
+        () => model().activeSeries?.id == merged.id && !model().busy,
+      );
+      controller.dispatch(const LibraryQueryChanged('other'));
+      await _until(() => !model().busy && model().editions?.length == 4);
+      controller.dispatch(const LibrarySelectionStarted());
+      controller.dispatch(const LibrarySelectAllRequested());
+      await _until(() => model().selection?.length == 4 && !model().busy);
+      controller.dispatch(const LibrarySeriesRemoveRequested());
+      await _until(() => !model().busy && model().activeSeries == null);
+      expect(model().series, isEmpty);
+      expect(model().error, isNull);
+      controller.dispatch(const LibraryQueryChanged(''));
+      await _until(() => !model().busy && model().editions?.length == 5);
+
+      // A book alone in a series has no card; its menu opens the series.
+      picks.add((id: null, name: 'Lonely'));
+      controller.dispatch(LibrarySeriesAddRequested([shelfIds[0]]));
+      await _until(() => !model().busy && model().selection == null);
+      expect(model().series, isEmpty);
+      final lonely = model().editions!.singleWhere((e) => e.id == shelfIds[0]);
+      controller.dispatch(LibraryEditionOpened(lonely, choose: true));
+      await _until(() => !model().busy && model().activeSeries != null);
+      expect(offered?.name, 'Lonely');
+      expect(model().activeSeries?.name, 'Lonely');
+      expect(model().editions?.map((e) => e.id), [shelfIds[0]]);
+    },
+  );
+
+  test(
+    'a picker open when the library closes still releases the bridge',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importChapters(data, directory, 'Alpha', ['1', '2']);
+      final bridge = _InterleavingBridge(ApplicationBridge(data), () async {})
+        ..armed = false;
+      final picker = Completer<SeriesPick?>();
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+        pickSeries: (_) => picker.future,
+      );
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final id = controller.model.editions!.first.id;
+      // The picker's first search is still running when the library closes.
+      controller.dispatch(LibrarySeriesAddRequested([id]));
+      controller.dispose();
+      picker.complete(null);
+      await _until(() => bridge.disposed);
+      await bridge.bridge.drain();
+    },
+  );
+
+  test('books that change after they are chosen are refused', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _importChapters(data, directory, 'Alpha', ['1', '2']);
+    final bridge = ApplicationBridge(data);
+    var picked = 0;
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      pickSeries: (_) async {
+        picked += 1;
+        return (id: null, name: 'Mine');
+      },
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    final edition = controller.model.editions!.first;
+    // Cancelling while Add prepares opens no picker and changes nothing.
+    controller.dispatch(LibrarySelectionStarted(edition.id));
+    controller.dispatch(const LibrarySeriesAddRequested());
+    controller.dispatch(const LibrarySelectionCancelled());
+    await _until(() => !controller.model.busy);
+    expect(picked, 0);
+    expect(controller.model.error, isNull);
+    // The chosen book leaves the library before the reader presses Add.
+    controller.dispatch(LibrarySelectionStarted(edition.id));
+    await data.library.remove(edition.files.single.book!.id);
+    controller.dispatch(const LibrarySeriesAddRequested());
+    await _until(() => !controller.model.busy);
+    expect(
+      controller.model.error,
+      'These books changed while you were choosing. Select them again.',
+    );
+    expect(controller.model.series, isEmpty);
+  });
+
+  test('operation cancel stops a series removal before it writes', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _importChapters(data, directory, 'Alpha', ['1', '2']);
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      pickSeries: (_) async => (id: null, name: 'Mine'),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    controller.dispatch(
+      LibrarySeriesAddRequested([
+        for (final e in controller.model.editions!) e.id,
+      ]),
+    );
+    await _until(
+      () => !controller.model.busy && controller.model.series.length == 1,
+    );
+    final mine = controller.model.series.values.single;
+    controller.dispatch(LibrarySeriesSelected(mine));
+    await _until(
+      () => controller.model.activeSeries != null && !controller.model.busy,
+    );
+    final chapter = controller.model.editions!.first.id;
+    controller.dispatch(LibrarySeriesRemoveRequested([chapter]));
+    expect(controller.canCancel, isTrue);
+    controller.dispatch(const LibraryOperationCancelled());
+    await _until(() => !controller.model.busy);
+    expect(controller.canCancel, isFalse);
+    expect(controller.model.error, isNull);
+    expect((await bridge.editions.seriesOf(chapter))?.memberCount, 2);
+  });
+
+  test('a book menu choice is refused after a rescan replaces it', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    final provider = _BareProvider();
+    final folders = LibraryFolders(
+      core.Preferences(data.store),
+      data.library,
+      data.locations,
+      data.snapshots.newPath,
+      data.fileCache,
+      providers: [provider],
+    );
+    await folders.add(LibraryConnection('bare', 'Bare', 'bare', const {}));
+    final real = ApplicationBridge(data);
+    final held = Completer<EditionChoice?>();
+    var picked = false;
+    final controller = LibraryController(
+      bridge: _InterleavingBridge(real, () async {}, folderOverride: folders),
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      pickEdition: (_, _, {series}) {
+        picked = true;
+        return held.future;
+      },
+      pickSeries: (_) async => (id: null, name: 'Mine'),
+    );
+    addTearDown(() async {
+      if (!held.isCompleted) held.complete(null);
+      controller.dispose();
+      await real.drain();
+      await folders.close();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(
+      () =>
+          controller.model.loaded &&
+          !controller.model.busy &&
+          (controller.model.editions?.isNotEmpty ?? false),
+    );
+    final edition = controller.model.editions!.single;
+    controller.dispatch(LibraryEditionOpened(edition, choose: true));
+    await _until(() => picked);
+    // Other bytes of the same size at its place, and a shelf reload that
+    // shows them, while the book menu is open.
+    provider.location
+      ..name = 'Replacement.cbz'
+      ..bytes = [7, 8];
+    await folders.discoverLocations(refresh: true);
+    controller.dispatch(const LibraryRefreshed());
+    await _until(
+      () =>
+          !controller.model.loading &&
+          controller.model.editions?.singleOrNull?.displayFile.title ==
+              'Replacement',
+    );
+    held.complete(const EditionChoice(EditionAction.addToSeries));
+    await _until(
+      () => !controller.model.busy && controller.model.error != null,
+    );
+    expect(
+      controller.model.error,
+      'These books changed while you were choosing. Select them again.',
+    );
+    expect(await real.editions.seriesChoices(), isEmpty);
+  });
+
+  test('books that change while the picker is open are refused', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _importChapters(data, directory, 'Alpha', ['1', '2']);
+    final bridge = ApplicationBridge(data);
+    final picker = Completer<SeriesPick?>();
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      pickSeries: (_) => picker.future,
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    final edition = controller.model.editions!.first;
+    controller.dispatch(LibrarySeriesAddRequested([edition.id]));
+    await _until(() => controller.model.seriesPicker != null);
+    // The chosen book leaves the library before the reader picks.
+    await data.library.remove(edition.files.single.book!.id);
+    picker.complete((id: null, name: 'Mine'));
+    await _until(() => !controller.model.busy);
+    expect(
+      controller.model.error,
+      'These books changed while you were choosing. Select them again.',
+    );
+    expect(controller.model.series, isEmpty);
+    // A file that could not be read is named, not a generic failure.
+    expect(
+      localizedErrorText(
+        const SeriesFileUnreadable('Chapter 1.cbz'),
+        AppLocalizationsEn(),
+      ),
+      contains('Chapter 1.cbz'),
+    );
+  });
+
   test('search discovers embedded titles beyond unvisited pages', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
     final source = Directory('${directory.path}/source')..createSync();
@@ -1154,7 +1765,7 @@ void main() {
         bridge: bridge,
         confirmRemoval: (_) async => false,
         pickImport: () async => null,
-        pickEdition: (edition, _) async =>
+        pickEdition: (edition, _, {series}) async =>
             EditionChoice(EditionAction.read, edition.files.single.key),
         openBook: (book) async => opened.add(book.format),
         drainReaderSaves: (_) async {},
@@ -1378,7 +1989,7 @@ void main() {
           if (opened.length == 1) await dismissed.future;
         },
         drainReaderSaves: (_) => saved.future,
-        pickEdition: (edition, _) async => action == 'group'
+        pickEdition: (edition, _, {series}) async => action == 'group'
             ? const EditionChoice(EditionAction.group)
             : EditionChoice(EditionAction.read, edition.files.first.key),
         groupEdition: (_, targets) async {
@@ -1454,7 +2065,7 @@ void main() {
         opened.add(book.bookId);
       },
       drainReaderSaves: (_) async {},
-      pickEdition: (edition, _) async {
+      pickEdition: (edition, _, {series}) async {
         choices++;
         return EditionChoice(action, edition.files[2].key);
       },
@@ -1879,7 +2490,7 @@ void main() {
           bridge: ApplicationBridge(data),
           confirmRemoval: (_) async => false,
           pickImport: () async => null,
-          pickEdition: (edition, filter) async => EditionChoice(
+          pickEdition: (edition, filter, {series}) async => EditionChoice(
             EditionAction.read,
             edition.files
                 .firstWhere(
@@ -2030,7 +2641,7 @@ void main() {
         pickImport: () async => null,
         openBook: (book) async => opened.add(book.bookId),
         drainReaderSaves: (_) async {},
-        pickEdition: (_, _) => picker.future,
+        pickEdition: (_, _, {series}) => picker.future,
       );
       addTearDown(controller.dispose);
       controller.dispatch(const LibraryStarted());

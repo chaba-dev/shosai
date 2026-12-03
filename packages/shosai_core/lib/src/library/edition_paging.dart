@@ -78,6 +78,57 @@ void _reconcilePages(
   }
 }
 
+// An edition is adult when any of its files, opened or not, maps to adult
+// through its own genre metadata (each file's publication is element 8).
+// Series tables carry no payload, so every shelf filters by edition id. A
+// series is hidden whole when any of its chapters is adult.
+const _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
+    SELECT 1 FROM json_each(payload, '\$[3]') f,
+    json_each(json(f.value ->> '\$[8]'), '\$.genres') g,
+    json_each(g.value, '\$.ids') i
+    WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+
+/// The WHERE terms one shelf applies to its editions, and whether it folds
+/// series into cards. Pages and [SeriesCorrections.shelfBooks] share it.
+({List<String> conditions, List<Object?> arguments, bool folds}) _shelfFilter(
+  Database db,
+  String query,
+  BookFormat? format,
+  bool hideAdult, {
+  required bool groupSeries,
+  required String? seriesId,
+}) {
+  final needle = _normalized(query);
+  const notAdult = 'id NOT IN ($_adultEditionIds)';
+  final conditions = <String>[if (hideAdult) notAdult];
+  final arguments = <Object?>[];
+  if (format != null) {
+    conditions.add('(formats & ?) != 0');
+    arguments.add(1 << format.index);
+  }
+  if (needle.isNotEmpty) {
+    // Preserve arbitrary normalized substring matching, including punctuation
+    // and CJK. FTS token matching would silently change this contract.
+    conditions.add(
+      'id IN (SELECT id FROM edition_page_search WHERE instr(text, ?) > 0)',
+    );
+    arguments.add(needle);
+  }
+  final folds = groupSeries && needle.isEmpty && format == null;
+  if (folds || seriesId != null || needle.isNotEmpty) _reconcileSeries(db);
+  if (needle.isNotEmpty) {
+    conditions[conditions.length - 1] = '''(${conditions.last} OR
+      id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
+      id IN (SELECT edition_id FROM series_chapters WHERE series_id IN (
+        SELECT coalesce(a.target, e.identity) FROM series_evidence e
+        LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?) > 0
+        UNION SELECT id FROM series_names WHERE instr(search_name, ?) > 0
+      )))''';
+    arguments.addAll([needle, needle, needle]);
+  }
+  return (conditions: conditions, arguments: arguments, folds: folds);
+}
+
 EditionPage _indexedPage(
   Database db,
   Set<String>? allowed,
@@ -94,47 +145,21 @@ EditionPage _indexedPage(
   required List<String> offeredSeries,
 }) {
   _reconcilePages(db, allowed, locations);
-  final needle = _normalized(query);
-  // An edition is adult when any of its files, opened or not, maps to adult
-  // through its own genre metadata (each file's publication is element 8).
-  // Series tables carry no payload, so every shelf filters by edition id. A
-  // series is hidden whole when any of its chapters is adult.
-  const adultIds = '''SELECT id FROM edition_pages WHERE EXISTS (
-      SELECT 1 FROM json_each(payload, '\$[3]') f,
-      json_each(json(f.value ->> '\$[8]'), '\$.genres') g,
-      json_each(g.value, '\$.ids') i
-      WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+  final (:conditions, :arguments, :folds) = _shelfFilter(
+    db,
+    query,
+    format,
+    hideAdult,
+    groupSeries: groupSeries,
+    seriesId: seriesId,
+  );
+  const adultIds = _adultEditionIds;
   const notAdult = 'id NOT IN ($adultIds)';
-  final conditions = <String>[if (hideAdult) notAdult];
-  final arguments = <Object?>[];
-  if (format != null) {
-    conditions.add('(formats & ?) != 0');
-    arguments.add(1 << format.index);
-  }
-  if (needle.isNotEmpty) {
-    // Preserve arbitrary normalized substring matching, including punctuation
-    // and CJK. FTS token matching would silently change this contract.
-    conditions.add(
-      'id IN (SELECT id FROM edition_page_search WHERE instr(text, ?) > 0)',
-    );
-    arguments.add(needle);
-  }
   final order = switch (sort) {
     LibrarySort.recent => 'recent DESC, title, id',
     LibrarySort.author => 'missing_author, author, title, id',
     LibrarySort.title => 'title, id',
   };
-  final folds = groupSeries && needle.isEmpty && format == null;
-  if (folds || seriesId != null || needle.isNotEmpty) _reconcileSeries(db);
-  if (needle.isNotEmpty) {
-    conditions[conditions.length - 1] = '''(${conditions.last} OR
-      id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
-      id IN (SELECT edition_id FROM series_chapters WHERE series_id IN (
-        SELECT coalesce(a.target, e.identity) FROM series_evidence e
-        LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?) > 0
-      )))''';
-    arguments.addAll([needle, needle]);
-  }
   final rows = seriesId != null
       ? db.select(
           '''SELECT p.payload, c.position, NULL AS series_id
@@ -155,7 +180,8 @@ EditionPage _indexedPage(
       ORDER BY $order LIMIT ? OFFSET ?
     ) SELECT p.payload, NULL AS position, v.series_id, s.name,
         s.assigned_count, s.member_count, s.finished,
-        s.id IN (SELECT identity FROM series_accepted)
+        (s.id IN (SELECT identity FROM series_accepted)
+          OR s.id GLOB 'manual:*')
           AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
@@ -202,6 +228,7 @@ EditionPage _indexedPage(
           )
         : const [],
     hasMore: rows.length > limit,
+    listings: Map.unmodifiable(_seriesListings(db)),
     snapshot: db
         .select('SELECT generation FROM edition_page_state')
         .single
@@ -500,6 +527,7 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
     'INSERT OR IGNORE INTO edition_page_keys VALUES (?, ?)',
   );
   final search = db.prepare('INSERT INTO edition_page_search VALUES (?, ?)');
+  final numbers = db.prepare('INSERT INTO edition_numbers VALUES (?, ?, ?)');
   try {
     for (final edition in editions) {
       final keys = _EditionSortKeys(edition);
@@ -513,6 +541,12 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
         _encodeEdition(edition),
       ]);
       _saveSeriesEvidence(db, edition, keys.title);
+      if (_comicPosition(edition.files) case (
+        final String position,
+        final key,
+      )) {
+        numbers.execute([edition.id, position, key]);
+      }
       for (final file in edition.files) {
         if (file.locator case final locator?) {
           locatorRow.execute([locator.locationId, locator.key, edition.id]);
@@ -531,6 +565,7 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
     locatorRow.close();
     keyRow.close();
     search.close();
+    numbers.close();
   }
 }
 
@@ -559,7 +594,8 @@ List<EditionFile> _sourceFiles(
   final files = <EditionFile>[];
   for (final row in db.select(
     '''SELECT f.location_id, f.locator_key, f.name, f.size, f.revision,
-      p.title, p.author, ${_sourceCoverRank('p')}, p.publication_metadata, l.label, f.folder_name, p.protection
+      p.title, p.author, ${_sourceCoverRank('p')}, p.publication_metadata, l.label, f.folder_name, p.protection,
+      f.content_hash
     FROM library_source_files f JOIN library_locations l ON l.id = f.location_id
     LEFT JOIN library_source_previews p ON p.location_id = f.location_id AND p.locator_key = f.locator_key
     WHERE l.removed = 0 ${location == null ? '' : 'AND f.location_id = ? AND f.locator_key = ?'}''',
@@ -591,6 +627,7 @@ List<EditionFile> _sourceFiles(
         protection: BookProtection.values.byName(
           row.columnAt(11) as String? ?? 'none',
         ),
+        digest: row.columnAt(12) as String?,
       ),
     );
   }
@@ -648,6 +685,7 @@ String _encodeEdition(BookEdition edition) => jsonEncode([
           ]
         else
           null,
+        f.digest,
       ],
   ],
 ]);
@@ -683,6 +721,7 @@ BookEdition _decodeEdition(String payload) {
           folderName: f[12] as String?,
           protection: BookProtection.values[f[13] as int],
           book: f[14] == null ? null : _decodeBook(f[14] as List),
+          digest: (f as List).length > 15 ? f[15] as String? : null,
         ),
     ]),
     preferredKey: value[1] as String?,

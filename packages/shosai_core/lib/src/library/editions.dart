@@ -353,9 +353,13 @@ final class EditionFile {
     this.locations = const [],
     this.folderName,
     this.protection = BookProtection.none,
+    this.digest,
   });
 
   final BookProtection protection;
+
+  /// An unopened file's provider-verified or read SHA-256, when known.
+  final String? digest;
   final String key;
   final String title;
   final String? author;
@@ -433,6 +437,7 @@ final class EditionPage {
     this.series = const {},
     this.chapterPositions = const {},
     this.seriesCandidates = const [],
+    this.listings = const {},
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -446,6 +451,11 @@ final class EditionPage {
   /// Creator-less ComicInfo series the reader may accept, on the first page of
   /// the folded shelf only. Accepting one is [LibraryEditions.acceptSeries].
   final List<SeriesCandidate> seriesCandidates;
+
+  /// How many listing scans each connection had when this page was read;
+  /// [seriesFilesOf] binds the files it shows that are known only by their
+  /// listing to it.
+  final Map<String, int> listings;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.
@@ -576,32 +586,18 @@ final class LibraryEditions {
     );
   }
 
-  /// Explicitly merge two evidenced identities. Flatten existing aliases so
-  /// refreshes and later imports resolve directly to the chosen identity.
+  /// Merge series [identity] into [target]: its books, and books the reader
+  /// placed in it, join [target], which keeps its name. Aliases are flattened
+  /// so refreshes and later imports resolve directly to the chosen series. A
+  /// series the reader named is folded into [target] and forgotten. Where
+  /// both series hold a decision about one file, the later stands.
   Future<void> aliasSeries(String identity, String target) =>
       _store.transaction((db) {
-        String canonical(String key) =>
-            db
-                    .select(
-                      'SELECT target FROM series_aliases WHERE identity = ?',
-                      [key],
-                    )
-                    .firstOrNull
-                    ?.columnAt(0)
-                as String? ??
-            key;
-        final source = canonical(identity);
-        final destination = canonical(target);
+        final source = _canonicalSeries(db, identity);
+        final destination = _canonicalSeries(db, target);
         if (source == destination) return;
         for (final key in [source, destination]) {
-          if (db
-              .select(
-                '''SELECT 1 FROM series_evidence e
-              LEFT JOIN series_aliases a USING (identity)
-              WHERE coalesce(a.target, e.identity) = ? LIMIT 1''',
-                [key],
-              )
-              .isEmpty) {
+          if (!_seriesExists(db, key)) {
             throw const CoreException.notFound('Series not found.');
           }
         }
@@ -609,10 +605,24 @@ final class LibraryEditions {
           destination,
           source,
         ]);
-        db.execute('INSERT INTO series_aliases VALUES (?, ?)', [
+        if (!_readerNamed(source)) {
+          db.execute('INSERT INTO series_aliases VALUES (?, ?)', [
+            source,
+            destination,
+          ]);
+        }
+        db.execute('DELETE FROM series_names WHERE id = ?', [source]);
+        // A file's decisions about the merged series follow it to [target].
+        db.execute(
+          '''INSERT INTO series_file_corrections
+          SELECT file_key, ?1, removed, decided
+          FROM series_file_corrections WHERE series_id = ?2 $_keepLater''',
+          [destination, source],
+        );
+        db.execute('DELETE FROM series_file_corrections WHERE series_id = ?', [
           source,
-          destination,
         ]);
+        _keepSeriesName(db, destination);
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
 
@@ -637,20 +647,28 @@ final class LibraryEditions {
     db.execute('UPDATE edition_page_state SET generation = generation + 1');
   });
 
-  /// Undo [acceptSeries]: its books return to the shelf as separate books and
-  /// the series is offered again. Files and annotations are unchanged. A
-  /// series an alias joins stays grouped without the acceptance, so it is
-  /// refused rather than reported ungrouped.
+  /// Undo [acceptSeries] or a series the reader named: its books return to
+  /// the shelf as separate books, and an accepted series is offered again.
+  /// Files and annotations are unchanged, and books the reader took out of
+  /// an accepted series stay out of it. A series an alias joins stays grouped
+  /// without the acceptance, so it is refused rather than reported ungrouped.
   Future<void> ungroupSeries(String identity) => _store.transaction((db) {
-    db.execute(
-      '''DELETE FROM series_accepted WHERE identity = ?1
-      AND ?1 NOT IN (SELECT identity FROM series_aliases)
-      AND ?1 NOT IN (SELECT target FROM series_aliases)''',
-      [identity],
-    );
+    const unaliased = '''?1 NOT IN (SELECT identity FROM series_aliases)
+      AND ?1 NOT IN (SELECT target FROM series_aliases)''';
+    final table = _readerNamed(identity)
+        ? 'series_names WHERE id'
+        : 'series_accepted WHERE identity';
+    db.execute('DELETE FROM $table = ?1 AND $unaliased', [identity]);
     if (db.updatedRows == 0) {
       throw const CoreException.notFound('Series not found.');
     }
+    // The books the reader placed leave with the grouping.
+    db.execute(
+      '''DELETE FROM series_file_corrections WHERE series_id = ?
+      AND (removed = 0 OR series_id GLOB 'manual:*')''',
+      [identity],
+    );
+    _forgetIfEmpty(db, identity);
     db.execute('UPDATE edition_page_state SET generation = generation + 1');
   });
 
@@ -1308,6 +1326,8 @@ bool admitEditionFile(
   String hash, {
   bool inheritPreview = true,
 }) {
+  // Only a verified revision proves these are the bytes the reader judged.
+  if (inheritPreview) _adoptSourceCorrections(db, sourceKey, hash);
   if (db.select('SELECT 1 FROM shelf_members WHERE file_key = ?', [
     sourceKey,
   ]).isEmpty) {

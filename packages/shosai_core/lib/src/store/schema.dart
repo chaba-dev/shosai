@@ -762,6 +762,67 @@ CREATE TABLE series_accepted (
 -- Rebuild so creator-less evidence, not recorded before, is materialized.
 UPDATE edition_page_state SET dirty = 1;
 '''),
+  Migration(28, 'manual series corrections', '''
+-- Names the reader's series decisions keep (RFD 24): series the reader named,
+-- with ids 'manual:<uuid>' and members only in series_file_corrections, and
+-- ComicInfo series that placements or merges target, so those keep their
+-- name once their own books leave the library. creators keeps a ComicInfo
+-- series' creators as its books spell them ('' when none), so namesakes stay
+-- told apart; NULL for a series the reader named.
+CREATE TABLE series_names (
+    id          TEXT PRIMARY KEY NOT NULL,
+    name        TEXT NOT NULL CHECK (length(name) > 0),
+    search_name TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    creators    TEXT
+) STRICT;
+-- The reader's per-file series corrections (RFD 24), kept across rescans and
+-- rebuilds. file_key names content wherever it is known: an opened book's
+-- 'hash:', or an unopened source's provider-verified digest as 'hash:'. A
+-- source without a digest is its 'source:' key with size and revision, so
+-- changed bytes never inherit a decision, and verified admission moves its
+-- corrections to the hash. A source with neither is read for its digest. removed = 0 places the file in series_id instead
+-- of what its metadata asserts; removed = 1 keeps it out of series_id.
+-- decided orders the reader's decisions: where two disagree about one file,
+-- the later stands.
+CREATE TABLE series_file_corrections (
+    file_key  TEXT NOT NULL,
+    series_id TEXT NOT NULL,
+    removed   INTEGER NOT NULL CHECK (removed IN (0, 1)),
+    decided   INTEGER NOT NULL,
+    PRIMARY KEY (file_key, series_id)
+) STRICT;
+CREATE INDEX series_file_corrections_series ON series_file_corrections(series_id);
+-- Sources with neither a provider digest nor a revision whose read digest a
+-- decision names. Each scan forgets their digest, so each refresh reads them
+-- again while a decision still names content_hash, and a decision follows
+-- only the bytes it was made about. Kept while the file is briefly absent.
+CREATE TABLE series_read_sources (
+    location_id  TEXT NOT NULL,
+    locator_key  TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    PRIMARY KEY (location_id, locator_key, content_hash)
+) STRICT;
+-- Counts each connection's listing scans. A file shown with neither a digest
+-- nor a revision is known only by the listing that showed it, so once a later
+-- scan may have listed other bytes at its place, a decision about it is
+-- refused. A connection with no row has had no listing scan yet.
+CREATE TABLE series_listings (
+    location_id TEXT PRIMARY KEY NOT NULL,
+    scans       INTEGER NOT NULL
+) STRICT;
+CREATE INDEX series_evidence_identity ON series_evidence(identity, name);
+-- Each edition's ComicInfo Number whatever series it asserts, so a book the
+-- reader places in a series sorts by its own Number. Derived like
+-- series_evidence.
+CREATE TABLE edition_numbers (
+    edition_id TEXT PRIMARY KEY, position TEXT NOT NULL, position_key TEXT
+);
+CREATE TRIGGER edition_numbers_delete AFTER DELETE ON edition_pages BEGIN
+    DELETE FROM edition_numbers WHERE edition_id = old.id;
+END;
+UPDATE edition_page_state SET dirty = 1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

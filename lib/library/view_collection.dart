@@ -305,6 +305,7 @@ class LibraryCollection extends StatelessWidget {
     this.openEdition,
     this.openSeries,
     this.acceptSeries,
+    this.select,
     required this.openNotes,
     required this.removeBook,
     this.keepBook,
@@ -334,6 +335,10 @@ class LibraryCollection extends StatelessWidget {
 
   /// Groups a creator-less ComicInfo series; null hides the offer.
   final ValueChanged<SeriesCandidate>? acceptSeries;
+
+  /// Select mode's intents, such as [LibrarySelectionToggled]; null leaves
+  /// select mode out.
+  final ValueChanged<LibraryMessage>? select;
 
   /// The hero's Notes action: the Notes place.
   final VoidCallback openNotes;
@@ -394,6 +399,7 @@ class LibraryCollection extends StatelessWidget {
       openEdition: openEdition,
       openSeries: openSeries,
       acceptSeries: acceptSeries,
+      select: select,
       openNotes: openNotes,
       removeBook: removeBook,
       keepBook: keepBook,
@@ -423,12 +429,16 @@ class _CollectionSectionTitle extends StatelessWidget {
     required this.layout,
     required this.sortBooks,
     this.layoutBooks,
+    this.select,
   });
 
   final LibraryModel model;
   final ShellLayout layout;
   final ValueChanged<FlutterLibrarySort>? sortBooks;
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
+
+  /// Starts select mode from the head's **Select**; null leaves it out.
+  final ValueChanged<LibraryMessage>? select;
 
   /// The narrowest the rule between the head and the sort control gets.
   static const double _minRule = 24;
@@ -442,6 +452,25 @@ class _CollectionSectionTitle extends StatelessWidget {
         : l10n.librarySearchResults;
     final style = shellEditorialStyle(22, 26).copyWith(color: palette.ink);
     final sortBooks = this.sortBooks;
+    final select = this.select;
+    // **Select** ends the head's rule, before the sort control.
+    final selectStyle = shellInterfaceStyle(13, 18, weight: FontWeight.w500);
+    final selectWidth = select == null
+        ? 0.0
+        : _textWidth(context, l10n.librarySelectAction, selectStyle) + 12 + 16;
+    final selectButton = select == null
+        ? null
+        : ShadButton.ghost(
+            key: const ValueKey('library-select'),
+            height: layout.touch
+                ? ShosaiTokens.sizeTouchTarget
+                : ShosaiTokens.sizeControlHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            onPressed: model.busy
+                ? null
+                : () => select(const LibrarySelectionStarted()),
+            child: Text(l10n.librarySelectAction, style: selectStyle),
+          );
     final segments = <ShellSegment<FlutterLibrarySort>>[
       (value: FlutterLibrarySort.recent, label: l10n.librarySortRecent),
       (value: FlutterLibrarySort.title, label: l10n.librarySortTitle),
@@ -460,12 +489,17 @@ class _CollectionSectionTitle extends StatelessWidget {
                 constraints: BoxConstraints(
                   maxWidth: math.max(
                     0,
-                    constraints.maxWidth - reserved - 12 - _minRule,
+                    constraints.maxWidth -
+                        reserved -
+                        selectWidth -
+                        12 -
+                        _minRule,
                   ),
                 ),
                 child: Text(label, style: style),
               ),
               Expanded(child: Container(height: 1, color: palette.line)),
+              ?selectButton,
             ],
           ),
         );
@@ -513,6 +547,7 @@ class _CollectionSectionTitle extends StatelessWidget {
             _textWidth(context, label, style) +
                 12 +
                 _minRule +
+                selectWidth +
                 12 +
                 controlsWidth <=
             constraints.maxWidth;
@@ -751,6 +786,7 @@ class _LibraryGrid extends StatefulWidget {
     required this.openEdition,
     required this.openSeries,
     required this.acceptSeries,
+    required this.select,
     required this.openNotes,
     required this.removeBook,
     required this.keepBook,
@@ -772,6 +808,7 @@ class _LibraryGrid extends StatefulWidget {
 
   /// Groups a creator-less ComicInfo series; null hides the offer.
   final ValueChanged<SeriesCandidate>? acceptSeries;
+  final ValueChanged<LibraryMessage>? select;
   final VoidCallback openNotes;
   final ValueChanged<FlutterLibraryBook> removeBook;
   final ValueChanged<FlutterLibraryBook>? keepBook;
@@ -925,8 +962,14 @@ class _LibraryGridState extends State<_LibraryGrid> {
       final reading = item.readingFile;
       final progress = reading.book?.progress ?? 0.0;
       final series = model.series[item.id];
+      final select = widget.select;
+      final selecting = model.selection != null && select != null;
       return _LibraryListRow(
         key: ValueKey('edition-${item.id}'),
+        dimmed: selecting && series != null,
+        onLongPress: select == null || selecting || series != null || model.busy
+            ? null
+            : () => select(LibrarySelectionStarted(item.id)),
         wide: wide,
         cover: book != null
             ? LibraryBookCover(
@@ -986,12 +1029,24 @@ class _LibraryGridState extends State<_LibraryGrid> {
           (file) =>
               !file.unavailable && widget.openBookIds.contains(file.book?.id),
         ),
-        onPressed: model.busy && !model.savingReader && !model.scanReadEnabled
+        onPressed: selecting
+            ? series == null
+                  ? () => select(LibrarySelectionToggled(item.id))
+                  : null
+            : model.busy && !model.savingReader && !model.scanReadEnabled
             ? null
             : series != null
             ? () => widget.openSeries?.call(series)
             : () => widget.openEdition?.call(item, false),
-        action: series != null
+        action: selecting
+            ? series == null
+                  ? Center(
+                      child: _SelectionMark(
+                        selected: model.selection!.contains(item.id),
+                      ),
+                    )
+                  : null
+            : series != null
             ? null
             : ShadTooltip(
                 builder: (_) => Text(l10n.editionReadAs),
@@ -1099,6 +1154,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
   @override
   Widget build(BuildContext context) {
     final continueBook = widget.model.continueBook;
+    final selecting = widget.model.selection != null && widget.select != null;
     // A paging failure is recovered where it happened, at the paging row below
     // the grid, so the alert above the grid carries only collection-level
     // failures and mutation errors.
@@ -1204,20 +1260,31 @@ class _LibraryGridState extends State<_LibraryGrid> {
                         ),
                       ),
                     ),
-                  if (widget.model.activeSeries == null)
+                  // A series page names its series above the shelf, where
+                  // Select starts; its selection header shows here.
+                  if (widget.model.activeSeries == null ||
+                      (selecting && widget.select != null))
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: EdgeInsets.only(bottom: spacing),
-                        child: _CollectionSectionTitle(
-                          model: widget.model,
-                          layout: layout,
-                          sortBooks: widget.sortBooks,
-                          layoutBooks: widget.layoutBooks,
-                        ),
+                        child: switch (widget.select) {
+                          final select? when selecting => _SelectionHeader(
+                            model: widget.model,
+                            select: select,
+                          ),
+                          final select => _CollectionSectionTitle(
+                            model: widget.model,
+                            layout: layout,
+                            sortBooks: widget.sortBooks,
+                            layoutBooks: widget.layoutBooks,
+                            select: select,
+                          ),
+                        },
                       ),
                     ),
                   if (widget.acceptSeries case final accept?
                       when widget.model.activeSeries == null &&
+                          !selecting &&
                           widget.model.query.isEmpty &&
                           widget.model.seriesCandidates.isNotEmpty)
                     SliverToBoxAdapter(
@@ -1250,8 +1317,21 @@ class _LibraryGridState extends State<_LibraryGrid> {
                         if (item is BookEdition) {
                           final coverFile = _editionCoverFiles[item]!;
                           final series = widget.model.series[item.id];
+                          final select = widget.select;
                           return _EditionCard(
                             key: ValueKey(series?.id ?? 'edition-${item.id}'),
+                            selected: selecting && series == null
+                                ? widget.model.selection!.contains(item.id)
+                                : null,
+                            dimmed: selecting && series != null,
+                            onLongPress:
+                                select == null ||
+                                    selecting ||
+                                    series != null ||
+                                    widget.model.busy
+                                ? null
+                                : () =>
+                                      select(LibrarySelectionStarted(item.id)),
                             edition: item,
                             book: _editionBooks[coverFile.book?.id],
                             source: _editionSources[coverFile.locator],
@@ -1267,15 +1347,21 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             series: series,
                             chapterPosition:
                                 widget.model.chapterPositions[item.id],
-                            onOpen:
-                                widget.model.busy &&
-                                    !widget.model.savingReader &&
-                                    !widget.model.scanReadEnabled
+                            onOpen: selecting
+                                ? series == null
+                                      ? () => select?.call(
+                                          LibrarySelectionToggled(item.id),
+                                        )
+                                      : null
+                                : widget.model.busy &&
+                                      !widget.model.savingReader &&
+                                      !widget.model.scanReadEnabled
                                 ? null
                                 : series != null
                                 ? () => widget.openSeries?.call(series)
                                 : () => widget.openEdition?.call(item, false),
-                            onChoose: widget.model.busy || series != null
+                            onChoose:
+                                widget.model.busy || series != null || selecting
                                 ? null
                                 : () => widget.openEdition?.call(item, true),
                           );
@@ -1328,6 +1414,11 @@ class _LibraryGridState extends State<_LibraryGrid> {
                         ),
                       ),
                     ),
+                  // The selection capsule floats over the shelf's end.
+                  if (selecting)
+                    const SliverToBoxAdapter(
+                      child: SizedBox(height: _selectionCapsuleRoom),
+                    ),
                   if (loadingMore)
                     SliverToBoxAdapter(
                       child: Padding(
@@ -1353,6 +1444,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
         );
       },
     );
+    final select = widget.select;
     return Listener(
       onPointerDown: (event) {
         _shelfPointers.add(event.pointer);
@@ -1360,7 +1452,24 @@ class _LibraryGridState extends State<_LibraryGrid> {
       },
       onPointerUp: _releaseShelfTouch,
       onPointerCancel: _releaseShelfTouch,
-      child: content,
+      child: !selecting || select == null
+          ? content
+          : Stack(
+              children: [
+                content,
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 16,
+                  child: Center(
+                    child: _SelectionCapsule(
+                      model: widget.model,
+                      select: select,
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
