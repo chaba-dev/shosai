@@ -123,6 +123,7 @@ buildCatalogEvidence(
   if (!{'aozora', 'gutenberg', 'standardebooks'}.contains(source)) {
     throw ArgumentError.value(source, 'source');
   }
+  CatalogSourceArchive(metadata).requireComplete();
   String canonical(Directory directory) => directory.existsSync()
       ? directory.resolveSymbolicLinksSync()
       : p.join(
@@ -130,12 +131,29 @@ buildCatalogEvidence(
           p.basename(directory.path),
         );
   final target = canonical(output);
-  for (final input in [metadata, savedTexts]) {
+  final inputs = [
+    metadata,
+    savedTexts,
+    if (source == 'gutenberg') ...[
+      Directory(p.join(metadata.path, 'csv')),
+      Directory(p.join(metadata.path, 'rdf')),
+    ],
+    if (source == 'standardebooks')
+      Directory(p.join(metadata.path, 'metadata')),
+  ];
+  for (final input in inputs) {
     final path = canonical(input);
     if (target == path ||
         p.isWithin(path, target) ||
         p.isWithin(target, path)) {
       throw ArgumentError('Evidence and source directories must be separate');
+    }
+    if (!input.existsSync()) continue;
+    for (final file in input.listSync().whereType<File>()) {
+      final path = file.resolveSymbolicLinksSync();
+      if (path == target || p.isWithin(target, path)) {
+        throw ArgumentError('A source file resolves into the evidence output');
+      }
     }
   }
   final archive = CatalogSourceArchive(output);
@@ -241,6 +259,10 @@ Stream<_Evidence> _gutenberg(Directory directory, Directory saved) async* {
     Directory(p.join(directory.path, 'csv')),
   ).records(activeOnly: true)) {
     final data = record['data']['fields'] as Map;
+    final type = data['Type'];
+    if (type is! String || type.trim().isEmpty) {
+      throw FormatException('Missing Gutenberg Type: ${record['id']}');
+    }
     if (data['Type'] == 'Text') {
       fields[record['id'] as String] = {
         for (final name in const [

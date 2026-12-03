@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
 import '../tool/archive_catalog_sources.dart';
+import '../tool/catalog_evidence.dart';
 import '../tool/catalog_source_archive.dart';
 import 'support/temp_store.dart';
 
@@ -143,6 +144,133 @@ void main() {
         throwsFormatException,
       );
       expect((await archive.read(repo.name))!['data']['commit'], 'b' * 40);
+    },
+  );
+
+  test(
+    'a partial Standard Ebooks refresh blocks evidence until collection recovers',
+    () async {
+      final root = tempDataDirectory();
+      final source = Directory('${root.path}/source');
+      final saved = Directory('${root.path}/text')..createSync();
+      final output = Directory('${root.path}/evidence');
+      final bytes = Uint8List.fromList(
+        utf8.encode('<package><metadata/><manifest/><spine/></package>'),
+      );
+      final repo = (
+        name: 'author_title',
+        commit: 'a' * 40,
+        opf: _blob(bytes),
+        cover: null as String?,
+      );
+      await archiveStandardEbooksMetadata(source, [repo], (_) async => bytes);
+      await buildCatalogEvidence('standardebooks', source, saved, output);
+      final next = (
+        name: repo.name,
+        commit: 'b' * 40,
+        opf: repo.opf,
+        cover: repo.cover,
+      );
+      await expectLater(
+        archiveStandardEbooksMetadata(source, [
+          next,
+          (name: 'other_book', commit: 'c' * 40, opf: 'd' * 40, cover: null),
+        ], (_) async => throw StateError('Unavailable')),
+        throwsStateError,
+      );
+      await expectLater(
+        buildCatalogEvidence('standardebooks', source, saved, output),
+        throwsStateError,
+      );
+      expect(
+        (await CatalogSourceArchive(
+          output,
+        ).read(repo.name))!['data']['provenance']['commit'],
+        repo.commit,
+      );
+      await archiveStandardEbooksMetadata(source, [
+        next,
+      ], (_) async => throw StateError('Unchanged OPF'));
+      await buildCatalogEvidence('standardebooks', source, saved, output);
+      expect(
+        (await CatalogSourceArchive(
+          output,
+        ).read(repo.name))!['data']['provenance']['commit'],
+        next.commit,
+      );
+    },
+  );
+
+  test(
+    'explicit metadata collection repairs legacy OPF descriptions even when the blob is unchanged',
+    () async {
+      final bytes = Uint8List.fromList(
+        utf8.encode('''
+<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<metadata><dc:description>&lt;i&gt;First&lt;/i&gt;
+&lt;i&gt;second&lt;/i&gt;</dc:description></metadata><manifest/><spine/>
+</package>'''),
+      );
+      for (final previousCommit in ['a', 'b']) {
+        final root = tempDataDirectory();
+        final source = Directory('${root.path}/source');
+        final saved = Directory('${root.path}/text')..createSync();
+        final output = Directory('${root.path}/evidence');
+        final repo = (
+          name: 'author_title',
+          commit: 'b' * 40,
+          opf: _blob(bytes),
+          cover: null as String?,
+        );
+        final archive = CatalogSourceArchive(
+          Directory('${source.path}/metadata'),
+        );
+        archive.put(repo.name, '${previousCommit * 40}:${repo.opf}', {
+          'commit': previousCommit * 40,
+          'opf_blob': repo.opf,
+          'metadata': {
+            'name': 'package',
+            'namespace': 'http://www.idpf.org/2007/opf',
+            'attributes': [],
+            'children': [
+              {
+                'name': 'metadata',
+                'namespace': 'http://www.idpf.org/2007/opf',
+                'attributes': [],
+                'children': [
+                  {
+                    'name': 'dc:description',
+                    'namespace': 'http://purl.org/dc/elements/1.1/',
+                    'attributes': [],
+                    'children': ['Firstsecond'],
+                  },
+                ],
+              },
+            ],
+          },
+        });
+        await buildCatalogEvidence('standardebooks', source, saved, output);
+        expect(
+          (await CatalogSourceArchive(
+            output,
+          ).read(repo.name))!['data']['description'],
+          'Firstsecond',
+        );
+        await archiveStandardEbooksMetadata(source, [repo], (_) async => bytes);
+        await buildCatalogEvidence('standardebooks', source, saved, output);
+        expect(
+          (await CatalogSourceArchive(
+            output,
+          ).read(repo.name))!['data']['description'],
+          'First second',
+        );
+        await archiveStandardEbooksMetadata(
+          source,
+          [repo],
+          (_) async =>
+              throw StateError('Unchanged modern metadata should stay offline'),
+        );
+      }
     },
   );
 

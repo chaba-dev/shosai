@@ -406,18 +406,213 @@ void main() {
         isNull,
       );
     }
-    // A failed feed must not publish its incomplete membership.
-    csv.writeAsStringSync('Text#,Type,Title\n7,Text,Seven\ninvalid\n');
+    // A failed refresh must not expose new values under old membership.
+    final complete = {
+      for (final file in output.listSync().whereType<File>())
+        file.path: file.readAsBytesSync(),
+    };
+    csv.writeAsStringSync('Text#,Type,Title\n8,Sound,Changed\ninvalid\n');
     await expectLater(
       archiveGutenbergMetadata(csv, rdf, metadata),
       throwsFormatException,
     );
-    await buildCatalogEvidence('gutenberg', metadata, texts, output);
+    await expectLater(
+      buildCatalogEvidence('gutenberg', metadata, texts, output),
+      throwsStateError,
+    );
+    expect({
+      for (final file in output.listSync().whereType<File>())
+        file.path: file.readAsBytesSync(),
+    }, complete);
+    csv.writeAsStringSync('Text#,Type,Title\n8,Text,Eight\n10,Text,Ten\n');
+    await archiveGutenbergMetadata(csv, rdf, metadata);
     expect(
-      (await CatalogSourceArchive(
-        output,
-      ).records().toList()).map((r) => r['id']).toSet(),
-      {'8', '10'},
+      (await buildCatalogEvidence('gutenberg', metadata, texts, output)).works,
+      2,
+    );
+  });
+
+  test('missing active CSV or RDF shards never count as delistings', () async {
+    for (final missing in ['csv', 'rdf']) {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync('Text#,Type,Title\n7,Text,Seven\n8,Text,Eight\n');
+      final rdf = File('${root.path}/feed.rdf')
+        ..writeAsStringSync(
+          '<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+          'xmlns:p="http://www.gutenberg.org/2009/pgterms/">'
+          '<p:ebook r:about="ebooks/7"/><p:ebook r:about="ebooks/8"/></r:RDF>',
+        );
+      final metadata = Directory('${root.path}/metadata');
+      final texts = Directory('${root.path}/texts')..createSync();
+      final output = Directory('${root.path}/evidence');
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      await buildCatalogEvidence('gutenberg', metadata, texts, output);
+      File('${metadata.path}/$missing/007.jsonl').deleteSync();
+      await expectLater(
+        buildCatalogEvidence('gutenberg', metadata, texts, output),
+        throwsFormatException,
+      );
+      expect(
+        (await CatalogSourceArchive(
+          output,
+        ).records().toList()).map((r) => r['id']).toSet(),
+        {'7', '8'},
+      );
+    }
+  });
+
+  test('an incomplete first CSV collection is not a legacy snapshot', () async {
+    final root = tempDataDirectory();
+    final csv = File('${root.path}/feed.csv')
+      ..writeAsStringSync('Text#,Type,Title\n7,Text,Seven\ninvalid\n');
+    final rdf = File('${root.path}/feed.rdf')..writeAsStringSync('invalid');
+    final metadata = Directory('${root.path}/metadata');
+    final texts = Directory('${root.path}/texts')..createSync();
+    final output = Directory('${root.path}/evidence');
+    await expectLater(
+      archiveGutenbergMetadata(csv, rdf, metadata),
+      throwsFormatException,
+    );
+    await expectLater(
+      buildCatalogEvidence('gutenberg', metadata, texts, output),
+      throwsStateError,
+    );
+    expect(output.existsSync(), isFalse);
+  });
+
+  test(
+    'missing Type cannot erase evidence but an all-Sound catalog can',
+    () async {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync('Text#,Type,Title\n7,Text,Seven\n');
+      final rdf = File('${root.path}/feed.rdf');
+      final metadata = Directory('${root.path}/metadata');
+      final texts = Directory('${root.path}/texts')..createSync();
+      final output = Directory('${root.path}/evidence');
+      final validRdf =
+          '<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+          'xmlns:p="http://www.gutenberg.org/2009/pgterms/">'
+          '<p:ebook r:about="ebooks/7"/></r:RDF>';
+      rdf.writeAsStringSync(validRdf);
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      await buildCatalogEvidence('gutenberg', metadata, texts, output);
+      csv.writeAsStringSync('Text#,Title\n7,Changed\n');
+      await expectLater(
+        archiveGutenbergMetadata(csv, rdf, metadata),
+        throwsFormatException,
+      );
+      expect(
+        (await buildCatalogEvidence(
+          'gutenberg',
+          metadata,
+          texts,
+          output,
+        )).works,
+        1,
+      );
+      // Older caches also require Type; they cannot silently become all-Sound.
+      final legacy = Directory('${root.path}/legacy');
+      CatalogSourceArchive(Directory('${legacy.path}/csv')).put('7', 'old', {
+        'fields': {'Text#': '7', 'Title': 'Seven'},
+      });
+      await expectLater(
+        buildCatalogEvidence('gutenberg', legacy, texts, output),
+        throwsFormatException,
+      );
+      expect(
+        (await CatalogSourceArchive(
+          output,
+        ).read('7'))!['data']['metadata']['Title'],
+        'Seven',
+      );
+      csv.writeAsStringSync('Text#,Type,Title\n7,Sound,Seven\n');
+      await archiveGutenbergMetadata(csv, rdf, metadata);
+      expect(
+        (await buildCatalogEvidence(
+          'gutenberg',
+          metadata,
+          texts,
+          output,
+        )).works,
+        0,
+      );
+      expect(await CatalogSourceArchive(output).read('7'), isNull);
+    },
+  );
+
+  test(
+    'an RDF failure blocks projection until the whole collection recovers',
+    () async {
+      final root = tempDataDirectory();
+      final csv = File('${root.path}/feed.csv')
+        ..writeAsStringSync('Text#,Type,Title\n7,Text,Seven\n');
+      final rdf = File('${root.path}/feed.rdf')..writeAsStringSync('invalid');
+      final metadata = Directory('${root.path}/metadata');
+      final texts = Directory('${root.path}/texts')..createSync();
+      await expectLater(
+        archiveGutenbergMetadata(csv, rdf, metadata),
+        throwsFormatException,
+      );
+      await expectLater(
+        buildCatalogEvidence(
+          'gutenberg',
+          metadata,
+          texts,
+          Directory('${root.path}/evidence'),
+        ),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
+    'physical source directories and input files cannot resolve into output',
+    () async {
+      final root = tempDataDirectory();
+      final metadata = Directory('${root.path}/metadata')..createSync();
+      final physical = Directory('${root.path}/physical');
+      CatalogSourceArchive(physical).put('7', 'source', {
+        'fields': {'Text#': '7', 'Type': 'Text', 'Title': 'Seven'},
+      });
+      Link('${metadata.path}/csv').createSync(physical.path);
+      final input = File('${physical.path}/007.jsonl');
+      final before = input.readAsBytesSync();
+      final texts = Directory('${root.path}/texts')..createSync();
+      await expectLater(
+        buildCatalogEvidence('gutenberg', metadata, texts, physical),
+        throwsArgumentError,
+      );
+      expect(input.readAsBytesSync(), before);
+      // The same hazard can hide behind an individual source-file link.
+      Link('${metadata.path}/csv').deleteSync();
+      Directory('${metadata.path}/csv').createSync();
+      Link('${metadata.path}/csv/007.jsonl').createSync(input.path);
+      await expectLater(
+        buildCatalogEvidence('gutenberg', metadata, texts, physical),
+        throwsArgumentError,
+      );
+      expect(input.readAsBytesSync(), before);
+    },
+    skip: Platform.isWindows,
+  );
+
+  test('an identical export rejects corrupt complete output records', () async {
+    final root = tempDataDirectory();
+    final source = Directory('${root.path}/source')..createSync();
+    File('${source.path}/007.jsonl').writeAsStringSync(
+      '${jsonEncode({'card': 'https://www.aozora.gr.jp/cards/000001/card7.html', 'xhtml': 'https://www.aozora.gr.jp/cards/000001/files/7.html', 'fields': [], 'text': 'Opening.'})}\n',
+    );
+    final output = Directory('${root.path}/evidence');
+    await buildCatalogEvidence('aozora', source, source, output);
+    final shard = File('${output.path}/007.jsonl');
+    shard.writeAsStringSync(
+      '${shard.readAsStringSync().trimRight().replaceFirst(RegExp(r'"data":.*'), '"data":}')}\n',
+    );
+    await expectLater(
+      buildCatalogEvidence('aozora', source, source, output),
+      throwsFormatException,
     );
   });
 

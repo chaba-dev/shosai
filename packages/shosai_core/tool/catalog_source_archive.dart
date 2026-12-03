@@ -44,6 +44,8 @@ final class CatalogSourceArchive {
       await for (final line in readCatalogLines(source)) {
         final head = _head.firstMatch(line);
         if (head == null) throw FormatException('Invalid source: ${file.path}');
+        // A matching fingerprint cannot make a damaged complete row reusable.
+        jsonDecode(line);
         final id = jsonDecode(head[1]!) as String;
         if (_shard(id) != p.basename(file.path)) {
           throw FormatException('Source $id is in the wrong shard');
@@ -62,6 +64,28 @@ final class CatalogSourceArchive {
   int get length => _inputs.length;
   bool get hasActiveIds =>
       File(p.join(directory.path, 'active.json')).existsSync();
+
+  /// Membership alone cannot pin the values appended during a failed refresh.
+  /// Keep projection blocked until the entire metadata collection completes.
+  void beginCollection() => _replace(
+    File(p.join(directory.path, 'in-progress')),
+    (next) => next.writeAsStringSync('metadata\n', flush: true),
+  );
+
+  void finishCollection() =>
+      File(p.join(directory.path, 'in-progress')).deleteSync();
+
+  void requireComplete() {
+    if (FileSystemEntity.typeSync(
+          p.join(directory.path, 'in-progress'),
+          followLinks: false,
+        ) !=
+        FileSystemEntityType.notFound) {
+      throw StateError(
+        'Incomplete metadata collection: ${directory.path}; rerun collection',
+      );
+    }
+  }
 
   /// Publish membership only after a complete successful upstream listing.
   /// Old source records remain cached, but no longer participate in projections.
@@ -109,6 +133,7 @@ final class CatalogSourceArchive {
               .toSet()
         : null;
     if (active != null && active.isEmpty) return;
+    final missing = active?.toSet();
     final files =
         directory
             .listSync()
@@ -121,9 +146,17 @@ final class CatalogSourceArchive {
       await for (final line in readCatalogLines(file)) {
         final record = jsonDecode(line) as Map<String, dynamic>;
         final id = record['id'] as String;
-        if (active == null || active.contains(id)) latest[id] = record;
+        if (active == null || active.contains(id)) {
+          latest[id] = record;
+          missing?.remove(id);
+        }
       }
       yield* Stream.fromIterable(latest.values);
+    }
+    if (missing != null && missing.isNotEmpty) {
+      throw FormatException(
+        'Missing ${missing.length} active source records in ${directory.path}',
+      );
     }
   }
 

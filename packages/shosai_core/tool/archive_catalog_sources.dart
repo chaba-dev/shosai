@@ -12,6 +12,8 @@ import 'import_gutenberg.dart';
 import 'import_standard_ebooks.dart' show listRepositories;
 
 const _rdf = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+// Parsed OPFs before v2 omitted whitespace-only mixed-content nodes.
+const _opfExtractionVersion = 2;
 
 Future<void> main(List<String> args) async {
   try {
@@ -66,6 +68,7 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
   final rdfArchive = CatalogSourceArchive(
     Directory(p.join(output.path, 'rdf')),
   );
+  final collection = CatalogSourceArchive(output);
   await csvArchive.open();
   await rdfArchive.open();
   List<String>? header;
@@ -73,10 +76,13 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
   final csvIds = <String>{};
   await for (final row in readGutenbergCsv(csv)) {
     if (header == null) {
-      if (!row.contains('Text#') || row.toSet().length != row.length) {
+      if (!row.contains('Text#') ||
+          !row.contains('Type') ||
+          row.toSet().length != row.length) {
         throw const FormatException('Invalid Gutenberg CSV header');
       }
       header = row;
+      collection.beginCollection();
       continue;
     }
     if (row.length != header.length) {
@@ -84,6 +90,9 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
     }
     final data = {for (var i = 0; i < row.length; i++) header[i]: row[i]};
     final id = data['Text#']!;
+    if (data['Type']!.trim().isEmpty) {
+      throw FormatException('Missing Gutenberg Type: $id');
+    }
     if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id)) {
       throw FormatException('Invalid Gutenberg ID: $id');
     }
@@ -112,6 +121,7 @@ Future<({int csv, int rdf})> archiveGutenbergMetadata(
   if (ebooks == 0) throw const FormatException('Empty Gutenberg RDF');
   await rdfArchive.compact();
   rdfArchive.setActiveIds(rdfIds);
+  collection.finishCollection();
   return (csv: rows, rdf: ebooks);
 }
 
@@ -125,14 +135,16 @@ Future<int> archiveStandardEbooksMetadata(
   final archive = CatalogSourceArchive(
     Directory(p.join(output.path, 'metadata')),
   );
+  final collection = CatalogSourceArchive(output)..beginCollection();
   await archive.open();
   for (final repo in repositories) {
-    final input = '${repo.commit}:${repo.opf}';
+    final input = '${repo.commit}:${repo.opf}:$_opfExtractionVersion';
     if (archive.contains(repo.name, input)) continue;
     final old = await archive.read(repo.name);
     final previous = old?['data'] as Map<String, dynamic>?;
     final Map<String, Object?> metadata;
-    if (previous?['opf_blob'] == repo.opf) {
+    if (previous?['opf_blob'] == repo.opf &&
+        previous?['extraction_version'] == _opfExtractionVersion) {
       metadata = previous!['metadata'] as Map<String, dynamic>;
     } else {
       final bytes = await fetch(
@@ -149,11 +161,13 @@ Future<int> archiveStandardEbooksMetadata(
       'commit': repo.commit,
       'opf_blob': repo.opf,
       'cover_blob': repo.cover,
+      'extraction_version': _opfExtractionVersion,
       'metadata': metadata,
     });
   }
   await archive.compact();
   archive.setActiveIds({for (final repo in repositories) repo.name});
+  collection.finishCollection();
   return repositories.length;
 }
 
