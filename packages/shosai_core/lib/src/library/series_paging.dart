@@ -140,9 +140,37 @@ extension SeriesCorrections on LibraryEditions {
   Future<Map<String, int>> seriesListings() => _store.read(_seriesListings);
 
   /// The files of [editionIds] as decisions name them now, per edition, as
-  /// [seriesFilesOf] names a shelf edition's files.
-  Future<Map<String, SeriesFiles>> seriesFiles(List<String> editionIds) =>
-      _store.read((db) => _filesOf(db, editionIds));
+  /// [seriesFilesOf] names a shelf edition's files, on the shelf [sources] or
+  /// [sourceLocations] scope, as [page] takes them, brought up to date. An
+  /// edition a change since has replaced is refused with a conflict, so a
+  /// decision never names another book's files.
+  Future<Map<String, SeriesFiles>> seriesFiles(
+    List<String> editionIds, {
+    List<BookLocator>? sources,
+    List<String>? sourceLocations,
+  }) {
+    if ((sources == null) == (sourceLocations == null)) {
+      throw const CoreException.invalidRequest('Invalid edition scope.');
+    }
+    final allowed = sources
+        ?.map((s) => jsonEncode([s.locationId, s.key]))
+        .toSet();
+    final locations = sourceLocations?.toSet().toList()?..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, allowed, locations);
+      final ids = editionIds.toSet();
+      final found = db
+          .select(
+            '''SELECT count(*) FROM edition_pages
+            WHERE id IN (SELECT value FROM json_each(?))''',
+            [jsonEncode(ids.toList())],
+          )
+          .single
+          .columnAt(0);
+      if (found != ids.length) throw _changedFiles;
+      return _filesOf(db, editionIds);
+    });
+  }
 
   /// The digests now read for [files], which [seriesFiles] or
   /// [seriesFilesOf] reported unread; those still unread stay so. A file
@@ -345,9 +373,12 @@ Map<String, SeriesFiles> _filesOf(Database db, List<String> editionIds) {
   final keys = {for (final id in editionIds) id: <String>[]};
   final unread = {for (final id in editionIds) id: <UnreadSeriesFile>[]};
   final listings = _seriesListings(db);
+  // Opened books only: the shelf keeps a removed book's member record while
+  // its notes name the edition, but the shelf no longer shows it.
   for (final row in db.select(
-    '''SELECT edition_id, file_key FROM shelf_members WHERE file_key GLOB 'hash:*'
-    AND edition_id IN (SELECT value FROM json_each(?))''',
+    '''SELECT m.edition_id, m.file_key FROM shelf_members m
+    WHERE m.file_key GLOB 'hash:*' AND m.edition_id IN (SELECT value FROM json_each(?))
+      AND EXISTS (SELECT 1 FROM books b WHERE b.content_hash = substr(m.file_key, 6))''',
     [ids],
   )) {
     keys[row.columnAt(0) as String]?.add(row.columnAt(1) as String);
@@ -786,11 +817,23 @@ void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
   }
 }
 
-/// Each corrected file's current edition: a file named by its key, or an
-/// unopened source whose verified digest names the content decided about.
+/// Each corrected file's current edition: an opened book or a listed source
+/// revision named by its key, or an unopened source whose verified digest
+/// names the content decided about. A removed copy, or one its edition no
+/// longer shows, keeps its corrections, in case it returns, but they decide
+/// nothing meanwhile.
 const _correctedEditions = '''
   SELECT m.edition_id, c.series_id, c.removed, c.decided
   FROM series_file_corrections c JOIN shelf_members m ON m.file_key = c.file_key
+  WHERE CASE WHEN c.file_key GLOB 'hash:*' THEN EXISTS (SELECT 1 FROM books b
+      WHERE b.content_hash = substr(c.file_key, 6))
+    ELSE EXISTS (SELECT 1 FROM library_source_files f
+      JOIN edition_page_files p ON p.location = f.location_id
+        AND p.locator = f.locator_key AND p.id = m.edition_id
+      WHERE f.location_id = json_extract(substr(c.file_key, 8), '\$[0]')
+        AND f.locator_key = json_extract(substr(c.file_key, 8), '\$[1]')
+        AND f.size IS json_extract(substr(c.file_key, 8), '\$[2]')
+        AND f.revision IS json_extract(substr(c.file_key, 8), '\$[3]')) END
   UNION SELECT p.id, c.series_id, c.removed, c.decided
   FROM library_source_files f
   JOIN series_file_corrections c ON c.file_key = 'hash:' || f.content_hash

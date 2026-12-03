@@ -970,7 +970,7 @@ void main() {
         await editions.createSeries('Mountain Trails', [
           for (final f in (await editions.seriesFiles([
             for (final e in page.editions.reversed.take(2)) e.id,
-          ])).values)
+          ], sources: [])).values)
             ...f.keys,
         ]);
       });
