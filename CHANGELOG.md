@@ -120,6 +120,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Group comic series and page chapters separately (#438)
 - *(library)* Group a creator-less ComicInfo series in one tap (#441)
 - *(sync)* Add RFD 11 key protocol vectors (#448)
+- *(catalog)* Export bounded classification evidence (#451)
 
 ### 🐛 Bug Fixes
 
