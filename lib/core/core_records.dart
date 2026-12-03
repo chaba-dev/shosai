@@ -573,27 +573,18 @@ final class CoreRecords implements ShosaiRecords {
     final visible = index.books.keys.toSet();
     final matches = <int>{};
     if (!notesOnly) {
-      var offset = 0;
-      while (true) {
-        cancellation.throwIfCancelled();
-        final page = await _core.library.page(
-          query: query,
+      matches.addAll(
+        (await _core.search.matchingTitleBooks(query)).intersection(visible),
+      );
+      cancellation.throwIfCancelled();
+      matches.addAll(
+        await _core.search.matchingTextBooks(
+          query,
           bookIds: visible,
-          limit: maxLibraryPageSize,
-          offset: offset,
-        );
-        matches.addAll(page.books.map((book) => book.id));
-        if (!page.hasMore) break;
-        offset += page.books.length;
-      }
-      await for (final hits in _core.search.text(
-        query,
-        bookIds: visible,
-        read: (book, read) => _readBookText(book, read, cancellation),
-        cancellation: cancellation,
-      )) {
-        if (hits.matches.isNotEmpty) matches.add(hits.book.id);
-      }
+          read: (book, read) => _readBookText(book, read, cancellation),
+          cancellation: cancellation,
+        ),
+      );
     }
     if (!textOnly) {
       final notes = await _core.search.matchingNoteBooks(

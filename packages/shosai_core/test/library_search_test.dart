@@ -165,6 +165,94 @@ void main() {
     },
   );
 
+  test(
+    'title counts use literal shelf matching without a page limit',
+    () async {
+      final ids = <int>{};
+      for (var i = 0; i < 120; i++) {
+        ids.add(await book('cbz', [], title: '100%_\\code literal $i'));
+      }
+      final author = await book('pdf', [], title: 'Other');
+      await t.execute('UPDATE books SET author = ? WHERE id = ?', [
+        'A contributor',
+        author,
+      ]);
+      await book('epub', [], title: '100xxxcode');
+      expect(await search.matchingTitleBooks(r'%_\code'), ids);
+      expect(await search.matchingTitleBooks('LITERAL'), ids);
+      expect(await search.matchingTitleBooks('contributor'), {author});
+      expect(await search.matchingTitleBooks('absent'), isEmpty);
+      // Comic metadata participates, but comics have no searchable text.
+      expect(await searchText('literal'), isEmpty);
+    },
+  );
+
+  test(
+    'passage counts include late books, reuse saved text and honor scope',
+    () async {
+      final selected = <int>{};
+      final expected = <int>{};
+      for (var i = 0; i < 105; i++) {
+        final id = await book(i.isEven ? 'epub' : 'pdf', [
+          i % 3 == 0 ? 'Straße needle' : 'Other text',
+        ]);
+        selected.add(id);
+        if (i % 3 == 0) expected.add(id);
+      }
+      await book('epub', ['needle']); // Outside the selected scope.
+      selected.add(await book('cbz', ['needle'])); // No searchable text.
+      final missing = await book('pdf', ['needle']);
+      selected.add(missing);
+      failing[missing] = const CoreException(
+        CoreErrorKind.inaccessible,
+        'Missing',
+      );
+      expect(
+        await search.matchingTextBooks(
+          'needle',
+          bookIds: selected,
+          read: reader,
+        ),
+        expected,
+      );
+      expect(
+        await search.matchingTextBooks(
+          'NEEDLE',
+          bookIds: selected,
+          read: reader,
+        ),
+        expected,
+      );
+      expect(
+        await search.matchingTextBooks(
+          'straße',
+          bookIds: selected,
+          read: reader,
+        ),
+        expected,
+      );
+      expect(
+        await search.matchingTextBooks(
+          'absent',
+          bookIds: selected,
+          read: reader,
+        ),
+        isEmpty,
+      );
+      // Every accessible document is opened once, not once per count query.
+      expect(opened.where((id) => id != missing).length, 105);
+      await expectLater(
+        search.matchingTextBooks(
+          'needle',
+          bookIds: selected,
+          read: reader,
+          cancellation: CancellationToken()..cancel(),
+        ),
+        throwsCoreError(CoreErrorKind.cancelled),
+      );
+    },
+  );
+
   group('notes', () {
     test('finds quotes and bodies across books, recent first', () async {
       const text = 'The STRASSE runs north.';

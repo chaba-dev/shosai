@@ -59,11 +59,20 @@ final class LibraryGenreIndex {
           genreKinds: genreKinds,
         ).intersection(visible),
     };
+    final kinds = {for (final value in taxonomy) value.id: value.kind};
+    final counts = <String, int>{};
+    for (final scope in scopes.entries) {
+      for (final id in scope.value) {
+        for (final genre in books[id]!.toSet()) {
+          if (kinds[genre] == scope.key) {
+            counts.update(genre, (count) => count + 1, ifAbsent: () => 1);
+          }
+        }
+      }
+    }
     final values = <GenreFacet>[];
     for (final value in taxonomy) {
-      final count = scopes[value.kind]!
-          .where((id) => books[id]!.contains(value.id))
-          .length;
+      final count = counts[value.id] ?? 0;
       if (count > 0) {
         values.add((
           id: value.id,

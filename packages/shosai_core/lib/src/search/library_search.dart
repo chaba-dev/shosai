@@ -149,6 +149,74 @@ final class LibrarySearch {
   final LibrarySearchRecords _records;
   final Map<BookFormat, String> textVersions;
 
+  /// Distinct title/author matches, without hydrating and paging every book.
+  /// Uses the same literal substring matching as the library shelf.
+  Future<Set<int>> matchingTitleBooks(String query) {
+    firstMatches(const [], query, maxMatches: 1);
+    return _records.matchingTitleBooks(query);
+  }
+
+  /// Books with a passage match, without building per-book result lists.
+  /// Batch saved texts so large libraries do not spawn an isolate per book.
+  /// Uncached books use the usual engine, bounds and saved-text versioning.
+  Future<Set<int>> matchingTextBooks(
+    String query, {
+    required Set<int> bookIds,
+    required BookTextReader read,
+    CancellationToken? cancellation,
+  }) async {
+    firstMatches(const [], query, maxMatches: 1);
+    if (query.isEmpty) return {};
+    cancellation.throwIfCancelled();
+    await _records.forgetRemoved();
+    final found = <int>{};
+    final batch = <(int, List<(int, Uint8List)>)>[];
+    var bytes = 0;
+    Future<void> flush() async {
+      if (batch.isEmpty) return;
+      found.addAll(
+        await _inIsolate(_matchingSavedBooks, List.of(batch), query),
+      );
+      cancellation.throwIfCancelled();
+      batch.clear();
+      bytes = 0;
+    }
+
+    for (final book in await _records.books(null, textVersions.keys.toList())) {
+      cancellation.throwIfCancelled();
+      if (!bookIds.contains(book.id)) continue;
+      final version = textVersions[book.format]!;
+      final saved = await _records.savedText(book.contentHash, version);
+      cancellation.throwIfCancelled();
+      if (saved != null) {
+        // Bound expanded text, not compressed blobs: highly compressible
+        // books must not become one long non-cancellable isolate run.
+        if (bytes + saved.bytes > 1024 * 1024) await flush();
+        batch.add((book.id, saved.units));
+        bytes += saved.bytes;
+        // An oversized single book runs alone, as in the result search.
+        if (bytes >= 1024 * 1024 || batch.length >= 100) await flush();
+      } else {
+        try {
+          final hits = await _searchBook(
+            book,
+            version,
+            query,
+            read,
+            cancellation,
+          );
+          if (hits.matches.isNotEmpty) found.add(book.id);
+        } on CoreException catch (error) {
+          if (error.kind == CoreErrorKind.cancelled) rethrow;
+          // Same as text(): an inaccessible book contributes no matches.
+        }
+      }
+    }
+    await flush();
+    cancellation.throwIfCancelled();
+    return found;
+  }
+
   /// The visible personal books and their file assertions. This also works
   /// before a catalog is downloaded; labels come from the bundled taxonomy.
   Future<LibraryGenreIndex> genreIndex(
@@ -263,6 +331,22 @@ final class LibrarySearch {
     firstMatches(const [], query, maxMatches: 1);
     final found = <int>{};
     var searched = 0;
+    final batch = <(int, String?, String?)>[];
+    var units = 0;
+    Future<void> flush() async {
+      if (batch.isEmpty) return;
+      final matches = await _inIsolate(_matchNotes, (
+        notes: [for (final (_, quote, body) in batch) (quote, body)],
+        limit: batch.length,
+      ), query);
+      for (final (index, _) in matches) {
+        found.add(batch[index].$1);
+      }
+      cancellation.throwIfCancelled();
+      batch.clear();
+      units = 0;
+    }
+
     for (final (book, document) in await _records.noteDocuments(null)) {
       cancellation.throwIfCancelled();
       if (!bookIds.contains(book.id)) continue;
@@ -273,12 +357,13 @@ final class LibrarySearch {
           'The library has more than $maxLibraryNotesSearched notes to search.',
         );
       }
-      final matches = await _inIsolate(_matchNotes, (
-        notes: [for (final note in entries) (note.quote, note.body)],
-        limit: 1,
-      ), query);
-      if (matches.isNotEmpty) found.add(book.id);
+      for (final note in entries) {
+        batch.add((book.id, note.quote, note.body));
+        units += (note.quote?.length ?? 0) + (note.body?.length ?? 0);
+        if (units >= _noteBatchUnits || batch.length >= 500) await flush();
+      }
     }
+    await flush();
     cancellation.throwIfCancelled();
     return found;
   }
@@ -302,7 +387,7 @@ final class LibrarySearch {
     if (query.isEmpty) return;
     cancellation.throwIfCancelled();
     await _records.forgetRemoved();
-    final books = await _records.books(bookId);
+    final books = await _records.books(bookId, textVersions.keys.toList());
     for (final book in books) {
       cancellation.throwIfCancelled();
       if (bookIds != null && !bookIds.contains(book.id)) continue;
@@ -444,15 +529,24 @@ Future<_ReadText> _readText(
 
 (List<SearchMatch>, bool) _searchSaved(
   List<(int, Uint8List)> units,
-  String query,
-) {
+  String query, {
+  int maxMatches = maxLibraryTextMatchesPerBook,
+}) {
   final codec = ZLibCodec();
   return firstMatches(
     [for (final (unit, text) in units) (unit, utf8.decode(codec.decode(text)))],
     query,
-    maxMatches: maxLibraryTextMatchesPerBook,
+    maxMatches: maxMatches,
   );
 }
+
+Set<int> _matchingSavedBooks(
+  List<(int, List<(int, Uint8List)>)> books,
+  String query,
+) => {
+  for (final (id, units) in books)
+    if (_searchSaved(units, query, maxMatches: 1).$1.isNotEmpty) id,
+};
 
 /// The notes of [input] (quote, body) that hold [query], by index, until
 /// its limit are found.
@@ -485,7 +579,7 @@ List<(int, List<NoteMatch>)> _matchNotes(
 }
 
 /// A book's saved text: its units' compressed texts.
-typedef SavedText = ({List<(int, Uint8List)> units, bool truncated});
+typedef SavedText = ({List<(int, Uint8List)> units, bool truncated, int bytes});
 
 /// Library search's queries over the store. Holds nothing but the [Store],
 /// so the bodies it sends may capture it.
@@ -493,6 +587,21 @@ final class LibrarySearchRecords {
   const LibrarySearchRecords(this._store);
 
   final Store _store;
+
+  Future<Set<int>> matchingTitleBooks(String query) {
+    final pattern =
+        '%${query.replaceAllMapped(RegExp(r'[\\%_]'), (m) => '\\${m[0]}')}%';
+    return _store.read(
+      (db) => {
+        for (final row in db.select(
+          r'''SELECT id FROM books
+            WHERE title LIKE ? ESCAPE '\' OR author LIKE ? ESCAPE '\' ''',
+          [pattern, pattern],
+        ))
+          row['id'] as int,
+      },
+    );
+  }
 
   Future<Map<int, List<String>>> genreBooks({bool notesOnly = false}) =>
       _store.read(
@@ -520,9 +629,9 @@ final class LibrarySearchRecords {
         },
       );
 
-  /// The library's books, or book [bookId], most recently read first.
-  Future<List<Book>> books(int? bookId) =>
-      _store.read((db) => _books(db, bookId));
+  /// Searchable books, or book [bookId], most recently read first.
+  Future<List<Book>> books(int? bookId, List<BookFormat> formats) =>
+      _store.read((db) => _books(db, bookId, formats));
 
   /// The books with annotation documents, or book [bookId] if it has one,
   /// most recently read first, with their documents' ids.
@@ -555,11 +664,15 @@ final class LibrarySearchRecords {
 
 const _recent = 'last_read DESC, date_added DESC, id DESC';
 
-List<Book> _books(Database db, int? bookId) => db
+List<Book> _books(Database db, int? bookId, List<BookFormat> formats) => db
     .select(
       '''SELECT $bookColumns FROM books
-       WHERE ?1 IS NULL OR id = ?1 ORDER BY $_recent''',
-      [bookId],
+       WHERE (?1 IS NULL OR id = ?1)
+         AND format IN (SELECT value FROM json_each(?2)) ORDER BY $_recent''',
+      [
+        bookId,
+        jsonEncode([for (final format in formats) format.name]),
+      ],
     )
     .map(bookFromRow)
     .toList();
@@ -586,7 +699,7 @@ void _forgetRemoved(Database db) => db.execute('''DELETE FROM book_texts
 SavedText? _savedText(Database db, String contentHash, String version) {
   // One statement, so the version and the units come from one snapshot.
   final rows = db.select(
-    '''SELECT t.truncated, u.unit, u.text FROM book_texts t
+    '''SELECT t.truncated, u.unit, u.text, t.text_bytes FROM book_texts t
        LEFT JOIN book_text_units u ON u.content_hash = t.content_hash
        WHERE t.content_hash = ? AND t.text_version = ?
        ORDER BY u.unit''',
@@ -600,6 +713,7 @@ SavedText? _savedText(Database db, String contentHash, String version) {
           (unit, row.columnAt(2) as Uint8List),
     ],
     truncated: rows.first.columnAt(0) == 1,
+    bytes: rows.first.columnAt(3) as int,
   );
 }
 
