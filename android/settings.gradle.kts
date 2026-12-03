@@ -29,7 +29,7 @@ include(":app")
 // integration_test plugin is immutable; build from an unchanged local copy.
 findProject(":integration_test")?.let { plugin ->
     if (!plugin.projectDir.canWrite()) {
-        val writableDir = file("../build/android-sdk-plugins/integration_test")
+        val writableDir = file(".gradle/shosai-sdk-plugins/integration_test")
         writableDir.deleteRecursively()
         plugin.projectDir.copyRecursively(writableDir, overwrite = true)
         plugin.projectDir = writableDir
