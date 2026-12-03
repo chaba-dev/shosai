@@ -147,6 +147,174 @@ abstract class AppLocalizations {
   /// **'Book {number}'**
   String librarySeriesPosition(String number);
 
+  /// No description provided for @librarySelectAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get librarySelectAction;
+
+  /// No description provided for @librarySelectionCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} selected'**
+  String librarySelectionCount(int count);
+
+  /// No description provided for @librarySelectAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Select all'**
+  String get librarySelectAll;
+
+  /// No description provided for @librarySelectThrough.
+  ///
+  /// In en, this message translates to:
+  /// **'Select through…'**
+  String get librarySelectThrough;
+
+  /// No description provided for @librarySelectionRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get librarySelectionRemove;
+
+  /// No description provided for @librarySelectThroughHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the last book'**
+  String get librarySelectThroughHint;
+
+  /// No description provided for @librarySelectionEnd.
+  ///
+  /// In en, this message translates to:
+  /// **'End selection'**
+  String get librarySelectionEnd;
+
+  /// No description provided for @librarySeriesAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to series'**
+  String get librarySeriesAdd;
+
+  /// No description provided for @librarySeriesAddEllipsis.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to series…'**
+  String get librarySeriesAddEllipsis;
+
+  /// No description provided for @librarySeriesRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from series'**
+  String get librarySeriesRemove;
+
+  /// No description provided for @librarySeriesOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open {name}'**
+  String librarySeriesOpen(String name);
+
+  /// No description provided for @librarySeriesMerge.
+  ///
+  /// In en, this message translates to:
+  /// **'Merge into…'**
+  String get librarySeriesMerge;
+
+  /// No description provided for @librarySeriesActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Series actions'**
+  String get librarySeriesActions;
+
+  /// No description provided for @librarySeriesPickerAddTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Add 1 book to a series} other{Add {count} books to a series}}'**
+  String librarySeriesPickerAddTitle(int count);
+
+  /// The series being merged, by its name.
+  ///
+  /// In en, this message translates to:
+  /// **'Merge {name} into…'**
+  String librarySeriesPickerMergeTitle(String name);
+
+  /// No description provided for @librarySeriesPickerAddHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Your files are not changed.'**
+  String get librarySeriesPickerAddHint;
+
+  /// No description provided for @librarySeriesPickerMergeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Its books join the series you pick. Notes stay with each book.'**
+  String get librarySeriesPickerMergeHint;
+
+  /// No description provided for @librarySeriesPickerSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Find a series'**
+  String get librarySeriesPickerSearch;
+
+  /// No description provided for @librarySeriesPickerNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New series…'**
+  String get librarySeriesPickerNew;
+
+  /// No description provided for @librarySeriesPickerNewHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Name it next'**
+  String get librarySeriesPickerNewHint;
+
+  /// No description provided for @librarySeriesPickerYours.
+  ///
+  /// In en, this message translates to:
+  /// **'Your series'**
+  String get librarySeriesPickerYours;
+
+  /// No description provided for @librarySeriesPickerNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No series match'**
+  String get librarySeriesPickerNone;
+
+  /// No description provided for @librarySeriesFilesChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'These books changed while you were choosing. Select them again.'**
+  String get librarySeriesFilesChanged;
+
+  /// No description provided for @librarySeriesFileUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t read “{name}” to identify it. Check the connection, then try again.'**
+  String librarySeriesFileUnreadable(String name);
+
+  /// No description provided for @librarySeriesPickerFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t load series. Try again.'**
+  String get librarySeriesPickerFailed;
+
+  /// No description provided for @librarySeriesPickerName.
+  ///
+  /// In en, this message translates to:
+  /// **'Series name'**
+  String get librarySeriesPickerName;
+
+  /// No description provided for @librarySeriesPickerCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Create series'**
+  String get librarySeriesPickerCreate;
+
+  /// No description provided for @librarySeriesBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 book} other{{count} books}}'**
+  String librarySeriesBooks(int count);
+
   /// Iced reference key: library (crates/shosai-app/locales/en-US/main.ftl).
   ///
   /// In en, this message translates to:

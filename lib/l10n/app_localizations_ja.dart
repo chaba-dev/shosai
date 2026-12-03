@@ -45,6 +45,102 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get librarySelectAction => '選択';
+
+  @override
+  String librarySelectionCount(int count) {
+    return '$count冊を選択';
+  }
+
+  @override
+  String get librarySelectAll => 'すべて選択';
+
+  @override
+  String get librarySelectThrough => 'ここまで選択…';
+
+  @override
+  String get librarySelectionRemove => '外す';
+
+  @override
+  String get librarySelectThroughHint => '範囲の最後の本を選んでください';
+
+  @override
+  String get librarySelectionEnd => '選択を終了';
+
+  @override
+  String get librarySeriesAdd => 'シリーズに追加';
+
+  @override
+  String get librarySeriesAddEllipsis => 'シリーズに追加…';
+
+  @override
+  String get librarySeriesRemove => 'シリーズから外す';
+
+  @override
+  String librarySeriesOpen(String name) {
+    return '$nameを開く';
+  }
+
+  @override
+  String get librarySeriesMerge => '別のシリーズに統合…';
+
+  @override
+  String get librarySeriesActions => 'シリーズの操作';
+
+  @override
+  String librarySeriesPickerAddTitle(int count) {
+    return '$count冊をシリーズに追加';
+  }
+
+  @override
+  String librarySeriesPickerMergeTitle(String name) {
+    return '$nameの統合先…';
+  }
+
+  @override
+  String get librarySeriesPickerAddHint => 'ファイルは変更されません。';
+
+  @override
+  String get librarySeriesPickerMergeHint => '本は選んだシリーズに移ります。メモはそれぞれの本に残ります。';
+
+  @override
+  String get librarySeriesPickerSearch => 'シリーズを検索';
+
+  @override
+  String get librarySeriesPickerNew => '新しいシリーズ…';
+
+  @override
+  String get librarySeriesPickerNewHint => '次に名前を付けます';
+
+  @override
+  String get librarySeriesPickerYours => 'シリーズ';
+
+  @override
+  String get librarySeriesPickerNone => '一致するシリーズはありません';
+
+  @override
+  String get librarySeriesFilesChanged => '選択中に本が変更されました。もう一度選択してください。';
+
+  @override
+  String librarySeriesFileUnreadable(String name) {
+    return '「$name」を読み取れず、識別できませんでした。接続を確認してから、もう一度お試しください。';
+  }
+
+  @override
+  String get librarySeriesPickerFailed => 'シリーズを読み込めませんでした。もう一度お試しください。';
+
+  @override
+  String get librarySeriesPickerName => 'シリーズ名';
+
+  @override
+  String get librarySeriesPickerCreate => 'シリーズを作成';
+
+  @override
+  String librarySeriesBooks(int count) {
+    return '$count冊';
+  }
+
+  @override
   String get libraryTitle => 'ライブラリ';
 
   @override

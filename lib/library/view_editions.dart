@@ -15,6 +15,9 @@ class _EditionCard extends StatelessWidget {
     this.chapterPosition,
     this.onOpen,
     this.onChoose,
+    this.onLongPress,
+    this.selected,
+    this.dimmed = false,
   });
   final BookEdition edition;
   final FlutterLibraryBook? book;
@@ -28,6 +31,15 @@ class _EditionCard extends StatelessWidget {
   final String? chapterPosition;
   final VoidCallback? onOpen;
   final VoidCallback? onChoose;
+
+  /// Starts select mode with this book chosen; null when it cannot.
+  final VoidCallback? onLongPress;
+
+  /// In select mode, whether this book is chosen; null outside it.
+  final bool? selected;
+
+  /// A series card in select mode, which cannot be chosen.
+  final bool dimmed;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +72,7 @@ class _EditionCard extends StatelessWidget {
           pressedBackgroundColor: _triggerNoFill,
           foregroundColor: palette.ink,
           onPressed: onOpen,
+          onLongPress: onLongPress,
           child: Flexible(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -192,7 +205,19 @@ class _EditionCard extends StatelessWidget {
             ),
           ),
         ),
-        if (series == null)
+        if (dimmed)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ColoredBox(color: palette.canvas.withValues(alpha: .6)),
+            ),
+          ),
+        if (selected case final selected?)
+          Positioned(
+            right: 8,
+            top: shelf.columnWidth * 1.5 - 8 - _SelectionMark.size,
+            child: IgnorePointer(child: _SelectionMark(selected: selected)),
+          )
+        else if (series == null)
           Positioned(
             top: 0,
             right: 0,
@@ -216,9 +241,21 @@ class _EditionCard extends StatelessWidget {
 /// The approved Quick picker. Selecting a file closes the adapter; the
 /// controller owns admission, persistence and reader navigation.
 class LibraryQuickPicker extends StatelessWidget {
-  const LibraryQuickPicker({super.key, required this.edition, this.format});
+  const LibraryQuickPicker({
+    super.key,
+    required this.edition,
+    this.format,
+    this.inSeries = false,
+    this.series,
+  });
   final BookEdition edition;
   final FlutterBookFormat? format;
+
+  /// The series the edition belongs to, opened from here outside it.
+  final SeriesSummary? series;
+
+  /// The edition is a chapter of the open series: it can be removed from it.
+  final bool inSeries;
 
   @override
   Widget build(BuildContext context) {
@@ -429,6 +466,32 @@ class LibraryQuickPicker extends StatelessWidget {
                         ),
                 ),
               ),
+              ShadButton.ghost(
+                key: const ValueKey('edition-add-to-series'),
+                onPressed: () => Navigator.pop(
+                  context,
+                  const EditionChoice(EditionAction.addToSeries),
+                ),
+                child: Text(l10n.librarySeriesAddEllipsis),
+              ),
+              if (series case final series? when !inSeries)
+                ShadButton.ghost(
+                  key: const ValueKey('edition-open-series'),
+                  onPressed: () => Navigator.pop(
+                    context,
+                    const EditionChoice(EditionAction.openSeries),
+                  ),
+                  child: Text(l10n.librarySeriesOpen(series.name)),
+                ),
+              if (inSeries)
+                ShadButton.ghost(
+                  key: const ValueKey('edition-remove-from-series'),
+                  onPressed: () => Navigator.pop(
+                    context,
+                    const EditionChoice(EditionAction.removeFromSeries),
+                  ),
+                  child: Text(l10n.librarySeriesRemove),
+                ),
             ],
           ),
         ),

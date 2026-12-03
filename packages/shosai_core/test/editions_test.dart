@@ -1,7 +1,15 @@
 import 'package:shosai_core/shosai_core.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'package:test/test.dart';
 
 import 'support/library_fixtures.dart';
+
+/// The files of [ids] as series decisions name them, all identified.
+Future<List<String>> filesOf(LibraryEditions shelf, List<String> ids) async {
+  final files = (await shelf.seriesFiles(ids)).values;
+  expect(files.expand((f) => f.unread), isEmpty);
+  return [for (final f in files) ...f.keys];
+}
 
 void main() {
   late TempLibrary t;
@@ -489,6 +497,841 @@ void main() {
       );
     },
   );
+
+  test(
+    'reader series corrections survive rescans and opening their files',
+    () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('dropbox', 'Dropbox');
+      // Metadata-less unopened chapters: nothing but the reader groups them.
+      final entries = [
+        for (final n in [3, 1, 2])
+          LocationEntry(
+            key: 'id:$n',
+            name: 'Untitled chapter $n.cbz',
+            isDirectory: false,
+            size: 20 + n,
+            revision: 'r1',
+          ),
+      ];
+      await locations.scan('dropbox', generation, entries);
+      final sources = [
+        for (final e in entries) (locationId: 'dropbox', key: e.key),
+      ];
+      for (final n in ['1', '2']) {
+        await book(
+          title: 'Voyage $n',
+          author: 'Ada',
+          format: 'cbz',
+          comicSeries: 'Voyage',
+          comicNumber: n,
+        );
+      }
+      // ComicInfo misnames this chapter's series.
+      await book(
+        title: 'Voyage 10',
+        author: 'Ada',
+        format: 'cbz',
+        comicSeries: 'Voyag',
+        comicNumber: '10',
+      );
+      var store = t.store;
+      var editions = shelf;
+      Future<EditionPage> folded() => editions.page(
+        sources: sources,
+        groupSeries: true,
+        sort: LibrarySort.title,
+      );
+      Future<EditionPage> chapters(String id) =>
+          editions.page(sources: sources, seriesId: id);
+      Future<void> rescanAndReopen() async {
+        await locations.scan('dropbox', generation, entries);
+        await t.execute('UPDATE edition_page_state SET dirty = 1');
+        if (!identical(store, t.store)) await store.close();
+        store = await Store.open(t.store.path);
+        editions = LibraryEditions(store);
+      }
+
+      addTearDown(() async {
+        if (!identical(store, t.store)) await store.close();
+      });
+      final before = await folded();
+      final voyage = before.series.values.single;
+      String id(String title) =>
+          before.editions.singleWhere((e) => e.displayFile.title == title).id;
+      final untitled = [
+        for (final n in [1, 2, 3]) id('Untitled chapter $n'),
+      ];
+      expect(before.editions, hasLength(5));
+
+      // A placed chapter keeps its decimal Number, in numeric order.
+      await editions.addToSeries(
+        voyage.id,
+        await filesOf(editions, [id('Voyage 10')]),
+      );
+      final named = await editions.createSeries(
+        '  Untitled  ',
+        await filesOf(editions, untitled),
+      );
+      await rescanAndReopen();
+      var shelfNow = await folded();
+      expect(
+        {
+          for (final s in shelfNow.series.values)
+            s.name: (s.memberCount, s.accepted),
+        },
+        {'Untitled': (3, true), 'Voyage': (3, false)},
+      );
+      expect(shelfNow.editions, hasLength(2));
+      expect((await chapters(voyage.id)).chapterPositions.values, [
+        '1',
+        '2',
+        '10',
+      ]);
+      // Search finds a named series' chapters by its name.
+      expect(
+        (await editions.page(sources: sources, query: 'untitled')).editions,
+        hasLength(3),
+      );
+
+      // Removing a chapter its metadata places keeps it out after rescans.
+      await editions.removeFromSeries(
+        voyage.id,
+        await filesOf(editions, [id('Voyage 1')]),
+      );
+      await rescanAndReopen();
+      expect(
+        (await chapters(voyage.id)).editions.map((e) => e.displayFile.title),
+        ['Voyage 2', 'Voyage 10'],
+      );
+      expect(
+        (await folded()).editions.map((e) => e.displayFile.title),
+        containsAll(['Voyage 1']),
+      );
+
+      // Opening an unopened chapter keeps its place: the correction named
+      // the Dropbox file, and now finds it through its content hash.
+      final opened = await book(
+        title: 'Untitled chapter 1',
+        author: 'Someone',
+        format: 'cbz',
+        embedded: false,
+      );
+      await locations.admit(
+        'dropbox',
+        generation,
+        entries[1],
+        opened.contentHash,
+      );
+      shelfNow = await folded();
+      expect(
+        shelfNow.series.values.singleWhere((s) => s.id == named).memberCount,
+        3,
+      );
+      expect(
+        (await chapters(named)).editions
+            .expand((e) => e.files)
+            .where((f) => f.book?.id == opened.id),
+        hasLength(1),
+      );
+
+      // The picker lists series by name, and leaves out the one merging.
+      expect((await editions.seriesChoices(query: 'untit')).map((c) => c.id), [
+        named,
+      ]);
+      expect(
+        (await editions.seriesChoices(excluding: named)).map((c) => c.id),
+        [voyage.id],
+      );
+      // Select all lists every chapter of an open series, past the first
+      // page, and only the books of the folded shelf.
+      expect(
+        (await editions.shelfBooks(
+          sourceLocations: ['dropbox'],
+          seriesId: named,
+        )).keys,
+        unorderedEquals(
+          (await chapters(named)).editions.map((e) => e.id).toList(),
+        ),
+      );
+      expect((await editions.shelfBooks(sourceLocations: ['dropbox'])).keys, [
+        id('Voyage 1'),
+      ]);
+
+      // Merging a named series into another moves its chapters, and the
+      // name is forgotten.
+      await editions.aliasSeries(named, voyage.id);
+      shelfNow = await folded();
+      expect(shelfNow.series.values.map((s) => (s.id, s.memberCount)), [
+        (voyage.id, 5),
+      ]);
+      await expectLater(
+        editions.ungroupSeries(named),
+        throwsA(isA<CoreException>()),
+      );
+      expect(await editions.seriesChoices(query: 'untit'), isEmpty);
+
+      // A one-book named series has no card but stays in the picker, and
+      // Ungroup returns the book.
+      final single = await editions.createSeries(
+        'Solo',
+        await filesOf(editions, [id('Voyage 1')]),
+      );
+      expect((await folded()).series.values.map((s) => s.name), ['Voyage']);
+      expect(
+        (await editions.seriesChoices(
+          query: 'solo',
+        )).map((c) => (c.id, c.memberCount)),
+        [(single, 1)],
+      );
+      await editions.ungroupSeries(single);
+      shelfNow = await folded();
+      expect(shelfNow.series.values.map((s) => s.name), ['Voyage']);
+      expect(shelfNow.editions, hasLength(2));
+      await expectLater(
+        editions.createSeries(' ', await filesOf(editions, [id('Voyage 1')])),
+        throwsA(isA<CoreException>()),
+      );
+    },
+  );
+
+  test('later series decisions stand over earlier ones', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('dropbox', 'Dropbox');
+    const loose = LocationEntry(
+      key: 'id:loose',
+      name: 'Loose.cbz',
+      isDirectory: false,
+      size: 30,
+      revision: 'r1',
+    );
+    await locations.scan('dropbox', generation, [loose]);
+    final sources = [(locationId: 'dropbox', key: loose.key)];
+    Future<Book> chapter(String series, String n, {String author = 'Ada'}) =>
+        book(
+          title: '$series $n',
+          author: author,
+          format: 'cbz',
+          comicSeries: series,
+          comicNumber: n,
+        );
+    final zeta = [await chapter('Zeta', '1'), await chapter('Zeta', '2')];
+    final alpha = [await chapter('Alpha', '1'), await chapter('Alpha', '2')];
+    // No Series tag, only a decimal Number.
+    await book(title: 'Extra', format: 'cbz', comicNumber: '1.5');
+    await chapter('Lone', '1', author: 'Bo');
+    Future<EditionPage> folded() =>
+        shelf.page(sources: sources, groupSeries: true);
+    var page = await folded();
+    String id(String title) =>
+        page.editions.singleWhere((e) => e.displayFile.title == title).id;
+    String series(String name) =>
+        page.series.values.singleWhere((s) => s.name == name).id;
+    final zetaId = series('Zeta');
+    final alphaId = series('Alpha');
+    Future<List<String?>> chapters(String series) async => [
+      for (final e in (await shelf.page(
+        sources: sources,
+        seriesId: series,
+      )).editions)
+        e.displayFile.title,
+    ];
+
+    // A placed book with no Series tag sorts by its own Number, and one
+    // placed book alone makes no card.
+    await shelf.addToSeries(zetaId, await filesOf(shelf, [id('Extra')]));
+    expect(await chapters(zetaId), ['Zeta 1', 'Extra', 'Zeta 2']);
+    final solo = await shelf.createSeries(
+      'Solo',
+      await filesOf(shelf, [id('Loose')]),
+    );
+    // A book alone in its series still reaches it.
+    expect((await shelf.seriesOf(id('Loose')))?.name, 'Solo');
+    expect(await shelf.seriesOf(id('Extra')), isNot(isNull));
+    page = await folded();
+    expect(
+      page.series.values.map((s) => s.name),
+      unorderedEquals(['Alpha', 'Zeta']),
+    );
+    // The picker finds one-book series: a named one and a metadata one,
+    // told apart from namesakes by creator and run.
+    final choices = await shelf.seriesChoices();
+    expect(choices.map((c) => (c.name, c.memberCount)), [
+      ('Alpha', 2),
+      ('Lone', 1),
+      ('Solo', 1),
+      ('Zeta', 3),
+    ]);
+    expect(choices[1].author, 'Bo');
+    expect(choices[1].run, isNull);
+    // Moving a named series' last book elsewhere forgets it.
+    await shelf.addToSeries(zetaId, await filesOf(shelf, [id('Loose')]));
+    expect(await shelf.seriesChoices(query: 'solo'), isEmpty);
+    expect(await shelf.seriesChoices(excluding: solo), hasLength(3));
+
+    // Placed while unopened, then opened, then removed: it leaves.
+    final opened = await book(title: 'Loose', format: 'cbz', embedded: false);
+    await locations.admit('dropbox', generation, loose, opened.contentHash);
+    page = await folded();
+    expect(await chapters(zetaId), contains('Loose'));
+    final placed = (await shelf.page(
+      sources: sources,
+      seriesId: zetaId,
+    )).editions.singleWhere((e) => e.displayFile.title == 'Loose');
+    await shelf.removeFromSeries(zetaId, await filesOf(shelf, [placed.id]));
+    expect(await chapters(zetaId), isNot(contains('Loose')));
+
+    // Alpha 1 is taken out of Alpha, then placed in Zeta. Merging Alpha
+    // into Zeta keeps the later placement, and the card keeps Zeta's name.
+    await shelf.removeFromSeries(
+      alphaId,
+      await filesOf(shelf, [id('Alpha 1')]),
+    );
+    await shelf.addToSeries(zetaId, await filesOf(shelf, [id('Alpha 1')]));
+    await shelf.aliasSeries(alphaId, zetaId);
+    page = await folded();
+    expect(page.series.values.map((s) => s.name), ['Zeta']);
+    expect(await chapters(zetaId), [
+      'Alpha 1',
+      'Zeta 1',
+      'Extra',
+      'Alpha 2',
+      'Zeta 2',
+    ]);
+
+    // Once Zeta's own books leave the library, the books placed and merged
+    // there keep the series and its name.
+    for (final b in zeta) {
+      await t.library.remove(b.id);
+    }
+    page = await folded();
+    expect(page.series.values.map((s) => (s.name, s.memberCount)), [
+      ('Zeta', 3),
+    ]);
+    expect(await shelf.seriesChoices(query: 'zeta'), hasLength(1));
+    expect(alpha, hasLength(2));
+  });
+
+  test('series decisions follow verified bytes, not a locator', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('dropbox', 'Dropbox');
+    LocationEntry entry(String name, String revision, int size) =>
+        LocationEntry(
+          key: 'id:one',
+          name: name,
+          isDirectory: false,
+          size: size,
+          revision: revision,
+        );
+    final first = entry('Earlier content.cbz', 'r1', 30);
+    await locations.scan('dropbox', generation, [first]);
+    final earlier = await book(
+      title: 'Earlier content',
+      format: 'cbz',
+      embedded: false,
+    );
+    await locations.admit('dropbox', generation, first, earlier.contentHash);
+    // The same Dropbox file now holds other bytes, not yet opened.
+    final second = entry('After.cbz', 'r2', 31);
+    await locations.scan('dropbox', generation, [second]);
+    final sources = [(locationId: 'dropbox', key: 'id:one')];
+    Future<EditionPage> folded() =>
+        shelf.page(sources: sources, groupSeries: true);
+    var page = await folded();
+    String id(String title) =>
+        page.editions.singleWhere((e) => e.displayFile.title == title).id;
+    // Two more unopened-by-nobody books make the series a card.
+    await book(title: 'Other', format: 'cbz', embedded: false);
+    page = await folded();
+    final series = await shelf.createSeries(
+      'Mine',
+      await filesOf(shelf, [id('After'), id('Other')]),
+    );
+    Future<List<String?>> chapters() async => [
+      for (final e in (await shelf.page(
+        sources: sources,
+        seriesId: series,
+      )).editions)
+        e.displayFile.title,
+    ];
+    expect(await chapters(), unorderedEquals(['After', 'Other']));
+    expect(await shelf.seriesOf(id('Earlier content')), isNull);
+  });
+
+  test('revisionless sources are decided about by their digest', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    LocationEntry entry(String key, {String? sha}) => LocationEntry(
+      key: key,
+      name: '${key.substring(3)}.cbz',
+      isDirectory: false,
+      size: 30,
+      sha256: sha,
+    );
+    String next() => (sequence + 1).toRadixString(16).padLeft(64, '0');
+    // The digest the opened copy will have, and other bytes at one place.
+    final opened = next();
+    final other = 'b' * 64;
+    var listed = [
+      entry('id:Loose', sha: 'a' * 64),
+      entry('id:Kept', sha: opened),
+      entry('id:Bare'),
+    ];
+    await locations.scan('drive', generation, listed);
+    final sources = [for (final e in listed) (locationId: 'drive', key: e.key)];
+    var page = await shelf.page(sources: sources, groupSeries: true);
+    String id(String title) =>
+        page.editions.singleWhere((e) => e.displayFile.title == title).id;
+    final series = await shelf.createSeries(
+      'Mine',
+      await filesOf(shelf, [id('Loose'), id('Kept')]),
+    );
+    Future<List<String?>> chapters() async => [
+      for (final e in (await shelf.page(
+        sources: sources,
+        seriesId: series,
+      )).editions)
+        e.displayFile.title,
+    ];
+    expect(await chapters(), unorderedEquals(['Loose', 'Kept']));
+    // Neither a digest nor a revision: the file is read for its digest
+    // before a decision names it, and read again after each scan.
+    expect(
+      (await shelf.seriesFiles([
+        id('Bare'),
+      ])).values.single.unread.map((f) => f.key),
+      ['id:Bare'],
+    );
+    final drive = _Bytes('drive', {'id:Bare': List.filled(30, 1)});
+    await locations.readSeriesDigests(drive, generation, keys: ['id:Bare']);
+    await shelf.addToSeries(series, await filesOf(shelf, [id('Bare')]));
+    expect(await chapters(), hasLength(3));
+    await locations.scan('drive', generation, listed);
+    expect(await chapters(), hasLength(2));
+    await locations.readSeriesDigests(drive, generation);
+    expect(await chapters(), hasLength(3));
+    // Other bytes at its place, read after the scan: it leaves.
+    drive.files['id:Bare'] = List.filled(30, 2);
+    await locations.scan('drive', generation, listed);
+    await locations.readSeriesDigests(drive, generation);
+    expect(await chapters(), hasLength(2));
+
+    // Same place and size, no revision, other bytes: the decision stays
+    // with the bytes it was made about.
+    listed = [entry('id:Loose', sha: other), listed[1], listed[2]];
+    await locations.scan('drive', generation, listed);
+    expect(await chapters(), unorderedEquals(['Kept']));
+
+    // Opening the chosen file without a revision keeps its place.
+    final book_ = await book(title: 'Opened', format: 'cbz', embedded: false);
+    expect(book_.contentHash, opened);
+    await locations.admit(
+      'drive',
+      generation,
+      listed[1],
+      opened,
+      inheritPreview: false,
+    );
+    expect(await chapters(), ['Opened']);
+  });
+
+  test('a digest learned later carries earlier decisions', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('dropbox', 'Dropbox');
+    LocationEntry loose({String? sha}) => LocationEntry(
+      key: 'id:Loose',
+      name: 'Loose.cbz',
+      isDirectory: false,
+      size: 30,
+      revision: 'r1',
+      sha256: sha,
+    );
+    await locations.scan('dropbox', generation, [loose()]);
+    final sources = [(locationId: 'dropbox', key: 'id:Loose')];
+    await book(title: 'Other', format: 'cbz', embedded: false);
+    var page = await shelf.page(sources: sources, groupSeries: true);
+    String id(String title) =>
+        page.editions.singleWhere((e) => e.displayFile.title == title).id;
+    final a = await shelf.createSeries(
+      'A',
+      await filesOf(shelf, [id('Loose')]),
+    );
+    // The same revision is listed again with a verified digest.
+    await locations.scan('dropbox', generation, [loose(sha: 'c' * 64)]);
+    page = await shelf.page(sources: sources, groupSeries: true);
+    final b = await shelf.createSeries(
+      'B',
+      await filesOf(shelf, [id('Loose')]),
+    );
+    await shelf.removeFromSeries(b, await filesOf(shelf, [id('Loose')]));
+    expect(await shelf.seriesOf(id('Loose')), isNull);
+    expect((await shelf.page(sources: sources, seriesId: a)).editions, isEmpty);
+  });
+
+  test('files that change after they are chosen are refused', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    LocationEntry file(String sha) => LocationEntry(
+      key: 'id:Chosen',
+      name: 'Chosen.cbz',
+      isDirectory: false,
+      size: 30,
+      sha256: sha,
+    );
+    await locations.scan('drive', generation, [file('a' * 64)]);
+    final sources = [(locationId: 'drive', key: 'id:Chosen')];
+    final page = await shelf.page(sources: sources, groupSeries: true);
+    final chosen = await filesOf(shelf, [page.editions.single.id]);
+    // A replacement at the same place and size while the picker is open.
+    await locations.scan('drive', generation, [file('b' * 64)]);
+    await expectLater(
+      shelf.createSeries('Mine', chosen),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.conflict,
+        ),
+      ),
+    );
+    expect(await shelf.seriesChoices(query: 'mine'), isEmpty);
+  });
+
+  test('a digest the scan learns carries decisions by revision', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('dropbox', 'Dropbox');
+    LocationEntry chapter(String revision, {String? sha}) => LocationEntry(
+      key: 'id:Chapter',
+      name: 'Chapter.cbz',
+      isDirectory: false,
+      size: 30,
+      revision: revision,
+      sha256: sha,
+    );
+    await locations.scan('dropbox', generation, [chapter('r1')]);
+    final sources = [(locationId: 'dropbox', key: 'id:Chapter')];
+    final page = await shelf.page(sources: sources, groupSeries: true);
+    final series = await shelf.createSeries(
+      'Mine',
+      await filesOf(shelf, [page.editions.single.id]),
+    );
+    Future<List<String?>> chapters() async => [
+      for (final e in (await shelf.page(
+        sources: sources,
+        seriesId: series,
+      )).editions)
+        e.displayFile.title,
+    ];
+    await locations.scan('dropbox', generation, [chapter('r1', sha: 'a' * 64)]);
+    await locations.scan('dropbox', generation, [chapter('r2', sha: 'a' * 64)]);
+    expect(await chapters(), ['Chapter']);
+  });
+
+  test('a book chosen as shown is refused once its bytes change', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    LocationEntry file(String sha) => LocationEntry(
+      key: 'id:Chosen',
+      name: 'Chosen.cbz',
+      isDirectory: false,
+      size: 30,
+      sha256: sha,
+    );
+    await locations.scan('drive', generation, [file('a' * 64)]);
+    final sources = [(locationId: 'drive', key: 'id:Chosen')];
+    final page = await shelf.page(sources: sources);
+    // A replacement before the reader presses Add.
+    await locations.scan('drive', generation, [file('b' * 64)]);
+    await expectLater(
+      shelf.createSeries(
+        'Mine',
+        seriesFilesOf(page.editions.single, page.listings).keys,
+      ),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.conflict,
+        ),
+      ),
+    );
+  });
+
+  test('a file known only by its listing is refused after a rescan', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    LocationEntry file(String name, {String? sha}) => LocationEntry(
+      key: 'id:Chosen',
+      name: '$name.cbz',
+      isDirectory: false,
+      size: 30,
+      sha256: sha,
+    );
+    final drive = _Bytes('drive', {'id:Chosen': List.filled(30, 1)});
+    final sources = [(locationId: 'drive', key: 'id:Chosen')];
+    await locations.scan('drive', generation, [file('Selected')]);
+    var page = await shelf.page(sources: sources);
+    var chosen = seriesFilesOf(page.editions.single, page.listings);
+    // Read while its listing stands: the decision names the bytes read.
+    await locations.readSeriesDigests(drive, generation, keys: ['id:Chosen']);
+    final read = await shelf.resolveUnread(chosen.unread);
+    expect(read.unread, isEmpty);
+    expect(read.keys, hasLength(1));
+
+    // Chosen again, then another file listed at its place and size before
+    // it is read: the decision is refused, not made about the replacement.
+    await locations.scan('drive', generation, [file('Selected')]);
+    page = await shelf.page(sources: sources);
+    chosen = seriesFilesOf(page.editions.single, page.listings);
+    expect(chosen.unread, hasLength(1));
+    await locations.scan('drive', generation, [
+      file('Replacement', sha: 'b' * 64),
+    ]);
+    await locations.readSeriesDigests(drive, generation, keys: ['id:Chosen']);
+    await expectLater(
+      shelf.resolveUnread(chosen.unread),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.conflict,
+        ),
+      ),
+    );
+    // As seriesFiles names it now, the replacement is identified by content.
+    expect(
+      (await shelf.seriesFiles([page.editions.single.id])).values.single.keys,
+      ['hash:${'b' * 64}'],
+    );
+  });
+
+  test('a rescan another connection commits is seen whole', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    await locations.scan('drive', generation, [
+      const LocationEntry(
+        key: 'id:Chosen',
+        name: 'Selected.cbz',
+        isDirectory: false,
+        size: 30,
+      ),
+    ]);
+    final page = await shelf.page(
+      sources: [(locationId: 'drive', key: 'id:Chosen')],
+    );
+    final chosen = seriesFilesOf(page.editions.single, page.listings);
+    // Another connection lists other bytes at its place, with their digest,
+    // and commits while the chosen file is being identified.
+    final other = sqlite3.open(t.store.path)
+      ..execute('PRAGMA busy_timeout = 5000')
+      ..execute('BEGIN IMMEDIATE')
+      ..execute(
+        """UPDATE library_source_files SET name = 'Replacement.cbz',
+        content_hash = ? WHERE locator_key = 'id:Chosen'""",
+        ['b' * 64],
+      )
+      ..execute('UPDATE series_listings SET scans = scans + 1');
+    addTearDown(other.close);
+    final resolved = shelf.resolveUnread(chosen.unread);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    other.execute('COMMIT');
+    await expectLater(
+      resolved,
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.conflict,
+        ),
+      ),
+    );
+  });
+
+  test(
+    'a digest read while the connection is listed again is dropped',
+    () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('drive', 'Drive');
+      LocationEntry file(String name) => LocationEntry(
+        key: 'id:Chosen',
+        name: '$name.cbz',
+        isDirectory: false,
+        size: 2,
+      );
+      final drive = _Bytes('drive', {
+        'id:Chosen': [1, 2],
+      });
+      final sources = [(locationId: 'drive', key: 'id:Chosen')];
+      await locations.scan('drive', generation, [file('Selected')]);
+      await locations.readSeriesDigests(drive, generation, keys: ['id:Chosen']);
+      final page = await shelf.page(sources: sources);
+      final selected = await filesOf(shelf, [page.editions.single.id]);
+      final series = await shelf.createSeries('Mine', selected);
+      Future<List<String?>> chapters() async => [
+        for (final e in (await shelf.page(
+          sources: sources,
+          seriesId: series,
+        )).editions)
+          e.displayFile.title,
+      ];
+      // The scan forgets the digest; while it is read again, other bytes of
+      // the same size are listed at its place.
+      await locations.scan('drive', generation, [file('Selected')]);
+      drive.afterRead = () async {
+        drive.afterRead = null;
+        drive.files['id:Chosen'] = [7, 8];
+        await locations.scan('drive', generation, [file('Replacement')]);
+      };
+      await locations.readSeriesDigests(drive, generation);
+      expect(await chapters(), isEmpty);
+      // The current listing is read as itself: other bytes, out of the series.
+      await locations.readSeriesDigests(drive, generation);
+      expect(await chapters(), isEmpty);
+      final replacement = await filesOf(shelf, [
+        (await shelf.page(sources: sources)).editions.single.id,
+      ]);
+      expect(replacement.single, startsWith('hash:'));
+      expect(replacement, isNot(selected));
+    },
+  );
+
+  test('read digests are reread while a decision names them', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    const bare = LocationEntry(
+      key: 'id:Bare',
+      name: 'Bare.cbz',
+      isDirectory: false,
+      size: 30,
+    );
+    await locations.scan('drive', generation, [bare]);
+    final sources = [(locationId: 'drive', key: 'id:Bare')];
+    final drive = _Bytes('drive', {'id:Bare': List.filled(30, 1)});
+    await locations.readSeriesDigests(drive, generation, keys: ['id:Bare']);
+    final page = await shelf.page(sources: sources);
+    final series = await shelf.createSeries(
+      'Mine',
+      await filesOf(shelf, [page.editions.single.id]),
+    );
+    Future<int> chapters() async =>
+        (await shelf.page(sources: sources, seriesId: series)).editions.length;
+    // Absent from one listing, then back with the same bytes.
+    await locations.scan('drive', generation, []);
+    await locations.readSeriesDigests(drive, generation);
+    await locations.scan('drive', generation, [bare]);
+    await locations.readSeriesDigests(drive, generation);
+    expect(await chapters(), 1);
+    // Once no decision names its digest, it is not read again.
+    await shelf.ungroupSeries(series);
+    await locations.scan('drive', generation, [bare]);
+    drive.reads = 0;
+    await locations.readSeriesDigests(drive, generation);
+    expect(drive.reads, 0);
+  });
+
+  test('an admitted duplicate keeps only its latest placement', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('dropbox', 'Dropbox');
+    const copy = LocationEntry(
+      key: 'id:copy',
+      name: 'Copy.cbz',
+      isDirectory: false,
+      size: 40,
+      revision: 'r1',
+    );
+    await locations.scan('dropbox', generation, [copy]);
+    final sources = [(locationId: 'dropbox', key: copy.key)];
+    final opened = await book(title: 'Opened', format: 'cbz', embedded: false);
+    var page = await shelf.page(sources: sources, groupSeries: true);
+    String id(String title) =>
+        page.editions.singleWhere((e) => e.displayFile.title == title).id;
+    final a = await shelf.createSeries(
+      'A',
+      await filesOf(shelf, [id('Opened')]),
+    );
+    final b = await shelf.createSeries('B', await filesOf(shelf, [id('Copy')]));
+    // The unopened copy turns out to hold the opened book's bytes.
+    await locations.admit('dropbox', generation, copy, opened.contentHash);
+    page = await shelf.page(sources: sources, groupSeries: true);
+    final edition = page.editions.single.id;
+    expect((await shelf.seriesOf(edition))?.id, b);
+    // A, displaced, is forgotten; removing from B leaves no series.
+    expect(await shelf.seriesChoices(query: 'a'), isEmpty);
+    await shelf.removeFromSeries(b, await filesOf(shelf, [edition]));
+    expect(await shelf.seriesOf(edition), isNull);
+    expect((await shelf.page(sources: sources, seriesId: a)).editions, isEmpty);
+  });
+
+  test('namesake series keep their creators after their books leave', () async {
+    Future<Book> chapter(String author, String n) => book(
+      title: '$author $n',
+      author: author,
+      format: 'cbz',
+      comicSeries: 'Same',
+      comicNumber: n,
+    );
+    final originals = [
+      for (final author in ['Ada', 'Bea'])
+        for (final n in ['1', '2']) await chapter(author, n),
+    ];
+    for (final title in ['Loose A', 'Loose B']) {
+      await book(title: title, author: 'Other', format: 'cbz', embedded: false);
+    }
+    var page = await shelf.page(sources: [], groupSeries: true);
+    String id(String title) =>
+        page.editions.singleWhere((e) => e.displayFile.title == title).id;
+    final ids = {
+      for (final c in await shelf.seriesChoices(query: 'same')) c.author: c.id,
+    };
+    expect(ids.keys, unorderedEquals(['Ada', 'Bea']));
+    await shelf.addToSeries(ids['Ada']!, await filesOf(shelf, [id('Loose A')]));
+    await shelf.addToSeries(ids['Bea']!, await filesOf(shelf, [id('Loose B')]));
+    for (final b in originals) {
+      await t.library.remove(b.id);
+    }
+    page = await shelf.page(sources: [], groupSeries: true);
+    expect(
+      (await shelf.seriesChoices(
+        query: 'same',
+      )).map((c) => (c.name, c.author, c.memberCount)),
+      unorderedEquals([('Same', 'Ada', 1), ('Same', 'Bea', 1)]),
+    );
+  });
+
+  test('a book taken out of an accepted series stays out', () async {
+    for (final n in ['1', '2', '3']) {
+      await book(
+        title: 'Nameless $n',
+        format: 'cbz',
+        embedded: false,
+        comicSeries: 'Nameless',
+        comicNumber: n,
+      );
+    }
+    var page = await shelf.page(sources: [], groupSeries: true);
+    final candidate = page.seriesCandidates.single;
+    expect(candidate.bookCount, 3);
+    await shelf.acceptSeries(candidate.id);
+    final third = (await shelf.page(
+      sources: [],
+      seriesId: candidate.id,
+    )).editions.last;
+    await shelf.removeFromSeries(
+      candidate.id,
+      await filesOf(shelf, [third.id]),
+    );
+    await shelf.ungroupSeries(candidate.id);
+    page = await shelf.page(sources: [], groupSeries: true);
+    expect(page.seriesCandidates.single.bookCount, 2);
+    await shelf.acceptSeries(candidate.id);
+    expect(
+      (await shelf.page(
+        sources: [],
+        seriesId: candidate.id,
+      )).editions.map((e) => e.id),
+      isNot(contains(third.id)),
+    );
+  });
 
   test('shown candidates keep their place in the bounded window', () async {
     Future<void> series(int n, int books) async {
@@ -1944,4 +2787,56 @@ void main() {
       );
     },
   );
+}
+
+/// A location holding [files], which lists no revisions.
+final class _Bytes implements LibraryLocation {
+  _Bytes(this.id, this.files);
+
+  @override
+  final String id;
+  final Map<String, List<int>> files;
+  int reads = 0;
+
+  /// Runs once a read has delivered its bytes, before the read ends.
+  Future<void> Function()? afterRead;
+
+  @override
+  Stream<List<int>> read(
+    String key, {
+    int start = 0,
+    int? end,
+    CancellationToken? cancellation,
+  }) async* {
+    reads += 1;
+    yield files[key]!.sublist(start, end);
+    await afterRead?.call();
+  }
+
+  @override
+  Future<LocationEntry> stat(
+    String key, {
+    CancellationToken? cancellation,
+  }) async => LocationEntry(
+    key: key,
+    name: key,
+    isDirectory: false,
+    size: files[key]!.length,
+  );
+
+  @override
+  Future<LocationPage> list({
+    String? directory,
+    String? cursor,
+    int limit = 100,
+    CancellationToken? cancellation,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<LocationEntry> write(
+    String name,
+    Stream<List<int>> bytes, {
+    String? directory,
+    CancellationToken? cancellation,
+  }) => throw UnimplementedError();
 }

@@ -105,6 +105,8 @@ class _LibraryListRow extends StatelessWidget {
     this.open = false,
     required this.onPressed,
     this.action,
+    this.onLongPress,
+    this.dimmed = false,
   });
 
   final bool wide;
@@ -123,6 +125,12 @@ class _LibraryListRow extends StatelessWidget {
   final bool open;
   final VoidCallback? onPressed;
   final Widget? action;
+
+  /// Starts select mode with this row chosen; null when it cannot.
+  final VoidCallback? onLongPress;
+
+  /// A series row in select mode, which cannot be chosen.
+  final bool dimmed;
 
   @override
   Widget build(BuildContext context) {
@@ -280,6 +288,7 @@ class _LibraryListRow extends StatelessWidget {
             foregroundColor: palette.ink,
             mainAxisAlignment: MainAxisAlignment.start,
             onPressed: onPressed,
+            onLongPress: onLongPress,
             enabled: onPressed != null,
             // The button centres its label; a row reads from the start.
             child: Expanded(
@@ -289,6 +298,12 @@ class _LibraryListRow extends StatelessWidget {
               ),
             ),
           ),
+          if (dimmed)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(color: palette.canvas.withValues(alpha: .6)),
+              ),
+            ),
           if (action case final action?)
             PositionedDirectional(
               end: 0,

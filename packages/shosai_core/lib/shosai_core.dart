@@ -20,7 +20,13 @@ export 'src/errors.dart';
 export 'src/genres/genre_aliases.dart';
 export 'src/library/book.dart';
 export 'src/library/book_names.dart';
-export 'src/library/editions.dart' hide admitEditionFile, publicationOf;
+export 'src/library/editions.dart'
+    hide
+        admitEditionFile,
+        adoptSeriesDigest,
+        publicationOf,
+        seriesListingScanned,
+        seriesListingScans;
 export 'src/library/file_cache.dart';
 export 'src/library/files.dart';
 export 'src/library/folder_location.dart';

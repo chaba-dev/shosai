@@ -148,6 +148,10 @@ final class LibraryModel {
     this.providerCleanupPending = false,
     this.managedFileDeletionPending = false,
     this.removingBookId,
+    this.selection,
+    this.selectionAnchor,
+    this.selectingThrough = false,
+    this.seriesPicker,
   });
 
   final List<FlutterLibraryBook> books;
@@ -256,6 +260,18 @@ final class LibraryModel {
   /// pending.
   final int? removingBookId;
 
+  /// The edition ids chosen in select mode, loaded or not; null outside it.
+  final Set<String>? selection;
+
+  /// The book a Select through… range starts from: the last one chosen.
+  final String? selectionAnchor;
+
+  /// Select through… is armed: the next book chosen ends the range.
+  final bool selectingThrough;
+
+  /// The open series picker's search; null while no picker is open.
+  final SeriesPickerState? seriesPicker;
+
   /// Which composition the collection column shows.
   LibraryCollectionState get collectionState {
     // Closing refreshes progress behind the existing cards: replacing them
@@ -324,6 +340,10 @@ final class LibraryModel {
     bool? providerCleanupPending,
     bool? managedFileDeletionPending,
     Object? removingBookId = _same,
+    Object? selection = _same,
+    Object? selectionAnchor = _same,
+    bool? selectingThrough,
+    Object? seriesPicker = _same,
   }) => LibraryModel(
     books: books ?? this.books,
     sourceFiles: sourceFiles ?? this.sourceFiles,
@@ -389,6 +409,16 @@ final class LibraryModel {
     removingBookId: identical(removingBookId, _same)
         ? this.removingBookId
         : removingBookId as int?,
+    selection: identical(selection, _same)
+        ? this.selection
+        : selection as Set<String>?,
+    selectionAnchor: identical(selectionAnchor, _same)
+        ? this.selectionAnchor
+        : selectionAnchor as String?,
+    selectingThrough: selectingThrough ?? this.selectingThrough,
+    seriesPicker: identical(seriesPicker, _same)
+        ? this.seriesPicker
+        : seriesPicker as SeriesPickerState?,
   );
 }
 

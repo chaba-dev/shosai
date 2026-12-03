@@ -57,6 +57,116 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get librarySelectAction => 'Select';
+
+  @override
+  String librarySelectionCount(int count) {
+    return '$count selected';
+  }
+
+  @override
+  String get librarySelectAll => 'Select all';
+
+  @override
+  String get librarySelectThrough => 'Select through…';
+
+  @override
+  String get librarySelectionRemove => 'Remove';
+
+  @override
+  String get librarySelectThroughHint => 'Choose the last book';
+
+  @override
+  String get librarySelectionEnd => 'End selection';
+
+  @override
+  String get librarySeriesAdd => 'Add to series';
+
+  @override
+  String get librarySeriesAddEllipsis => 'Add to series…';
+
+  @override
+  String get librarySeriesRemove => 'Remove from series';
+
+  @override
+  String librarySeriesOpen(String name) {
+    return 'Open $name';
+  }
+
+  @override
+  String get librarySeriesMerge => 'Merge into…';
+
+  @override
+  String get librarySeriesActions => 'Series actions';
+
+  @override
+  String librarySeriesPickerAddTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Add $count books to a series',
+      one: 'Add 1 book to a series',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String librarySeriesPickerMergeTitle(String name) {
+    return 'Merge $name into…';
+  }
+
+  @override
+  String get librarySeriesPickerAddHint => 'Your files are not changed.';
+
+  @override
+  String get librarySeriesPickerMergeHint =>
+      'Its books join the series you pick. Notes stay with each book.';
+
+  @override
+  String get librarySeriesPickerSearch => 'Find a series';
+
+  @override
+  String get librarySeriesPickerNew => 'New series…';
+
+  @override
+  String get librarySeriesPickerNewHint => 'Name it next';
+
+  @override
+  String get librarySeriesPickerYours => 'Your series';
+
+  @override
+  String get librarySeriesPickerNone => 'No series match';
+
+  @override
+  String get librarySeriesFilesChanged =>
+      'These books changed while you were choosing. Select them again.';
+
+  @override
+  String librarySeriesFileUnreadable(String name) {
+    return 'Couldn’t read “$name” to identify it. Check the connection, then try again.';
+  }
+
+  @override
+  String get librarySeriesPickerFailed => 'Couldn’t load series. Try again.';
+
+  @override
+  String get librarySeriesPickerName => 'Series name';
+
+  @override
+  String get librarySeriesPickerCreate => 'Create series';
+
+  @override
+  String librarySeriesBooks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count books',
+      one: '1 book',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get libraryTitle => 'Library';
 
   @override

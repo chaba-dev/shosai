@@ -10,8 +10,14 @@ import 'package:shosai_core/shosai_core.dart'
         EditionPage,
         SeriesSummary,
         SeriesCandidate,
+        SeriesChoice,
+        SeriesCorrections,
+        SeriesFiles,
+        seriesFilesOf,
         seriesCandidateLimit,
         LibraryEditions,
+        CoreErrorKind,
+        CoreException,
         sourceEditionKey,
         BookFormat,
         LibrarySort,
@@ -49,6 +55,7 @@ class LibraryController implements Listenable {
     this._showLockedBook,
     this._pickEdition,
     this._groupEdition,
+    this._pickSeries,
     this._manageConnections,
     this._confirmAdult = _declineAdult,
     this._retryProviderCleanup = _ignoreProviderCleanupRetry,
@@ -88,6 +95,7 @@ class LibraryController implements Listenable {
   final Future<void> Function()? _showLockedBook;
   final LibraryEditionPicker? _pickEdition;
   final LibraryEditionGrouper? _groupEdition;
+  final LibrarySeriesPicker? _pickSeries;
   final LibraryConnectionsManager? _manageConnections;
   final LibraryProviderCleanupRetrier _retryProviderCleanup;
   final LibraryImportAdapterCanceller _cancelImportAdapter;
@@ -130,6 +138,22 @@ class LibraryController implements Listenable {
 
   /// The series just ungrouped, offered on the All books it returns to.
   String? _ungroupedSeries;
+
+  /// The open series page loses its last book to a decision: the next load
+  /// that finds it empty returns to All books.
+  bool _leaveEmptySeries = false;
+
+  /// The files each selected book showed when the reader chose it; a
+  /// decision names these, so files that changed since are refused.
+  final Map<String, SeriesFiles> _chosenFiles = {};
+
+  /// Reading the chosen books' files before a decision; cancelling the
+  /// selection or closing the library stops it.
+  CancellationToken? _seriesPreparation;
+
+  /// The series picker's latest search, and the series it leaves out.
+  int _seriesSearchRevision = 0;
+  String? _pickerExcluding;
   // Retained files get priority without retrying failures on every batch's
   // page refresh. Off-page attempts are bounded by the keyset cursor instead.
   final Set<(BookLocator, int?, String?)> _previewAttempts = {};
@@ -141,6 +165,11 @@ class LibraryController implements Listenable {
   (String, FlutterLibraryBook)? _admittedEdition;
   bool _editionsStale = false;
   String? _editionSnapshot;
+
+  /// The listings the shown shelf was read at, as [EditionPage.listings]; an
+  /// appended page keeps the earlier, so a file shown before is never bound
+  /// to a later listing.
+  Map<String, int> _listings = const {};
   Timer? _searchTimer;
   int _loadRevision = 0;
   int _queryRevision = 0;
@@ -182,7 +211,8 @@ class LibraryController implements Listenable {
       _pendingImportAdapter ||
       _foregroundCancellations.isNotEmpty ||
       _keepCancellation != null ||
-      _sourceCancellation != null;
+      _sourceCancellation != null ||
+      _seriesPreparation != null;
 
   bool requestCover(int bookId) {
     if (!_canLoadCover(bookId)) return false;
@@ -218,6 +248,8 @@ class LibraryController implements Listenable {
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
         message is! _LibrarySeriesDecisionFinished &&
+        message is! _LibrarySeriesChoicesLoaded &&
+        message is! _LibrarySelectAllLoaded &&
         message is! _LibraryAdultConfirmed &&
         message is! _LibraryCleanupStatusChanged) {
       return;
@@ -504,6 +536,7 @@ class LibraryController implements Listenable {
         _loadSourceCover(message.locator);
       case LibraryOperationCancelled():
         _adapterRevision += 1;
+        _seriesPreparation?.cancel();
         _keepCancellation?.cancel();
         _sourceCancellation?.cancel();
         _discoveryCancellation?.cancel();
@@ -525,7 +558,8 @@ class LibraryController implements Listenable {
       case LibrarySeriesUngrouped(:final series):
         _decideSeries(message, (editions) => editions.ungroupSeries(series.id));
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
-        if (_closing) {
+        // A superseded decision only releases its effect.
+        if (!_ownsAdapter(message.revision)) {
           dispatch(const _LibraryEffectFinished());
           break;
         }
@@ -539,20 +573,211 @@ class LibraryController implements Listenable {
                 : LibraryFailure.series,
           ),
         );
-        // An ungrouped series no longer exists, so its open view returns to
-        // All books, where it is offered again; an accepted one appears on
-        // the shelf in place.
-        if (decision case LibrarySeriesUngrouped(:final series)
-            when error == null && _model.activeSeries?.id == series.id) {
-          _ungroupedSeries = series.id;
-          _showSeries(null);
-        } else {
-          _load(preserveVisible: true);
+        // A decision about chosen books ends select mode.
+        if (error == null && _model.selection != null) {
+          _emit(
+            _model.copyWith(
+              selection: null,
+              selectionAnchor: null,
+              selectingThrough: false,
+            ),
+          );
+        }
+        // An ungrouped or merged series no longer exists, so its open view
+        // returns to All books, where an ungrouped one is offered again; so
+        // does a series left without the chapters just removed. An accepted
+        // one appears on the shelf in place.
+        final active = _model.activeSeries;
+        switch (decision) {
+          case LibrarySeriesUngrouped(:final series)
+              when error == null && active?.id == series.id:
+            _ungroupedSeries = series.id;
+            _showSeries(null);
+          case LibrarySeriesMergeRequested(:final series)
+              when error == null && active?.id == series.id:
+            _showSeries(null);
+          case LibrarySeriesRemoveRequested() || LibrarySeriesAddRequested()
+              when error == null && active != null:
+            _leaveEmptySeries = true;
+            _load(preserveVisible: true);
+          default:
+            _load(preserveVisible: true);
         }
         dispatch(const _LibraryEffectFinished());
       case LibrarySeriesSelected(:final series):
         if (_model.busy || _model.activeSeries?.id == series?.id) break;
         _showSeries(series);
+      case LibrarySelectionStarted(:final editionId):
+        if (_model.selection != null || _bridge is! LibraryEditionsHost) break;
+        _chosenFiles.clear();
+        _choose([?editionId]);
+        _emit(
+          _model.copyWith(
+            selection: <String>{?editionId},
+            selectionAnchor: editionId,
+            selectingThrough: false,
+          ),
+        );
+      case LibrarySelectionToggled(:final editionId):
+        final selection = _model.selection;
+        if (selection == null || _model.series.containsKey(editionId)) break;
+        final anchor = _model.selectionAnchor;
+        final shelf = [for (final e in _model.editions ?? const []) e.id];
+        final from = anchor == null ? -1 : shelf.indexOf(anchor);
+        final to = shelf.indexOf(editionId);
+        if (_model.selectingThrough && from >= 0 && to >= 0) {
+          // A range runs in shelf order, either way, over books only.
+          final range = shelf.sublist(
+            from < to ? from : to,
+            (from < to ? to : from) + 1,
+          );
+          _choose([
+            for (final id in range)
+              if (!_model.series.containsKey(id)) id,
+          ]);
+          _emit(
+            _model.copyWith(
+              selection: <String>{
+                ...selection,
+                for (final id in range)
+                  if (!_model.series.containsKey(id)) id,
+              },
+              selectionAnchor: editionId,
+              selectingThrough: false,
+            ),
+          );
+          break;
+        }
+        final chosen = !selection.contains(editionId);
+        if (chosen) _choose([editionId]);
+        _emit(
+          _model.copyWith(
+            selection: chosen
+                ? <String>{...selection, editionId}
+                : (<String>{...selection}..remove(editionId)),
+            selectionAnchor: chosen ? editionId : anchor,
+            selectingThrough: false,
+          ),
+        );
+      case LibrarySelectThroughRequested():
+        if (_model.selection == null || _model.selectionAnchor == null) break;
+        _emit(_model.copyWith(selectingThrough: !_model.selectingThrough));
+      case LibrarySelectionCancelled():
+        _chosenFiles.clear();
+        _seriesPreparation?.cancel();
+        _emit(
+          _model.copyWith(
+            selection: null,
+            selectionAnchor: null,
+            selectingThrough: false,
+          ),
+        );
+      case LibrarySelectAllRequested():
+        _selectAll();
+      case _LibrarySelectAllLoaded(:final revision, :final books, :final error):
+        if (!_closing &&
+            revision == _adapterRevision &&
+            identical(_model.selection, message.selection) &&
+            message.shelf ==
+                (_model.query, _model.format, _model.activeSeries?.id)) {
+          if (error == null) {
+            _chosenFiles
+              ..clear()
+              ..addAll(books);
+          }
+          _emit(
+            _model.copyWith(
+              selection: error == null ? books.keys.toSet() : _model.selection,
+              selectingThrough: false,
+              error: error,
+              failure: error == null ? _model.failure : LibraryFailure.load,
+            ),
+          );
+        }
+        dispatch(const _LibraryEffectFinished());
+      case LibrarySeriesAddRequested(:final editionIds, :final files):
+        final ids = editionIds ?? _model.selection?.toList() ?? const [];
+        if (ids.isEmpty) break;
+        final shown = files ?? _shownFiles(ids);
+        _pickThenDecide(
+          LibrarySeriesAddRequested(ids, shown),
+          (changes, current, search) => SeriesPickerRequest(
+            changes: changes,
+            current: current,
+            search: search,
+            books: ids.length,
+          ),
+          (editions, pick, files) => switch (pick) {
+            (id: final String id, name: _) => editions.addToSeries(id, files),
+            (id: _, name: final String name) => editions.createSeries(
+              name,
+              files,
+            ),
+            _ => Future<void>.value(),
+          },
+          books: ids,
+          shown: shown,
+        );
+      case LibrarySeriesRemoveRequested(:final editionIds, :final files):
+        final ids = editionIds ?? _model.selection?.toList() ?? const [];
+        final series = _model.activeSeries;
+        if (ids.isEmpty || series == null || _closing || _model.busy) break;
+        final shown = files ?? _shownFiles(ids);
+        final preparation = _seriesPreparation = CancellationToken();
+        // The retry and the return to All books use the books it named.
+        _decideSeries(LibrarySeriesRemoveRequested(ids, shown), (
+          editions,
+        ) async {
+          final keys = await _seriesFileKeys(editions, ids, shown, preparation);
+          preparation.throwIfCancelled();
+          await editions.removeFromSeries(series.id, keys);
+        }, cancellation: preparation);
+      case LibrarySeriesMergeRequested(:final series):
+        _pickThenDecide(
+          message,
+          (changes, current, search) => SeriesPickerRequest(
+            changes: changes,
+            current: current,
+            search: search,
+            merging: series.name,
+          ),
+          (editions, pick, _) => switch (pick) {
+            (id: final String id, name: _) => editions.aliasSeries(
+              series.id,
+              id,
+            ),
+            _ => Future<void>.value(),
+          },
+          excluding: series.id,
+        );
+      case LibrarySeriesSearchRequested(:final query):
+        final picker = _model.seriesPicker;
+        if (picker == null || picker.query == query) break;
+        _emit(
+          _model.copyWith(
+            seriesPicker: SeriesPickerState(query, choices: picker.choices),
+          ),
+        );
+        _searchSeries(query);
+      case _LibrarySeriesChoicesLoaded(:final query, :final choices):
+        _activeEffects -= 1;
+        if (!_closing &&
+            message.revision == _seriesSearchRevision &&
+            _model.seriesPicker != null) {
+          _emit(
+            _model.copyWith(
+              seriesPicker: SeriesPickerState(
+                query,
+                choices: message.error == null ? choices : const [],
+                failed: message.error != null,
+              ),
+            ),
+          );
+        }
+        _disposeBridgeIfIdle();
+      case _LibrarySeriesPickerClosed():
+        _seriesSearchRevision += 1;
+        if (!_closing) _emit(_model.copyWith(seriesPicker: null));
       case LibrarySourceFileOpened():
         _openSource(message.file);
       case _LibrarySourceFileAdmitted():
@@ -611,6 +836,9 @@ class LibraryController implements Listenable {
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
           _editionSnapshot = message.editionSnapshot;
+          _listings = message.append
+              ? Map.unmodifiable({...message.listings, ..._listings})
+              : message.listings;
           if (!message.cached && !message.append) _ungroupedSeries = null;
           if (!message.append) {
             _editionsStale = false;
@@ -703,6 +931,14 @@ class LibraryController implements Listenable {
           }
           if (!message.cached) {
             _previewSources(_model.sourceFiles, background: true);
+          }
+          // A series page a decision emptied returns to All books; its
+          // count ignores the filter.
+          if (!message.cached && !message.append && _leaveEmptySeries) {
+            _leaveEmptySeries = false;
+            if (_model.activeSeries != null && message.page.bookCount == 0) {
+              _showSeries(null);
+            }
           }
         }
       case _LibraryFailed():
@@ -1324,6 +1560,7 @@ class LibraryController implements Listenable {
           final chapterPositions = <String, String>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
+          var listings = const <String, int>{};
           var appendPage = append;
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
@@ -1335,6 +1572,7 @@ class LibraryController implements Listenable {
               series.clear();
               chapterPositions.clear();
               editionSnapshot = null;
+              Map<String, int>? attemptListings;
               var changed = false;
               do {
                 grouped = await (host as LibraryEditionsHost).editionPage(
@@ -1358,6 +1596,8 @@ class LibraryController implements Listenable {
                         grouped.snapshot != editionSnapshot);
                 if (changed) break;
                 editionSnapshot = grouped.snapshot;
+                attemptListings ??= grouped.listings;
+                listings = attemptListings;
                 if (pageOffset + editions.length == 0) {
                   seriesCandidates = grouped.seriesCandidates;
                 }
@@ -1432,6 +1672,7 @@ class LibraryController implements Listenable {
               chapterPositions: chapterPositions,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
+              listings: listings,
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,
               sourcesRequireReconnect: sourcesRequireReconnect,
@@ -1661,6 +1902,7 @@ class LibraryController implements Listenable {
   }
 
   void _showSeries(SeriesSummary? series) {
+    _leaveEmptySeries = false;
     // A failed group or ungroup belongs to the shelf it was tried on.
     final seriesFailure = _model.failure == LibraryFailure.series;
     if (seriesFailure) _failedSeriesDecision = null;
@@ -1669,6 +1911,9 @@ class LibraryController implements Listenable {
         error: seriesFailure ? null : _model.error,
         failure: seriesFailure ? LibraryFailure.none : _model.failure,
         activeSeries: series,
+        selection: null,
+        selectionAnchor: null,
+        selectingThrough: false,
         editions: const <BookEdition>[],
         books: const [],
         sourceFiles: const [],
@@ -1682,22 +1927,255 @@ class LibraryController implements Listenable {
     _load();
   }
 
+  /// Every book the shelf lists, loaded or not, becomes the selection.
+  void _selectAll() {
+    final host = _bridge;
+    if (_closing ||
+        _model.busy ||
+        _model.selection == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    final selection = _model.selection!;
+    final query = _model.query;
+    final format = _model.format;
+    final series = _model.activeSeries?.id;
+    unawaited(() async {
+      var books = const <String, SeriesFiles>{};
+      String? error;
+      try {
+        final editions = host as LibraryEditionsHost;
+        final hideAdult = await editions.hideAdultBooks();
+        books = await editions.editions.shelfBooks(
+          sourceLocations: host is LibraryFoldersHost
+              ? await (host as LibraryFoldersHost).folders.sourceLocations()
+              : <String>[],
+          query: query,
+          format: format == null ? null : BookFormat.values.byName(format.name),
+          seriesId: series,
+          hideAdult: hideAdult,
+        );
+      } catch (failure) {
+        error = safeError(failure, _localizations());
+      }
+      dispatch(
+        _LibrarySelectAllLoaded(
+          revision,
+          selection,
+          (query, format, series),
+          books,
+          error,
+        ),
+      );
+    }());
+  }
+
+  /// Asks the reader for a series with the injected picker, then records
+  /// [decide]'s decision; a dismissed picker changes nothing.
+  void _pickThenDecide(
+    LibraryMessage decision,
+    SeriesPickerRequest Function(
+      Listenable changes,
+      SeriesPickerState? Function() current,
+      void Function(String query) search,
+    )
+    request,
+    Future<void> Function(
+      LibraryEditions editions,
+      SeriesPick pick,
+      List<String> files,
+    )
+    decide, {
+    String? excluding,
+    List<String>? books,
+    Map<String, SeriesFiles> shown = const {},
+  }) {
+    final host = _bridge;
+    final pickSeries = _pickSeries;
+    if (_closing ||
+        _model.busy ||
+        pickSeries == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    _pickerExcluding = excluding;
+    final preparation = _seriesPreparation = CancellationToken();
+    _emit(_model.copyWith(seriesPicker: const SeriesPickerState('')));
+    _searchSeries('');
+    // The preparation can be cancelled, through [canCancel], until it ends.
+    void finish(LibraryMessage outcome) {
+      if (identical(_seriesPreparation, preparation)) _seriesPreparation = null;
+      dispatch(outcome);
+    }
+
+    unawaited(() async {
+      String? error;
+      try {
+        SeriesPick? pick;
+        var files = const <String>[];
+        try {
+          // The files the chosen books showed: a decision about them is
+          // refused if they changed since, or while the picker is open.
+          if (books != null) {
+            files = await _seriesFileKeys(editions, books, shown, preparation);
+          }
+          if (!preparation.isCancelled && _ownsAdapter(revision)) {
+            pick = await pickSeries(
+              request(
+                this,
+                () => _model.seriesPicker,
+                (query) => dispatch(LibrarySeriesSearchRequested(query)),
+              ),
+            );
+          }
+        } finally {
+          dispatch(const _LibrarySeriesPickerClosed());
+        }
+        if (pick == null ||
+            preparation.isCancelled ||
+            !_ownsAdapter(revision)) {
+          finish(const _LibraryEffectFinished());
+          return;
+        }
+        await decide(editions, pick, files);
+      } catch (failure) {
+        // A cancelled preparation is neutral: no picker, error or change.
+        if (preparation.isCancelled) {
+          finish(const _LibraryEffectFinished());
+          return;
+        }
+        error = _seriesError(failure);
+      }
+      finish(_LibrarySeriesDecisionFinished(revision, decision, error));
+    }());
+  }
+
+  /// Records the files the shelf shows for [ids], as the reader chooses them.
+  void _choose(List<String> ids) {
+    for (final edition in _model.editions ?? const <BookEdition>[]) {
+      if (ids.contains(edition.id)) {
+        _chosenFiles[edition.id] = seriesFilesOf(edition, _listings);
+      }
+    }
+  }
+
+  /// The files the selection showed for [ids], where it did.
+  Map<String, SeriesFiles> _shownFiles(List<String> ids) => {
+    for (final id in ids)
+      if (_chosenFiles.containsKey(id)) id: _chosenFiles[id]!,
+  };
+
+  /// The keys a decision names for [editionIds]: the files [shown] when they
+  /// were chosen, others as they are now. Files with neither a digest nor a
+  /// revision are read through their connection first.
+  Future<List<String>> _seriesFileKeys(
+    LibraryEditions editions,
+    List<String> editionIds,
+    Map<String, SeriesFiles> shown,
+    CancellationToken cancellation,
+  ) async {
+    final missing = [
+      for (final id in editionIds)
+        if (!shown.containsKey(id)) id,
+    ];
+    final files = {
+      ...shown,
+      if (missing.isNotEmpty) ...await editions.seriesFiles(missing),
+    };
+    cancellation.throwIfCancelled();
+    final keys = <String>{for (final f in files.values) ...f.keys};
+    final unread = [for (final f in files.values) ...f.unread];
+    if (unread.isNotEmpty) {
+      final host = _bridge;
+      if (host is LibraryFoldersHost) {
+        await (host as LibraryFoldersHost).folders.readSeriesFiles(
+          unread,
+          cancellation: cancellation,
+        );
+      }
+      cancellation.throwIfCancelled();
+      final read = await editions.resolveUnread(unread);
+      if (read.unread case [final first, ...]) {
+        throw SeriesFileUnreadable(first.name);
+      }
+      keys.addAll(read.keys);
+    }
+    if (keys.isEmpty) {
+      throw const CoreException.notFound(
+        'The books are no longer in the library.',
+      );
+    }
+    return keys.toList();
+  }
+
+  String _seriesError(Object failure) =>
+      failure is CoreException && failure.kind == CoreErrorKind.conflict
+      ? _localizations().librarySeriesFilesChanged
+      : safeError(failure, _localizations());
+
+  /// Lists series for the open picker; only the latest search reports.
+  void _searchSeries(String query) {
+    final host = _bridge;
+    if (_closing || host is! LibraryEditionsHost) return;
+    final revision = ++_seriesSearchRevision;
+    final excluding = _pickerExcluding;
+    _activeEffects += 1;
+    unawaited(() async {
+      var choices = const <SeriesChoice>[];
+      String? error;
+      try {
+        final editions = host as LibraryEditionsHost;
+        choices = await editions.editions.seriesChoices(
+          query: query,
+          excluding: excluding,
+          hideAdult: await editions.hideAdultBooks(),
+        );
+      } catch (failure) {
+        error = safeError(failure, _localizations());
+      }
+      dispatch(_LibrarySeriesChoicesLoaded(revision, query, choices, error));
+    }());
+  }
+
   /// Records the reader's grouping decision; the shelf then reloads.
   void _decideSeries(
     LibraryMessage decision,
-    Future<void> Function(LibraryEditions editions) decide,
-  ) {
+    Future<void> Function(LibraryEditions editions) decide, {
+    CancellationToken? cancellation,
+  }) {
     final host = _bridge;
-    if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    if (_closing || _model.busy || host is! LibraryEditionsHost) {
+      if (identical(_seriesPreparation, cancellation)) {
+        _seriesPreparation = null;
+      }
+      return;
+    }
     _beginEffect();
+    final revision = ++_adapterRevision;
+    void finish(LibraryMessage outcome) {
+      if (cancellation != null && identical(_seriesPreparation, cancellation)) {
+        _seriesPreparation = null;
+      }
+      dispatch(outcome);
+    }
+
     unawaited(() async {
       String? error;
       try {
         await decide((host as LibraryEditionsHost).editions);
       } catch (failure) {
-        error = safeError(failure, _localizations());
+        if (cancellation?.isCancelled ?? false) {
+          finish(const _LibraryEffectFinished());
+          return;
+        }
+        error = _seriesError(failure);
       }
-      dispatch(_LibrarySeriesDecisionFinished(decision, error));
+      finish(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());
   }
 
@@ -1837,6 +2315,9 @@ class LibraryController implements Listenable {
             : <String>[];
         cancellation.throwIfCancelled();
         if (!_ownsAdapter(revision)) return;
+        // Read before the lookup, so a rescan after it refuses a series
+        // decision about the files it shows.
+        final listings = await editions.seriesListings();
         final edition = await editions.find(
           id: requested.id,
           sourceLocations: sourceLocations,
@@ -1909,9 +2390,19 @@ class LibraryController implements Listenable {
                   edition.possibleMatches.isEmpty
             ? candidates.single
             : null;
+        // Outside a series page, the picker can open the book's series.
+        final series = !choose && resume != null
+            ? null
+            : _model.activeSeries == null
+            ? await editions.seriesOf(
+                edition.id,
+                hideAdult: await (host as LibraryEditionsHost).hideAdultBooks(),
+              )
+            : null;
+        if (!_ownsAdapter(revision)) return;
         final choice = !choose && resume != null
             ? EditionChoice(EditionAction.read, resume.key)
-            : await _pickEdition?.call(edition, filter);
+            : await _pickEdition?.call(edition, filter, series: series);
         if (!_ownsAdapter(revision) || choice == null) return;
         cancellation.throwIfCancelled();
         final file = edition.files
@@ -1998,6 +2489,18 @@ class LibraryController implements Listenable {
                 (host as LibraryEditionsHost).editionBook(admitted),
               );
             }
+          case EditionAction.addToSeries:
+            next = LibrarySeriesAddRequested(
+              [edition.id],
+              {edition.id: seriesFilesOf(edition, listings)},
+            );
+          case EditionAction.removeFromSeries:
+            next = LibrarySeriesRemoveRequested(
+              [edition.id],
+              {edition.id: seriesFilesOf(edition, listings)},
+            );
+          case EditionAction.openSeries:
+            if (series != null) next = LibrarySeriesSelected(series);
         }
       } catch (failure) {
         if (_ownsAdapter(revision) && !cancellation.isCancelled) {
@@ -2299,6 +2802,7 @@ class LibraryController implements Listenable {
   void dispose() {
     if (_closing) return;
     _closing = true;
+    _seriesPreparation?.cancel();
     _keepCancellation?.cancel();
     _sourceCancellation?.cancel();
     _discoveryCancellation?.cancel();
