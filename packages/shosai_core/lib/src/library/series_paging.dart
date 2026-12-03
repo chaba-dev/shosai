@@ -64,6 +64,760 @@ final class SeriesCandidate {
   final int bookCount;
 }
 
+/// A series the reader may add books to or merge into. [author] and [run]
+/// tell apart series that share a name.
+final class SeriesChoice {
+  const SeriesChoice(
+    this.id,
+    this.name,
+    this.memberCount, {
+    this.author,
+    this.run,
+  });
+
+  final String id;
+  final String name;
+  final int memberCount;
+  final String? author;
+
+  /// The normalized ComicInfo Volume, as [SeriesCandidate.run].
+  final String? run;
+}
+
+/// The most series one picker lookup returns; a search narrows the rest.
+const seriesChoiceLimit = 50;
+
+/// The longest series name the reader can give, in characters.
+const seriesNameLimit = 256;
+
+/// The reader's own series decisions (RFD 24): books placed in or removed
+/// from a series, and series they name. Corrections are kept per file, never
+/// written into the files, and survive rescans, rebuilds and opening an
+/// unopened file. Merging is [LibraryEditions.aliasSeries] and undoing a
+/// named series is [LibraryEditions.ungroupSeries].
+extension SeriesCorrections on LibraryEditions {
+  /// Series with at least one book, by name, including one-book series that
+  /// have no card; [query] matches any name a merged series asserts.
+  /// [excluding] leaves out the series being merged.
+  Future<List<SeriesChoice>> seriesChoices({
+    String query = '',
+    String? excluding,
+    bool hideAdult = false,
+  }) => _store.transaction((db) {
+    _reconcileSeries(db);
+    final needle = _normalized(query);
+    return [
+      for (final row in db.select(
+        '''WITH names AS ($_seriesNames)
+          SELECT c.series_id, n.name, count(*) AS members
+          FROM series_chapters c JOIN names n ON n.id = c.series_id
+        WHERE c.series_id IS NOT ?1 AND (?2 = '' OR c.series_id IN (
+          SELECT coalesce(a.target, e.identity) FROM series_evidence e
+          LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?2) > 0
+          UNION SELECT id FROM series_names WHERE instr(search_name, ?2) > 0))
+        ${hideAdult ? 'AND c.series_id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
+          GROUP BY c.series_id ORDER BY lower(n.name), c.series_id
+          LIMIT $seriesChoiceLimit''',
+        [excluding, needle],
+      ))
+        SeriesChoice(
+          row['series_id'] as String,
+          row['name'] as String,
+          row['members'] as int,
+          author: _seriesCreators(db, row['series_id'] as String),
+          run: switch (_seriesRun(row['series_id'] as String)) {
+            '' => null,
+            final run => run,
+          },
+        ),
+    ];
+  });
+
+  /// How many listing scans each connection has had, as
+  /// [EditionPage.listings]. Read before an edition is looked up, these bind
+  /// its files to a listing no later than the one it shows, so a rescan
+  /// after the read refuses decisions about them.
+  Future<Map<String, int>> seriesListings() => _store.read(_seriesListings);
+
+  /// The files of [editionIds] as decisions name them now, per edition, as
+  /// [seriesFilesOf] names a shelf edition's files.
+  Future<Map<String, SeriesFiles>> seriesFiles(List<String> editionIds) =>
+      _store.read((db) => _filesOf(db, editionIds));
+
+  /// The digests now read for [files], which [seriesFiles] or
+  /// [seriesFilesOf] reported unread; those still unread stay so. A file
+  /// whose connection was listed again since it was shown may be other bytes
+  /// at its place, so the decision is refused with a conflict. One
+  /// transaction reads the listings and digests together: separate reads
+  /// could pair a listing with a later scan's digest.
+  Future<SeriesFiles> resolveUnread(List<UnreadSeriesFile> files) =>
+      _store.transaction((db) {
+        final keys = <String>[];
+        final unread = <UnreadSeriesFile>[];
+        final listings = _seriesListings(db);
+        for (final file in files) {
+          if ((listings[file.locationId] ?? 0) != file.listing) {
+            throw _changedFiles;
+          }
+          final hash =
+              db
+                      .select(
+                        '''SELECT content_hash FROM library_source_files
+                WHERE location_id = ? AND locator_key = ? AND size IS ?
+                  AND revision IS NULL AND content_hash IS NOT NULL''',
+                        [file.locationId, file.key, file.size],
+                      )
+                      .firstOrNull
+                      ?.columnAt(0)
+                  as String?;
+          if (hash == null) {
+            unread.add(file);
+          } else {
+            keys.add(contentEditionKey(hash));
+          }
+        }
+        return (keys: keys, unread: unread);
+      });
+
+  /// Place the files [files] names, from [seriesFiles], in [seriesId], out
+  /// of any series their metadata names; a book keeps its own ComicInfo
+  /// Number. Files that changed since are refused with a conflict.
+  Future<void> addToSeries(String seriesId, List<String> files) =>
+      _store.transaction((db) {
+        final series = _canonicalSeries(db, seriesId);
+        if (!_seriesExists(db, series)) {
+          throw const CoreException.notFound('Series not found.');
+        }
+        _place(db, series, files);
+      });
+
+  /// Name a new series and place [files] in it; returns its id.
+  Future<String> createSeries(String name, List<String> files) =>
+      _store.transaction((db) {
+        final trimmed = name.trim();
+        if (trimmed.isEmpty || trimmed.length > seriesNameLimit) {
+          throw const CoreException.invalidRequest('Invalid series name.');
+        }
+        final id = 'manual:${newUuid()}';
+        db.execute(
+          '''INSERT INTO series_names (id, name, search_name,
+        created_at) VALUES (?, ?, ?, ?)''',
+          [
+            id,
+            trimmed,
+            _normalized(trimmed),
+            DateTime.now().toUtc().toIso8601String(),
+          ],
+        );
+        _place(db, id, files);
+        return id;
+      });
+
+  /// Take [files], from [seriesFiles], out of [seriesId]. Books placed there
+  /// return to the series their metadata names, if any; books whose metadata
+  /// names it stay out of it through later rescans. A named series left
+  /// with no books is forgotten.
+  Future<void> removeFromSeries(String seriesId, List<String> files) =>
+      _store.transaction((db) {
+        final series = _canonicalSeries(db, seriesId);
+        final decided = _nextDecision(db);
+        final decide = db.prepare(_decide);
+        try {
+          // A series merged into this one may still name the book.
+          for (final key in _currentFiles(db, files)) {
+            decide.execute([key, series, 1, decided]);
+          }
+        } finally {
+          decide.close();
+        }
+        _forgetIfEmpty(db, series);
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+      });
+
+  /// The series [editionId] folds into, or null when it is in none or the
+  /// series is hidden by [hideAdult]. A book alone in its series has no card,
+  /// so this is how the reader reaches that series.
+  Future<SeriesSummary?> seriesOf(String editionId, {bool hideAdult = false}) =>
+      _store.transaction((db) {
+        _reconcileSeries(db);
+        final row = db
+            .select(
+              '''WITH mine AS (SELECT series_id FROM series_chapters
+            WHERE edition_id = ?1), names AS (
+            SELECT * FROM ($_seriesNames) WHERE id IN (SELECT series_id FROM mine))
+          SELECT n.id, n.name, count(*) AS members, sum(c.finished) AS finished,
+            (n.id IN (SELECT identity FROM series_accepted) OR n.id GLOB 'manual:*')
+              AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted
+          FROM names n JOIN series_chapters c ON c.series_id = n.id
+          ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
+          GROUP BY n.id ORDER BY members DESC, n.name, n.id LIMIT 1''',
+              [editionId],
+            )
+            .firstOrNull;
+        if (row == null) return null;
+        final members = row['members'] as int;
+        return SeriesSummary(
+          row['id'] as String,
+          row['name'] as String,
+          members,
+          members,
+          row['finished'] as int,
+          accepted: row['accepted'] == 1,
+        );
+      });
+
+  /// Every edition one shelf lists, unbounded by paging, for Select all,
+  /// with its files as decisions name them now. The arguments match
+  /// [LibraryEditions.page] with `groupSeries` set; a folded shelf lists its
+  /// books, not its series cards.
+  Future<Map<String, SeriesFiles>> shelfBooks({
+    required List<String> sourceLocations,
+    String query = '',
+    BookFormat? format,
+    String? seriesId,
+    bool hideAdult = false,
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      final (:conditions, :arguments, :folds) = _shelfFilter(
+        db,
+        query,
+        format,
+        hideAdult,
+        groupSeries: true,
+        seriesId: seriesId,
+      );
+      final where = conditions.isEmpty ? '' : conditions.join(' AND ');
+      final rows = seriesId != null
+          ? db.select(
+              '''SELECT p.id FROM series_chapters c
+              JOIN edition_pages p ON p.id = c.edition_id
+              WHERE c.series_id = ? ${where.isEmpty ? '' : 'AND $where'}''',
+              [seriesId, ...arguments],
+            )
+          : db.select(
+              '''SELECT id FROM ${folds ? 'series_standalone' : 'edition_pages'}
+              ${where.isEmpty ? '' : 'WHERE $where'}''',
+              arguments,
+            );
+      return _filesOf(db, [for (final row in rows) row.columnAt(0) as String]);
+    });
+  }
+}
+
+/// How decisions name [edition]'s files as the shelf showed them: by content
+/// wherever it is known, an opened book's hash or an unopened source's
+/// digest, else by an unopened source's key, which carries its revision. A
+/// source with neither is [SeriesFiles.unread] until its digest is read, and
+/// known only by the listing that showed it: [listings], from the
+/// [EditionPage] that showed [edition].
+SeriesFiles seriesFilesOf(BookEdition edition, Map<String, int> listings) {
+  final keys = <String>[];
+  final unread = <UnreadSeriesFile>[];
+  for (final file in edition.files) {
+    if (file.key.startsWith('hash:')) {
+      keys.add(file.key);
+    } else if (file.digest case final digest?) {
+      keys.add(contentEditionKey(digest));
+    } else if (file.key.startsWith('source:')) {
+      final [location, locator, size, revision] =
+          jsonDecode(file.key.substring('source:'.length)) as List;
+      if (revision != null) {
+        keys.add(file.key);
+      } else {
+        unread.add((
+          locationId: location as String,
+          key: locator as String,
+          size: size as int?,
+          name: file.name,
+          listing: listings[location] ?? 0,
+        ));
+      }
+    }
+  }
+  return (keys: keys, unread: unread);
+}
+
+// [seriesFilesOf] for the library's current state, without decoding payloads.
+Map<String, SeriesFiles> _filesOf(Database db, List<String> editionIds) {
+  final ids = jsonEncode(editionIds);
+  final keys = {for (final id in editionIds) id: <String>[]};
+  final unread = {for (final id in editionIds) id: <UnreadSeriesFile>[]};
+  final listings = _seriesListings(db);
+  for (final row in db.select(
+    '''SELECT edition_id, file_key FROM shelf_members WHERE file_key GLOB 'hash:*'
+    AND edition_id IN (SELECT value FROM json_each(?))''',
+    [ids],
+  )) {
+    keys[row.columnAt(0) as String]?.add(row.columnAt(1) as String);
+  }
+  for (final row in db.select(
+    '''SELECT p.id, f.location_id, f.locator_key, f.size, f.revision,
+      f.content_hash, f.name
+    FROM edition_page_files p JOIN library_source_files f
+      ON f.location_id = p.location AND f.locator_key = p.locator
+    WHERE p.id IN (SELECT value FROM json_each(?))''',
+    [ids],
+  )) {
+    final id = row.columnAt(0) as String;
+    final locator = (
+      locationId: row.columnAt(1) as String,
+      key: row.columnAt(2) as String,
+    );
+    final size = row.columnAt(3) as int?;
+    final revision = row.columnAt(4) as String?;
+    if (row.columnAt(5) case final String hash) {
+      keys[id]?.add(contentEditionKey(hash));
+    } else if (revision != null) {
+      keys[id]?.add(sourceEditionKey(locator, size, revision));
+    } else {
+      unread[id]?.add((
+        locationId: locator.locationId,
+        key: locator.key,
+        size: size,
+        name: row.columnAt(6) as String,
+        listing: listings[locator.locationId] ?? 0,
+      ));
+    }
+  }
+  return {
+    for (final id in editionIds)
+      if (keys[id]!.isNotEmpty || unread[id]!.isNotEmpty)
+        id: (keys: keys[id]!, unread: unread[id]!),
+  };
+}
+
+String _canonicalSeries(Database db, String id) =>
+    db
+            .select('SELECT target FROM series_aliases WHERE identity = ?', [
+              id,
+            ])
+            .firstOrNull
+            ?.columnAt(0)
+        as String? ??
+    id;
+
+bool _seriesExists(Database db, String id) => db
+    .select(
+      '''SELECT 1 FROM series_names WHERE id = ?1 UNION ALL
+  SELECT 1 FROM series_evidence e LEFT JOIN series_aliases a USING (identity)
+  WHERE coalesce(a.target, e.identity) = ?1 LIMIT 1''',
+      [id],
+    )
+    .isNotEmpty;
+
+bool _readerNamed(String series) => series.startsWith('manual:');
+
+String _seriesRun(String series) =>
+    _readerNamed(series) ? '' : (jsonDecode(series) as List)[3] as String;
+
+/// A file of [SeriesCorrections.seriesFiles] that names neither its content
+/// nor its revision: it must be read before a decision can name it, and
+/// before its connection's next listing ([listing] counts those so far).
+typedef UnreadSeriesFile = ({
+  String locationId,
+  String key,
+  int? size,
+  String name,
+  int listing,
+});
+
+/// How many listing scans [locationId] has had: a digest read from one of its
+/// files is that file's only while this has not changed. 0 on stores opened
+/// at older schemas, which do not count them.
+int seriesListingScans(Database db, String locationId) =>
+    _keepsSeriesCorrections(db)
+    ? db
+                  .select(
+                    'SELECT scans FROM series_listings WHERE location_id = ?',
+                    [locationId],
+                  )
+                  .firstOrNull
+                  ?.columnAt(0)
+              as int? ??
+          0
+    : 0;
+
+/// How many listing scans each connection has had, as [EditionPage.listings].
+Map<String, int> _seriesListings(Database db) => {
+  for (final row in db.select('SELECT location_id, scans FROM series_listings'))
+    row.columnAt(0) as String: row.columnAt(1) as int,
+};
+
+/// A chosen book's files as series decisions name them, and those still to
+/// read. Decisions take [keys] as they were when the book was chosen, so
+/// bytes that change meanwhile are refused rather than decided about.
+typedef SeriesFiles = ({List<String> keys, List<UnreadSeriesFile> unread});
+
+/// The books changed after they were chosen.
+const _changedFiles = CoreException.conflict(
+  'The books changed. Choose them again.',
+);
+
+/// Whether [key] still names a file in the library: an opened book or an
+/// unopened source by its content, or a source at the listed revision.
+bool _isCurrentFile(Database db, String key) {
+  if (key.startsWith('hash:')) {
+    return db
+        .select(
+          '''SELECT 1 FROM books WHERE content_hash = ?1 UNION ALL
+      SELECT 1 FROM library_source_files WHERE content_hash = ?1 LIMIT 1''',
+          [key.substring(5)],
+        )
+        .isNotEmpty;
+  }
+  final [location, locator, size, revision] =
+      jsonDecode(key.substring('source:'.length)) as List;
+  return db
+      .select(
+        '''SELECT 1 FROM library_source_files WHERE location_id = ? AND
+    locator_key = ? AND size IS ? AND revision IS ?''',
+        [location, locator, size, revision],
+      )
+      .isNotEmpty;
+}
+
+// The keys a decision writes, checked current. A digest learned since a
+// source was decided about by its revision now names it, so those decisions
+// move to the hash first and the newest decision about the file stands.
+// Unopened sources read for their digest are remembered, to be read again.
+List<String> _currentFiles(Database db, List<String> keys) {
+  if (keys.isEmpty) {
+    throw const CoreException.invalidRequest('No books chosen.');
+  }
+  final files = <String>{};
+  for (final key in keys) {
+    if (!_isCurrentFile(db, key)) throw _changedFiles;
+    if (key.startsWith('source:')) {
+      final [location, locator, size, revision] =
+          jsonDecode(key.substring('source:'.length)) as List;
+      final hash =
+          db
+                  .select(
+                    '''SELECT content_hash FROM library_source_files
+              WHERE location_id = ? AND locator_key = ? AND size IS ?
+                AND revision IS ? AND content_hash IS NOT NULL''',
+                    [location, locator, size, revision],
+                  )
+                  .firstOrNull
+                  ?.columnAt(0)
+              as String?;
+      if (hash == null) {
+        files.add(key);
+        continue;
+      }
+      _adoptSourceCorrections(db, key, hash);
+      files.add(contentEditionKey(hash));
+      continue;
+    }
+    final hash = key.substring(5);
+    for (final row in db.select(
+      '''SELECT location_id, locator_key, size, revision
+      FROM library_source_files WHERE content_hash = ?''',
+      [hash],
+    )) {
+      _adoptSourceCorrections(
+        db,
+        sourceEditionKey(
+          (
+            locationId: row.columnAt(0) as String,
+            key: row.columnAt(1) as String,
+          ),
+          row.columnAt(2) as int?,
+          row.columnAt(3) as String?,
+        ),
+        hash,
+      );
+    }
+    // A digest read from a file with no revision is forgotten on each scan,
+    // so the file is read again while a decision names this content.
+    db.execute(
+      '''INSERT OR IGNORE INTO series_read_sources
+      SELECT location_id, locator_key, content_hash FROM library_source_files
+      WHERE content_hash = ? AND revision IS NULL''',
+      [hash],
+    );
+    files.add(key);
+  }
+  return files.toList();
+}
+
+/// Records one decision about a file and series, replacing an earlier one.
+const _decide = '''INSERT INTO series_file_corrections VALUES (?, ?, ?, ?)
+  ON CONFLICT DO UPDATE SET removed = excluded.removed, decided = excluded.decided''';
+
+/// Where moved decisions meet another about the same file and series, the
+/// later stands.
+const _keepLater = '''ON CONFLICT DO UPDATE SET removed = excluded.removed,
+  decided = excluded.decided WHERE excluded.decided > series_file_corrections.decided''';
+
+int _nextDecision(Database db) =>
+    (db
+                .select('SELECT max(decided) FROM series_file_corrections')
+                .single
+                .columnAt(0)
+            as int? ??
+        0) +
+    1;
+
+void _place(Database db, String series, List<String> files) {
+  final decided = _nextDecision(db);
+  final left = <String>{};
+  final previous = db.prepare('''SELECT series_id FROM series_file_corrections
+    WHERE file_key = ? AND removed = 0 AND series_id != ?''');
+  final clear = db.prepare('''DELETE FROM series_file_corrections
+    WHERE file_key = ? AND removed = 0''');
+  final decide = db.prepare(_decide);
+  try {
+    for (final key in _currentFiles(db, files)) {
+      // One placement per file: a later choice replaces the earlier one.
+      for (final row in previous.select([key, series])) {
+        left.add(row.columnAt(0) as String);
+      }
+      clear.execute([key]);
+      decide.execute([key, series, 0, decided]);
+    }
+  } finally {
+    previous.close();
+    clear.close();
+    decide.close();
+  }
+  for (final id in left) {
+    _forgetIfEmpty(db, id);
+  }
+  _keepSeriesName(db, series);
+  db.execute('UPDATE edition_page_state SET generation = generation + 1');
+}
+
+/// A ComicInfo series the reader's decisions target keeps its name and
+/// creators after its own books leave the library.
+void _keepSeriesName(Database db, String series) {
+  if (_readerNamed(series) ||
+      db.select('SELECT 1 FROM series_names WHERE id = ?', [
+        series,
+      ]).isNotEmpty) {
+    return;
+  }
+  final name = db
+      .select(
+        '''SELECT e.name, e.search_name FROM series_evidence e
+    LEFT JOIN series_aliases a USING (identity)
+    WHERE coalesce(a.target, e.identity) = ?1
+    ORDER BY e.identity != ?1, e.name LIMIT 1''',
+        [series],
+      )
+      .firstOrNull;
+  if (name == null) return;
+  db.execute('INSERT INTO series_names VALUES (?, ?, ?, ?, ?)', [
+    series,
+    name.columnAt(0),
+    name.columnAt(1),
+    DateTime.now().toUtc().toIso8601String(),
+    _seriesCreators(db, series) ?? '',
+  ]);
+}
+
+/// The creators that tell a ComicInfo series from its namesakes, as its
+/// books spell them: kept with its name, else read from a book asserting it,
+/// else the normalized creators of its identity. Null for a series the
+/// reader named or one asserted without creators.
+String? _seriesCreators(Database db, String series) {
+  if (_readerNamed(series)) return null;
+  final kept =
+      db
+              .select('SELECT creators FROM series_names WHERE id = ?', [
+                series,
+              ])
+              .firstOrNull
+              ?.columnAt(0)
+          as String?;
+  if (kept != null) return kept.isEmpty ? null : kept;
+  for (final row in db.select(
+    '''SELECT p.payload FROM series_evidence e
+    JOIN edition_pages p ON p.id = e.edition_id WHERE e.identity = ? LIMIT 1''',
+    [series],
+  )) {
+    for (final file in _decodeEdition(row.columnAt(0) as String).files) {
+      if (_comicIdentity(file.publication) != series) continue;
+      final names = [
+        for (final name in file.publication.contributors)
+          if (name.trim().isNotEmpty) name.trim(),
+      ];
+      return names.isEmpty ? null : names.join(', ');
+    }
+  }
+  final creators = switch (jsonDecode(series)) {
+    [_, _, final List creators, _] => creators.cast<String>(),
+    _ => const <String>[],
+  };
+  return creators.isEmpty ? null : creators.join(', ');
+}
+
+/// Forget a kept name no placement or merge relies on any more. A series the
+/// reader named has no other members, so its removals go with it; a ComicInfo
+/// series keeps them, as its books still name it.
+void _forgetIfEmpty(Database db, String series) {
+  if (db
+      .select(
+        '''SELECT 1 FROM series_file_corrections WHERE series_id = ?1
+    AND removed = 0 UNION ALL
+    SELECT 1 FROM series_aliases WHERE target = ?1 LIMIT 1''',
+        [series],
+      )
+      .isNotEmpty) {
+    return;
+  }
+  db.execute('DELETE FROM series_names WHERE id = ?', [series]);
+  if (_readerNamed(series)) {
+    db.execute('DELETE FROM series_file_corrections WHERE series_id = ?', [
+      series,
+    ]);
+  }
+}
+
+// Scans also run on stores opened at older schemas, which keep no series
+// corrections.
+bool _keepsSeriesCorrections(Database db) => db
+    .select(
+      "SELECT 1 FROM sqlite_schema WHERE name = 'series_file_corrections'",
+    )
+    .isNotEmpty;
+
+/// A listing scan of [locationId], in its transaction: files shown with
+/// neither a digest nor a revision before it can no longer be decided about,
+/// and a digest now known for a source revision that decisions name by its
+/// key names that file from then on: those decisions move to the digest, the
+/// newest standing.
+void seriesListingScanned(Database db, String locationId) {
+  if (!_keepsSeriesCorrections(db)) return;
+  db.execute(
+    '''INSERT INTO series_listings VALUES (?, 1)
+    ON CONFLICT(location_id) DO UPDATE SET scans = scans + 1''',
+    [locationId],
+  );
+  final candidates = [
+    for (final row in db.select(
+      '''SELECT DISTINCT file_key FROM series_file_corrections
+      WHERE file_key GLOB 'source:*' ''',
+    ))
+      row.columnAt(0) as String,
+  ];
+  var adopted = false;
+  for (final key in candidates) {
+    final [location, locator, size, revision] =
+        jsonDecode(key.substring('source:'.length)) as List;
+    if (location != locationId || revision == null) continue;
+    final hash =
+        db
+                .select(
+                  '''SELECT content_hash FROM library_source_files
+          WHERE location_id = ? AND locator_key = ? AND size IS ?
+            AND revision = ? AND content_hash IS NOT NULL''',
+                  [location, locator, size, revision],
+                )
+                .firstOrNull
+                ?.columnAt(0)
+            as String?;
+    if (hash == null) continue;
+    _adoptSourceCorrections(db, key, hash);
+    adopted = true;
+  }
+  if (adopted) {
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  }
+}
+
+/// [hash] was just read for the source at [locator], [size] and [revision],
+/// in the transaction that records it: decisions naming that revision by its
+/// key move to the digest, the newest standing.
+void adoptSeriesDigest(
+  Database db,
+  BookLocator locator,
+  int? size,
+  String? revision,
+  String hash,
+) {
+  if (revision == null || !_keepsSeriesCorrections(db)) return;
+  final key = sourceEditionKey(locator, size, revision);
+  if (db.select(
+    'SELECT 1 FROM series_file_corrections WHERE file_key = ? LIMIT 1',
+    [key],
+  ).isEmpty) {
+    return;
+  }
+  _adoptSourceCorrections(db, key, hash);
+  db.execute('UPDATE edition_page_state SET generation = generation + 1');
+}
+
+/// Verified admission of an unopened source names its file by content from
+/// then on: its corrections move from [sourceKey] to [hash]. The content may
+/// already carry decisions of its own; per series the later stands, and the
+/// file keeps only its latest placement, so removing it from that series
+/// returns it to what its metadata names.
+void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
+  final key = contentEditionKey(hash);
+  db.execute(
+    '''INSERT INTO series_file_corrections
+    SELECT ?2, series_id, removed, decided FROM series_file_corrections
+    WHERE file_key = ?1 $_keepLater''',
+    [sourceKey, key],
+  );
+  db.execute('DELETE FROM series_file_corrections WHERE file_key = ?', [
+    sourceKey,
+  ]);
+  final displaced = [
+    for (final row in db.select(
+      '''SELECT series_id FROM (SELECT series_id, row_number() OVER (
+        ORDER BY decided DESC, series_id) AS latest
+        FROM series_file_corrections WHERE file_key = ? AND removed = 0)
+      WHERE latest > 1''',
+      [key],
+    ))
+      row.columnAt(0) as String,
+  ];
+  for (final series in displaced) {
+    db.execute(
+      '''DELETE FROM series_file_corrections
+      WHERE file_key = ? AND series_id = ? AND removed = 0''',
+      [key, series],
+    );
+    _forgetIfEmpty(db, series);
+  }
+}
+
+/// Each corrected file's current edition: a file named by its key, or an
+/// unopened source whose verified digest names the content decided about.
+const _correctedEditions = '''
+  SELECT m.edition_id, c.series_id, c.removed, c.decided
+  FROM series_file_corrections c JOIN shelf_members m ON m.file_key = c.file_key
+  UNION SELECT p.id, c.series_id, c.removed, c.decided
+  FROM library_source_files f
+  JOIN series_file_corrections c ON c.file_key = 'hash:' || f.content_hash
+  JOIN edition_page_files p ON p.location = f.location_id AND p.locator = f.locator_key
+  WHERE f.content_hash IS NOT NULL''';
+
+/// The standing decision about each edition and series: the latest one about
+/// any of its files.
+const _seriesDecisions =
+    '''SELECT edition_id, series_id, removed, decided FROM (
+    SELECT *, row_number() OVER (PARTITION BY edition_id, series_id
+      ORDER BY decided DESC, removed DESC) AS latest FROM ($_correctedEditions))
+  WHERE latest = 1''';
+
+/// Each series' display name: the reader's own name for a series they named,
+/// else the first name its own books assert, else the name kept for it, else
+/// the first name a series merged into it asserts. Covers the series that
+/// have chapters.
+const _seriesNames = '''SELECT s.id, coalesce(
+        CASE WHEN s.id GLOB 'manual:*' THEN k.name END,
+        (SELECT min(e.name) FROM series_evidence e WHERE e.identity = s.id),
+        k.name,
+        (SELECT min(e.name) FROM series_evidence e JOIN series_aliases a
+          USING (identity) WHERE a.target = s.id)) AS name
+      FROM (SELECT DISTINCT series_id AS id FROM series_chapters) s
+      LEFT JOIN series_names k ON k.id = s.id''';
+
 /// Evidence that may form a series card: creators known, or accepted or
 /// aliased by the reader, from either side of the alias. `e` is a
 /// series_evidence row, `a` its alias.
@@ -88,6 +842,11 @@ List<SeriesCandidate> _seriesCandidates(
       json_extract(e.identity, '\$[3]') AS run, count(DISTINCT e.edition_id) AS books
     FROM series_evidence e LEFT JOIN series_aliases a USING (identity)
     WHERE NOT $_resolvedEvidence
+      -- A book the reader placed in a series is not offered elsewhere, and
+      -- one they took out of this series does not count towards it.
+      AND NOT EXISTS (SELECT 1 FROM ($_seriesDecisions) d
+        WHERE d.edition_id = e.edition_id
+          AND (d.removed = 0 OR d.series_id = e.identity))
     ${hidden == null ? '' : 'AND e.identity NOT IN (SELECT identity FROM series_evidence WHERE edition_id IN ($hidden))'}
     GROUP BY e.identity HAVING books >= 2
     ORDER BY e.identity IN (SELECT value FROM json_each(?)) DESC,
@@ -139,6 +898,16 @@ bool _differentComicIssues(PublicationMetadata a, PublicationMetadata b) {
           (_decimalKey(right) ?? _seriesText(right) ?? right);
 }
 
+/// The position [files] give as text, and its decimal sort key when they
+/// agree on one Number; several different Numbers show together, unsorted.
+(String?, String?) _comicPosition(Iterable<EditionFile> files) {
+  final numbers = files.map((f) => f.publication.comicNumber).nonNulls.toSet();
+  final keys = numbers.map((n) => _decimalKey(n) ?? 'unknown:$n').toSet();
+  final sorted = numbers.toList()..sort();
+  if (keys.length == 1) return (sorted.first, _decimalKey(sorted.first));
+  return (sorted.isEmpty ? null : sorted.join(' / '), null);
+}
+
 void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
   final evidence = <String, List<EditionFile>>{};
   for (final file in edition.files) {
@@ -149,13 +918,7 @@ void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
   }
   for (final entry in evidence.entries) {
     final files = entry.value;
-    final numbers = files
-        .map((f) => f.publication.comicNumber)
-        .nonNulls
-        .toSet();
-    final keys = numbers.map((n) => _decimalKey(n) ?? 'unknown:$n').toSet();
-    final sorted = numbers.toList()..sort();
-    final position = sorted.isEmpty ? null : sorted.join(' / ');
+    final (position, positionKey) = _comicPosition(files);
     final lastRead = edition.files
         .map((f) => f.book?.lastRead)
         .nonNulls
@@ -171,8 +934,8 @@ void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
         entry.key,
         files.first.publication.comicSeries,
         _normalized(files.first.publication.comicSeries!),
-        keys.length == 1 ? sorted.first : position,
-        keys.length == 1 ? _decimalKey(sorted.first) : null,
+        position,
+        positionKey,
         _sortBytes(title),
         files.map((f) => f.key).reduce((a, b) => a.compareTo(b) < 0 ? a : b),
         lastRead,
@@ -193,19 +956,43 @@ void _reconcileSeries(Database db) {
     DELETE FROM series_chapters;
     DELETE FROM series_cards;
     DELETE FROM series_standalone;
+    CREATE TEMP TABLE IF NOT EXISTS series_corrected (
+        edition_id TEXT NOT NULL, series_id TEXT NOT NULL,
+        removed INTEGER NOT NULL, decided INTEGER NOT NULL);
+    DELETE FROM series_corrected;
+    INSERT INTO series_corrected $_seriesDecisions;
     INSERT INTO series_chapters
-    WITH chapters AS (SELECT coalesce(a.target, e.identity) AS series_id, e.edition_id,
-           CASE WHEN count(DISTINCT e.position_key) <= 1 AND
-                     count(DISTINCT e.position) FILTER (WHERE e.position_key IS NULL) = 0
-                THEN min(e.position) ELSE group_concat(DISTINCT e.position) END AS position,
-           CASE WHEN count(DISTINCT e.position_key) = 1 AND
-                     count(DISTINCT e.position) FILTER (WHERE e.position_key IS NULL) = 0
-                THEN min(e.position_key) END AS sort_position,
-           min(e.first_title) AS title, min(e.content_key) AS content_key,
-           max(e.last_read) AS last_read, max(e.finished) AS finished
-    FROM series_evidence e LEFT JOIN series_aliases a ON a.identity = e.identity
-    WHERE $_resolvedEvidence
-    GROUP BY 1, 2)
+    WITH placed AS (
+      SELECT edition_id, series_id FROM (SELECT edition_id, series_id,
+        row_number() OVER (PARTITION BY edition_id ORDER BY decided DESC, series_id) AS rank
+        FROM series_corrected WHERE removed = 0) WHERE rank = 1
+    ), members AS (
+      SELECT coalesce(a.target, e.identity) AS series_id, e.edition_id, e.position,
+        e.position_key, e.first_title, e.content_key, e.last_read, e.finished
+      FROM series_evidence e LEFT JOIN series_aliases a ON a.identity = e.identity
+      WHERE $_resolvedEvidence
+        AND e.edition_id NOT IN (SELECT edition_id FROM placed)
+        AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
+          AND r.edition_id = e.edition_id AND r.series_id = coalesce(a.target, e.identity))
+      UNION ALL
+      -- A placed book keeps its own ComicInfo Number, whatever series it names.
+      SELECT m.series_id, m.edition_id, n.position, n.position_key, p.title,
+        m.edition_id,
+        (SELECT max(f.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') f),
+        (SELECT coalesce(max((f.value ->> '\$[14][10]') >= 1), 0)
+          FROM json_each(p.payload, '\$[3]') f)
+      FROM placed m JOIN edition_pages p ON p.id = m.edition_id
+      LEFT JOIN edition_numbers n ON n.edition_id = m.edition_id
+    ), chapters AS (SELECT series_id, edition_id,
+           CASE WHEN count(DISTINCT position_key) <= 1 AND
+                     count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
+                THEN min(position) ELSE group_concat(DISTINCT position) END AS position,
+           CASE WHEN count(DISTINCT position_key) = 1 AND
+                     count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
+                THEN min(position_key) END AS sort_position,
+           min(first_title) AS title, min(content_key) AS content_key,
+           max(last_read) AS last_read, max(finished) AS finished
+    FROM members GROUP BY 1, 2)
     SELECT series_id, edition_id, position, sort_position, sort_position IS NULL,
       title, content_key, last_read, finished FROM chapters;
   ''');
@@ -217,8 +1004,7 @@ void _reconcileSeries(Database db) {
     WITH counts AS (
       SELECT series_id, count(*) AS members FROM series_chapters GROUP BY series_id
     ), names AS (
-      SELECT coalesce(a.target, e.identity) AS id, min(e.name) AS name
-      FROM series_evidence e LEFT JOIN series_aliases a ON a.identity = e.identity GROUP BY 1
+      $_seriesNames
     ), ranked AS (
       SELECT c.edition_id, c.series_id, row_number() OVER (
         PARTITION BY c.edition_id ORDER BY counts.members DESC, names.name, c.series_id) AS rank
@@ -226,8 +1012,7 @@ void _reconcileSeries(Database db) {
     ) SELECT edition_id, series_id FROM ranked WHERE rank = 1;
     INSERT INTO series_cards
     WITH names AS (
-      SELECT coalesce(a.target, e.identity) AS id, min(e.name) AS name
-      FROM series_evidence e LEFT JOIN series_aliases a ON a.identity = e.identity GROUP BY 1
+      $_seriesNames
     ), ranked AS (
       SELECT c.*, p.recent, count(*) OVER series AS assigned,
         sum(c.finished) OVER series AS read_count, max(p.recent) OVER series AS shelf_recent,
@@ -242,7 +1027,8 @@ void _reconcileSeries(Database db) {
     ) SELECT r.series_id, n.name, r.edition_id, r.assigned,
         (SELECT count(*) FROM series_chapters c WHERE c.series_id = r.series_id),
         r.read_count, CAST(lower(n.name) AS BLOB), r.first_author, r.first_missing_author, r.shelf_recent
-      FROM ranked r JOIN names n ON n.id = r.series_id WHERE r.cover_rank = 1 AND r.assigned >= 2;
+      FROM ranked r JOIN names n ON n.id = r.series_id WHERE r.cover_rank = 1
+        AND r.assigned >= 2;
     INSERT INTO series_standalone
       SELECT p.id, p.title, p.author, p.missing_author, p.recent FROM edition_pages p
       WHERE NOT EXISTS (SELECT 1 FROM series_assignment a JOIN series_cards s

@@ -679,6 +679,7 @@ final class LibraryLocations {
     }
     // Removed content is hidden at whatever key or revision it is listed.
     known.addAll(hideRemovedSourceFiles(db, locationId: id));
+    seriesListingScanned(db, id);
     // A preview belongs to the bytes it was read from: one whose file went,
     // changed, or is now a known book is forgotten.
     db.execute(
@@ -743,23 +744,27 @@ final class LibraryLocations {
     CancellationToken? cancellation,
   }) async {
     final id = location.id;
-    final suspects = await _store.read((db) {
+    // Store callbacks run on its worker: results come back as return values.
+    final (scans, suspects) = await _store.read((db) {
       if (!_hasGeneration(db, id, generation)) {
         throw const LocationException(LocationFailure.revoked);
       }
-      return [
-        for (final row in db.select(
-          '''SELECT locator_key, size, revision FROM library_source_files f
+      return (
+        seriesListingScans(db, id),
+        [
+          for (final row in db.select(
+            '''SELECT locator_key, size, revision FROM library_source_files f
              WHERE location_id = ? AND $_unreadRemovedSuspect
              ORDER BY locator_key''',
-          [id],
-        ))
-          (
-            key: row.columnAt(0) as String,
-            size: row.columnAt(1) as int?,
-            revision: row.columnAt(2) as String?,
-          ),
-      ];
+            [id],
+          ))
+            (
+              key: row.columnAt(0) as String,
+              size: row.columnAt(1) as int?,
+              revision: row.columnAt(2) as String?,
+            ),
+        ],
+      );
     });
     final withheld = <String>{};
     for (final file in suspects) {
@@ -796,6 +801,8 @@ final class LibraryLocations {
         if (!_hasGeneration(db, id, generation)) {
           throw const LocationException(LocationFailure.revoked);
         }
+        // Listed again while read: the bytes may not be the listed file's.
+        if (seriesListingScans(db, id) != scans) return false;
         db.execute(
           '''UPDATE library_source_files SET content_hash = ?
              WHERE location_id = ? AND locator_key = ?
@@ -804,6 +811,13 @@ final class LibraryLocations {
         );
         // Not updated: the listing changed while it was read.
         if (db.updatedRows == 0) return false;
+        adoptSeriesDigest(
+          db,
+          (locationId: id, key: file.key),
+          file.size,
+          file.revision,
+          digest,
+        );
         if (!isRemovedSourceFile(db, id, file.key, digest)) return true;
         hideSourceFile(db, id, file.key, digest, file.size, file.revision);
         return false;
@@ -814,6 +828,92 @@ final class LibraryLocations {
       throw const LocationException(LocationFailure.revoked);
     }
     return withheld;
+  }
+
+  /// Read the files of [location] that have neither a provider digest nor a
+  /// revision, so series decisions about them name their bytes: [keys] while
+  /// the reader chooses them, else those such decisions already name, whose
+  /// digest each scan forgets. A file that cannot be read, or changes while
+  /// read, stays unidentified. Stops with [LocationFailure.revoked] once
+  /// [generation] is stale.
+  Future<void> readSeriesDigests(
+    LibraryLocation location,
+    int generation, {
+    List<String>? keys,
+    CancellationToken? cancellation,
+  }) async {
+    final id = location.id;
+    final chosen = keys == null ? null : jsonEncode(keys);
+    final (scans, files) = await _store.transaction((db) {
+      if (!_hasGeneration(db, id, generation)) {
+        throw const LocationException(LocationFailure.revoked);
+      }
+      // A marker lasts while a decision names its digest, even while the
+      // file is briefly absent; only files listed now are read.
+      if (chosen == null) {
+        db.execute(
+          '''DELETE FROM series_read_sources WHERE location_id = ?1 AND
+          'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections)''',
+          [id],
+        );
+      }
+      return (
+        seriesListingScans(db, id),
+        [
+          for (final row in db.select(
+            '''SELECT locator_key, size FROM library_source_files
+          WHERE location_id = ?1 AND revision IS NULL AND content_hash IS NULL
+            AND locator_key IN (${chosen == null ? 'SELECT locator_key FROM series_read_sources WHERE location_id = ?1' : 'SELECT value FROM json_each(?2)'})
+          ORDER BY locator_key''',
+            [id, ?chosen],
+          ))
+            (key: row.columnAt(0) as String, size: row.columnAt(1) as int?),
+        ],
+      );
+    });
+    for (final file in files) {
+      cancellation.throwIfCancelled();
+      String? hash;
+      try {
+        hash = await _digest(location, file.key, file.size, cancellation);
+        final current = (await location.stat(
+          file.key,
+          cancellation: cancellation,
+        )).withKnownSize();
+        if (current.revision != null ||
+            (file.size != null && current.size != file.size)) {
+          hash = null;
+        }
+      } on LocationException {
+        hash = null;
+      } on CoreException catch (error) {
+        if (error.kind == CoreErrorKind.cancelled) rethrow;
+        hash = null;
+      }
+      final digest = hash;
+      if (digest == null) continue;
+      final stale = await _store.transaction((db) {
+        if (!_hasGeneration(db, id, generation)) {
+          throw const LocationException(LocationFailure.revoked);
+        }
+        // Listed again while read: other bytes may be at this place now, and
+        // that listing's files are read by the next call.
+        if (seriesListingScans(db, id) != scans) return true;
+        db.execute(
+          '''UPDATE library_source_files SET content_hash = ?
+          WHERE location_id = ? AND locator_key = ? AND size IS ?
+            AND revision IS NULL AND content_hash IS NULL''',
+          [digest, id, file.key, file.size],
+        );
+        if (db.updatedRows > 0) {
+          db.execute(
+            'UPDATE edition_page_state SET generation = generation + 1',
+          );
+        }
+        return false;
+      });
+      if (stale) return;
+    }
   }
 
   /// Adopt a connection generation and its optional preference changes in one
