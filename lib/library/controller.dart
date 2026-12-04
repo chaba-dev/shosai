@@ -12,6 +12,7 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesCandidate,
         SeriesUnit,
         SeriesChoice,
+        SeriesNaming,
         SeriesCorrections,
         SeriesFiles,
         seriesFilesOf,
@@ -571,11 +572,13 @@ class LibraryController implements Listenable {
           (editions) => editions.useSourceMetadata(series.id),
         );
       case LibrarySeriesRenameRequested(:final series):
-        _askSeriesName(series);
-      case LibrarySeriesRenamed(:final series, :final name):
+        _renameSeries(series);
+      case LibrarySeriesRenamed(:final series, :final name, :final naming):
+        _renameSeries(series, name: name, naming: naming);
+      case LibrarySeriesNameCleared(:final series):
         _decideSeries(
           message,
-          (editions) => editions.renameSeries(series.id, name),
+          (editions) => editions.clearSeriesName(series.id),
         );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
         // A superseded decision only releases its effect.
@@ -616,25 +619,6 @@ class LibraryController implements Listenable {
           case LibrarySeriesMergeRequested(:final series)
               when error == null && active?.id == series.id:
             _showSeries(null);
-          // The open view shows the name the reader just gave it.
-          case LibrarySeriesRenamed(:final series, :final name)
-              when error == null && active?.id == series.id:
-            _emit(
-              _model.copyWith(
-                activeSeries: SeriesSummary(
-                  series.id,
-                  name.trim(),
-                  active!.assignedCount,
-                  active.memberCount,
-                  active.finishedCount,
-                  accepted: active.accepted,
-                  moved: active.moved,
-                  runsMerged: active.runsMerged,
-                  named: true,
-                ),
-              ),
-            );
-            _load(preserveVisible: true);
           // Its parts separate again, so the open view returns to All books.
           case LibrarySeriesSourceRestored(:final series)
               when error == null && active?.id == series.id:
@@ -901,8 +885,15 @@ class LibraryController implements Listenable {
             _stalledAppendOffset = _model.shelfLength;
           }
           _invalidateSourceCovers(message.sourceFiles);
+          // The open series' header follows the core, as another series
+          // joining it or a name given to it changes what it shows.
+          final current = message.activeSeries;
           _emit(
             _model.copyWith(
+              activeSeries:
+                  current != null && current.id == _model.activeSeries?.id
+                  ? current
+                  : _model.activeSeries,
               books: List.unmodifiable(
                 message.append
                     ? [
@@ -1610,6 +1601,7 @@ class LibraryController implements Listenable {
           String? editionSnapshot;
           var listings = const <String, int>{};
           var appendPage = append;
+          SeriesSummary? currentSeries;
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
             late EditionPage grouped;
@@ -1650,6 +1642,7 @@ class LibraryController implements Listenable {
                 if (pageOffset + editions.length == 0) {
                   seriesCandidates = grouped.seriesCandidates;
                 }
+                currentSeries = grouped.activeSeries;
                 editions.addAll(grouped.editions);
                 series.addAll(grouped.series);
                 chapterPositions.addAll(grouped.chapterPositions);
@@ -1727,6 +1720,7 @@ class LibraryController implements Listenable {
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,
               sourcesRequireReconnect: sourcesRequireReconnect,
+              activeSeries: currentSeries,
             ),
           );
           // The stable merge reorders these rows without changing which are
@@ -2202,8 +2196,15 @@ class LibraryController implements Listenable {
   }
 
   /// Asks for [series]' name, offering the names its parts carry, then
-  /// records it as [LibrarySeriesRenamed], which a Retry repeats.
-  void _askSeriesName(SeriesSummary series) {
+  /// records it as [LibrarySeriesRenamed], which a Retry repeats. A [name]
+  /// already given is written against [naming], the parts the reader saw;
+  /// when the series changed since, the reader is asked again with its
+  /// names as they are now.
+  void _renameSeries(
+    SeriesSummary series, {
+    String? name,
+    SeriesNaming? naming,
+  }) {
     final host = _bridge;
     final nameSeries = _nameSeries;
     if (_closing ||
@@ -2219,16 +2220,32 @@ class LibraryController implements Listenable {
       LibraryMessage decision = LibrarySeriesRenameRequested(series);
       String? error;
       try {
-        final offers = await editions.seriesNameOffers(series.id);
-        final name = _ownsAdapter(revision)
-            ? await nameSeries(series.name, offers)
-            : null;
-        if (name == null || !_ownsAdapter(revision)) {
-          dispatch(const _LibraryEffectFinished());
-          return;
+        var (pending, target) = (name, naming);
+        while (true) {
+          if (pending == null || target == null) {
+            target = await editions.seriesNaming(
+              series.id,
+              sourceLocations: host is LibraryFoldersHost
+                  ? await (host as LibraryFoldersHost).folders.sourceLocations()
+                  : const [],
+            );
+            pending = _ownsAdapter(revision)
+                ? await nameSeries(target.name, target.offers)
+                : null;
+            if (pending == null || !_ownsAdapter(revision)) {
+              dispatch(const _LibraryEffectFinished());
+              return;
+            }
+          }
+          decision = LibrarySeriesRenamed(series, pending, target);
+          try {
+            await editions.renameSeries(target, pending);
+            break;
+          } on CoreException catch (failure) {
+            if (failure.kind != CoreErrorKind.conflict) rethrow;
+            pending = null;
+          }
         }
-        decision = LibrarySeriesRenamed(series, name);
-        await editions.renameSeries(series.id, name);
       } catch (failure) {
         error = _seriesError(failure);
       }

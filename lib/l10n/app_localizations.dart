@@ -291,6 +291,12 @@ abstract class AppLocalizations {
   /// **'Save'**
   String get librarySeriesRenameSave;
 
+  /// Series menu item that removes the name the reader gave the open series; it shows the name its files give, or the one it was made with, again. Other corrections stay.
+  ///
+  /// In en, this message translates to:
+  /// **'Use original name'**
+  String get librarySeriesClearName;
+
   /// No description provided for @librarySeriesActions.
   ///
   /// In en, this message translates to:

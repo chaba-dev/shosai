@@ -64,6 +64,79 @@ Future<void> _importChapters(
   }
 }
 
+/// A series the reader named Mine, holding a book of Beta and Volume 1 of
+/// Alpha in two files read before the Manga field was kept, each Volume a
+/// run, now saying Manga yes; and two chapters of Alpha. Mine has moved and
+/// joins Alpha's chapters, showing as Alpha.
+Future<void> _importMovedSeries(ShosaiCore data, Directory directory) async {
+  await data.store.transaction((db) => db.execute('DELETE FROM books'));
+  final sample = ZipDecoder().decodeBytes(
+    File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+  );
+  final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+  // Two files of Volume 1 read before the Manga field was kept, each
+  // Volume a run, and two chapters of the same series.
+  final volumes = <core.Book>[];
+  for (final (title, field) in [
+    ('v1a', '<Volume>1</Volume>'),
+    ('v1b', '<Volume>1</Volume>'),
+    ('c1', '<Number>1</Number>'),
+    ('c2', '<Number>2</Number>'),
+  ]) {
+    final file = File('${directory.path}/$title.cbz')
+      ..writeAsBytesSync(
+        ZipEncoder().encode(
+          Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string(
+                'ComicInfo.xml',
+                '<ComicInfo><Series>Alpha</Series><Title>$title</Title>'
+                    '<Writer>Ada Lee</Writer>$field</ComicInfo>',
+              ),
+            ),
+        ),
+      );
+    final book = (await data.library.importFile(
+      file.path,
+      managed: false,
+    )).book!;
+    if (field.startsWith('<Volume>')) volumes.add(book);
+  }
+  await _execute(
+    data.store,
+    'INSERT INTO series_premove_files SELECT value FROM json_each(?)',
+    [
+      jsonEncode([
+        for (final b in volumes) core.contentEditionKey(b.contentHash),
+      ]),
+    ],
+  );
+  await _importChapters(data, directory, 'Beta', ['1']);
+  final editions = core.LibraryEditions(data.store);
+  Future<String> editionOf(core.Book b) async =>
+      (await editions.find(bookId: b.id, sourceLocations: const []))!.id;
+  final beta = (await editions.page(sources: [])).editions
+      .singleWhere((e) => e.displayFile.name.startsWith('Beta'));
+  // The reader named the volumes' series Mine before the move.
+  final mine = await editions.createSeries('Mine', [
+    ...(await editions.seriesFiles([beta.id], sources: [])).values.single.keys,
+  ]);
+  await editions.aliasSeries(
+    (await editions.seriesOf(await editionOf(volumes.first)))!.id,
+    mine,
+  );
+  await _execute(
+    data.store,
+    '''UPDATE books SET publication_metadata = json_set(
+        publication_metadata, '\$.comic_manga', json('true'))
+      WHERE id IN (SELECT value FROM json_each(?))''',
+    [
+      jsonEncode([for (final b in volumes) b.id]),
+    ],
+  );
+}
+
 /// Removes one imported chapter behind the controller, as a rescan would.
 Future<void> _removeChapter(core.Store store, String name) => store.transaction(
   (db) => db.execute('DELETE FROM books WHERE file_path LIKE ?', ['%/$name']),
@@ -1244,74 +1317,7 @@ void main() {
           : Brightness.light;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.runAsync(() async {
-        await data.store.transaction((db) => db.execute('DELETE FROM books'));
-        final sample = ZipDecoder().decodeBytes(
-          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
-        );
-        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
-        // Two files of Volume 1 read before the Manga field was kept, each
-        // Volume a run, and two chapters of the same series.
-        final volumes = <core.Book>[];
-        for (final (title, field) in [
-          ('v1a', '<Volume>1</Volume>'),
-          ('v1b', '<Volume>1</Volume>'),
-          ('c1', '<Number>1</Number>'),
-          ('c2', '<Number>2</Number>'),
-        ]) {
-          final file = File('${directory.path}/$title.cbz')
-            ..writeAsBytesSync(
-              ZipEncoder().encode(
-                Archive()
-                  ..addFile(ArchiveFile('01.png', image.size, image.content))
-                  ..addFile(
-                    ArchiveFile.string(
-                      'ComicInfo.xml',
-                      '<ComicInfo><Series>Alpha</Series><Title>$title</Title>'
-                          '<Writer>Ada Lee</Writer>$field</ComicInfo>',
-                    ),
-                  ),
-              ),
-            );
-          final book = (await data.library.importFile(
-            file.path,
-            managed: false,
-          )).book!;
-          if (field.startsWith('<Volume>')) volumes.add(book);
-        }
-        await _execute(
-          data.store,
-          'INSERT INTO series_premove_files SELECT value FROM json_each(?)',
-          [
-            jsonEncode([
-              for (final b in volumes) core.contentEditionKey(b.contentHash),
-            ]),
-          ],
-        );
-        await _importChapters(data, directory, 'Beta', ['1']);
-        final editions = core.LibraryEditions(data.store);
-        Future<String> editionOf(core.Book b) async =>
-            (await editions.find(bookId: b.id, sourceLocations: const []))!.id;
-        final beta = (await editions.page(sources: [])).editions
-            .singleWhere((e) => e.displayFile.name.startsWith('Beta'));
-        // The reader named the volumes' series Mine before the move.
-        final mine = await editions.createSeries('Mine', [
-          ...(await editions.seriesFiles([
-            beta.id,
-          ], sources: [])).values.single.keys,
-        ]);
-        await editions.aliasSeries(
-          (await editions.seriesOf(await editionOf(volumes.first)))!.id,
-          mine,
-        );
-        await _execute(
-          data.store,
-          '''UPDATE books SET publication_metadata = json_set(
-            publication_metadata, '\$.comic_manga', json('true'))
-          WHERE id IN (SELECT value FROM json_each(?))''',
-          [
-            jsonEncode([for (final b in volumes) b.id]),
-          ],
-        );
+        await _importMovedSeries(data, directory);
       });
       final bridge = ApplicationBridge(data);
       await renderHarnessState(
@@ -1374,6 +1380,14 @@ void main() {
         tester,
         'series-renamed-$theme-${width.toInt()}',
       );
+      // Use original name clears only the name: the series stays joined.
+      expect(model().activeSeries?.named, isTrue);
+      await tap(find.byKey(const ValueKey('library-series-actions')));
+      await tap(find.byKey(const ValueKey('library-series-clear-name')));
+      await waitForModel(
+        () => model().activeSeries?.name == 'Alpha' && !model().busy,
+      );
+      expect(model().activeSeries?.moved, isTrue);
       expect(tester.takeException(), isNull);
       await tester.runAsync(() async {
         await tester.pumpWidget(const SizedBox());
@@ -1383,6 +1397,60 @@ void main() {
       });
     });
   }
+
+  test(
+    'a rename typed for parts the series no longer has asks again',
+    () async {
+      await _importMovedSeries(data, directory);
+      final bridge = ApplicationBridge(data);
+      final asked = <(String, List<String>)>[];
+      late LibraryController controller;
+      controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+        nameSeries: (current, offers) async {
+          asked.add((current, offers));
+          // The move is undone while the first dialog is open.
+          if (asked.length == 1) {
+            await bridge.editions.useSourceMetadata(
+              controller.model.series.values.single.id,
+            );
+          }
+          return 'North';
+        },
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final joined = controller.model.series.values.single;
+      expect((joined.name, joined.moved), ('Alpha', true));
+      controller.dispatch(LibrarySeriesRenameRequested(joined));
+      await _until(() => asked.length == 2 && !controller.model.busy);
+      // Asked again with the names as they are now: the series it opened
+      // on no longer joins Mine, and nothing was written for the parts it had.
+      expect(
+        [for (final (name, offers) in asked) '$name: ${offers.join()}'],
+        ['Alpha: Mine', 'Alpha: '],
+      );
+      expect(controller.model.error, isNull);
+      final chapters = (await bridge.editions.seriesOf(
+        (await bridge.editions.page(
+          sources: [],
+          seriesId: joined.id,
+        )).editions.first.id,
+      ))!;
+      expect(chapters.name, 'North');
+      final beta = (await bridge.editions.page(sources: [])).editions
+          .singleWhere((e) => e.displayFile.name.startsWith('Beta'));
+      expect((await bridge.editions.seriesOf(beta.id))?.name, 'Mine');
+    },
+  );
 
   test(
     'select mode groups, removes and merges books the reader chose',

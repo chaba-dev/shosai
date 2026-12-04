@@ -1787,11 +1787,16 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                   ),
                   onSelected: controller.dispatch,
                   itemBuilder: (_) => [
-                    if (series.moved || series.named)
+                    PopupMenuItem(
+                      key: const ValueKey('library-series-rename'),
+                      value: LibrarySeriesRenameRequested(series),
+                      child: Text(l10n.librarySeriesRename),
+                    ),
+                    if (series.named)
                       PopupMenuItem(
-                        key: const ValueKey('library-series-rename'),
-                        value: LibrarySeriesRenameRequested(series),
-                        child: Text(l10n.librarySeriesRename),
+                        key: const ValueKey('library-series-clear-name'),
+                        value: LibrarySeriesNameCleared(series),
+                        child: Text(l10n.librarySeriesClearName),
                       ),
                     PopupMenuItem(
                       key: const ValueKey('library-series-merge'),

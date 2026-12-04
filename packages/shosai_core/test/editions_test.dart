@@ -1306,26 +1306,25 @@ void main() {
 
       test('a name given before the move is kept and offered, and shows '
           'again after the undo', () async {
-        // A ComicInfo series the reader neither named nor moved keeps the
-        // name its books give.
-        await expectLater(
-          shelf.renameSeries((await seriesOfBook(chapter)).id, 'Mine'),
-          throwsCoreError(CoreErrorKind.notFound),
-        );
-        // The chapters, merged into the reader's series Ours, are the part
-        // the joined series shows as.
-        final ours = await shelf.createSeries('Ours', [
-          contentEditionKey((await book(title: 'Third')).contentHash),
-        ]);
-        await shelf.aliasSeries((await seriesOfBook(chapter)).id, ours);
+        // The reader names the chapters' ComicInfo series Ours.
+        final chapters = (await seriesOfBook(chapter)).id;
+        await shelf.renameSeries(await shelf.seriesNaming(chapters), 'Ours');
+        expect((await seriesOfBook(chapter)).name, 'Ours');
         await sayManga(volumes);
         final joined = await seriesOfBook(volumes[0]);
-        expect((joined.id, joined.name, joined.moved), (ours, 'Star', true));
-        expect((await shelf.seriesOf(other))!.id, ours);
-        expect(await shelf.seriesNameOffers(ours), ['Mine', 'Ours']);
-        await shelf.useSourceMetadata(ours);
+        expect((joined.name, joined.moved), ('Star', true));
+        expect((await shelf.seriesOf(other))!.id, joined.id);
+        expect((await shelf.seriesNaming(joined.id)).offers, ['Mine', 'Ours']);
+        await shelf.useSourceMetadata(joined.id);
         expect((await shelf.seriesOf(other))!.name, 'Mine');
-        expect((await seriesOfBook(chapter)).name, 'Ours');
+        final restored = await seriesOfBook(chapter);
+        expect((restored.name, restored.named), ('Ours', true));
+        // Clearing the name changes only the name.
+        await shelf.clearSeriesName(restored.id);
+        expect((await seriesOfBook(chapter)).name, 'Star');
+        expect((await shelf.seriesOf(other))!.name, 'Mine');
+        // Volume 1 is where its assertion names now, with the chapters.
+        expect(await cards(), {'Star': (4, false)});
       });
 
       test('a name given after the move shows until another series joins, '
@@ -1341,19 +1340,28 @@ void main() {
         await shelf.aliasSeries((await seriesOfBook(second[0])).id, theirs);
         await sayManga(volumes);
         final joined = (await seriesOfBook(volumes[0])).id;
-        await shelf.renameSeries(joined, ' North ');
+        final naming = await shelf.seriesNaming(joined);
+        // A file joining one of its parts leaves the series as named.
+        await comic('Star 3', number: '3');
+        await shelf.renameSeries(naming, ' North ');
         final named = await seriesOfBook(volumes[0]);
         expect((named.name, named.named), ('North', true));
-        expect(await shelf.seriesNameOffers(joined), isEmpty);
+        expect((await shelf.seriesNaming(joined)).offers, isEmpty);
         expect(
           [for (final c in await shelf.seriesChoices(query: 'nort')) c.id],
           [joined],
         );
-        // Theirs joins later: North was not given to the series as it is.
+        // Theirs joins later: North was not given to the series as it is,
+        // and a name typed for the series as it was is refused.
+        final stale = await shelf.seriesNaming(joined);
         await sayManga(second);
+        await expectLater(
+          shelf.renameSeries(stale, 'South'),
+          throwsCoreError(CoreErrorKind.conflict),
+        );
         expect((await seriesOfBook(second[0])).id, joined);
         expect((await seriesOfBook(volumes[0])).name, 'Star');
-        expect(await shelf.seriesNameOffers(joined), ['North', 'Theirs']);
+        expect((await shelf.seriesNaming(joined)).offers, ['North', 'Theirs']);
         await shelf.useSourceMetadata(joined);
         // Every part named North keeps it; Theirs was not one of them.
         expect((await shelf.seriesOf(other))!.name, 'North');

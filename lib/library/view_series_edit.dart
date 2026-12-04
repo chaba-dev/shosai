@@ -628,10 +628,8 @@ class _SeriesNameDialogState extends State<_SeriesNameDialog> {
     super.dispose();
   }
 
-  bool get _canSave {
-    final name = _name.text.trim();
-    return name.isNotEmpty && name != widget.current;
-  }
+  // The name it shows is a name too: saving it records it on every part.
+  bool get _canSave => _name.text.trim().isNotEmpty;
 
   void _save() {
     if (_canSave) Navigator.pop<String>(context, _name.text.trim());

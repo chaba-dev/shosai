@@ -127,6 +127,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesRenameSave => '保存';
 
   @override
+  String get librarySeriesClearName => '元の名前に戻す';
+
+  @override
   String get librarySeriesActions => 'シリーズの操作';
 
   @override

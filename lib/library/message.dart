@@ -30,11 +30,19 @@ final class LibrarySeriesRenameRequested extends LibraryMessage {
   final SeriesSummary series;
 }
 
-/// The reader named [series] [name]; the decision its Retry repeats.
+/// The reader named [series] [name] as [naming] showed it; the decision its
+/// Retry repeats, against the same parts.
 final class LibrarySeriesRenamed extends LibraryMessage {
-  const LibrarySeriesRenamed(this.series, this.name);
+  const LibrarySeriesRenamed(this.series, this.name, this.naming);
   final SeriesSummary series;
   final String name;
+  final SeriesNaming naming;
+}
+
+/// The reader clears the name they gave [series] (RFD 24).
+final class LibrarySeriesNameCleared extends LibraryMessage {
+  const LibrarySeriesNameCleared(this.series);
+  final SeriesSummary series;
 }
 
 /// The reader undoes an accepted series; its books return to the shelf.
@@ -350,6 +358,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.discoveryError,
     this.sourceWarning,
     this.sourcesRequireReconnect = false,
+    this.activeSeries,
   });
   final int revision;
   final FlutterLibraryPage page;
@@ -371,6 +380,9 @@ final class _LibraryLoaded extends LibraryMessage {
   final String? discoveryError;
   final String? sourceWarning;
   final bool sourcesRequireReconnect;
+
+  /// The open series as the core names it now, on its page.
+  final SeriesSummary? activeSeries;
 }
 
 final class _LibraryProvisional extends LibraryMessage {
