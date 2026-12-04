@@ -1124,6 +1124,89 @@ void main() {
       expect(star.moved, isFalse);
     });
 
+    test('a removal keeps out only the files it names, also on a fresh '
+        'connection', () async {
+      final a = await comic('Star 1', number: '1');
+      final b = await comic('Star 1 copy', number: '1');
+      await comic('Star 2', number: '2');
+      if (await editionOf(a) != await editionOf(b)) {
+        await shelf.group(await editionOf(b), await editionOf(a), sources: []);
+      }
+      final star = await seriesId('Star');
+      // Another connection, whose shelf is already current, removes file A.
+      final other = await Store.open(t.store.path);
+      addTearDown(other.close);
+      await LibraryEditions(
+        other,
+      ).removeFromSeries(star, [contentEditionKey(a.contentHash)]);
+      // File B still places the card in the series.
+      expect((await shelf.seriesOf(await editionOf(a)))?.id, star);
+    });
+
+    test('runs merged by hand keep their reading through a later merge, and '
+        'Use source metadata undoes only the reading', () async {
+      final first = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 b', volume: '1'),
+      ];
+      final second = [
+        await comic('Star v2', volume: '2'),
+        await comic('Star v2 b', volume: '2'),
+      ];
+      final run1 = (await shelf.seriesOf(await editionOf(first[0])))!.id;
+      final run2 = (await shelf.seriesOf(await editionOf(second[0])))!.id;
+      await shelf.aliasSeries(run2, run1);
+      final named = await shelf.createSeries('Mine', [
+        contentEditionKey((await book(title: 'Other')).contentHash),
+      ]);
+      await shelf.aliasSeries(run1, named);
+      Future<Set<SeriesUnit?>> units() async {
+        final page = await shelf.page(sources: [], seriesId: named);
+        return {for (final e in page.editions) page.chapterUnits[e.id]};
+      }
+
+      expect(await units(), containsAll([SeriesUnit.volume]));
+      final summary = (await shelf.seriesOf(await editionOf(first[0])))!;
+      expect(summary.runsMerged, isTrue);
+      await shelf.useSourceMetadata(named);
+      expect(await units(), isNot(contains(SeriesUnit.volume)));
+      // The merges themselves stand.
+      expect(
+        (await shelf.page(sources: [], seriesId: named)).editions,
+        hasLength(5),
+      );
+    });
+
+    test('a placed file leaves the other files of its card on offer', () async {
+      final bo = await comic('Bo v1', volume: '1', author: 'Bo Tan');
+      await comic('Bo v2', volume: '2', author: 'Bo Tan');
+      final loose = await book(title: 'Bo v1', format: 'cbz', edition: null);
+      if (await editionOf(loose) != await editionOf(bo)) {
+        await shelf.group(
+          await editionOf(loose),
+          await editionOf(bo),
+          sources: [],
+        );
+      }
+      final elsewhere = await shelf.createSeries('Elsewhere', [
+        contentEditionKey((await book(title: 'Else')).contentHash),
+      ]);
+      await shelf.addToSeries(elsewhere, [
+        contentEditionKey(loose.contentHash),
+      ]);
+      final offers = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.where((c) => c.mergesRuns);
+      expect(offers.map((c) => c.runCount), [2]);
+      // An offer whose books changed since the shelf was built waits.
+      await t.execute('UPDATE edition_page_state SET dirty = 1');
+      await expectLater(
+        shelf.treatAsOneSeries(offers.single.id),
+        throwsA(isA<CoreException>()),
+      );
+    });
+
     test('a moved series shows the spelling most of its files give', () async {
       final volumes = [
         await comic('a', volume: '1', series: 'STAR'),

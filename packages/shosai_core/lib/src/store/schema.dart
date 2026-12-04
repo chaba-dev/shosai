@@ -834,33 +834,90 @@ UPDATE series_generation SET value = -1;
 -- the run, and series the reader corrected then move onto the new reading
 -- with the files that were in them; what each removal covered stays as it
 -- was. A manga series shows its volumes and chapters on separate shelves.
-CREATE TEMP TABLE upgrade_files AS
-  SELECT f.value ->> '\$[0]' AS file_key, p.id AS edition_id,
-    (f.value ->> '\$[8]') ->> '\$.volume' IS NOT NULL AS volume
-  FROM edition_pages p, json_each(p.payload, '\$[3]') f;
--- The files with Volume in the library before this reading: only an
--- assertion of one of them put a book in a series under the earlier reading.
+-- The files with Volume in the library before this reading, by every key a
+-- decision or an edition may name them with: only an assertion of one of
+-- them put a book in a series under the earlier reading. Read from the
+-- books and listed previews themselves, not from the cached shelf, which
+-- may cover only some connections or be out of date.
 CREATE TABLE series_premove_files (file_key TEXT PRIMARY KEY NOT NULL) STRICT;
 INSERT OR IGNORE INTO series_premove_files
-  SELECT file_key FROM upgrade_files WHERE volume;
+  SELECT 'hash:' || content_hash FROM books
+  WHERE publication_metadata ->> '\$.volume' IS NOT NULL;
+INSERT OR IGNORE INTO series_premove_files
+  SELECT 'source:' || json_array(f.location_id, f.locator_key, f.size, f.revision)
+  FROM library_source_files f JOIN library_source_previews p
+    ON p.location_id = f.location_id AND p.locator_key = f.locator_key
+      AND p.size IS f.size AND p.revision IS f.revision
+  WHERE p.publication_metadata ->> '\$.volume' IS NOT NULL;
+INSERT OR IGNORE INTO series_premove_files
+  SELECT 'hash:' || f.content_hash
+  FROM library_source_files f JOIN library_source_previews p
+    ON p.location_id = f.location_id AND p.locator_key = f.locator_key
+      AND p.size IS f.size AND p.revision IS f.revision
+  WHERE f.content_hash IS NOT NULL
+    AND p.publication_metadata ->> '\$.volume' IS NOT NULL;
+-- A digest learned later for those very bytes names the same file.
+CREATE TRIGGER series_premove_digest AFTER UPDATE OF content_hash
+    ON library_source_files WHEN new.content_hash IS NOT NULL BEGIN
+  INSERT OR IGNORE INTO series_premove_files
+  SELECT 'hash:' || new.content_hash WHERE EXISTS (
+    SELECT 1 FROM series_premove_files WHERE file_key = 'source:'
+      || json_array(new.location_id, new.locator_key, new.size, new.revision));
+END;
+CREATE TRIGGER series_premove_digest_insert AFTER INSERT
+    ON library_source_files WHEN new.content_hash IS NOT NULL BEGIN
+  INSERT OR IGNORE INTO series_premove_files
+  SELECT 'hash:' || new.content_hash WHERE EXISTS (
+    SELECT 1 FROM series_premove_files WHERE file_key = 'source:'
+      || json_array(new.location_id, new.locator_key, new.size, new.revision));
+END;
 -- A removal covers the identities its series held when the book was
--- removed (covers), and suppresses the assertions that then named one of
--- them, under whatever identity they name later (suppressed). Both are JSON
--- arrays of identities, NULL for a placement.
+-- removed (covers), and suppresses the file's assertions that then named
+-- one of them, under whatever identity they name later (suppressed). Both
+-- are JSON arrays of identities, NULL for a placement. Under the earlier
+-- reading an assertion named its series by its run identity, so a removal
+-- made before suppresses the assertions whose run identity it covers.
 ALTER TABLE series_file_corrections ADD COLUMN covers TEXT;
 ALTER TABLE series_file_corrections ADD COLUMN suppressed TEXT;
-UPDATE series_file_corrections SET
-  covers = (SELECT json_group_array(id) FROM (
+UPDATE series_file_corrections SET covers = (SELECT json_group_array(id) FROM (
     SELECT series_file_corrections.series_id AS id
     UNION SELECT identity FROM series_aliases
-      WHERE target = series_file_corrections.series_id)),
-  suppressed = (SELECT json_group_array(DISTINCT e.identity)
-    FROM upgrade_files u JOIN series_evidence e ON e.edition_id = u.edition_id
-    LEFT JOIN series_aliases a ON a.identity = e.identity
-    WHERE u.file_key = series_file_corrections.file_key
-      AND coalesce(a.target, e.identity) = series_file_corrections.series_id)
+      WHERE target = series_file_corrections.series_id))
   WHERE removed = 1;
-DROP TABLE upgrade_files;
+UPDATE series_file_corrections SET suppressed = covers WHERE removed = 1;
+-- Runs the reader merged by hand with Edit series, by identity: their
+-- Volume is read as the collected volume, whatever series holds them.
+CREATE TABLE series_runs_joined (
+    identity  TEXT PRIMARY KEY NOT NULL,
+    joined_at TEXT NOT NULL
+) STRICT;
+INSERT OR IGNORE INTO series_runs_joined
+  SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM (
+    SELECT identity AS id, target FROM series_aliases UNION ALL
+    SELECT target, identity FROM series_aliases) x
+  WHERE id GLOB '[[]*' AND target GLOB '[[]*'
+    AND json_extract(id, '\$[1]') = json_extract(target, '\$[1]')
+    AND json(json_extract(id, '\$[2]')) = json(json_extract(target, '\$[2]'))
+    AND json_extract(id, '\$[3]') != json_extract(target, '\$[3]');
+-- Derived with series_chapters, durable so every connection reads the
+-- same inputs: the standing decisions about each shown file, each file's
+-- placement, and each file's membership.
+CREATE TABLE series_corrected (
+    edition_id TEXT NOT NULL, file_key TEXT NOT NULL,
+    series_id TEXT NOT NULL, removed INTEGER NOT NULL,
+    decided INTEGER NOT NULL, covers TEXT NOT NULL, suppressed TEXT NOT NULL);
+CREATE INDEX series_corrected_file ON series_corrected(edition_id, file_key);
+CREATE TABLE series_placed (
+    edition_id TEXT NOT NULL, file_key TEXT NOT NULL,
+    series_id TEXT NOT NULL, PRIMARY KEY (edition_id, file_key));
+CREATE TABLE series_file_members (
+    series_id TEXT NOT NULL, part_id TEXT NOT NULL, edition_id TEXT NOT NULL,
+    file_key TEXT NOT NULL, identity TEXT, name TEXT,
+    manga INTEGER NOT NULL, unit TEXT, unit_position TEXT, unit_key TEXT,
+    position TEXT, position_key TEXT, first_title BLOB NOT NULL,
+    last_read TEXT, finished INTEGER NOT NULL);
+CREATE INDEX series_file_members_file ON series_file_members(edition_id, file_key);
+CREATE INDEX series_file_members_series ON series_file_members(series_id);
 -- Derived from the edition rows already materialized, made again on next
 -- use (series_evidence_pending asks for that, without regrouping editions):
 -- each edition's series evidence, and each file's, with whether it says

@@ -406,6 +406,12 @@ final class CbzPreviewer implements BookPreviewer {
     CancellationToken? cancellation,
   }) async {
     cancellation.throwIfCancelled();
+    if (pinned && (entry.size == null || entry.revision == null)) {
+      throw const CoreException(
+        CoreErrorKind.unsupported,
+        'The file has no listed size and revision.',
+      );
+    }
     final size =
         entry.size ??
         (await location.stat(entry.key, cancellation: cancellation)).size;

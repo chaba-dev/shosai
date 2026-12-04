@@ -434,6 +434,14 @@ final class LibraryLocations {
           content_hash = excluded.content_hash, size = excluded.size, revision = excluded.revision''',
       [id, entry.key, hash, entry.size, entry.revision],
     );
+    // A file read before the Manga field was kept stays one once it is
+    // known by its content (RFD 24).
+    db.execute(
+      '''INSERT OR IGNORE INTO series_premove_files SELECT 'hash:' || ?
+         WHERE EXISTS (SELECT 1 FROM series_premove_files
+           WHERE file_key = 'source:' || json_array(?, ?, ?, ?))''',
+      [hash, id, entry.key, entry.size, entry.revision],
+    );
     db.execute(
       'DELETE FROM library_source_files WHERE location_id = ? AND locator_key = ?',
       [id, entry.key],

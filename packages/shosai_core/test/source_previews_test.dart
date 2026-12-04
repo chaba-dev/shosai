@@ -356,6 +356,21 @@ void main() {
     // Not the listed revision, before or during the reads, or none listed.
     expect(await outcome(listed('zip', 'r0')), CoreErrorKind.unsupported);
     expect(await outcome(listed('zip', null)), CoreErrorKind.unsupported);
+    // No listed size: refused before any read, not filled in from the live
+    // file.
+    location.reads.clear();
+    expect(
+      await outcome(
+        const LocationEntry(
+          key: 'zip',
+          name: 'zip.cbz',
+          isDirectory: false,
+          revision: 'r1',
+        ),
+      ),
+      CoreErrorKind.unsupported,
+    );
+    expect(location.reads, isEmpty);
     location.onRead = () => location.revisions['zip'] = 'r2';
     expect(await outcome(listed('zip', 'r1')), CoreErrorKind.unsupported);
     location.onRead = null;
