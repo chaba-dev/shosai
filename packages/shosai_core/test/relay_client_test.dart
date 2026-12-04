@@ -26,7 +26,10 @@ void main() {
   Future<RelaySession> signIn([String email = 'reader@example.test']) =>
       client.verifyCode(email, '12345678');
 
-  Future<RelaySession> setUpAccount({bool dropReply = false}) async {
+  Future<RelaySession> setUpAccount({
+    bool dropReply = false,
+    String? name,
+  }) async {
     final session = await signIn();
     final challenge = await client.challenge(session, deviceA);
     relay.dropNextCommittedReply = dropReply;
@@ -36,16 +39,22 @@ void main() {
       libraryKey,
       SyncCrypto.lock(libraryKey, recoveryKey, context),
       recoveryKeySaved: true,
+      name: name,
     );
     expect(state.enrolledDevice, deviceA);
     return session;
   }
 
-  Future<RelaySession> secondDevice() async {
+  Future<RelaySession> secondDevice({String? name}) async {
     final session = await signIn();
     final state = await client.keyState(session);
     final key = state.unlock(recoveryKey);
-    await client.enroll(session, await client.challenge(session, deviceB), key);
+    await client.enroll(
+      session,
+      await client.challenge(session, deviceB),
+      key,
+      name: name,
+    );
     return session;
   }
 
@@ -1220,6 +1229,382 @@ void main() {
         0,
       );
       await client.checkSession(first);
+    },
+  );
+
+  test(
+    'setup and enrollment keep opaque names, including across lost answers and re-enrollment',
+    () async {
+      final first = await setUpAccount(dropReply: true, name: 'Pocket ☕');
+      final saved = relay.names[deviceA]!;
+      expect(base64Decode(saved), hasLength(512));
+      expect(
+        utf8.decode(base64Decode(saved), allowMalformed: true),
+        isNot(contains('Pocket ☕')),
+      );
+      expect(
+        (await client.devices(first)).single.name(context, libraryKey),
+        'Pocket ☕',
+      );
+      final challenge = await client.challenge(first, deviceA);
+      await client.setup(
+        first,
+        challenge,
+        libraryKey,
+        SyncCrypto.lock(libraryKey, recoveryKey, context),
+        recoveryKeySaved: true,
+        name: 'Ignored retry',
+      );
+      expect(relay.names[deviceA], saved);
+
+      final second = await secondDevice(name: 'Desk');
+      final listed = await client.devices(first);
+      expect(listed.map((device) => device.name(context, libraryKey)), [
+        'Pocket ☕',
+        'Desk',
+      ]);
+      expect(() => listed.first.encryptedName![0] ^= 1, throwsUnsupportedError);
+      final fresh = await signIn();
+      await client.enroll(
+        fresh,
+        await client.challenge(fresh, deviceA),
+        libraryKey,
+      );
+      expect(relay.names[deviceA], saved);
+      final nextChallenge = await client.challenge(fresh, deviceA);
+      relay.dropNextCommittedReply = true;
+      await client.enroll(fresh, nextChallenge, libraryKey, name: 'Updated');
+      expect(
+        (await client.devices(second)).first.name(context, libraryKey),
+        'Desk',
+      );
+      expect(
+        (await client.devices(second)).last.name(context, libraryKey),
+        'Updated',
+      );
+      final unnamed = await signIn();
+      await client.enroll(
+        unnamed,
+        await client.challenge(unnamed, deviceC),
+        libraryKey,
+      );
+      expect(
+        (await client.devices(fresh)).last.name(context, libraryKey),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'named enrollment recovery must confirm the exact stored name',
+    () async {
+      final session = await setUpAccount(name: 'Original');
+      final saved = relay.names[deviceA];
+      final expired = await client.challenge(session, deviceA);
+      relay.now = relay.now.add(const Duration(minutes: 6));
+      await expectLater(
+        client.enroll(session, expired, libraryKey, name: 'Not committed'),
+        throwsA(
+          isA<RelayException>().having(
+            (error) => error.code,
+            'code',
+            'invalid_proof',
+          ),
+        ),
+      );
+      expect(relay.names[deviceA], saved);
+
+      final fresh = await client.challenge(session, deviceA);
+      relay.dropNextCommittedReply = true;
+      await client.enroll(session, fresh, libraryKey, name: 'Committed');
+      expect(
+        (await client.devices(session)).single.name(context, libraryKey),
+        'Committed',
+      );
+
+      // Even the same plaintext from another writer is not our committed write.
+      relay.beforeReply = (path) {
+        if (path == '/v1/enrollment') {
+          relay.names[deviceA] = base64Encode(
+            SyncCrypto.sealDeviceName(
+              context,
+              deviceA,
+              libraryKey,
+              'Concurrent',
+            ),
+          );
+        }
+      };
+      final concurrent = await client.challenge(session, deviceA);
+      relay.dropNextCommittedReply = true;
+      await expectLater(
+        client.enroll(session, concurrent, libraryKey, name: 'Concurrent'),
+        failsWith(RelayFailure.network),
+      );
+    },
+  );
+
+  test(
+    'device lists admit padded names over 64 KiB but remain bounded',
+    () async {
+      final session = await setUpAccount();
+      final rows = [
+        for (var i = 1; i <= 80; i++)
+          {
+            'device':
+                '00000000-0000-4000-b000-${i.toString().padLeft(12, '0')}',
+            'enrollment': deviceA,
+            'enrolled_at': 1,
+            'last_seen_at': 2,
+            'current': i == 1,
+            'name': base64Encode(
+              SyncCrypto.sealDeviceName(
+                context,
+                '00000000-0000-4000-b000-${i.toString().padLeft(12, '0')}',
+                libraryKey,
+                'Device $i',
+              ),
+            ),
+          },
+      ];
+      expect(
+        utf8.encode(jsonEncode({'devices': rows})).length,
+        greaterThan(65536),
+      );
+      relay.nextStatus = 200;
+      relay.nextBody = {'devices': rows};
+      final listed = await client.devices(session);
+      expect(listed.map((device) => device.name(context, libraryKey)), [
+        for (var i = 1; i <= 80; i++) 'Device $i',
+      ]);
+
+      relay.nextStatus = 200;
+      relay.nextBody = {'devices': List.filled(5000, rows.first)};
+      await expectLater(
+        client.devices(session),
+        failsWith(RelayFailure.invalidResponse),
+      );
+    },
+  );
+
+  test(
+    'rename binds the target, is last-write-wins and never retries an ambiguous write',
+    () async {
+      final first = await setUpAccount(name: 'Pocket');
+      final second = await secondDevice(name: 'Desk');
+      final before = relay.requests;
+      relay.dropNextCommittedReply = true;
+      await expectLater(
+        client.renameDevice(
+          first,
+          context,
+          libraryKey,
+          deviceB,
+          'First rename',
+        ),
+        failsWith(RelayFailure.network),
+      );
+      expect(relay.requests, before + 1);
+      expect(
+        (await client.devices(first)).last.name(context, libraryKey),
+        'First rename',
+      );
+      await client.renameDevice(
+        second,
+        context,
+        libraryKey,
+        deviceB,
+        'Second rename',
+      );
+      final bytes = relay.names[deviceB]!;
+      for (var retry = 0; retry < 2; retry++) {
+        expect(
+          await rawRequest(
+            'PUT',
+            '/v1/devices/$deviceB/name',
+            'Bearer ${first.token}',
+            {'name': bytes},
+          ),
+          204,
+        );
+      }
+      final listed = await client.devices(first);
+      expect(listed.first.name(context, libraryKey), 'Pocket');
+      expect(listed.last.name(context, libraryKey), 'Second rename');
+      relay.names[deviceA] = bytes;
+      expect(
+        (await client.devices(first)).first.name(context, libraryKey),
+        isNull,
+      );
+      expect(
+        (await client.devices(first)).last.name(context, libraryKey),
+        'Second rename',
+      );
+    },
+  );
+
+  test(
+    'bad name fields leave devices visible and encrypted batch catch-up usable',
+    () async {
+      final first = await setUpAccount();
+      await secondDevice(name: 'Desk');
+      final listed = await client.devices(first);
+      final good = relay.names[deviceB];
+      for (final invalid in [
+        null,
+        42,
+        '',
+        '!',
+        base64Encode([1]),
+        base64Encode(List.filled(512, 1)),
+        base64Encode(List.filled(513, 1)),
+        good,
+      ]) {
+        relay.nextStatus = 200;
+        relay.nextBody = {
+          'devices': [
+            for (final device in listed)
+              {
+                'device': device.id,
+                'enrollment': device.enrollment,
+                'enrolled_at': device.enrolledAt,
+                'last_seen_at': device.lastSeenAt,
+                'current': device.current,
+                'name': device.id == deviceA ? invalid : good,
+              },
+          ],
+        };
+        final devices = await client.devices(first);
+        expect(devices, hasLength(2));
+        expect(devices.first.name(context, libraryKey), isNull);
+        expect(devices.last.name(context, libraryKey), 'Desk');
+      }
+      await client.append(
+        first,
+        RelayBatch.seal(context, deviceA, libraryKey, [23, 31]),
+      );
+      expect(
+        (await client.catchUp(
+          first,
+          context,
+          libraryKey,
+          after: 0,
+        )).batches.single.plaintext,
+        [23, 31],
+      );
+    },
+  );
+
+  test(
+    'rename enforces enrollment, listed targets, account isolation and opaque byte bounds',
+    () async {
+      final first = await setUpAccount();
+      final unbound = await signIn();
+      expect(
+        await rawRequest(
+          'PUT',
+          '/v1/devices/$deviceA/name',
+          'Bearer ${unbound.token}',
+          {
+            'name': base64Encode([1]),
+          },
+        ),
+        403,
+      );
+      expect((await client.devices(first)).single.encryptedName, isNull);
+      for (final size in [1, 512]) {
+        final value = base64Encode(List.filled(size, 1));
+        expect(
+          await rawRequest(
+            'PUT',
+            '/v1/devices/$deviceA/name',
+            'Bearer ${first.token}',
+            {'name': value},
+          ),
+          204,
+        );
+        expect(relay.names[deviceA], value);
+      }
+      for (final size in [0, 513]) {
+        expect(
+          await rawRequest(
+            'PUT',
+            '/v1/devices/$deviceA/name',
+            'Bearer ${first.token}',
+            {'name': base64Encode(List.filled(size, 1))},
+          ),
+          400,
+        );
+      }
+      await expectLater(
+        client.renameDevice(first, context, libraryKey, deviceC, 'Unknown'),
+        throwsA(
+          isA<RelayException>().having(
+            (error) => error.statusCode,
+            'status',
+            404,
+          ),
+        ),
+      );
+      final second = await secondDevice();
+      final target = (await client.devices(first)).last;
+      await client.removeDevice(first, target);
+      await expectLater(
+        client.renameDevice(first, context, libraryKey, deviceB, 'Removed'),
+        throwsA(
+          isA<RelayException>().having(
+            (error) => error.code,
+            'code',
+            'not_found',
+          ),
+        ),
+      );
+      await expectLater(
+        client.checkSession(second),
+        failsWith(RelayFailure.unauthorized),
+      );
+
+      final other = await signIn('other@example.test');
+      final otherContext = SyncKeyContext(fakeOtherAccount);
+      await client.setup(
+        other,
+        await client.challenge(other, deviceC),
+        libraryKey,
+        SyncCrypto.lock(libraryKey, recoveryKey, otherContext),
+        recoveryKeySaved: true,
+      );
+      await expectLater(
+        client.renameDevice(
+          other,
+          otherContext,
+          libraryKey,
+          deviceA,
+          'Foreign',
+        ),
+        throwsA(
+          isA<RelayException>().having(
+            (error) => error.code,
+            'code',
+            'not_found',
+          ),
+        ),
+      );
+      final before = relay.requests;
+      await expectLater(
+        client.renameDevice(
+          first,
+          otherContext,
+          libraryKey,
+          deviceA,
+          'Wrong account',
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        client.renameDevice(first, context, libraryKey, deviceA, '界' * 155),
+        throwsArgumentError,
+      );
+      expect(relay.requests, before);
     },
   );
 

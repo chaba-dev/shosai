@@ -168,13 +168,20 @@ final class RelayDevice {
   final int enrolledAt;
   final int lastSeenAt;
   final bool current;
-  const RelayDevice(
+  final Uint8List? encryptedName;
+
+  RelayDevice(
     this.id,
     this.enrollment,
     this.enrolledAt,
     this.lastSeenAt,
-    this.current,
-  );
+    this.current, {
+    List<int>? encryptedName,
+  }) : encryptedName = encryptedName == null ? null : _copy(encryptedName);
+
+  /// Decryption failure is unnamed, never a device-list or sync failure.
+  String? name(SyncKeyContext context, List<int> libraryKey) =>
+      SyncCrypto.openDeviceName(context, id, libraryKey, encryptedName);
 }
 
 final class RelayPairingCreated {

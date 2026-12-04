@@ -88,6 +88,117 @@ void registerSyncKeyVectors(void Function(String, void Function()) test) {
     chunkSize: size,
   );
 
+  test(
+    'provisional device names open independent Python bytes and bind identity',
+    () {
+      _equal(
+        SyncCrypto.purposeKey(library, 'device-names'),
+        _ref('deviceNamesPurpose'),
+      );
+      final box = _ref('deviceNameBox');
+      _check(
+        SyncCrypto.openDeviceName(context, 'phone-B', library, box) ==
+            '\ufeffDesk ☕',
+      );
+      for (final changedContext in [
+        SyncKeyContext('other', generation: 7),
+        SyncKeyContext('account-α', version: 2, generation: 7),
+        SyncKeyContext('account-α', generation: 8),
+      ]) {
+        _check(
+          SyncCrypto.openDeviceName(changedContext, 'phone-B', library, box) ==
+              null,
+        );
+      }
+      _check(
+        SyncCrypto.openDeviceName(context, 'phone-A', library, box) == null,
+      );
+      _check(
+        SyncCrypto.openDeviceName(context, 'phone-B', _seq(32), box) == null,
+      );
+      for (final broken in [
+        null,
+        <int>[],
+        box.sublist(1),
+        [...box, 0],
+        _changed(box),
+        [...box.take(511), box.last ^ 1],
+      ]) {
+        _check(
+          SyncCrypto.openDeviceName(context, 'phone-B', library, broken) ==
+              null,
+        );
+      }
+    },
+  );
+
+  test('device names use fresh salts, fixed padding and UTF-8 byte bounds', () {
+    final label = utf8.encode('shosai-sync/v1/key/device-name');
+    final info = [
+      ...(ByteData(4)..setUint32(0, label.length)).buffer.asUint8List(),
+      ...label,
+    ];
+    final header = _ref('deviceNameHeader');
+    for (final name in ['A', '界' * 154, '\ufeffDesk ☕']) {
+      final box = SyncCrypto.sealDeviceName(context, 'phone-B', library, name);
+      _check(box.length == 512);
+      final salt = box.sublist(0, 32);
+      final key = Hkdf.derive(
+        ikm: _ref('deviceNamesPurpose'),
+        length: 32,
+        info: info,
+        salt: salt,
+      );
+      final opened = Aead.aes256Gcm(key).open(
+        SyncCrypto.nonce(0),
+        SealedBox.fromCombined(box.sublist(32)),
+        aad: [...header.take(header.length - 32), ...salt],
+      );
+      final text = utf8.encode(name);
+      _equal(opened, [
+        text.length >> 8,
+        text.length & 255,
+        ...text,
+        ...List.filled(462 - text.length, 0),
+      ]);
+      _check(
+        SyncCrypto.openDeviceName(context, 'phone-B', library, box) == name,
+      );
+      final again = SyncCrypto.sealDeviceName(
+        context,
+        'phone-B',
+        library,
+        name,
+      );
+      _check(box.take(32).indexed.any((entry) => entry.$2 != again[entry.$1]));
+    }
+    for (final bad in ['', 'a' * 463, '界' * 155, '\ud800']) {
+      _throws<ArgumentError>(
+        () => SyncCrypto.sealDeviceName(context, 'phone-B', library, bad),
+      );
+    }
+    // Authenticated malformed plaintext is still unnamed, not a sync failure.
+    // These deterministic fixture encryptions are test-only nonce reuse.
+    for (final prefix in [
+      <int>[],
+      [1, 207],
+      [0, 1, 255],
+      [0, 1, 65, 1],
+    ]) {
+      final plain = Uint8List(464)..setAll(0, prefix);
+      final sealed = Aead.aes256Gcm(
+        _ref('deviceNameKey'),
+      ).seal(SyncCrypto.nonce(0), plain, aad: header).combined;
+      _check(
+        SyncCrypto.openDeviceName(context, 'phone-B', library, [
+              ..._seq(64),
+              ...sealed,
+            ]) ==
+            null,
+      );
+    }
+  });
+
   test('HKDF purpose separation and Ed25519 enrollment proof golden bytes', () {
     for (final purpose in ['records', 'snapshots', 'enrollment']) {
       _equal(SyncCrypto.purposeKey(library, purpose), _ref(purpose));
