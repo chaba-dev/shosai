@@ -14,6 +14,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookEdition,
         SeriesSummary,
         SeriesCandidate,
+        SeriesUnit,
         seriesNameLimit,
         EditionFile,
         BookFormat,
@@ -1761,7 +1762,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                           ),
                     child: Text(l10n.librarySelectAction),
                   ),
-                if (series.accepted)
+                // Grouping made by Treat as one series is undone with it.
+                if (series.accepted && !series.runsMerged)
                   ShadButton.outline(
                     height: shosaiShadButtonHeight(context),
                     onPressed: model.busy
@@ -1787,6 +1789,12 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                       value: LibrarySeriesMergeRequested(series),
                       child: Text(l10n.librarySeriesMerge),
                     ),
+                    if (series.moved || series.runsMerged)
+                      PopupMenuItem(
+                        key: const ValueKey('library-series-source'),
+                        value: LibrarySeriesSourceRestored(series),
+                        child: Text(l10n.librarySeriesUseSourceMetadata),
+                      ),
                   ],
                 ),
               ],
@@ -1825,8 +1833,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               ),
               openSeries: (series) =>
                   controller.dispatch(LibrarySeriesSelected(series)),
-              acceptSeries: (candidate) =>
-                  controller.dispatch(LibrarySeriesAccepted(candidate)),
+              acceptSeries: (candidate) => controller.dispatch(
+                candidate.mergesRuns
+                    ? LibrarySeriesRunsMerged(candidate)
+                    : LibrarySeriesAccepted(candidate),
+              ),
               select: _sessionBridge is LibraryEditionsHost
                   ? controller.dispatch
                   : null,

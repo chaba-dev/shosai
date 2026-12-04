@@ -66,9 +66,10 @@ void _reconcilePages(
       [visibleSources == sources ? 1 : 0, editions.length],
     );
   }
+  final rederive = _rederiveSeriesEvidence(db, rebuilt: rebuild);
   // Internal membership writes fired invalidation triggers too. Clear them
   // only after every affected cached row is in the same transaction.
-  if (rebuild || dirty.isNotEmpty || state['scope'] != scope) {
+  if (rebuild || rederive || dirty.isNotEmpty || state['scope'] != scope) {
     db.execute('DELETE FROM edition_page_dirty');
     db.execute(
       '''UPDATE edition_page_state
@@ -162,10 +163,10 @@ EditionPage _indexedPage(
   };
   final rows = seriesId != null
       ? db.select(
-          '''SELECT p.payload, c.position, NULL AS series_id
+          '''SELECT p.payload, c.position, c.unit, NULL AS series_id
           FROM series_chapters c JOIN edition_pages p ON p.id = c.edition_id
           WHERE c.series_id = ? ${conditions.isEmpty ? '' : 'AND ${conditions.join(' AND ')}'}
-          ORDER BY c.missing_position, c.position_key, c.title, c.content_key, c.edition_id
+          ORDER BY c.unit_rank, c.missing_position, c.position_key, c.title, c.content_key, c.edition_id
           LIMIT ? OFFSET ?''',
           [seriesId, ...arguments, limit + 1, offset],
         )
@@ -178,11 +179,13 @@ EditionPage _indexedPage(
         SELECT representative, id, title, author, missing_author, recent, id FROM series_cards
         ${hideAdult ? 'WHERE id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($adultIds))' : ''}''' : ''}
       ORDER BY $order LIMIT ? OFFSET ?
-    ) SELECT p.payload, NULL AS position, v.series_id, s.name,
+    ) SELECT p.payload, NULL AS position, NULL AS unit, v.series_id, s.name,
         s.assigned_count, s.member_count, s.finished,
         (s.id IN (SELECT identity FROM series_accepted)
           OR s.id GLOB 'manual:*')
-          AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted
+          AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted,
+        s.id IN (SELECT series_id FROM series_parts) AS moved,
+        ${_runsMergedSql.replaceAll('n.id', 's.id')} AS runs_merged
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
       ORDER BY v.${order.replaceAll(', ', ', v.')}''',
@@ -191,6 +194,7 @@ EditionPage _indexedPage(
   final editions = <BookEdition>[];
   final summaries = <String, SeriesSummary>{};
   final positions = <String, String>{};
+  final units = <String, SeriesUnit>{};
   for (final row in rows.take(limit)) {
     final edition = _decodeEdition(row['payload'] as String);
     if (row['series_id'] case final String id) {
@@ -202,6 +206,8 @@ EditionPage _indexedPage(
         row['member_count'] as int,
         row['finished'] as int,
         accepted: row['accepted'] == 1,
+        moved: row['moved'] == 1,
+        runsMerged: row['runs_merged'] == 1,
       );
     } else {
       // A card shows its representative only; possible matches are looked up
@@ -213,11 +219,15 @@ EditionPage _indexedPage(
     if (row['position'] case final String position) {
       positions[edition.id] = position;
     }
+    if (row['unit'] case final String unit) {
+      units[edition.id] = SeriesUnit.values.byName(unit);
+    }
   }
   return EditionPage(
     List.unmodifiable(editions),
     series: Map.unmodifiable(summaries),
     chapterPositions: Map.unmodifiable(positions),
+    chapterUnits: Map.unmodifiable(units),
     seriesCandidates: folds && seriesId == null && offset == 0
         ? List.unmodifiable(
             _seriesCandidates(
@@ -516,6 +526,32 @@ bool _updateSourceComponents(
   return true;
 }
 
+/// Derive series evidence and Numbers again from the materialized edition
+/// rows, as a migration that changed only their columns asks: editions keep
+/// their membership and payload. Returns whether it did. A full rebuild has
+/// just derived them, so it only clears the request.
+bool _rederiveSeriesEvidence(Database db, {required bool rebuilt}) {
+  if (db
+      .select(
+        "SELECT 1 FROM sqlite_schema WHERE name = 'series_evidence_pending'",
+      )
+      .isEmpty) {
+    return false;
+  }
+  final pending = db
+      .select('SELECT 1 FROM series_evidence_pending LIMIT 1')
+      .isNotEmpty;
+  if (!pending) return false;
+  if (!rebuilt) {
+    _rederiveEditions(db, [
+      for (final row in db.select('SELECT id FROM edition_pages'))
+        row.columnAt(0) as String,
+    ]);
+  }
+  db.execute('DELETE FROM series_evidence_pending');
+  return true;
+}
+
 void _savePageEditions(Database db, Iterable<BookEdition> editions) {
   final page = db.prepare(
     'INSERT INTO edition_pages VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -527,7 +563,7 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
     'INSERT OR IGNORE INTO edition_page_keys VALUES (?, ?)',
   );
   final search = db.prepare('INSERT INTO edition_page_search VALUES (?, ?)');
-  final numbers = db.prepare('INSERT INTO edition_numbers VALUES (?, ?, ?)');
+  final mergedRuns = _mergedRuns(db);
   try {
     for (final edition in editions) {
       final keys = _EditionSortKeys(edition);
@@ -540,13 +576,7 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
         edition.formats.fold<int>(0, (bits, f) => bits | (1 << f.index)),
         _encodeEdition(edition),
       ]);
-      _saveSeriesEvidence(db, edition, keys.title);
-      if (_comicPosition(edition.files) case (
-        final String position,
-        final key,
-      )) {
-        numbers.execute([edition.id, position, key]);
-      }
+      _saveSeriesEvidence(db, edition, keys.title, mergedRuns);
       for (final file in edition.files) {
         if (file.locator case final locator?) {
           locatorRow.execute([locator.locationId, locator.key, edition.id]);
@@ -565,7 +595,6 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
     locatorRow.close();
     keyRow.close();
     search.close();
-    numbers.close();
   }
 }
 

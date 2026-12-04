@@ -10,6 +10,7 @@ import 'package:shosai_core/shosai_core.dart'
         EditionPage,
         SeriesSummary,
         SeriesCandidate,
+        SeriesUnit,
         SeriesChoice,
         SeriesCorrections,
         SeriesFiles,
@@ -557,6 +558,16 @@ class LibraryController implements Listenable {
         );
       case LibrarySeriesUngrouped(:final series):
         _decideSeries(message, (editions) => editions.ungroupSeries(series.id));
+      case LibrarySeriesRunsMerged(:final candidate):
+        _decideSeries(
+          message,
+          (editions) => editions.treatAsOneSeries(candidate.id),
+        );
+      case LibrarySeriesSourceRestored(:final series):
+        _decideSeries(
+          message,
+          (editions) => editions.useSourceMetadata(series.id),
+        );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
         // A superseded decision only releases its effect.
         if (!_ownsAdapter(message.revision)) {
@@ -594,6 +605,10 @@ class LibraryController implements Listenable {
             _ungroupedSeries = series.id;
             _showSeries(null);
           case LibrarySeriesMergeRequested(:final series)
+              when error == null && active?.id == series.id:
+            _showSeries(null);
+          // Its parts separate again, so the open view returns to All books.
+          case LibrarySeriesSourceRestored(:final series)
               when error == null && active?.id == series.id:
             _showSeries(null);
           case LibrarySeriesRemoveRequested() || LibrarySeriesAddRequested()
@@ -887,6 +902,10 @@ class LibraryController implements Listenable {
               chapterPositions: Map.unmodifiable({
                 if (message.append) ..._model.chapterPositions,
                 ...message.chapterPositions,
+              }),
+              chapterUnits: Map.unmodifiable({
+                if (message.append) ..._model.chapterUnits,
+                ...message.chapterUnits,
               }),
               seriesCandidates: message.append
                   ? _model.seriesCandidates
@@ -1558,6 +1577,7 @@ class LibraryController implements Listenable {
           List<BookEdition>? editions;
           final series = <String, SeriesSummary>{};
           final chapterPositions = <String, String>{};
+          final chapterUnits = <String, SeriesUnit>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
           var listings = const <String, int>{};
@@ -1571,6 +1591,7 @@ class LibraryController implements Listenable {
               editions = <BookEdition>[];
               series.clear();
               chapterPositions.clear();
+              chapterUnits.clear();
               editionSnapshot = null;
               Map<String, int>? attemptListings;
               var changed = false;
@@ -1604,6 +1625,7 @@ class LibraryController implements Listenable {
                 editions.addAll(grouped.editions);
                 series.addAll(grouped.series);
                 chapterPositions.addAll(grouped.chapterPositions);
+                chapterUnits.addAll(grouped.chapterUnits);
               } while (grouped.hasMore &&
                   grouped.editions.isNotEmpty &&
                   editions.length < wanted);
@@ -1670,6 +1692,7 @@ class LibraryController implements Listenable {
               editions: editions,
               series: series,
               chapterPositions: chapterPositions,
+              chapterUnits: chapterUnits,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
               listings: listings,
@@ -1919,6 +1942,7 @@ class LibraryController implements Listenable {
         sourceFiles: const [],
         series: const {},
         chapterPositions: const {},
+        chapterUnits: const {},
         continueReading: null,
         bookCount: null,
         hasMore: false,

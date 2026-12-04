@@ -28,6 +28,8 @@ class _EditionCard extends StatelessWidget {
   final bool Function(int) loadCover;
   final bool Function(BookLocator)? loadSourceCover;
   final SeriesSummary? series;
+
+  /// The card's position label in the open series, such as _Volume 3_.
   final String? chapterPosition;
   final VoidCallback? onOpen;
   final VoidCallback? onChoose;
@@ -123,7 +125,7 @@ class _EditionCard extends StatelessWidget {
                     series?.name ??
                         (chapterPosition == null
                             ? file.title
-                            : '${l10n.librarySeriesPosition(chapterPosition!)} · ${file.title}'),
+                            : '$chapterPosition · ${file.title}'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.start,

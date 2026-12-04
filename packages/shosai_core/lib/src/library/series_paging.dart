@@ -10,6 +10,8 @@ final class SeriesSummary {
     this.memberCount,
     this.finishedCount, {
     this.accepted = false,
+    this.moved = false,
+    this.runsMerged = false,
   });
 
   final String id;
@@ -21,6 +23,15 @@ final class SeriesSummary {
   /// The reader grouped this series from a [SeriesCandidate], and only that
   /// decision forms it; [LibraryEditions.ungroupSeries] undoes it.
   final bool accepted;
+
+  /// The series moved onto RFD 24's reading of Volume: it gained an identity
+  /// its books name now, or became one with a series that did.
+  /// [SeriesCorrections.useSourceMetadata] moves it back.
+  final bool moved;
+
+  /// The reader treated the runs of this series' name as one series;
+  /// [SeriesCorrections.useSourceMetadata] separates them again.
+  final bool runsMerged;
 }
 
 String? _seriesText(String value) {
@@ -32,18 +43,79 @@ String? _seriesText(String value) {
   }
 }
 
-String? _comicIdentity(PublicationMetadata facts) {
+/// The normalized series name and creators a ComicInfo assertion carries,
+/// or null when they make no identity.
+(String, List<String>)? _comicNameCreators(PublicationMetadata facts) {
   final name = _seriesText(facts.comicSeries ?? '');
-  final run = _seriesText(facts.volume ?? '');
-  if (name == null || name.isEmpty || run == null) return null;
+  if (name == null || name.isEmpty) return null;
   final normalizedCreators = facts.contributors.map(_seriesText).toList();
   if (normalizedCreators.contains(null)) return null;
   final creators =
       normalizedCreators.nonNulls.where((s) => s.isNotEmpty).toSet().toList()
         ..sort();
+  return (name, creators);
+}
+
+/// The names and creators whose runs the reader treated as one series, as
+/// [mergedRunKey] keys them.
+/// How the reader's merges read Volume (RFD 24): [names] holds the series
+/// names and creators they treated as one series, [runs] the identities of
+/// runs they merged by hand with _Edit series_.
+typedef _Merges = ({Set<String> names, Set<String> runs});
+
+const _Merges _noMerges = (names: {}, runs: {});
+
+_Merges _mergedRuns(Database db) => (
+  names: {
+    for (final row in db.select(
+      'SELECT name, creators FROM series_runs_merged',
+    ))
+      jsonEncode([row.columnAt(0), jsonDecode(row.columnAt(1) as String)]),
+  },
+  // A merge by hand of series that differ only by run joins just those.
+  runs: {
+    for (final row in db.select('SELECT identity FROM series_runs_joined'))
+      row.columnAt(0) as String,
+  },
+);
+
+String _mergedRunKey(String name, List<String> creators) =>
+    jsonEncode([name, creators]);
+
+/// Whether [facts]' Volume is the collected volume (RFD 24): the file's Manga
+/// field says yes, or the reader treated the runs of its name and creators
+/// as one series, or merged its run by hand with another of that name.
+/// Otherwise Volume is the run.
+bool _readsCollectedVolume(PublicationMetadata facts, _Merges merges) {
+  if (facts.comicManga == true) return true;
+  if (merges.names.isEmpty && merges.runs.isEmpty) return false;
+  final key = _comicNameCreators(facts);
+  if (key == null) return false;
+  return merges.names.contains(_mergedRunKey(key.$1, key.$2)) ||
+      merges.runs.contains(_comicIdentity(facts, asRun: true));
+}
+
+/// The ComicInfo series identity [facts] assert. Volume is part of it only
+/// as a run; [asRun] reads it as the run whatever the file says, as every
+/// file was read before Manga was kept.
+String? _comicIdentity(
+  PublicationMetadata facts, {
+  _Merges mergedRuns = _noMerges,
+  bool asRun = false,
+}) {
+  final key = _comicNameCreators(facts);
+  // A run merged by hand keeps its identity: the alias joins it.
+  final run =
+      !asRun &&
+          (facts.comicManga == true ||
+              (key != null &&
+                  mergedRuns.names.contains(_mergedRunKey(key.$1, key.$2))))
+      ? ''
+      : _seriesText(facts.volume ?? '');
+  if (key == null || run == null) return null;
   // An empty creator set is recorded as evidence but stays unresolved until
   // the reader accepts it as a series (RFD 24); see [SeriesCandidate].
-  return jsonEncode(['comicinfo', name, creators, run]);
+  return jsonEncode(['comicinfo', key.$1, key.$2, run]);
 }
 
 /// A ComicInfo series name and run asserted by several books without any
@@ -53,7 +125,13 @@ String? _comicIdentity(PublicationMetadata facts) {
 const seriesCandidateLimit = 20;
 
 final class SeriesCandidate {
-  const SeriesCandidate(this.id, this.name, this.run, this.bookCount);
+  const SeriesCandidate(
+    this.id,
+    this.name,
+    this.run,
+    this.bookCount, {
+    this.runCount = 0,
+  });
 
   final String id;
   final String name;
@@ -62,6 +140,14 @@ final class SeriesCandidate {
   /// null when the books assert none.
   final String? run;
   final int bookCount;
+
+  /// For _Treat as one series_ (RFD 24): how many runs the books assert under
+  /// one name and creators, no run counted as one. Zero for a creator-less
+  /// name to group; [LibraryEditions.treatAsOneSeries] takes the others.
+  final int runCount;
+
+  /// Whether this offers _Treat as one series_ rather than grouping.
+  bool get mergesRuns => runCount > 0;
 }
 
 /// A series the reader may add books to or merge into. [author] and [run]
@@ -216,6 +302,26 @@ extension SeriesCorrections on LibraryEditions {
         if (!_seriesExists(db, series)) {
           throw const CoreException.notFound('Series not found.');
         }
+        // A joined series whose parts share more than one identity has no
+        // one part to hold the placement until the reader can choose it
+        // (RFD 24), so none is recorded.
+        _reconcileSeries(db);
+        if (db
+                    .select(
+                      '''SELECT count(DISTINCT coalesce(a.target, g.identity))
+            FROM series_parts p JOIN series_gains g ON g.series_id = p.part_id
+            LEFT JOIN series_aliases a ON a.identity = g.identity
+            WHERE p.series_id = ?''',
+                      [series],
+                    )
+                    .single
+                    .columnAt(0)
+                as int >
+            1) {
+          throw const CoreException.invalidRequest(
+            'This series joins several; add the book to one of them.',
+          );
+        }
         _place(db, series, files);
       });
 
@@ -247,20 +353,173 @@ extension SeriesCorrections on LibraryEditions {
   /// with no books is forgotten.
   Future<void> removeFromSeries(String seriesId, List<String> files) =>
       _store.transaction((db) {
+        _reconcileSeries(db);
         final series = _canonicalSeries(db, seriesId);
         final decided = _nextDecision(db);
+        // A removal covers the identities the series holds now, those of
+        // every part of a joined series included (RFD 24). Each file's
+        // removal is recorded on each part the file is a member of, and
+        // suppresses the assertions of that file that put it there now,
+        // under whatever identity they name later. A chosen file that is
+        // no member is recorded on the series, so no assertion of a
+        // covered identity puts the book back.
+        final parts = {
+          series,
+          for (final row in db.select(
+            'SELECT part_id FROM series_parts WHERE series_id = ?',
+            [series],
+          ))
+            row.columnAt(0) as String,
+        };
+        final covers = jsonEncode([
+          for (final row in db.select(
+            '''SELECT value FROM json_each(?1)
+            UNION SELECT identity FROM series_aliases
+              WHERE target IN (SELECT value FROM json_each(?1))
+            UNION SELECT identity FROM series_gains
+              WHERE series_id IN (SELECT value FROM json_each(?1))
+            ORDER BY 1''',
+            [jsonEncode(parts.toList())],
+          ))
+            row.columnAt(0) as String,
+        ]);
+        final memberships = db.prepare('''SELECT m.part_id, m.identity
+          FROM series_file_evidence f JOIN series_file_members m
+            ON m.edition_id = f.edition_id AND m.file_key = f.file_key
+          WHERE (f.file_key = ?1 OR f.hash_key = ?1) AND m.series_id = ?2''');
         final decide = db.prepare(_decide);
         try {
-          // A series merged into this one may still name the book.
           for (final key in _currentFiles(db, files)) {
-            decide.execute([key, series, 1, decided]);
+            final owners = <String>{};
+            final suppressed = <String>{};
+            for (final row in memberships.select([key, series])) {
+              owners.add(row.columnAt(0) as String);
+              if (row.columnAt(1) case final String identity) {
+                suppressed.add(identity);
+              }
+            }
+            final encoded = jsonEncode(suppressed.toList()..sort());
+            for (final part in owners.isEmpty ? {series} : owners) {
+              decide.execute([key, part, 1, decided, covers, encoded]);
+            }
           }
         } finally {
+          memberships.close();
           decide.close();
         }
         _forgetIfEmpty(db, series);
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
+
+  /// Undo the move of [seriesId] onto RFD 24's reading of Volume: every part
+  /// of it holds the identities it held before, and each book goes where its
+  /// assertions name now. The parts gain no identity afterwards. Changes no
+  /// other correction. A series that did not move but whose runs the reader
+  /// treated as one series has that merge undone instead.
+  Future<void> useSourceMetadata(String seriesId) => _store.transaction((db) {
+    _reconcileSeries(db);
+    final series = _canonicalSeries(db, seriesId);
+    final parts = [
+      for (final row in db.select(
+        'SELECT part_id FROM series_parts WHERE series_id = ?',
+        [series],
+      ))
+        row.columnAt(0) as String,
+    ];
+    // The move, _Treat as one series_ and runs merged by hand are separate
+    // corrections, undone one at a time in that order. Undoing runs merged
+    // by hand reads their Volume as the run again; the merge itself, and
+    // any later merge of the result, stand.
+    final merged = parts.isEmpty ? _runsMergeOf(db, series) : null;
+    final joined = parts.isEmpty && merged == null
+        ? [
+            for (final row in db.select(
+              '''SELECT j.identity FROM series_runs_joined j
+              LEFT JOIN series_aliases a ON a.identity = j.identity
+              WHERE coalesce(a.target, j.identity) = ?''',
+              [series],
+            ))
+              row.columnAt(0) as String,
+          ]
+        : const <String>[];
+    if (parts.isEmpty && merged == null && joined.isEmpty) {
+      throw const CoreException.notFound('Series not found.');
+    }
+    if (joined.isNotEmpty) {
+      db.execute(
+        'DELETE FROM series_runs_joined WHERE identity IN (SELECT value FROM json_each(?))',
+        [jsonEncode(joined)],
+      );
+      _rederiveIdentities(db, joined.toSet());
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    for (final part in parts) {
+      db.execute(
+        'INSERT INTO series_moves_undone VALUES (?, ?) ON CONFLICT DO NOTHING',
+        [part, now],
+      );
+    }
+    if (merged case (final name, final creators)) {
+      final row = db.select(
+        'DELETE FROM series_runs_merged WHERE name = ? AND creators = ? '
+        'RETURNING accepted',
+        [name, creators],
+      ).single;
+      if (row.columnAt(0) == 1) {
+        db.execute('DELETE FROM series_accepted WHERE identity = ?', [
+          jsonEncode(['comicinfo', name, jsonDecode(creators), '']),
+        ]);
+      }
+      _rederiveName(db, name, creators);
+    }
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
+
+  /// _Treat as one series_ (RFD 24) for the books [candidateId], a
+  /// [SeriesCandidate.mergesRuns] candidate, names: for that series name and
+  /// creators the run is left out and Volume is read as the collected volume,
+  /// for later files too. Creator-less books are grouped as one series as
+  /// well. It survives rescans; [useSourceMetadata] undoes it.
+  Future<void> treatAsOneSeries(String candidateId) => _store.transaction((db) {
+    if (!candidateId.startsWith(_runsPrefix)) {
+      throw const CoreException.invalidRequest('Not a runs candidate.');
+    }
+    final [name as String, creators as List] =
+        jsonDecode(candidateId.substring(_runsPrefix.length)) as List;
+    final encoded = jsonEncode(creators);
+    // Only the offer as it stands: names merged or no longer under two runs
+    // since the row was shown are not merged, and neither is one whose
+    // books changed and are not on the shelf yet.
+    if (db.select('''SELECT 1 FROM edition_page_state WHERE dirty != 0
+        UNION ALL SELECT 1 FROM edition_page_dirty LIMIT 1''').isNotEmpty) {
+      throw _changedFiles;
+    }
+    _reconcileSeries(db);
+    if (db.select(
+      'SELECT 1 FROM series_run_offers WHERE key_name = ? AND creators = json(?)',
+      [name, encoded],
+    ).isEmpty) {
+      throw const CoreException.notFound('Series not found.');
+    }
+    final runless = jsonEncode(['comicinfo', name, creators, '']);
+    final accept =
+        creators.isEmpty &&
+        db.select('SELECT 1 FROM series_accepted WHERE identity = ?', [
+          runless,
+        ]).isEmpty;
+    db.execute(
+      'INSERT INTO series_runs_merged VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+      [name, encoded, accept ? 1 : 0],
+    );
+    if (accept) {
+      db.execute('INSERT INTO series_accepted VALUES (?, ?)', [
+        runless,
+        DateTime.now().toUtc().toIso8601String(),
+      ]);
+    }
+    _rederiveName(db, name, encoded);
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
 
   /// The series [editionId] folds into, or null when it is in none or the
   /// series is hidden by [hideAdult]. A book alone in its series has no card,
@@ -275,7 +534,9 @@ extension SeriesCorrections on LibraryEditions {
             SELECT * FROM ($_seriesNames) WHERE id IN (SELECT series_id FROM mine))
           SELECT n.id, n.name, count(*) AS members, sum(c.finished) AS finished,
             (n.id IN (SELECT identity FROM series_accepted) OR n.id GLOB 'manual:*')
-              AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted
+              AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted,
+            n.id IN (SELECT series_id FROM series_parts) AS moved,
+            $_runsMergedSql AS runs_merged
           FROM names n JOIN series_chapters c ON c.series_id = n.id
           ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
           GROUP BY n.id ORDER BY members DESC, n.name, n.id LIMIT 1''',
@@ -291,6 +552,8 @@ extension SeriesCorrections on LibraryEditions {
           members,
           row['finished'] as int,
           accepted: row['accepted'] == 1,
+          moved: row['moved'] == 1,
+          runsMerged: row['runs_merged'] == 1,
         );
       });
 
@@ -440,6 +703,34 @@ bool _seriesExists(Database db, String id) => db
 
 bool _readerNamed(String series) => series.startsWith('manual:');
 
+/// Record as merged by hand the runs that merging [source] into
+/// [destination] brings together: identities of one ComicInfo name and
+/// creators, under different runs, one held by each side before the merge
+/// (the series itself and the identities aliased to it). Runs already
+/// together on one side stay as the reader left them, also after they undid
+/// their reading. Call before the aliases are flattened. Returns those newly
+/// recorded.
+Set<String> _recordJoinedRuns(Database db, String source, String destination) =>
+    {
+      for (final row in db.select(
+        '''WITH held AS (
+      SELECT identity AS id, target AS side FROM series_aliases
+        WHERE target IN (?1, ?2)
+      UNION SELECT ?1, ?1 UNION SELECT ?2, ?2)
+    INSERT OR IGNORE INTO series_runs_joined
+    SELECT h.id, ?3 FROM held h
+    WHERE h.id GLOB '[[]*' AND json_extract(h.id, '\$[0]') = 'comicinfo'
+      AND EXISTS (SELECT 1 FROM held o WHERE o.side != h.side
+        AND o.id GLOB '[[]*' AND json_extract(o.id, '\$[0]') = 'comicinfo'
+        AND json_extract(o.id, '\$[1]') = json_extract(h.id, '\$[1]')
+        AND json(json_extract(o.id, '\$[2]')) = json(json_extract(h.id, '\$[2]'))
+        AND json_extract(o.id, '\$[3]') != json_extract(h.id, '\$[3]'))
+    RETURNING identity''',
+        [source, destination, DateTime.now().toUtc().toIso8601String()],
+      ))
+        row.columnAt(0) as String,
+    };
+
 String _seriesRun(String series) =>
     _readerNamed(series) ? '' : (jsonDecode(series) as List)[3] as String;
 
@@ -575,13 +866,16 @@ List<String> _currentFiles(Database db, List<String> keys) {
 }
 
 /// Records one decision about a file and series, replacing an earlier one.
-const _decide = '''INSERT INTO series_file_corrections VALUES (?, ?, ?, ?)
-  ON CONFLICT DO UPDATE SET removed = excluded.removed, decided = excluded.decided''';
+const _decide = '''INSERT INTO series_file_corrections VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT DO UPDATE SET removed = excluded.removed, decided = excluded.decided,
+    covers = excluded.covers, suppressed = excluded.suppressed''';
 
 /// Where moved decisions meet another about the same file and series, the
 /// later stands.
 const _keepLater = '''ON CONFLICT DO UPDATE SET removed = excluded.removed,
-  decided = excluded.decided WHERE excluded.decided > series_file_corrections.decided''';
+  decided = excluded.decided, covers = excluded.covers,
+  suppressed = excluded.suppressed
+  WHERE excluded.decided > series_file_corrections.decided''';
 
 int _nextDecision(Database db) =>
     (db
@@ -607,7 +901,7 @@ void _place(Database db, String series, List<String> files) {
         left.add(row.columnAt(0) as String);
       }
       clear.execute([key]);
-      decide.execute([key, series, 0, decided]);
+      decide.execute([key, series, 0, decided, null, null]);
     }
   } finally {
     previous.close();
@@ -670,7 +964,11 @@ String? _seriesCreators(Database db, String series) {
     [series],
   )) {
     for (final file in _decodeEdition(row.columnAt(0) as String).files) {
-      if (_comicIdentity(file.publication) != series) continue;
+      if (_comicIdentity(file.publication, mergedRuns: _mergedRuns(db)) !=
+              series &&
+          _comicIdentity(file.publication, asRun: true) != series) {
+        continue;
+      }
       final names = [
         for (final name in file.publication.contributors)
           if (name.trim().isNotEmpty) name.trim(),
@@ -790,8 +1088,8 @@ void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
   final key = contentEditionKey(hash);
   db.execute(
     '''INSERT INTO series_file_corrections
-    SELECT ?2, series_id, removed, decided FROM series_file_corrections
-    WHERE file_key = ?1 $_keepLater''',
+    SELECT ?2, series_id, removed, decided, covers, suppressed
+    FROM series_file_corrections WHERE file_key = ?1 $_keepLater''',
     [sourceKey, key],
   );
   db.execute('DELETE FROM series_file_corrections WHERE file_key = ?', [
@@ -822,31 +1120,118 @@ void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
 /// names the content decided about. A removed copy, or one its edition no
 /// longer shows, keeps its corrections, in case it returns, but they decide
 /// nothing meanwhile.
-const _correctedEditions = '''
-  SELECT m.edition_id, c.series_id, c.removed, c.decided
-  FROM series_file_corrections c JOIN shelf_members m ON m.file_key = c.file_key
-  WHERE CASE WHEN c.file_key GLOB 'hash:*' THEN EXISTS (SELECT 1 FROM books b
-      WHERE b.content_hash = substr(c.file_key, 6))
-    ELSE EXISTS (SELECT 1 FROM library_source_files f
-      JOIN edition_page_files p ON p.location = f.location_id
-        AND p.locator = f.locator_key AND p.id = m.edition_id
-      WHERE f.location_id = json_extract(substr(c.file_key, 8), '\$[0]')
-        AND f.locator_key = json_extract(substr(c.file_key, 8), '\$[1]')
-        AND f.size IS json_extract(substr(c.file_key, 8), '\$[2]')
-        AND f.revision IS json_extract(substr(c.file_key, 8), '\$[3]')) END
-  UNION SELECT p.id, c.series_id, c.removed, c.decided
-  FROM library_source_files f
-  JOIN series_file_corrections c ON c.file_key = 'hash:' || f.content_hash
-  JOIN edition_page_files p ON p.location = f.location_id AND p.locator = f.locator_key
-  WHERE f.content_hash IS NOT NULL''';
-
-/// The standing decision about each edition and series: the latest one about
-/// any of its files.
-const _seriesDecisions =
-    '''SELECT edition_id, series_id, removed, decided FROM (
-    SELECT *, row_number() OVER (PARTITION BY edition_id, series_id
-      ORDER BY decided DESC, removed DESC) AS latest FROM ($_correctedEditions))
+/// The standing decision about each shown file and series: the latest one
+/// about the file, by its own key or by its content's. A decision follows
+/// only the bytes it was made about, as a file's key names them.
+const _seriesDecisions = '''SELECT edition_id, file_key, series_id, removed,
+    decided, covers, suppressed FROM (
+    SELECT *, row_number() OVER (PARTITION BY edition_id, file_key, series_id
+      ORDER BY decided DESC, removed DESC) AS latest FROM (
+      SELECT f.edition_id, f.file_key, c.series_id, c.removed, c.decided,
+        coalesce(c.covers, json_array(c.series_id)) AS covers,
+        c.suppressed AS suppressed
+      FROM series_file_corrections c
+      JOIN series_file_evidence f ON f.file_key = c.file_key
+      UNION ALL
+      SELECT f.edition_id, f.file_key, c.series_id, c.removed, c.decided,
+        coalesce(c.covers, json_array(c.series_id)),
+        c.suppressed
+      FROM series_file_corrections c
+      JOIN series_file_evidence f ON f.hash_key = c.file_key
+        AND f.file_key != c.file_key))
   WHERE latest = 1''';
+
+const _runsPrefix = 'runs:';
+
+/// Whether the series `n.id` is a ComicInfo series whose name and creators
+/// the reader treated as one series, or holds runs they merged by hand.
+const _runsMergedSql =
+    """(EXISTS (SELECT 1 FROM series_runs_merged m
+    LEFT JOIN series_aliases a ON a.identity = $_runlessOfMerge
+    WHERE coalesce(a.target, $_runlessOfMerge) = n.id)
+  OR EXISTS (SELECT 1 FROM series_runs_joined j
+    LEFT JOIN series_aliases a ON a.identity = j.identity
+    WHERE coalesce(a.target, j.identity) = n.id))""";
+
+/// The runless identity of the series_runs_merged row `m`.
+const _runlessOfMerge = "json_array('comicinfo', m.name, json(m.creators), '')";
+
+/// The merged name and creators, as series_runs_merged keeps them, that
+/// [series] belongs to, or null.
+(String, String)? _runsMergeOf(Database db, String series) {
+  // Resolved through the series that holds the runless identity now, so a
+  // later merge of it elsewhere keeps it undoable there.
+  final row = db
+      .select(
+        '''SELECT m.name, m.creators FROM series_runs_merged m
+    LEFT JOIN series_aliases a ON a.identity = $_runlessOfMerge
+    WHERE coalesce(a.target, $_runlessOfMerge) = ?
+    ORDER BY m.name, m.creators LIMIT 1''',
+        [series],
+      )
+      .firstOrNull;
+  return row == null
+      ? null
+      : (row.columnAt(0) as String, row.columnAt(1) as String);
+}
+
+/// Derive again the series evidence and Numbers of the editions asserting
+/// [name] under [creators], as the reader's choice to merge its runs changes
+/// how their Volume is read.
+void _rederiveName(Database db, String name, String creators) {
+  _rederiveEditions(db, [
+    for (final row in db.select(
+      """SELECT DISTINCT edition_id FROM series_evidence
+      WHERE json_extract(identity, '\$[1]') = ?
+        AND json(json_extract(identity, '\$[2]')) = json(?)""",
+      [name, creators],
+    ))
+      row.columnAt(0) as String,
+  ]);
+}
+
+/// Derive again the series evidence and Numbers of the editions asserting
+/// any of [identities], as reading their Volume changed.
+void _rederiveIdentities(Database db, Set<String> identities) {
+  if (identities.isEmpty) return;
+  _rederiveEditions(db, [
+    for (final row in db.select(
+      '''SELECT DISTINCT edition_id FROM series_file_evidence
+      WHERE run_identity IN (SELECT value FROM json_each(?))''',
+      [jsonEncode(identities.toList())],
+    ))
+      row.columnAt(0) as String,
+  ]);
+}
+
+/// Derive again the series evidence and Numbers of [ids] from their stored
+/// edition rows, a bounded batch of rows at a time.
+void _rederiveEditions(Database db, List<String> ids) {
+  final mergedRuns = _mergedRuns(db);
+  for (var start = 0; start < ids.length; start += 500) {
+    final encoded = jsonEncode(
+      ids.sublist(start, (start + 500).clamp(0, ids.length)),
+    );
+    for (final table in ['series_evidence', 'series_file_evidence']) {
+      db.execute(
+        'DELETE FROM $table WHERE edition_id IN (SELECT value FROM json_each(?))',
+        [encoded],
+      );
+    }
+    for (final row in db.select(
+      'SELECT payload FROM edition_pages WHERE id IN (SELECT value FROM json_each(?))',
+      [encoded],
+    )) {
+      final edition = _decodeEdition(row.columnAt(0) as String);
+      _saveSeriesEvidence(
+        db,
+        edition,
+        _normalized(edition.displayFile.title),
+        mergedRuns,
+      );
+    }
+  }
+}
 
 /// Each series' display name: the reader's own name for a series they named,
 /// else the first name its own books assert, else the name kept for it, else
@@ -854,6 +1239,7 @@ const _seriesDecisions =
 /// have chapters.
 const _seriesNames = '''SELECT s.id, coalesce(
         CASE WHEN s.id GLOB 'manual:*' THEN k.name END,
+        (SELECT m.name FROM series_moved_names m WHERE m.id = s.id),
         (SELECT min(e.name) FROM series_evidence e WHERE e.identity = s.id),
         k.name,
         (SELECT min(e.name) FROM series_evidence e JOIN series_aliases a
@@ -867,13 +1253,19 @@ const _seriesNames = '''SELECT s.id, coalesce(
 const _resolvedEvidence = '''(json_array_length(e.identity, '\$[2]') > 0
   OR a.identity IS NOT NULL
   OR e.identity IN (SELECT target FROM series_aliases)
-  OR e.identity IN (SELECT identity FROM series_accepted))''';
+  OR e.identity IN (SELECT identity FROM series_accepted)
+  OR e.identity IN (SELECT identity FROM series_gains))''';
 
-// Bounded: the shelf shows a short list, never one row per chapter.
-// [hidden] selects edition ids the shelf hides; a candidate with any hidden
-// book is not offered, as its series card would be hidden too. Still-eligible
-// [offered] identities, the rows already on screen, keep their place in the
-// window ahead of larger newcomers, so a row never vanishes under a tap.
+// Bounded: the shelf shows a short list, never one row per chapter, and
+// both kinds of offer share the one [seriesCandidateLimit]. [hidden] selects
+// edition ids the shelf hides; a candidate with any hidden book is not
+// offered, as its series card would be hidden too. Still-eligible [offered]
+// ids, the rows already on screen, keep their place in the window ahead of
+// larger newcomers, so a row never vanishes under a tap.
+//
+// _Treat as one series_ (RFD 24) is offered for one series name and
+// creators asserted under two or more runs, not merged yet; its id is
+// [_runsPrefix] and the JSON of the two.
 List<SeriesCandidate> _seriesCandidates(
   Database db, {
   String? hidden,
@@ -881,29 +1273,25 @@ List<SeriesCandidate> _seriesCandidates(
 }) => [
   for (final row in db.select(
     '''
-    SELECT e.identity, min(e.name) AS name,
-      json_extract(e.identity, '\$[3]') AS run, count(DISTINCT e.edition_id) AS books
-    FROM series_evidence e LEFT JOIN series_aliases a USING (identity)
-    WHERE NOT $_resolvedEvidence
-      -- A book the reader placed in a series is not offered elsewhere, and
-      -- one they took out of this series does not count towards it.
-      AND NOT EXISTS (SELECT 1 FROM ($_seriesDecisions) d
-        WHERE d.edition_id = e.edition_id
-          AND (d.removed = 0 OR d.series_id = e.identity))
-    ${hidden == null ? '' : 'AND e.identity NOT IN (SELECT identity FROM series_evidence WHERE edition_id IN ($hidden))'}
-    GROUP BY e.identity HAVING books >= 2
-    ORDER BY e.identity IN (SELECT value FROM json_each(?)) DESC,
-      books DESC, name, e.identity LIMIT $seriesCandidateLimit''',
+    SELECT * FROM (SELECT * FROM (
+      SELECT '$_runsPrefix' || json_array(key_name, json(creators)) AS id,
+        name, NULL AS run, books, runs, adult, 0 AS kind
+      FROM series_run_offers
+      UNION ALL
+      SELECT identity, name, nullif(run, ''), books, 1, adult, 1
+      FROM series_group_offers)
+    ${hidden == null ? '' : 'WHERE adult = 0'}
+    ORDER BY id IN (SELECT value FROM json_each(?)) DESC, kind,
+      books DESC, name, id LIMIT $seriesCandidateLimit)
+    ORDER BY kind, books DESC, name, id''',
     [jsonEncode(offered)],
   ))
     SeriesCandidate(
-      row['identity'] as String,
+      row['id'] as String,
       row['name'] as String,
-      switch (row['run'] as String) {
-        '' => null,
-        final run => run,
-      },
+      row['run'] as String?,
       row['books'] as int,
+      runCount: row['kind'] == 0 ? row['runs'] as int : 0,
     ),
 ];
 
@@ -941,50 +1329,189 @@ bool _differentComicIssues(PublicationMetadata a, PublicationMetadata b) {
           (_decimalKey(right) ?? _seriesText(right) ?? right);
 }
 
-/// The position [files] give as text, and its decimal sort key when they
-/// agree on one Number; several different Numbers show together, unsorted.
-(String?, String?) _comicPosition(Iterable<EditionFile> files) {
-  final numbers = files.map((f) => f.publication.comicNumber).nonNulls.toSet();
-  final keys = numbers.map((n) => _decimalKey(n) ?? 'unknown:$n').toSet();
-  final sorted = numbers.toList()..sort();
-  if (keys.length == 1) return (sorted.first, _decimalKey(sorted.first));
-  return (sorted.isEmpty ? null : sorted.join(' / '), null);
+/// The shelf a book stands on in a manga series (RFD 24), with the label of
+/// its position; [other] holds unnumbered books. Every other series has no
+/// units and labels _Book N_. RFD 24's Books shelf holds EPUB and catalog
+/// positions, which no series has yet.
+enum SeriesUnit { volume, chapter, other }
+
+// The unit and value one file's ComicInfo gives it in a manga series: with
+// Number it is a chapter, also when Volume is set; with Volume alone and the
+// Manga field saying yes, a collected volume. Without Manga, Volume is a run,
+// never a position.
+(SeriesUnit, String)? _unitOf(PublicationMetadata facts, _Merges mergedRuns) {
+  if (facts.comicNumber case final number?) return (SeriesUnit.chapter, number);
+  if (facts.volume != null && _readsCollectedVolume(facts, mergedRuns)) {
+    return (SeriesUnit.volume, facts.volume!);
+  }
+  return null;
 }
 
-void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
+void _saveSeriesEvidence(
+  Database db,
+  BookEdition edition,
+  String title,
+  _Merges mergedRuns,
+) {
+  final lastRead = edition.files
+      .map((f) => f.book?.lastRead)
+      .nonNulls
+      .fold<String?>(
+        null,
+        (latest, value) =>
+            latest == null || latest.compareTo(value) < 0 ? value : latest,
+      );
+  final finished = edition.files.any((f) => (f.book?.progress ?? 0) >= 1);
   final evidence = <String, List<EditionFile>>{};
   for (final file in edition.files) {
-    if (file.publication.comicSeries == null) continue;
-    if (_comicIdentity(file.publication) case final String identity) {
-      (evidence[identity] ??= []).add(file);
-    }
-  }
-  for (final entry in evidence.entries) {
-    final files = entry.value;
-    final (position, positionKey) = _comicPosition(files);
-    final lastRead = edition.files
-        .map((f) => f.book?.lastRead)
-        .nonNulls
-        .fold<String?>(
-          null,
-          (latest, value) =>
-              latest == null || latest.compareTo(value) < 0 ? value : latest,
-        );
+    final facts = file.publication;
+    final identity = facts.comicSeries == null
+        ? null
+        : _comicIdentity(facts, mergedRuns: mergedRuns);
+    if (identity != null) (evidence[identity] ??= []).add(file);
+    // Each file's own assertion, by which membership is worked out file by
+    // file (RFD 24), with the identities its Volume names under either
+    // reading.
+    final key = _comicNameCreators(facts);
+    final unit = _unitOf(facts, mergedRuns);
     db.execute(
-      '''INSERT INTO series_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+      '''INSERT OR REPLACE INTO series_file_evidence
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
       [
         edition.id,
-        entry.key,
-        files.first.publication.comicSeries,
-        _normalized(files.first.publication.comicSeries!),
-        position,
-        positionKey,
-        _sortBytes(title),
-        files.map((f) => f.key).reduce((a, b) => a.compareTo(b) < 0 ? a : b),
-        lastRead,
-        edition.files.any((f) => (f.book?.progress ?? 0) >= 1) ? 1 : 0,
+        file.key,
+        file.key.startsWith('hash:')
+            ? file.key
+            : file.digest == null
+            ? null
+            : contentEditionKey(file.digest!),
+        identity,
+        facts.volume == null ? null : _comicIdentity(facts, asRun: true),
+        facts.volume == null || key == null
+            ? null
+            : jsonEncode(['comicinfo', key.$1, key.$2, '']),
+        facts.comicSeries,
+        facts.comicNumber,
+        _decimalKey(facts.comicNumber),
+        _readsCollectedVolume(facts, mergedRuns) ? 1 : 0,
+        unit?.$1.name,
+        unit?.$2,
+        _decimalKey(unit?.$2),
       ],
     );
+  }
+  for (final MapEntry(key: identity, value: files) in evidence.entries) {
+    db.execute('INSERT INTO series_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
+      edition.id,
+      identity,
+      files.first.publication.comicSeries,
+      _normalized(files.first.publication.comicSeries!),
+      _sortBytes(title),
+      files.map((f) => f.key).reduce((a, b) => a.compareTo(b) < 0 ? a : b),
+      lastRead,
+      finished ? 1 : 0,
+    ]);
+  }
+}
+
+/// Whether the ComicInfo assertion of the series_file_evidence row [f]
+/// still counts: the reader placed the file nowhere, and no removal of the
+/// file keeps it out. A removal keeps out an assertion that names an
+/// identity it covers, and the assertions it suppressed under whatever
+/// identity they name now; one made before RFD 24's reading of Volume
+/// (suppressed NULL) suppressed the assertion as that reading named it.
+String _assertionCounts(String f) =>
+    '''NOT EXISTS (SELECT 1 FROM series_placed p
+      WHERE p.edition_id = $f.edition_id AND p.file_key = $f.file_key)
+    AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
+      AND r.edition_id = $f.edition_id AND r.file_key = $f.file_key AND (
+        EXISTS (SELECT 1 FROM json_each(r.covers) WHERE value = $f.identity)
+        OR (r.suppressed IS NULL AND EXISTS (SELECT 1 FROM json_each(r.covers)
+          WHERE value = coalesce($f.run_identity, $f.identity)))
+        OR EXISTS (SELECT 1 FROM json_each(r.suppressed)
+          WHERE value IN ($f.identity, $f.run_identity, $f.volume_identity))))''';
+
+/// The identities series the reader corrected gain under RFD 24's reading of
+/// Volume. Each ComicInfo assertion that put a file in such a series under
+/// the earlier reading, where every Volume was a run, names an identity now,
+/// and the series gains it unless the reader moved it back. Only a file in
+/// the library before that reading was kept had such an assertion: a file
+/// that arrived since was never read as a run. A file the reader placed
+/// counts for nothing, and neither does an assertion a removal suppressed
+/// or one naming an identity it covers. Needs series_corrected and
+/// series_placed.
+const _gainsInsert = """INSERT INTO series_gains
+  WITH corrected AS (
+    SELECT target AS id FROM series_aliases
+    UNION SELECT identity FROM series_accepted
+    UNION SELECT coalesce(a.target, p.series_id) FROM series_placed p
+      LEFT JOIN series_aliases a ON a.identity = p.series_id
+  ), earlier AS (
+    SELECT coalesce(o.target, f.run_identity) AS series_id, f.identity,
+      f.edition_id, f.file_key, f.run_identity, f.volume_identity,
+      coalesce(a.target, f.identity) AS now_series
+    FROM series_file_evidence f
+    LEFT JOIN series_aliases o ON o.identity = f.run_identity
+    LEFT JOIN series_aliases a ON a.identity = f.identity
+    WHERE f.run_identity IS NOT NULL AND f.identity != f.run_identity
+      AND (f.file_key IN (SELECT file_key FROM series_premove_files)
+        OR f.hash_key IN (SELECT file_key FROM series_premove_files))
+      AND (json_array_length(f.run_identity, '\$[2]') > 0
+        OR o.identity IS NOT NULL
+        OR f.run_identity IN (SELECT target FROM series_aliases)
+        OR f.run_identity IN (SELECT identity FROM series_accepted))
+  ) SELECT DISTINCT series_id, identity FROM earlier m
+  WHERE series_id IN (SELECT id FROM corrected)
+    AND series_id NOT IN (SELECT series_id FROM series_moves_undone)
+    AND series_id != now_series
+    AND NOT EXISTS (SELECT 1 FROM series_placed p
+      WHERE p.edition_id = m.edition_id AND p.file_key = m.file_key)
+    AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
+      AND r.edition_id = m.edition_id AND r.file_key = m.file_key AND (
+        EXISTS (SELECT 1 FROM json_each(r.covers)
+          WHERE value IN (m.run_identity, m.series_id))
+        OR EXISTS (SELECT 1 FROM json_each(r.suppressed)
+          WHERE value IN (m.identity, m.run_identity, m.volume_identity))))""";
+
+/// Joins each series that gained an identity with the series of that
+/// identity, transitively, into series_parts: every part maps to the part
+/// that holds the least shared identity, so a placement on the joined series
+/// is recorded on the series of a shared identity.
+void _joinMovedSeries(Database db) {
+  final parent = <String, String>{};
+  String find(String id) {
+    var root = id;
+    while (parent[root] != root) {
+      root = parent[root] ??= root;
+    }
+    return root;
+  }
+
+  final identitySeries = <String>{};
+  for (final row in db.select('''SELECT g.series_id,
+      coalesce(a.target, g.identity) FROM series_gains g
+      LEFT JOIN series_aliases a ON a.identity = g.identity''')) {
+    final part = row.columnAt(0) as String;
+    final shared = row.columnAt(1) as String;
+    identitySeries.add(shared);
+    final (left, right) = (find(part), find(shared));
+    if (left != right) parent[left] = right;
+  }
+  final representative = <String, String>{};
+  for (final id in identitySeries) {
+    final root = find(id);
+    final current = representative[root];
+    if (current == null || id.compareTo(current) < 0) {
+      representative[root] = id;
+    }
+  }
+  final insert = db.prepare('INSERT INTO series_parts VALUES (?, ?)');
+  try {
+    for (final id in parent.keys) {
+      insert.execute([id, representative[find(id)]]);
+    }
+  } finally {
+    insert.close();
   }
 }
 
@@ -999,45 +1526,115 @@ void _reconcileSeries(Database db) {
     DELETE FROM series_chapters;
     DELETE FROM series_cards;
     DELETE FROM series_standalone;
-    CREATE TEMP TABLE IF NOT EXISTS series_corrected (
-        edition_id TEXT NOT NULL, series_id TEXT NOT NULL,
-        removed INTEGER NOT NULL, decided INTEGER NOT NULL);
     DELETE FROM series_corrected;
     INSERT INTO series_corrected $_seriesDecisions;
+    -- One placement per file: the latest stands.
+    DELETE FROM series_placed;
+    INSERT INTO series_placed SELECT edition_id, file_key, series_id FROM (
+      SELECT edition_id, file_key, series_id, row_number() OVER (
+        PARTITION BY edition_id, file_key ORDER BY decided DESC, series_id) AS rank
+      FROM series_corrected WHERE removed = 0) WHERE rank = 1;
+    DELETE FROM series_gains;
+    DELETE FROM series_parts;
+    DELETE FROM series_moved_names;
+    $_gainsInsert;
+  ''');
+  _joinMovedSeries(db);
+  db.execute('''
+    -- Each file's membership (RFD 24): where the reader placed it, else where
+    -- its own assertion names, unless a removal on its book suppressed that
+    -- assertion or covers the identity it names. Series that hold one
+    -- identity are one series, shown as its part that holds the shared
+    -- identity.
+    DELETE FROM series_file_members;
+    INSERT INTO series_file_members
+    SELECT coalesce(j.series_id, coalesce(a.target, f.identity)),
+      coalesce(a.target, f.identity), f.edition_id, f.file_key, f.identity, f.name, f.manga, f.unit, f.unit_position,
+      f.unit_key, f.position, f.position_key, e.first_title, e.last_read,
+      e.finished
+    FROM series_file_evidence f
+    JOIN series_evidence e ON e.edition_id = f.edition_id
+      AND e.identity = f.identity
+    LEFT JOIN series_aliases a ON a.identity = f.identity
+    LEFT JOIN series_parts j ON j.part_id = coalesce(a.target, f.identity)
+    WHERE $_resolvedEvidence
+      AND ${_assertionCounts('f')}
+    UNION ALL
+    -- A placed file keeps its own Number and unit, whatever series it names.
+    SELECT coalesce(j.series_id, m.series_id), m.series_id, m.edition_id,
+      m.file_key, NULL,
+      NULL, f.manga, f.unit, f.unit_position, f.unit_key, f.position,
+      f.position_key, p.title,
+      (SELECT max(x.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') x),
+      (SELECT coalesce(max((x.value ->> '\$[14][10]') >= 1), 0)
+        FROM json_each(p.payload, '\$[3]') x)
+    FROM series_placed m JOIN edition_pages p ON p.id = m.edition_id
+    JOIN series_file_evidence f ON f.edition_id = m.edition_id
+      AND f.file_key = m.file_key
+    LEFT JOIN series_parts j ON j.part_id = m.series_id;
+
     INSERT INTO series_chapters
-    WITH placed AS (
-      SELECT edition_id, series_id FROM (SELECT edition_id, series_id,
-        row_number() OVER (PARTITION BY edition_id ORDER BY decided DESC, series_id) AS rank
-        FROM series_corrected WHERE removed = 0) WHERE rank = 1
-    ), members AS (
-      SELECT coalesce(a.target, e.identity) AS series_id, e.edition_id, e.position,
-        e.position_key, e.first_title, e.content_key, e.last_read, e.finished
-      FROM series_evidence e LEFT JOIN series_aliases a ON a.identity = e.identity
-      WHERE $_resolvedEvidence
-        AND e.edition_id NOT IN (SELECT edition_id FROM placed)
-        AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
-          AND r.edition_id = e.edition_id AND r.series_id = coalesce(a.target, e.identity))
-      UNION ALL
-      -- A placed book keeps its own ComicInfo Number, whatever series it names.
-      SELECT m.series_id, m.edition_id, n.position, n.position_key, p.title,
-        m.edition_id,
-        (SELECT max(f.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') f),
-        (SELECT coalesce(max((f.value ->> '\$[14][10]') >= 1), 0)
-          FROM json_each(p.payload, '\$[3]') f)
-      FROM placed m JOIN edition_pages p ON p.id = m.edition_id
-      LEFT JOIN edition_numbers n ON n.edition_id = m.edition_id
+    WITH members AS (
+      -- A card whose files are members of different series is unresolved in
+      -- each and stands with Other, showing their values (RFD 24).
+      SELECT *, min(series_id) OVER card != max(series_id) OVER card
+        AS disagree
+      FROM series_file_members WINDOW card AS (PARTITION BY edition_id)
+    ), ranked_units AS (
+      -- A card stands with the Volumes when any of its member files is a
+      -- volume, else with the Chapters; only that unit's values place it.
+      SELECT *, CASE WHEN disagree THEN NULL
+        WHEN max(unit = 'volume') OVER card THEN 'volume'
+        WHEN max(unit = 'chapter') OVER card THEN 'chapter' END AS card_unit
+      FROM members WINDOW card AS (PARTITION BY series_id, edition_id)
     ), chapters AS (SELECT series_id, edition_id,
            CASE WHEN count(DISTINCT position_key) <= 1 AND
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
                 THEN min(position) ELSE group_concat(DISTINCT position) END AS position,
            CASE WHEN count(DISTINCT position_key) = 1 AND
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
+                     AND NOT max(disagree)
                 THEN min(position_key) END AS sort_position,
-           min(first_title) AS title, min(content_key) AS content_key,
-           max(last_read) AS last_read, max(finished) AS finished
-    FROM members GROUP BY 1, 2)
-    SELECT series_id, edition_id, position, sort_position, sort_position IS NULL,
-      title, content_key, last_read, finished FROM chapters;
+           min(first_title) AS title, min(file_key) AS content_key,
+           max(last_read) AS last_read, max(finished) AS finished,
+           max(manga) AS manga, min(card_unit) AS unit,
+           CASE WHEN max(disagree) THEN group_concat(DISTINCT unit_position)
+                WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) <= 1 AND
+                     count(DISTINCT unit_position) FILTER (
+                       WHERE unit = card_unit AND unit_key IS NULL) = 0
+                THEN min(unit_position) FILTER (WHERE unit = card_unit)
+                ELSE group_concat(DISTINCT unit_position) FILTER (WHERE unit = card_unit)
+           END AS unit_position,
+           CASE WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) = 1 AND
+                     count(DISTINCT unit_position) FILTER (
+                       WHERE unit = card_unit AND unit_key IS NULL) = 0
+                THEN min(unit_key) FILTER (WHERE unit = card_unit) END AS unit_key
+    FROM ranked_units GROUP BY 1, 2)
+    -- A series is a manga series when any of its files says Manga yes; there
+    -- each card stands on the shelf of its unit (RFD 24).
+    SELECT series_id, edition_id,
+      CASE WHEN series_manga THEN unit_position ELSE position END,
+      CASE WHEN series_manga THEN unit_key ELSE sort_position END,
+      CASE WHEN series_manga THEN unit_key ELSE sort_position END IS NULL,
+      title, content_key, last_read, finished,
+      CASE WHEN series_manga THEN coalesce(unit, 'other') END,
+      CASE WHEN NOT series_manga THEN 0 WHEN unit = 'volume' THEN 0
+        WHEN unit = 'chapter' THEN 1 ELSE 2 END
+    FROM (SELECT *, max(manga) OVER (PARTITION BY series_id) AS series_manga
+      FROM chapters);
+    -- A series that moved shows the spelling most of its member files give
+    -- for the identities it gained, then the first in code point order. Each
+    -- file counts once for each spelling its own assertion gives.
+    INSERT INTO series_moved_names
+    SELECT series_id, name FROM (
+      SELECT m.series_id, m.name, row_number() OVER (
+        PARTITION BY m.series_id ORDER BY count(DISTINCT m.file_key) DESC,
+          m.name) AS rank
+      FROM series_file_members m
+      WHERE m.identity IN (SELECT s.identity FROM series_parts p
+        JOIN series_gains s ON s.series_id = p.part_id
+        WHERE p.series_id = m.series_id)
+      GROUP BY m.series_id, m.name) WHERE rank = 1;
   ''');
   db.execute('''
     CREATE TEMP TABLE IF NOT EXISTS series_assignment (
@@ -1062,11 +1659,13 @@ void _reconcileSeries(Database db) {
         first_value(p.author) OVER chapter_order AS first_author,
         first_value(p.missing_author) OVER chapter_order AS first_missing_author,
         row_number() OVER (series ORDER BY c.last_read DESC,
-          c.missing_position, c.position_key, c.title, c.content_key, c.edition_id) AS cover_rank
+          c.unit_rank, c.missing_position, c.position_key, c.title, c.content_key,
+          c.edition_id) AS cover_rank
       FROM series_assignment a JOIN series_chapters c USING (series_id, edition_id)
       JOIN edition_pages p ON p.id = c.edition_id
       WINDOW series AS (PARTITION BY c.series_id), chapter_order AS (
-        series ORDER BY c.missing_position, c.position_key, c.title, c.content_key, c.edition_id)
+        series ORDER BY c.unit_rank, c.missing_position, c.position_key, c.title,
+          c.content_key, c.edition_id)
     ) SELECT r.series_id, n.name, r.edition_id, r.assigned,
         (SELECT count(*) FROM series_chapters c WHERE c.series_id = r.series_id),
         r.read_count, CAST(lower(n.name) AS BLOB), r.first_author, r.first_missing_author, r.shelf_recent
@@ -1076,6 +1675,34 @@ void _reconcileSeries(Database db) {
       SELECT p.id, p.title, p.author, p.missing_author, p.recent FROM edition_pages p
       WHERE NOT EXISTS (SELECT 1 FROM series_assignment a JOIN series_cards s
         ON s.id = a.series_id WHERE a.edition_id = p.id);
+    -- _Treat as one series_ (RFD 24): one series name and creators asserted
+    -- under two or more runs, no run counted as one, not merged yet. A book
+    -- the reader placed in a series does not count.
+    -- Creator-less series several books assert, unresolved until the reader
+    -- groups them, from each file's own assertion. A file the reader placed
+    -- in a series is not offered elsewhere, and one they took out of this
+    -- series does not count.
+    DELETE FROM series_group_offers;
+    INSERT INTO series_group_offers
+    SELECT e.identity, min(e.name), json_extract(e.identity, '\$[3]'),
+      count(DISTINCT e.edition_id), max(e.edition_id IN ($_adultEditionIds))
+    FROM series_file_evidence e LEFT JOIN series_aliases a USING (identity)
+    WHERE e.identity IS NOT NULL AND NOT $_resolvedEvidence
+      AND ${_assertionCounts('e')}
+    GROUP BY e.identity HAVING count(DISTINCT e.edition_id) >= 2;
+    DELETE FROM series_run_offers;
+    INSERT INTO series_run_offers
+    SELECT o.key_name, o.creators, min(o.name), count(DISTINCT o.run),
+      count(DISTINCT o.edition_id), max(o.edition_id IN ($_adultEditionIds))
+    FROM (SELECT json_extract(e.identity, '\$[1]') AS key_name,
+        json(json_extract(e.identity, '\$[2]')) AS creators,
+        json_extract(e.identity, '\$[3]') AS run, e.name, e.edition_id
+      FROM series_file_evidence e
+      WHERE e.identity IS NOT NULL AND ${_assertionCounts('e')})
+      AS o
+    WHERE NOT EXISTS (SELECT 1 FROM series_runs_merged m
+      WHERE m.name = o.key_name AND json(m.creators) = o.creators)
+    GROUP BY o.key_name, o.creators HAVING count(DISTINCT o.run) >= 2;
     UPDATE series_generation SET value = (SELECT generation FROM edition_page_state);
   ''');
   // Match the edition shelf's UTF-16 sort keys, including non-ASCII names.

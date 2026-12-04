@@ -52,9 +52,45 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesUngroupAction => 'Ungroup';
 
   @override
+  String get librarySeriesTreatAsOneAction => 'Treat as one series';
+
+  @override
+  String librarySeriesCandidateRunsBooks(int runs, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count books',
+      one: '1 book',
+    );
+    return '$runs volumes · $_temp0';
+  }
+
+  @override
+  String get librarySeriesUseSourceMetadata => 'Use source metadata';
+
+  @override
   String librarySeriesPosition(String number) {
     return 'Book $number';
   }
+
+  @override
+  String librarySeriesVolumePosition(String number) {
+    return 'Volume $number';
+  }
+
+  @override
+  String librarySeriesChapterPosition(String number) {
+    return 'Chapter $number';
+  }
+
+  @override
+  String get librarySeriesVolumesShelf => 'Volumes';
+
+  @override
+  String get librarySeriesChaptersShelf => 'Chapters';
+
+  @override
+  String get librarySeriesOtherShelf => 'Other';
 
   @override
   String get librarySelectAction => 'Select';

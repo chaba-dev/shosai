@@ -10,6 +10,19 @@ final class LibrarySeriesAccepted extends LibraryMessage {
   final SeriesCandidate candidate;
 }
 
+/// The reader treats the runs of one series name as one series (RFD 24).
+final class LibrarySeriesRunsMerged extends LibraryMessage {
+  const LibrarySeriesRunsMerged(this.candidate);
+  final SeriesCandidate candidate;
+}
+
+/// The reader undoes a series' move onto the Manga reading of Volume, or
+/// _Treat as one series_, with _Use source metadata_ (RFD 24).
+final class LibrarySeriesSourceRestored extends LibraryMessage {
+  const LibrarySeriesSourceRestored(this.series);
+  final SeriesSummary series;
+}
+
 /// The reader undoes an accepted series; its books return to the shelf.
 final class LibrarySeriesUngrouped extends LibraryMessage {
   const LibrarySeriesUngrouped(this.series);
@@ -316,6 +329,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.editions,
     this.series = const {},
     this.chapterPositions = const {},
+    this.chapterUnits = const {},
     this.seriesCandidates = const [],
     this.editionSnapshot,
     this.listings = const {},
@@ -336,6 +350,7 @@ final class _LibraryLoaded extends LibraryMessage {
   final List<BookEdition>? editions;
   final Map<String, SeriesSummary> series;
   final Map<String, String> chapterPositions;
+  final Map<String, SeriesUnit> chapterUnits;
   final List<SeriesCandidate> seriesCandidates;
   final String? editionSnapshot;
   final Map<String, int> listings;
