@@ -29,6 +29,7 @@ final class SourcePreview {
     this.hasCover = false,
     this.comicPreview = 0,
     this.protection = BookProtection.none,
+    this.mangaPending = false,
   });
 
   final BookProtection protection;
@@ -37,6 +38,14 @@ final class SourcePreview {
   final bool hasCover;
   // 0: legacy/other format, 1: ComicInfo read, 2: cover attempted too.
   final int comicPreview;
+
+  /// A ZIP comic previewed before ComicInfo's Manga field was kept, whose
+  /// saved ComicInfo has Volume: only there can Manga change its series
+  /// (RFD 24), so its directory and ComicInfo are read again, without the
+  /// cover. A RAR preview fetches the whole archive and is never read again
+  /// for this.
+  final bool mangaPending;
+
   bool get coverPending =>
       comicPreview == 1 && !hasCover && protection == BookProtection.none;
 }
@@ -152,7 +161,8 @@ final class LibraryLocations {
           WHERE p.location_id = f.location_id AND p.locator_key = f.locator_key
             AND p.size IS f.size AND p.revision IS f.revision
             AND (p.comic_preview != 0 OR (lower(f.name) NOT LIKE '%.cbz'
-              AND lower(f.name) NOT LIKE '%.cbr')))
+              AND lower(f.name) NOT LIKE '%.cbr'))
+            AND NOT ($_mangaPendingOf))
         ${after == null ? '' : 'AND (f.location_id, f.locator_key) > (?, ?)'}
       ORDER BY f.location_id, f.locator_key LIMIT 50''',
         [
@@ -208,8 +218,9 @@ final class LibraryLocations {
   }) => _store.read(
     (db) => {
       for (final row in db.select(
-        '''SELECT location_id, locator_key, title, author, cover IS NOT NULL, protection, comic_preview
-           FROM library_source_previews
+        '''SELECT location_id, locator_key, title, author, cover IS NOT NULL, protection, comic_preview,
+             $_mangaPendingOf
+           FROM library_source_previews p
            ${locators == null ? '' : '''WHERE (location_id, locator_key) IN (
              SELECT json_extract(value, '\$[0]'), json_extract(value, '\$[1]')
              FROM json_each(?))'''}''',
@@ -230,6 +241,7 @@ final class LibraryLocations {
           hasCover: row.columnAt(4) == 1,
           protection: BookProtection.values.byName(row.columnAt(5) as String),
           comicPreview: row.columnAt(6) as int,
+          mangaPending: row.columnAt(7) == 1,
         ),
     },
   );
@@ -1439,6 +1451,14 @@ void _connectionFailure(
     );
   }
 }
+
+/// [SourcePreview.mangaPending] of the library_source_previews row `p`.
+const _mangaPendingOf = '''p.comic_preview != 0
+  AND p.publication_metadata ->> '\$.volume' IS NOT NULL
+  AND p.publication_metadata ->> '\$.comic_manga' IS NULL
+  AND EXISTS (SELECT 1 FROM library_source_files z
+    WHERE z.location_id = p.location_id AND z.locator_key = p.locator_key
+      AND lower(z.name) LIKE '%.cbz')''';
 
 bool _hasGeneration(Database db, String id, int generation) => db
     .select(

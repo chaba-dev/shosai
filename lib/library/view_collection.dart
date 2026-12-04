@@ -740,6 +740,11 @@ class _SeriesCandidates extends StatelessWidget {
                             ).copyWith(color: palette.ink),
                           ),
                           Text(switch (candidate.run) {
+                            _ when candidate.mergesRuns =>
+                              l10n.librarySeriesCandidateRunsBooks(
+                                candidate.runCount,
+                                candidate.bookCount,
+                              ),
                             final String run =>
                               l10n.librarySeriesCandidateRunBooks(
                                 run,
@@ -755,7 +760,11 @@ class _SeriesCandidates extends StatelessWidget {
                     ShadButton.outline(
                       height: shosaiShadButtonHeight(context),
                       onPressed: enabled ? () => accept(candidate) : null,
-                      child: Text(l10n.librarySeriesGroupAction),
+                      child: Text(
+                        candidate.mergesRuns
+                            ? l10n.librarySeriesTreatAsOneAction
+                            : l10n.librarySeriesGroupAction,
+                      ),
                     ),
                   ],
                 ),

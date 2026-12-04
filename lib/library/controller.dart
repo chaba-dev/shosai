@@ -558,6 +558,16 @@ class LibraryController implements Listenable {
         );
       case LibrarySeriesUngrouped(:final series):
         _decideSeries(message, (editions) => editions.ungroupSeries(series.id));
+      case LibrarySeriesRunsMerged(:final candidate):
+        _decideSeries(
+          message,
+          (editions) => editions.treatAsOneSeries(candidate.id),
+        );
+      case LibrarySeriesSourceRestored(:final series):
+        _decideSeries(
+          message,
+          (editions) => editions.useSourceMetadata(series.id),
+        );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
         // A superseded decision only releases its effect.
         if (!_ownsAdapter(message.revision)) {
@@ -595,6 +605,10 @@ class LibraryController implements Listenable {
             _ungroupedSeries = series.id;
             _showSeries(null);
           case LibrarySeriesMergeRequested(:final series)
+              when error == null && active?.id == series.id:
+            _showSeries(null);
+          // Its parts separate again, so the open view returns to All books.
+          case LibrarySeriesSourceRestored(:final series)
               when error == null && active?.id == series.id:
             _showSeries(null);
           case LibrarySeriesRemoveRequested() || LibrarySeriesAddRequested()

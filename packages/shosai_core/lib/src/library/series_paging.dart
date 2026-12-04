@@ -11,6 +11,7 @@ final class SeriesSummary {
     this.finishedCount, {
     this.accepted = false,
     this.moved = false,
+    this.runsMerged = false,
   });
 
   final String id;
@@ -27,6 +28,10 @@ final class SeriesSummary {
   /// its books name now, or became one with a series that did.
   /// [SeriesCorrections.useSourceMetadata] moves it back.
   final bool moved;
+
+  /// The reader treated the runs of this series' name as one series;
+  /// [SeriesCorrections.useSourceMetadata] separates them again.
+  final bool runsMerged;
 }
 
 String? _seriesText(String value) {
@@ -96,7 +101,13 @@ String? _comicIdentity(
 const seriesCandidateLimit = 20;
 
 final class SeriesCandidate {
-  const SeriesCandidate(this.id, this.name, this.run, this.bookCount);
+  const SeriesCandidate(
+    this.id,
+    this.name,
+    this.run,
+    this.bookCount, {
+    this.runCount = 0,
+  });
 
   final String id;
   final String name;
@@ -105,6 +116,14 @@ final class SeriesCandidate {
   /// null when the books assert none.
   final String? run;
   final int bookCount;
+
+  /// For _Treat as one series_ (RFD 24): how many runs the books assert under
+  /// one name and creators, no run counted as one. Zero for a creator-less
+  /// name to group; [LibraryEditions.treatAsOneSeries] takes the others.
+  final int runCount;
+
+  /// Whether this offers _Treat as one series_ rather than grouping.
+  bool get mergesRuns => runCount > 0;
 }
 
 /// A series the reader may add books to or merge into. [author] and [run]
@@ -331,7 +350,9 @@ extension SeriesCorrections on LibraryEditions {
       ))
         row.columnAt(0) as String,
     ];
-    if (parts.isEmpty) {
+    // _Treat as one series_ for this series' name and creators is undone too.
+    final merged = _runsMergeOf(db, series);
+    if (parts.isEmpty && merged == null) {
       throw const CoreException.notFound('Series not found.');
     }
     final now = DateTime.now().toUtc().toIso8601String();
@@ -341,6 +362,60 @@ extension SeriesCorrections on LibraryEditions {
         [part, now],
       );
     }
+    if (merged case (final name, final creators)) {
+      final row = db.select(
+        'DELETE FROM series_runs_merged WHERE name = ? AND creators = ? '
+        'RETURNING accepted',
+        [name, creators],
+      ).single;
+      if (row.columnAt(0) == 1) {
+        db.execute('DELETE FROM series_accepted WHERE identity = ?', [
+          jsonEncode(['comicinfo', name, jsonDecode(creators), '']),
+        ]);
+      }
+      _rederiveName(db, name, creators);
+    }
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
+
+  /// _Treat as one series_ (RFD 24) for the books [candidateId], a
+  /// [SeriesCandidate.mergesRuns] candidate, names: for that series name and
+  /// creators the run is left out and Volume is read as the collected volume,
+  /// for later files too. Creator-less books are grouped as one series as
+  /// well. It survives rescans; [useSourceMetadata] undoes it.
+  Future<void> treatAsOneSeries(String candidateId) => _store.transaction((db) {
+    if (!candidateId.startsWith(_runsPrefix)) {
+      throw const CoreException.invalidRequest('Not a runs candidate.');
+    }
+    final [name as String, creators as List] =
+        jsonDecode(candidateId.substring(_runsPrefix.length)) as List;
+    final encoded = jsonEncode(creators);
+    if (db
+        .select(
+          '''SELECT 1 FROM series_evidence WHERE json_extract(identity, '\$[1]') = ?
+      AND json(json_extract(identity, '\$[2]')) = json(?) LIMIT 1''',
+          [name, encoded],
+        )
+        .isEmpty) {
+      throw const CoreException.notFound('Series not found.');
+    }
+    final runless = jsonEncode(['comicinfo', name, creators, '']);
+    final accept =
+        creators.isEmpty &&
+        db.select('SELECT 1 FROM series_accepted WHERE identity = ?', [
+          runless,
+        ]).isEmpty;
+    db.execute(
+      'INSERT INTO series_runs_merged VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+      [name, encoded, accept ? 1 : 0],
+    );
+    if (accept) {
+      db.execute('INSERT INTO series_accepted VALUES (?, ?)', [
+        runless,
+        DateTime.now().toUtc().toIso8601String(),
+      ]);
+    }
+    _rederiveName(db, name, encoded);
     db.execute('UPDATE edition_page_state SET generation = generation + 1');
   });
 
@@ -358,7 +433,8 @@ extension SeriesCorrections on LibraryEditions {
           SELECT n.id, n.name, count(*) AS members, sum(c.finished) AS finished,
             (n.id IN (SELECT identity FROM series_accepted) OR n.id GLOB 'manual:*')
               AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted,
-            n.id IN (SELECT series_id FROM series_parts) AS moved
+            n.id IN (SELECT series_id FROM series_parts) AS moved,
+            $_runsMergedSql AS runs_merged
           FROM names n JOIN series_chapters c ON c.series_id = n.id
           ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
           GROUP BY n.id ORDER BY members DESC, n.name, n.id LIMIT 1''',
@@ -375,6 +451,7 @@ extension SeriesCorrections on LibraryEditions {
           row['finished'] as int,
           accepted: row['accepted'] == 1,
           moved: row['moved'] == 1,
+          runsMerged: row['runs_merged'] == 1,
         );
       });
 
@@ -936,6 +1013,76 @@ const _seriesDecisions =
       ORDER BY decided DESC, removed DESC) AS latest FROM ($_correctedEditions))
   WHERE latest = 1''';
 
+const _runsPrefix = 'runs:';
+
+/// Whether the series `n.id` is a ComicInfo series whose name and creators
+/// the reader treated as one series.
+const _runsMergedSql = """(n.id GLOB '[[]*' AND EXISTS (
+  SELECT 1 FROM series_runs_merged m
+  WHERE m.name = json_extract(n.id, '\$[1]')
+    AND json(m.creators) = json(json_extract(n.id, '\$[2]'))))""";
+
+/// The merged name and creators, as series_runs_merged keeps them, that
+/// [series] belongs to, or null.
+(String, String)? _runsMergeOf(Database db, String series) {
+  if (_readerNamed(series)) return null;
+  final [_, name as String, creators as List, _] = jsonDecode(series) as List;
+  final row = db.select(
+    'SELECT creators FROM series_runs_merged '
+    'WHERE name = ? AND json(creators) = json(?)',
+    [name, jsonEncode(creators)],
+  ).firstOrNull;
+  return row == null ? null : (name, row.columnAt(0) as String);
+}
+
+/// Derive again the series evidence and Numbers of the editions asserting
+/// [name] under [creators], as the reader's choice to merge its runs changes
+/// how their Volume is read.
+void _rederiveName(Database db, String name, String creators) {
+  _rederiveEditions(db, [
+    for (final row in db.select(
+      """SELECT DISTINCT edition_id FROM series_evidence
+      WHERE json_extract(identity, '\$[1]') = ?
+        AND json(json_extract(identity, '\$[2]')) = json(?)""",
+      [name, creators],
+    ))
+      row.columnAt(0) as String,
+  ]);
+}
+
+/// Derive again the series evidence and Numbers of [ids] from their stored
+/// edition rows.
+void _rederiveEditions(Database db, List<String> ids) {
+  final encoded = jsonEncode(ids);
+  db.execute(
+    'DELETE FROM series_evidence WHERE edition_id IN (SELECT value FROM json_each(?))',
+    [encoded],
+  );
+  db.execute(
+    'DELETE FROM edition_numbers WHERE edition_id IN (SELECT value FROM json_each(?))',
+    [encoded],
+  );
+  final numbers = db.prepare(_insertEditionNumbers);
+  final mergedRuns = _mergedRuns(db);
+  try {
+    for (final row in db.select(
+      'SELECT payload FROM edition_pages WHERE id IN (SELECT value FROM json_each(?))',
+      [encoded],
+    )) {
+      final edition = _decodeEdition(row.columnAt(0) as String);
+      _saveSeriesEvidence(
+        db,
+        edition,
+        _normalized(edition.displayFile.title),
+        mergedRuns,
+      );
+      _saveEditionNumbers(numbers, edition, mergedRuns);
+    }
+  } finally {
+    numbers.close();
+  }
+}
+
 /// Each series' display name: the reader's own name for a series they named,
 /// else the first name its own books assert, else the name kept for it, else
 /// the first name a series merged into it asserts. Covers the series that
@@ -969,21 +1116,13 @@ List<SeriesCandidate> _seriesCandidates(
   String? hidden,
   required List<String> offered,
 }) => [
+  ..._runCandidates(db, hidden: hidden, offered: offered),
   for (final row in db.select(
     '''
-    SELECT e.identity, min(e.name) AS name,
-      json_extract(e.identity, '\$[3]') AS run, count(DISTINCT e.edition_id) AS books
-    FROM series_evidence e LEFT JOIN series_aliases a USING (identity)
-    WHERE NOT $_resolvedEvidence
-      -- A book the reader placed in a series is not offered elsewhere, and
-      -- one they took out of this series does not count towards it.
-      AND NOT EXISTS (SELECT 1 FROM ($_seriesDecisions) d
-        WHERE d.edition_id = e.edition_id
-          AND (d.removed = 0 OR d.series_id = e.identity))
-    ${hidden == null ? '' : 'AND e.identity NOT IN (SELECT identity FROM series_evidence WHERE edition_id IN ($hidden))'}
-    GROUP BY e.identity HAVING books >= 2
-    ORDER BY e.identity IN (SELECT value FROM json_each(?)) DESC,
-      books DESC, name, e.identity LIMIT $seriesCandidateLimit''',
+    SELECT identity, name, run, books FROM series_group_offers
+    ${hidden == null ? '' : 'WHERE adult = 0'}
+    ORDER BY identity IN (SELECT value FROM json_each(?)) DESC,
+      books DESC, name, identity LIMIT $seriesCandidateLimit''',
     [jsonEncode(offered)],
   ))
     SeriesCandidate(
@@ -994,6 +1133,29 @@ List<SeriesCandidate> _seriesCandidates(
         final run => run,
       },
       row['books'] as int,
+    ),
+];
+
+/// _Treat as one series_ (RFD 24): one series name and creators asserted
+/// under two or more runs, no run counted as one, not merged yet. A book the
+/// reader placed in a series does not count; a name with a book the shelf
+/// hides is not offered.
+List<SeriesCandidate> _runCandidates(
+  Database db, {
+  String? hidden,
+  required List<String> offered,
+}) => [
+  for (final row in db.select('''
+    SELECT key_name, creators, name, runs, books FROM series_run_offers
+    ${hidden == null ? '' : 'WHERE adult = 0'}
+    ORDER BY books DESC, name, key_name, creators
+    LIMIT $seriesCandidateLimit'''))
+    SeriesCandidate(
+      '$_runsPrefix${jsonEncode([row['key_name'], jsonDecode(row['creators'] as String)])}',
+      row['name'] as String,
+      null,
+      row['books'] as int,
+      runCount: row['runs'] as int,
     ),
 ];
 
@@ -1372,6 +1534,34 @@ void _reconcileSeries(Database db) {
       SELECT p.id, p.title, p.author, p.missing_author, p.recent FROM edition_pages p
       WHERE NOT EXISTS (SELECT 1 FROM series_assignment a JOIN series_cards s
         ON s.id = a.series_id WHERE a.edition_id = p.id);
+    -- _Treat as one series_ (RFD 24): one series name and creators asserted
+    -- under two or more runs, no run counted as one, not merged yet. A book
+    -- the reader placed in a series does not count.
+    -- Creator-less series several books assert, unresolved until the reader
+    -- groups them. A book the reader placed in a series is not offered
+    -- elsewhere, and one they took out of this series does not count.
+    DELETE FROM series_group_offers;
+    INSERT INTO series_group_offers
+    SELECT e.identity, min(e.name), json_extract(e.identity, '\$[3]'),
+      count(DISTINCT e.edition_id), max(e.edition_id IN ($_adultEditionIds))
+    FROM series_evidence e LEFT JOIN series_aliases a USING (identity)
+    WHERE NOT $_resolvedEvidence
+      AND NOT EXISTS (SELECT 1 FROM series_corrected d
+        WHERE d.edition_id = e.edition_id
+          AND (d.removed = 0 OR d.series_id = e.identity))
+    GROUP BY e.identity HAVING count(DISTINCT e.edition_id) >= 2;
+    DELETE FROM series_run_offers;
+    INSERT INTO series_run_offers
+    SELECT key_name, creators, min(name), count(DISTINCT run),
+      count(DISTINCT edition_id), max(edition_id IN ($_adultEditionIds))
+    FROM (SELECT json_extract(e.identity, '\$[1]') AS key_name,
+        json(json_extract(e.identity, '\$[2]')) AS creators,
+        json_extract(e.identity, '\$[3]') AS run, e.name, e.edition_id
+      FROM series_evidence e
+      WHERE e.edition_id NOT IN (SELECT edition_id FROM series_placed))
+    WHERE NOT EXISTS (SELECT 1 FROM series_runs_merged m
+      WHERE m.name = key_name AND json(m.creators) = creators)
+    GROUP BY key_name, creators HAVING count(DISTINCT run) >= 2;
     UPDATE series_generation SET value = (SELECT generation FROM edition_page_state);
   ''');
   // Match the edition shelf's UTF-16 sort keys, including non-ASCII names.

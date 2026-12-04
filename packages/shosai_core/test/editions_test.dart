@@ -389,17 +389,23 @@ void main() {
       expect(before.series.values.map((s) => s.memberCount), [2]);
       expect(before.editions, hasLength(6));
       // Runs of one name are told apart before the durable choice.
-      expect(before.seriesCandidates.map((c) => (c.name, c.run, c.bookCount)), [
-        ('ナルト NARUTO', null, 3),
-        ('ナルト NARUTO', '2', 2),
-      ]);
-      final candidate = before.seriesCandidates.first;
+      // Treat as one series is offered for these runs too; this test is about
+      // grouping.
+      expect(
+        before.seriesCandidates
+            .where((c) => !c.mergesRuns)
+            .map((c) => (c.name, c.run, c.bookCount)),
+        [('ナルト NARUTO', null, 3), ('ナルト NARUTO', '2', 2)],
+      );
+      final candidate = before.seriesCandidates
+          .where((c) => !c.mergesRuns)
+          .first;
       expect(
         (await shelf.page(
           sources: [],
           groupSeries: true,
           offset: 1,
-        )).seriesCandidates,
+        )).seriesCandidates.where((c) => !c.mergesRuns),
         isEmpty,
       );
 
@@ -410,7 +416,10 @@ void main() {
       // A rebuild of the derived tables keeps the decision.
       await t.execute('UPDATE edition_page_state SET dirty = 1');
       final after = await other.page(sources: [], groupSeries: true);
-      expect(after.seriesCandidates.map((c) => c.run), ['2']);
+      expect(
+        after.seriesCandidates.where((c) => !c.mergesRuns).map((c) => c.run),
+        ['2'],
+      );
       expect(
         {
           for (final s in after.series.values)
@@ -426,7 +435,7 @@ void main() {
         seriesId: candidate.id,
       );
       expect(chapters.chapterPositions.values, ['2', '10', '466.0']);
-      expect(chapters.seriesCandidates, isEmpty);
+      expect(chapters.seriesCandidates.where((c) => !c.mergesRuns), isEmpty);
       // Accepting again, or accepting a creatored series, changes nothing.
       await other.acceptSeries(candidate.id);
       await other.acceptSeries(before.series.values.single.id);
@@ -456,10 +465,15 @@ void main() {
       final ungrouped = await other.page(sources: [], groupSeries: true);
       expect(ungrouped.series.values.map((s) => s.memberCount), [2]);
       expect(ungrouped.editions, hasLength(7));
-      expect(ungrouped.seriesCandidates.map((c) => (c.id, c.bookCount)), [
-        (candidate.id, 4),
-        (before.seriesCandidates.last.id, 2),
-      ]);
+      expect(
+        ungrouped.seriesCandidates
+            .where((c) => !c.mergesRuns)
+            .map((c) => (c.id, c.bookCount)),
+        [
+          (candidate.id, 4),
+          (before.seriesCandidates.where((c) => !c.mergesRuns).last.id, 2),
+        ],
+      );
       await expectLater(
         other.ungroupSeries(before.series.values.single.id),
         throwsA(isA<CoreException>()),
@@ -473,11 +487,11 @@ void main() {
       final runs = (await other.page(
         sources: [],
         groupSeries: true,
-      )).seriesCandidates;
+      )).seriesCandidates.where((c) => !c.mergesRuns);
       expect(runs.map((c) => c.run), ['2', '3']);
       await other.aliasSeries(runs.last.id, runs.first.id);
       final aliased = await other.page(sources: [], groupSeries: true);
-      expect(aliased.seriesCandidates, isEmpty);
+      expect(aliased.seriesCandidates.where((c) => !c.mergesRuns), isEmpty);
       expect(
         aliased.series.values
             .singleWhere((s) => s.id == runs.first.id)
@@ -888,7 +902,7 @@ void main() {
       final candidates = (await shelf.page(
         sources: [],
         groupSeries: true,
-      )).seriesCandidates;
+      )).seriesCandidates.where((c) => !c.mergesRuns).toList();
       expect(candidates.map((c) => c.run), ['1', '2']);
       for (final c in candidates) {
         await shelf.acceptSeries(c.id);
@@ -937,6 +951,76 @@ void main() {
         (await shelf.seriesOf(await editionOf(epub)))?.id,
         await seriesId('Star'),
       );
+    });
+
+    test('Treat as one series merges the runs of one name, later files join, '
+        'and Use source metadata separates them', () async {
+      await comic('Star v1', volume: '1');
+      await comic('Star v1 b', volume: '1');
+      await comic('Star v2', volume: '2');
+      await comic('Star v2 b', volume: '2');
+      await comic('Star 1', number: '1');
+      await comic('Star 2', number: '2');
+      // Another creator's namesake is a separate offer, or none.
+      await comic('Other v1', volume: '1', author: 'Bo Tan');
+      expect(await counts(), [(2, false), (2, false), (2, false)]);
+      final offered = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.where((c) => c.mergesRuns).toList();
+      expect(offered.map((c) => (c.name, c.runCount, c.bookCount)), [
+        ('Star', 3, 6),
+      ]);
+      await shelf.treatAsOneSeries(offered.single.id);
+      var page = await shelf.page(sources: [], groupSeries: true);
+      expect(page.seriesCandidates.where((c) => c.mergesRuns), isEmpty);
+      final merged = page.series.values.single;
+      expect(
+        (merged.name, merged.memberCount, merged.runsMerged),
+        ('Star', 6, true),
+      );
+      // Volume is read as the collected volume in the merged series.
+      page = await shelf.page(sources: [], seriesId: merged.id);
+      expect(
+        [for (final e in page.editions) page.chapterUnits[e.id]],
+        [
+          SeriesUnit.volume,
+          SeriesUnit.volume,
+          SeriesUnit.volume,
+          SeriesUnit.volume,
+          SeriesUnit.chapter,
+          SeriesUnit.chapter,
+        ],
+      );
+      // A later file of another Volume joins without asking.
+      final later = await comic('Star v3', volume: '3');
+      expect(await counts(), [(7, false)]);
+      expect((await shelf.seriesOf(await editionOf(later)))?.id, merged.id);
+      await shelf.useSourceMetadata(merged.id);
+      expect(await counts(), [(2, false), (2, false), (2, false)]);
+      expect(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.where((c) => c.mergesRuns).map((c) => c.runCount),
+        [4],
+      );
+    });
+
+    test('Treat as one series also groups a creator-less name', () async {
+      await comic('Star v1', volume: '1', author: '');
+      await comic('Star v2', volume: '2', author: '');
+      await comic('Star 1', number: '1', author: '');
+      final runs = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.singleWhere((c) => c.mergesRuns);
+      expect(runs.runCount, 3);
+      await shelf.treatAsOneSeries(runs.id);
+      expect(await counts(), [(3, false)]);
+      await shelf.useSourceMetadata(await seriesId('Star'));
+      // Undoing it ungroups what the same tap grouped.
+      expect(await counts(), isEmpty);
     });
 
     test('a moved series shows the spelling most of its files give', () async {

@@ -216,6 +216,107 @@ void main() {
     },
   );
 
+  test('a ZIP comic previewed before Manga was kept, with Volume, is read '
+      'again for its listed bytes and keeps its cover', () async {
+    final t = await TempLibrary.create();
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('cloud', 'Cloud');
+    // Provider ids, as Dropbox lists them: the name gives the format.
+    LocationEntry entry(String key, String name, {String revision = 'r1'}) =>
+        LocationEntry(
+          key: key,
+          name: name,
+          isDirectory: false,
+          size: 40,
+          revision: revision,
+        );
+    final volume = entry('id:volume', 'Moon v1.cbz');
+    final chapter = entry('id:chapter', 'Moon 2.cbz');
+    final rar = entry('id:rar', 'Moon v2.cbr');
+    final known = entry('id:known', 'Moon v3.cbz');
+    await locations.scan('cloud', generation, [volume, chapter, rar, known]);
+    BookMetadata comic({String? volume, String? number, bool? manga}) =>
+        BookMetadata(
+          cover: Uint8List.fromList([1, 2, 3]),
+          publication: PublicationMetadata(
+            comicSeries: 'Moon',
+            volume: volume,
+            comicNumber: number,
+            comicManga: manga,
+            comicInspected: true,
+          ),
+        );
+    Future<void> save(LocationEntry e, BookMetadata m) async => expect(
+      await locations.savePreview('cloud', generation, e, m, comicPreview: 2),
+      isNotNull,
+    );
+    await save(volume, comic(volume: '1'));
+    await save(chapter, comic(number: '2'));
+    await save(rar, comic(volume: '2'));
+    await save(known, comic(volume: '3', manga: true));
+    Future<Set<String>> pending() async => {
+      for (final MapEntry(:key, :value) in (await locations.previews()).entries)
+        if (value.mangaPending) key.key,
+    };
+    Future<Set<String>> unpreviewed() async => {
+      for (final l in await locations.unpreviewedFiles(['cloud'])) l.key,
+    };
+    expect(await pending(), {'id:volume'});
+    expect(await unpreviewed(), {'id:volume'});
+
+    // An answer for bytes listed differently since is discarded.
+    await locations.scan('cloud', generation, [
+      entry('id:volume', 'Moon v1.cbz', revision: 'r2'),
+      chapter,
+      rar,
+      known,
+    ]);
+    expect(
+      await locations.savePreview(
+        'cloud',
+        generation,
+        volume,
+        BookMetadata(
+          publication: PublicationMetadata(
+            comicSeries: 'Moon',
+            volume: '1',
+            comicManga: true,
+            comicInspected: true,
+          ),
+        ),
+        comicPreview: 1,
+      ),
+      isNull,
+    );
+
+    // The reread of the listed bytes, without the cover, keeps the cover.
+    final listed = entry('id:volume', 'Moon v1.cbz', revision: 'r2');
+    await save(listed, comic(volume: '1'));
+    expect(
+      await locations.savePreview(
+        'cloud',
+        generation,
+        listed,
+        BookMetadata(
+          publication: PublicationMetadata(
+            comicSeries: 'Moon',
+            volume: '1',
+            comicManga: true,
+            comicInspected: true,
+          ),
+        ),
+        comicPreview: 1,
+      ),
+      isNotNull,
+    );
+    expect(await pending(), isEmpty);
+    expect(await unpreviewed(), isEmpty);
+    expect(
+      await locations.previewCover((locationId: 'cloud', key: 'id:volume')),
+      [1, 2, 3],
+    );
+  });
+
   group('preview ranges', () {
     final bytes = Uint8List.fromList(List.generate(10000, (i) => i % 251));
 

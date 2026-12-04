@@ -493,11 +493,15 @@ void main() {
 
       // Before the tap the chapters are separate books.
       expect(model().series, isEmpty);
-      expect(model().seriesCandidates.map((c) => (c.run, c.bookCount)), [
-        (null, 4),
-        ('2', 2),
-      ]);
+      // The name is asserted under two runs, so Treat as one series is
+      // offered above the grouping rows (RFD 24).
+      expect(
+        model().seriesCandidates.map((c) => (c.run, c.runCount, c.bookCount)),
+        [(null, 2, 6), (null, 0, 4), ('2', 0, 2)],
+      );
       expect(find.text('Volume 2 · 2 books'), findsOneWidget);
+      expect(find.text('2 volumes · 6 books'), findsOneWidget);
+      expect(find.text('Treat as one series'), findsOneWidget);
       expect(
         find.descendant(of: find.byType(Row), matching: find.text('終末のハーレム')),
         findsWidgets,
@@ -512,7 +516,10 @@ void main() {
         await tester.pump();
       });
       await waitForModel(() => model().series.isNotEmpty && !model().busy);
-      expect(model().seriesCandidates.map((c) => c.run), ['2']);
+      expect(model().seriesCandidates.map((c) => (c.run, c.runCount)), [
+        (null, 2),
+        ('2', 0),
+      ]);
       expect(model().series.values.single.memberCount, 4);
       expect(group, findsOneWidget);
       expect(find.text('0 of 4 read'), findsOneWidget);
@@ -568,10 +575,12 @@ void main() {
             !model().busy,
       );
       expect(model().series, isEmpty);
-      expect(model().seriesCandidates.map((c) => (c.run, c.bookCount)), [
-        (null, 4),
-        ('2', 2),
-      ]);
+      // The name is asserted under two runs, so Treat as one series is
+      // offered above the grouping rows (RFD 24).
+      expect(
+        model().seriesCandidates.map((c) => (c.run, c.runCount, c.bookCount)),
+        [(null, 2, 6), (null, 0, 4), ('2', 0, 2)],
+      );
       expect(ungroup, findsNothing);
       expect(retry, findsNothing);
       expect(model().error, isNull);

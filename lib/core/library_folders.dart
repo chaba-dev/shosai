@@ -69,7 +69,8 @@ final class LibrarySourceFile {
   bool get previewable =>
       failure == null &&
       format != null &&
-      (preview == null || (_comic && preview!.comicPreview == 0));
+      (preview == null ||
+          (_comic && (preview!.comicPreview == 0 || preview!.mangaPending)));
 
   bool get _comic => format == BookFormat.cbz || format == BookFormat.cbr;
 

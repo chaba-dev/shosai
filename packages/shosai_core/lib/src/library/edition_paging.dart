@@ -184,7 +184,8 @@ EditionPage _indexedPage(
         (s.id IN (SELECT identity FROM series_accepted)
           OR s.id GLOB 'manual:*')
           AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted,
-        s.id IN (SELECT series_id FROM series_parts) AS moved
+        s.id IN (SELECT series_id FROM series_parts) AS moved,
+        ${_runsMergedSql.replaceAll('n.id', 's.id')} AS runs_merged
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
       ORDER BY v.${order.replaceAll(', ', ', v.')}''',
@@ -206,6 +207,7 @@ EditionPage _indexedPage(
         row['finished'] as int,
         accepted: row['accepted'] == 1,
         moved: row['moved'] == 1,
+        runsMerged: row['runs_merged'] == 1,
       );
     } else {
       // A card shows its representative only; possible matches are looked up
@@ -541,23 +543,10 @@ bool _rederiveSeriesEvidence(Database db, {required bool rebuilt}) {
       .isNotEmpty;
   if (!pending) return false;
   if (!rebuilt) {
-    db.execute('DELETE FROM series_evidence; DELETE FROM edition_numbers;');
-    final numbers = db.prepare(_insertEditionNumbers);
-    final mergedRuns = _mergedRuns(db);
-    try {
-      for (final row in db.select('SELECT payload FROM edition_pages')) {
-        final edition = _decodeEdition(row['payload'] as String);
-        _saveSeriesEvidence(
-          db,
-          edition,
-          _normalized(edition.displayFile.title),
-          mergedRuns,
-        );
-        _saveEditionNumbers(numbers, edition, mergedRuns);
-      }
-    } finally {
-      numbers.close();
-    }
+    _rederiveEditions(db, [
+      for (final row in db.select('SELECT id FROM edition_pages'))
+        row.columnAt(0) as String,
+    ]);
   }
   db.execute('DELETE FROM series_evidence_pending');
   return true;

@@ -17,6 +17,12 @@
   },
   "librarySeriesGroupAction": "Group as series",
   "librarySeriesUngroupAction": "Ungroup",
+  "librarySeriesTreatAsOneAction": "Treat as one series",
+  "@librarySeriesTreatAsOneAction": {"description": "Merges the runs of one series name, told apart only by ComicInfo Volume, into one series."},
+  "librarySeriesCandidateRunsBooks": "{runs} volumes · {count, plural, =1{1 book} other{{count} books}}",
+  "@librarySeriesCandidateRunsBooks": {"description": "A series name asserted under several ComicInfo Volume values: how many, and its book count.", "placeholders": {"runs": {"type": "int"}, "count": {"type": "int"}}},
+  "librarySeriesUseSourceMetadata": "Use source metadata",
+  "@librarySeriesUseSourceMetadata": {"description": "Undoes how the library regrouped a series and groups its books by their own metadata again."},
   "librarySeriesPosition": "Book {number}",
   "@librarySeriesPosition": {
     "placeholders": {"number": {"type": "String"}}

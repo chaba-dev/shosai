@@ -908,6 +908,20 @@ CREATE INDEX series_gains_identity ON series_gains(identity);
 CREATE TABLE series_parts (part_id TEXT PRIMARY KEY, series_id TEXT NOT NULL);
 CREATE INDEX series_parts_series ON series_parts(series_id);
 CREATE TABLE series_moved_names (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+-- Derived with series_chapters: the names and creators asserted under two or
+-- more runs that _Treat as one series_ is offered for, with whether any of
+-- their books is adult, so a shelf page only reads them.
+-- Derived with series_chapters: the creator-less ComicInfo series several
+-- books assert, which the shelf offers to group (RFD 24).
+CREATE TABLE series_group_offers (
+    identity TEXT PRIMARY KEY, name TEXT NOT NULL, run TEXT NOT NULL,
+    books INTEGER NOT NULL, adult INTEGER NOT NULL
+);
+CREATE TABLE series_run_offers (
+    key_name TEXT NOT NULL, creators TEXT NOT NULL, name TEXT NOT NULL,
+    runs INTEGER NOT NULL, books INTEGER NOT NULL, adult INTEGER NOT NULL,
+    PRIMARY KEY (key_name, creators)
+);
 '''),
 ];
 

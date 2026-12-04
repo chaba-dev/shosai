@@ -40,6 +40,17 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesUngroupAction => 'まとめを解除';
 
   @override
+  String get librarySeriesTreatAsOneAction => 'ひとつのシリーズにする';
+
+  @override
+  String librarySeriesCandidateRunsBooks(int runs, int count) {
+    return 'ボリューム$runs種・$count冊';
+  }
+
+  @override
+  String get librarySeriesUseSourceMetadata => 'ファイルのメタデータに戻す';
+
+  @override
   String librarySeriesPosition(String number) {
     return '第$number巻';
   }
