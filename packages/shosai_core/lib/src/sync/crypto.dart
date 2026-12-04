@@ -46,11 +46,89 @@ abstract final class SyncCrypto {
 
   static Uint8List purposeKey(List<int> libraryKey, String purpose) {
     _key(libraryKey);
-    if (!const ['records', 'snapshots', 'enrollment'].contains(purpose)) {
+    if (!const [
+      'records',
+      'snapshots',
+      'enrollment',
+      'device-names',
+    ].contains(purpose)) {
       throw ArgumentError('Unknown key purpose');
     }
     return _derive(libraryKey, _frame('key/$purpose', []));
   }
+
+  /// PROVISIONAL device-name encoding, not frozen: fresh 32-byte salt followed
+  /// by AES-GCM ciphertext/tag. Every envelope is 512 bytes. Its 464-byte
+  /// plaintext is a u16 UTF-8 byte length, the name, then zero padding.
+  /// Names are nonempty scalar text of at most 462 UTF-8 bytes, not characters.
+  static Uint8List sealDeviceName(
+    SyncKeyContext context,
+    String device,
+    List<int> libraryKey,
+    String name,
+  ) {
+    final text = _identity(name);
+    if (text.length > 462) {
+      throw ArgumentError('Device name exceeds 462 UTF-8 bytes');
+    }
+    final padded = Uint8List(464);
+    ByteData.sublistView(padded).setUint16(0, text.length);
+    padded.setAll(2, text);
+    final salt = randomKey();
+    final header = _nameHeader(context, device, salt);
+    final sealed = _nameCipher(
+      libraryKey,
+      salt,
+    ).seal(nonce(0), padded, aad: header).combined;
+    return Uint8List.fromList([...salt, ...sealed]);
+  }
+
+  /// A missing, corrupt, swapped or unknown name is always unnamed. It must
+  /// never stop log catch-up or hide the remaining device list.
+  static String? openDeviceName(
+    SyncKeyContext context,
+    String device,
+    List<int> libraryKey,
+    List<int>? encryptedName,
+  ) {
+    _key(libraryKey);
+    if (encryptedName == null || encryptedName.length != 512) return null;
+    try {
+      final salt = encryptedName.sublist(0, 32);
+      final plain = _nameCipher(libraryKey, salt).open(
+        nonce(0),
+        SealedBox.fromCombined(encryptedName.sublist(32)),
+        aad: _nameHeader(context, device, salt),
+      );
+      final length = ByteData.sublistView(plain).getUint16(0);
+      if (length == 0 ||
+          length > 462 ||
+          plain.skip(2 + length).any((byte) => byte != 0)) {
+        return null;
+      }
+      // UTF-8 decoding otherwise consumes a name's leading U+FEFF as a BOM.
+      return utf8.decode([0, ...plain.getRange(2, 2 + length)]).substring(1);
+    } on AuthenticationException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static Uint8List _nameHeader(
+    SyncKeyContext context,
+    String device,
+    List<int> salt,
+  ) => _frame('device-name', [...context._fields, _identity(device), salt]);
+
+  static Aead _nameCipher(List<int> libraryKey, List<int> salt) =>
+      Aead.aes256Gcm(
+        _derive(
+          purposeKey(libraryKey, 'device-names'),
+          _frame('key/device-name', []),
+          salt: salt,
+        ),
+      );
 
   static Uint8List enrollmentPublicKey(List<int> libraryKey) =>
       Ed25519.publicKeyOf(purposeKey(libraryKey, 'enrollment'));

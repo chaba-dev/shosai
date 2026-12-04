@@ -36,6 +36,7 @@ final class FakeRelay {
   void Function(Map<String, dynamic>)? mutatePage;
 
   List<Map<String, dynamic>> get log => _accounts[fakeAccount]!.log;
+  Map<String, String?> get names => _accounts[fakeAccount]!.names;
   // Seed retained-byte accounting without allocating 250 MB in a unit test.
   set retainedBytes(int value) => _accounts[fakeAccount]!.bytes = value;
 
@@ -234,6 +235,9 @@ final class FakeRelay {
           '00000000-0000-4000-a000-${(++_nextEnrollment).toString().padLeft(12, '0')}';
       session['enrolled_at'] = now.millisecondsSinceEpoch;
       session['last_seen_at'] = now.millisecondsSinceEpoch;
+      if (route == 'POST /v1/setup' || body.containsKey('name')) {
+        account.names[body['device']] = body['name'];
+      }
       _pairings.removeWhere(
         (_, pairing) => pairing['receiver_session'] == session['id'],
       );
@@ -333,12 +337,28 @@ final class FakeRelay {
               {
                 'device': other['device'],
                 'enrollment': other['enrollment'],
+                'name': account.names[other['device']],
                 'current': identical(other, session),
                 'enrolled_at': other['enrolled_at'],
                 'last_seen_at': other['last_seen_at'] ~/ 60000 * 60000,
               },
         ],
       });
+    }
+    if (request.method == 'PUT' &&
+        request.uri.pathSegments.length == 4 &&
+        request.uri.path.startsWith('/v1/devices/') &&
+        request.uri.pathSegments.last == 'name') {
+      final target = request.uri.pathSegments[2];
+      final listed = _sessions.values.any(
+        (other) =>
+            other['account_id'] == session['account_id'] &&
+            other['device'] == target &&
+            other['expires_at'] > now.millisecondsSinceEpoch,
+      );
+      if (!listed) return error(404, 'not_found');
+      account.names[target] = body['name'];
+      return _reply(request, 204);
     }
     if (request.method == 'DELETE' &&
         request.uri.pathSegments.length == 3 &&
@@ -455,6 +475,12 @@ final class FakeRelay {
       ],
       'POST /v1/enrollment' => ['device', 'challenge', 'proof'],
       'PUT /v1/account/locked-copy' => ['previous', 'locked_copy'],
+      _
+          when request.method == 'PUT' &&
+              request.uri.pathSegments.length == 4 &&
+              request.uri.path.startsWith('/v1/devices/') &&
+              request.uri.pathSegments.last == 'name' =>
+        ['name'],
       'POST /v1/pairings' => ['device', 'public_key'],
       'POST /v1/batches' => [
         'batch',
@@ -477,6 +503,10 @@ final class FakeRelay {
         ['sealed_key'],
       _ => <String>[],
     };
+    if (const ['POST /v1/setup', 'POST /v1/enrollment'].contains(route) &&
+        body.containsKey('name')) {
+      fields.add('name');
+    }
     if (body.length != fields.length ||
         fields.any((f) => !body.containsKey(f))) {
       throw const FormatException();
@@ -505,6 +535,7 @@ final class FakeRelay {
       'sealed_key': 1024,
       'header': 1024,
       'box': 1000000,
+      'name': 512,
     }.entries) {
       if (!body.containsKey(entry.key)) continue;
       final value = base64Decode(body[entry.key]);
@@ -534,17 +565,27 @@ final class FakeRelay {
         throw const FormatException();
       }
     }
+    if (request.method == 'PUT' &&
+        request.uri.pathSegments.length == 4 &&
+        request.uri.path.startsWith('/v1/devices/') &&
+        request.uri.pathSegments.last == 'name' &&
+        !_uuid(request.uri.pathSegments[2])) {
+      throw const FormatException();
+    }
   }
 
   Future<void> _reply(HttpRequest request, int status, [Object? body]) async {
     beforeReply?.call(request.uri.path);
     if (dropNextCommittedReply &&
-        const [
-          '/v1/setup',
-          '/v1/enrollment',
-          '/v1/batches',
-          '/v1/account/locked-copy',
-        ].contains(request.uri.path) &&
+        (const [
+              '/v1/setup',
+              '/v1/enrollment',
+              '/v1/batches',
+              '/v1/account/locked-copy',
+            ].contains(request.uri.path) ||
+            (request.method == 'PUT' &&
+                request.uri.path.startsWith('/v1/devices/') &&
+                request.uri.path.endsWith('/name'))) &&
         status < 300) {
       dropNextCommittedReply = false;
       (await request.response.detachSocket(writeHeaders: false)).destroy();
@@ -562,6 +603,7 @@ final class FakeRelay {
 final class _Account {
   String? publicKey;
   String? lockedCopy;
+  final names = <String, String?>{};
   int bytes = 0;
   final removed = <String, int>{};
   final log = <Map<String, dynamic>>[];

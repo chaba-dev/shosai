@@ -193,12 +193,15 @@ final class RelayClient {
 
   /// The caller retains the locked copy for resolving a lost setup answer via
   /// [keyState]. A 409 is not permission to create another key or import data.
+  /// Reconciliation confirms enrollment, not the name: read [devices] to see
+  /// which name committed. A retry never overwrites an earlier setup's name.
   Future<RelayKeyState> setup(
     RelaySession session,
     RelayChallenge challenge,
     List<int> libraryKey,
     List<int> lockedCopy, {
     required bool recoveryKeySaved,
+    String? name,
   }) async {
     if (!recoveryKeySaved) {
       throw StateError('Save the recovery key before setup');
@@ -207,6 +210,16 @@ final class RelayClient {
     if (lockedCopy.length != 48) throw ArgumentError('Invalid locked copy');
     final publicKey = base64Encode(SyncCrypto.enrollmentPublicKey(libraryKey));
     final encodedCopy = base64Encode(lockedCopy);
+    final encryptedName = name == null
+        ? null
+        : base64Encode(
+            SyncCrypto.sealDeviceName(
+              challenge.context,
+              challenge.device,
+              libraryKey,
+              name,
+            ),
+          );
     return _resolveKeyWrite(
       session,
       () => _request(
@@ -219,6 +232,7 @@ final class RelayClient {
           'challenge': base64Encode(challenge.bytes),
           'enrollment_public_key': publicKey,
           'locked_copy': encodedCopy,
+          'name': ?encryptedName,
           'proof': base64Encode(
             SyncCrypto.enrollmentProof(
               libraryKey,
@@ -238,10 +252,21 @@ final class RelayClient {
   Future<RelayKeyState> enroll(
     RelaySession session,
     RelayChallenge challenge,
-    List<int> libraryKey,
-  ) async {
+    List<int> libraryKey, {
+    String? name,
+  }) async {
     _challenge(session, challenge);
     final publicKey = base64Encode(SyncCrypto.enrollmentPublicKey(libraryKey));
+    final encryptedName = name == null
+        ? null
+        : base64Encode(
+            SyncCrypto.sealDeviceName(
+              challenge.context,
+              challenge.device,
+              libraryKey,
+              name,
+            ),
+          );
     return _resolveKeyWrite(
       session,
       () => _request(
@@ -252,6 +277,7 @@ final class RelayClient {
         body: {
           'device': challenge.device,
           'challenge': base64Encode(challenge.bytes),
+          'name': ?encryptedName,
           'proof': base64Encode(
             SyncCrypto.enrollmentProof(
               libraryKey,
@@ -465,10 +491,40 @@ final class RelayClient {
             _integer(item, 'enrolled_at'),
             _integer(item, 'last_seen_at'),
             current,
+            encryptedName: _nameBytes(item),
           );
         }),
       );
     });
+  }
+
+  /// Any enrolled device may rename a listed target. Bind the target, not this
+  /// session's own device. A lost answer is ambiguous; read [devices] rather
+  /// than implicitly retrying over a concurrent rename.
+  Future<void> renameDevice(
+    RelaySession session,
+    SyncKeyContext context,
+    List<int> libraryKey,
+    String device,
+    String name,
+  ) async {
+    _device(device);
+    if (context.account != session.accountId) {
+      throw ArgumentError('Wrong account');
+    }
+    final encrypted = SyncCrypto.sealDeviceName(
+      context,
+      device,
+      libraryKey,
+      name,
+    );
+    await _request(
+      'PUT',
+      '/v1/devices/$device/name',
+      204,
+      session: session,
+      body: {'name': base64Encode(encrypted)},
+    );
   }
 
   /// Remote removal only; intentionally does not decide what happens to edits
@@ -760,6 +816,16 @@ String _identity(Map<String, dynamic> json, String field) {
 
 String? _optionalIdentity(Map<String, dynamic> json, String field) =>
     json[field] == null ? null : _identity(json, field);
+
+Uint8List? _nameBytes(Map<String, dynamic> json) {
+  if (json['name'] == null) return null;
+  try {
+    return _binary(json, 'name', maximum: 512);
+  } on FormatException {
+    // An invalid encrypted name must not suppress a device or block sync.
+    return null;
+  }
+}
 
 Uint8List _binary(
   Map<String, dynamic> json,
