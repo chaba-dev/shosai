@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:shosai_core/src/sync/crypto.dart';
 import 'package:shosai_core/src/sync/ed25519.dart';
@@ -90,17 +91,21 @@ final class FakeRelay {
       await request.drain<void>();
       return _reply(request, status, body);
     }
-    final text = await utf8.decoder.bind(request).join();
-    final limit = request.uri.path == '/v1/batches'
+    final bytes = await request.fold(
+      BytesBuilder(copy: false),
+      (buffer, chunk) => buffer..add(chunk),
+    );
+    final limit = request.method == 'POST' && request.uri.path == '/v1/batches'
         ? 1400000
         : request.uri.path.startsWith('/v1/sign-in/')
         ? 1024
         : 8192;
-    if (utf8.encode(text).length > limit) {
+    if (bytes.length > limit) {
       return _reply(request, 413, {'error': 'body_too_large'});
     }
     Map<String, dynamic> body;
     try {
+      final text = utf8.decode(bytes.takeBytes());
       body = text.isEmpty ? {} : jsonDecode(text) as Map<String, dynamic>;
       _validateRequest(request, body);
     } on FormatException {
@@ -184,6 +189,7 @@ final class FakeRelay {
       return _reply(request, 200, challenge);
     }
     if (route == 'POST /v1/setup' || route == 'POST /v1/enrollment') {
+      final challenge = _challenges.remove(session['id']);
       if (session['bound'] != body['device']) return error(403, 'wrong_device');
       if ((account.removed[body['device']] ?? 0) > session['created']) {
         return error(403, 'removed_device');
@@ -194,7 +200,6 @@ final class FakeRelay {
       if (route == 'POST /v1/enrollment' && account.publicKey == null) {
         return error(409, 'not_set_up');
       }
-      final challenge = _challenges.remove(session['id']);
       final public = route == 'POST /v1/setup'
           ? body['enrollment_public_key']
           : account.publicKey;
@@ -336,6 +341,7 @@ final class FakeRelay {
       });
     }
     if (request.method == 'DELETE' &&
+        request.uri.pathSegments.length == 3 &&
         request.uri.path.startsWith('/v1/devices/')) {
       final device = request.uri.pathSegments.last;
       final enrollment = request.uri.queryParameters['enrollment'];
@@ -343,7 +349,8 @@ final class FakeRelay {
         (other) =>
             other['account_id'] == session['account_id'] &&
             other['device'] == device &&
-            other['enrollment'] == enrollment,
+            other['enrollment'] == enrollment &&
+            other['expires_at'] > now.millisecondsSinceEpoch,
       );
       if (!matches) return _reply(request, 204);
       account.removed[device] = ++_event;
@@ -427,6 +434,14 @@ final class FakeRelay {
 
   void _validateRequest(HttpRequest request, Map<String, dynamic> body) {
     final route = '${request.method} ${request.uri.path}';
+    if (route == 'GET /v1/batches') {
+      final after = request.uri.queryParameters['after'];
+      if (after == null ||
+          !RegExp(r'^[0-9]+$').hasMatch(after) ||
+          int.tryParse(after) == null) {
+        throw const FormatException();
+      }
+    }
     final fields = switch (route) {
       'POST /v1/sign-in/request' => ['email'],
       'POST /v1/sign-in/verify' => ['email', 'code'],
@@ -513,7 +528,8 @@ final class FakeRelay {
     }
     if (request.method == 'DELETE' &&
         request.uri.path.startsWith('/v1/devices/')) {
-      if (!_uuid(request.uri.pathSegments.last) ||
+      if (request.uri.pathSegments.length != 3 ||
+          !_uuid(request.uri.pathSegments.last) ||
           !_uuid(request.uri.queryParameters['enrollment'])) {
         throw const FormatException();
       }

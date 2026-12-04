@@ -53,7 +53,7 @@ void main() {
     String method,
     String path,
     String authorization, [
-    Map<String, dynamic>? body,
+    Object? body,
   ]) async {
     final http = HttpClient();
     try {
@@ -61,7 +61,9 @@ void main() {
       request.headers.set(HttpHeaders.authorizationHeader, authorization);
       if (body != null) {
         request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
+        final bytes = body is List<int> ? body : utf8.encode(jsonEncode(body));
+        request.contentLength = bytes.length;
+        request.add(bytes);
       }
       final response = await request.close();
       await response.drain<void>();
@@ -828,9 +830,18 @@ void main() {
       final first = await setUpAccount();
       final second = await secondDevice();
       final batch = RelayBatch.seal(context, deviceA, libraryKey, [17, 23]);
+      final unenrolled = await signIn();
+      await expectLater(
+        client.append(unenrolled, batch),
+        throwsA(
+          isA<RelayException>().having((e) => e.code, 'code', 'not_enrolled'),
+        ),
+      );
       await expectLater(
         client.append(second, batch),
-        failsWith(RelayFailure.forbidden),
+        throwsA(
+          isA<RelayException>().having((e) => e.code, 'code', 'wrong_device'),
+        ),
       );
       expect(relay.log, isEmpty);
       expect(
@@ -1113,6 +1124,102 @@ void main() {
         expect(relay.log, isEmpty);
       }
       expect((await client.append(first, batch)).sequence, 1);
+    },
+  );
+
+  test(
+    'an expired enrollment cannot remove a fresh sign-in or its challenge',
+    () async {
+      await setUpAccount();
+      final enrolledAt = relay.now;
+      relay.now = relay.now.add(const Duration(minutes: 2));
+      final second = await secondDevice();
+      final old = (await client.devices(second)).first;
+      relay.now = enrolledAt.add(const Duration(minutes: 30));
+      final fresh = await signIn();
+      final challenge = await client.challenge(fresh, deviceA);
+      expect(
+        await rawRequest(
+          'DELETE',
+          '/v1/devices/extra/${old.id}?enrollment=${old.enrollment}',
+          'Bearer ${second.token}',
+        ),
+        400,
+      );
+      await client.removeDevice(second, old);
+      expect(
+        (await client.enroll(fresh, challenge, libraryKey)).enrolledDevice,
+        deviceA,
+      );
+      expect(
+        (await client.devices(second)).map((device) => device.id),
+        unorderedEquals([deviceA, deviceB]),
+      );
+    },
+  );
+
+  test(
+    'a losing setup consumes its challenge before returning conflict',
+    () async {
+      final losing = await signIn();
+      final challenge = await client.challenge(losing, deviceB);
+      await setUpAccount();
+      await expectLater(
+        client.setup(
+          losing,
+          challenge,
+          libraryKey,
+          SyncCrypto.lock(libraryKey, recoveryKey, context),
+          recoveryKeySaved: true,
+        ),
+        failsWith(RelayFailure.conflict),
+      );
+      await expectLater(
+        client.enroll(losing, challenge, libraryKey),
+        failsWith(RelayFailure.unauthorized),
+      );
+      expect(
+        (await client.enroll(
+          losing,
+          await client.challenge(losing, deviceB),
+          libraryKey,
+        )).enrolledDevice,
+        deviceB,
+      );
+    },
+  );
+
+  test(
+    'fake relay returns protocol errors for malformed bytes and cursors',
+    () async {
+      final first = await setUpAccount();
+      expect(await rawRequest('POST', '/v1/sign-in/request', '', [0xff]), 400);
+      for (final query in [
+        '',
+        '?after=wrong',
+        '?after=-1',
+        '?after=1.5',
+        '?after=999999999999999999999999999999999999',
+      ]) {
+        expect(
+          await rawRequest('GET', '/v1/batches$query', 'Bearer ${first.token}'),
+          400,
+        );
+      }
+      expect(
+        await rawRequest(
+          'GET',
+          '/v1/batches?after=0',
+          'Bearer ${first.token}',
+          List.filled(8193, 32),
+        ),
+        413,
+      );
+      expect(
+        (await client.catchUp(first, context, libraryKey, after: 0)).end,
+        0,
+      );
+      await client.checkSession(first);
     },
   );
 

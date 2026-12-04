@@ -352,6 +352,9 @@ final class RelayClient {
     // The relay cannot inspect authenticated headers. Check this session's
     // enrollment before sending ciphertext that could poison the shared log.
     final state = await keyState(session);
+    if (state.enrolledDevice == null) {
+      throw const RelayException(RelayFailure.forbidden, code: 'not_enrolled');
+    }
     if (state.enrolledDevice != batch.envelope.device) {
       throw const RelayException(RelayFailure.forbidden, code: 'wrong_device');
     }
