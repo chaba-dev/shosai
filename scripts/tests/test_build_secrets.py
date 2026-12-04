@@ -24,7 +24,7 @@ class BuildSecretsTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith(("SHOSAI_", "CLOUDSDK_", "GOOGLE_", "BASH_ENV"))}
+                    if not key.startswith(("SHOSAI_", "CLOUDSDK_", "GOOGLE_", "BASH_ENV", "AMP_ORB"))}
         self.env.update(
             HOME=str(self.root), PATH=f"{self.bin}{os.pathsep}{self.env['PATH']}",
             SHOSAI_SECRETS_PROJECT="shosai-synthetic-project",
@@ -157,7 +157,7 @@ print(json.dumps({'path': str(p), 'cwd': os.getcwd(), 'payload': json.loads(p.re
 
     def test_amp_federation_is_temporary_and_development_only(self):
         token, _ = self.install_amp()
-        env = dict(self.env, SHOSAI_AMP_WORKLOAD_IDENTITY_PROVIDER="projects/123/locations/global/workloadIdentityPools/shosai-development/providers/amp-orbs",
+        env = dict(self.env, AMP_ORB="1", SHOSAI_AMP_WORKLOAD_IDENTITY_PROVIDER="projects/123/locations/global/workloadIdentityPools/shosai-development/providers/amp-orbs",
                    SHOSAI_AMP_OIDC_AUDIENCE="urn:shosai:development")
         result = self.run_helper("development", """
 import json, os, pathlib, stat, sys
@@ -175,6 +175,25 @@ print(json.dumps({'credentials': str(p), 'payload': json.loads(pathlib.Path(sys.
         result = self.run_helper("release", "print('command ran')", env)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
+
+    def test_runner_with_project_provider_uses_existing_credentials(self):
+        self.install_amp(fail=True)
+        credentials = self.root / "runner credentials.json"
+        credentials.write_text(json.dumps({"environment": "development"}))
+        for orb in (None, "0"):
+            with self.subTest(AMP_ORB=orb):
+                env = dict(self.env,
+                           CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=str(credentials),
+                           SHOSAI_AMP_WORKLOAD_IDENTITY_PROVIDER="projects/123/locations/global/workloadIdentityPools/shosai-development/providers/amp-orbs",
+                           SHOSAI_AMP_OIDC_AUDIENCE="urn:shosai:development")
+                if orb is not None:
+                    env["AMP_ORB"] = orb
+                result = self.run_helper("development", "print('runner command ran')", env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "runner command ran\n")
+                result = self.run_helper("release", "print('command ran')", env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
 
     def test_amp_executable_protocol_and_failure_do_not_leak_tokens(self):
         token, expiry = self.install_amp()
