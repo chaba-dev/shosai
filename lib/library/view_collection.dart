@@ -230,6 +230,72 @@ double _textHeight(
   return height;
 }
 
+/// The label of [edition]'s position in the open series: _Volume 3_ or
+/// _Chapter 21_ in a manga series (RFD 24), _Book 3_ in every other.
+String? _positionLabel(AppLocalizations l10n, LibraryModel model, String id) {
+  final position = model.chapterPositions[id];
+  if (position == null) return null;
+  return switch (model.chapterUnits[id]) {
+    SeriesUnit.volume => l10n.librarySeriesVolumePosition(position),
+    SeriesUnit.chapter => l10n.librarySeriesChapterPosition(position),
+    _ => l10n.librarySeriesPosition(position),
+  };
+}
+
+/// The open series' shelf, split where its unit changes. A manga series
+/// lists Volumes, then Chapters, then Other (RFD 24); one unit alone, and
+/// every other series, keeps one shelf without a heading.
+List<(SeriesUnit?, List<Object>)> _unitShelves(
+  LibraryModel model,
+  List<Object> items,
+) {
+  if (model.activeSeries == null || model.chapterUnits.isEmpty) {
+    return [(null, items)];
+  }
+  final shelves = <(SeriesUnit?, List<Object>)>[];
+  for (final item in items) {
+    final unit = item is BookEdition
+        ? model.chapterUnits[item.id] ?? SeriesUnit.other
+        : SeriesUnit.other;
+    if (shelves.isEmpty || shelves.last.$1 != unit) shelves.add((unit, []));
+    shelves.last.$2.add(item);
+  }
+  return shelves.length == 1 ? [(null, items)] : shelves;
+}
+
+/// A heading over one unit's shelf in a manga series: `ed-section` at the
+/// size of a card title's group, with a `line` rule to the right edge, as
+/// the section head above the shelf.
+class _UnitShelfHeading extends StatelessWidget {
+  const _UnitShelfHeading(this.unit);
+
+  final SeriesUnit unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final label = switch (unit) {
+      SeriesUnit.volume => l10n.librarySeriesVolumesShelf,
+      SeriesUnit.chapter => l10n.librarySeriesChaptersShelf,
+      SeriesUnit.other => l10n.librarySeriesOtherShelf,
+    };
+    return Semantics(
+      header: true,
+      child: Row(
+        spacing: 12,
+        children: [
+          Text(
+            label,
+            style: shellEditorialStyle(18, 24).copyWith(color: palette.ink),
+          ),
+          Expanded(child: Container(height: 1, color: palette.line)),
+        ],
+      ),
+    );
+  }
+}
+
 /// The card title: `ed-title`, 14/18 on the shelf and 13/17 on a phone's.
 TextStyle _cardTitleStyle(LibraryShelf shelf) =>
     shelf.phone ? shellEditorialStyle(13, 17) : shellEditorialStyle(14, 18);
@@ -995,7 +1061,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
         title: series?.name ?? item.displayFile.title,
         author: series != null
             ? l10n.librarySeriesBadge
-            : model.chapterPositions[item.id] ?? item.displayFile.author,
+            : _positionLabel(l10n, model, item.id) ?? item.displayFile.author,
         formats: [
           for (final format in [
             BookFormat.epub,
@@ -1297,106 +1363,130 @@ class _LibraryGridState extends State<_LibraryGrid> {
                         ),
                       ),
                     ),
-                  if (widget.model.layout == FlutterLibraryLayout.list) ...[
-                    if (_listIsWide(available))
-                      const SliverToBoxAdapter(child: _LibraryListHeader()),
-                    SliverList.builder(
-                      itemCount: items.length,
-                      itemBuilder: (context, index) => _listRow(
-                        context,
-                        items[index],
-                        _listIsWide(available),
+                  for (final (index, (unit, items)) in _unitShelves(
+                    widget.model,
+                    items,
+                  ).indexed) ...[
+                    if (unit != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            top: index == 0 ? 0 : spacing,
+                            bottom: spacing / 2,
+                          ),
+                          child: _UnitShelfHeading(unit),
+                        ),
                       ),
-                    ),
-                  ] else
-                    SliverGrid.builder(
-                      gridDelegate: shelf.gridDelegate(context),
-                      itemCount: items.length,
-                      itemBuilder: (context, index) {
-                        final item = items[index];
-                        if (item is BookEdition) {
-                          final coverFile = _editionCoverFiles[item]!;
-                          final series = widget.model.series[item.id];
-                          final select = widget.select;
-                          return _EditionCard(
-                            key: ValueKey(series?.id ?? 'edition-${item.id}'),
-                            selected: selecting && series == null
-                                ? widget.model.selection!.contains(item.id)
-                                : null,
-                            dimmed: selecting && series != null,
-                            onLongPress:
-                                select == null ||
-                                    selecting ||
-                                    series != null ||
-                                    widget.model.busy
-                                ? null
-                                : () =>
-                                      select(LibrarySelectionStarted(item.id)),
-                            edition: item,
-                            book: _editionBooks[coverFile.book?.id],
-                            source: _editionSources[coverFile.locator],
-                            model: widget.model,
-                            shelf: shelf,
-                            open: item.files.any(
-                              (file) =>
-                                  !file.unavailable &&
-                                  widget.openBookIds.contains(file.book?.id),
-                            ),
-                            loadCover: widget.loadCover,
-                            loadSourceCover: widget.loadSourceCover,
-                            series: series,
-                            chapterPosition:
-                                widget.model.chapterPositions[item.id],
-                            onOpen: selecting
-                                ? series == null
-                                      ? () => select?.call(
-                                          LibrarySelectionToggled(item.id),
-                                        )
-                                      : null
-                                : widget.model.busy &&
+                    if (widget.model.layout == FlutterLibraryLayout.list) ...[
+                      if (_listIsWide(available) && index == 0)
+                        const SliverToBoxAdapter(child: _LibraryListHeader()),
+                      SliverList.builder(
+                        itemCount: items.length,
+                        itemBuilder: (context, index) => _listRow(
+                          context,
+                          items[index],
+                          _listIsWide(available),
+                        ),
+                      ),
+                    ] else
+                      SliverGrid.builder(
+                        gridDelegate: shelf.gridDelegate(context),
+                        itemCount: items.length,
+                        itemBuilder: (context, index) {
+                          final item = items[index];
+                          if (item is BookEdition) {
+                            final coverFile = _editionCoverFiles[item]!;
+                            final series = widget.model.series[item.id];
+                            final select = widget.select;
+                            return _EditionCard(
+                              key: ValueKey(series?.id ?? 'edition-${item.id}'),
+                              selected: selecting && series == null
+                                  ? widget.model.selection!.contains(item.id)
+                                  : null,
+                              dimmed: selecting && series != null,
+                              onLongPress:
+                                  select == null ||
+                                      selecting ||
+                                      series != null ||
+                                      widget.model.busy
+                                  ? null
+                                  : () => select(
+                                      LibrarySelectionStarted(item.id),
+                                    ),
+                              edition: item,
+                              book: _editionBooks[coverFile.book?.id],
+                              source: _editionSources[coverFile.locator],
+                              model: widget.model,
+                              shelf: shelf,
+                              open: item.files.any(
+                                (file) =>
+                                    !file.unavailable &&
+                                    widget.openBookIds.contains(file.book?.id),
+                              ),
+                              loadCover: widget.loadCover,
+                              loadSourceCover: widget.loadSourceCover,
+                              series: series,
+                              chapterPosition: _positionLabel(
+                                AppLocalizations.of(context),
+                                widget.model,
+                                item.id,
+                              ),
+                              onOpen: selecting
+                                  ? series == null
+                                        ? () => select?.call(
+                                            LibrarySelectionToggled(item.id),
+                                          )
+                                        : null
+                                  : widget.model.busy &&
+                                        !widget.model.savingReader &&
+                                        !widget.model.scanReadEnabled
+                                  ? null
+                                  : series != null
+                                  ? () => widget.openSeries?.call(series)
+                                  : () => widget.openEdition?.call(item, false),
+                              onChoose:
+                                  widget.model.busy ||
+                                      series != null ||
+                                      selecting
+                                  ? null
+                                  : () => widget.openEdition?.call(item, true),
+                            );
+                          }
+                          if (item is LibrarySourceFile) {
+                            final file = item;
+                            return _SourceFileCard(
+                              file: file,
+                              cover: widget.model.sourceCovers[file.locator],
+                              demandRevision: widget.model.coverRevision,
+                              loadCover: widget.loadSourceCover,
+                              shelf: shelf,
+                              onPressed:
+                                  widget.model.busy &&
                                       !widget.model.savingReader &&
                                       !widget.model.scanReadEnabled
-                                ? null
-                                : series != null
-                                ? () => widget.openSeries?.call(series)
-                                : () => widget.openEdition?.call(item, false),
-                            onChoose:
-                                widget.model.busy || series != null || selecting
-                                ? null
-                                : () => widget.openEdition?.call(item, true),
-                          );
-                        }
-                        if (item is LibrarySourceFile) {
-                          final file = item;
-                          return _SourceFileCard(
-                            file: file,
-                            cover: widget.model.sourceCovers[file.locator],
+                                  ? null
+                                  : () => widget.openSourceFile?.call(file),
+                            );
+                          }
+                          final book = item as FlutterLibraryBook;
+                          return LibraryBookCard(
+                            book: book,
+                            cover: widget.model.covers[book.bookId],
                             demandRevision: widget.model.coverRevision,
-                            loadCover: widget.loadSourceCover,
                             shelf: shelf,
-                            onPressed:
-                                widget.model.busy &&
-                                    !widget.model.savingReader &&
-                                    !widget.model.scanReadEnabled
+                            open: widget.openBookIds.contains(book.bookId),
+                            removing:
+                                widget.model.removingBookId == book.bookId,
+                            loadCover: widget.loadCover,
+                            openBook: widget.openBook,
+                            removeBook: widget.removeBook,
+                            keepBook: widget.model.busy
                                 ? null
-                                : () => widget.openSourceFile?.call(file),
+                                : widget.keepBook,
                           );
-                        }
-                        final book = item as FlutterLibraryBook;
-                        return LibraryBookCard(
-                          book: book,
-                          cover: widget.model.covers[book.bookId],
-                          demandRevision: widget.model.coverRevision,
-                          shelf: shelf,
-                          open: widget.openBookIds.contains(book.bookId),
-                          removing: widget.model.removingBookId == book.bookId,
-                          loadCover: widget.loadCover,
-                          openBook: widget.openBook,
-                          removeBook: widget.removeBook,
-                          keepBook: widget.model.busy ? null : widget.keepBook,
-                        );
-                      },
-                    ),
+                        },
+                      ),
+                  ],
                 ],
               ),
             ),

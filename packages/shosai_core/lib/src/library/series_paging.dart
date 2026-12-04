@@ -941,6 +941,44 @@ bool _differentComicIssues(PublicationMetadata a, PublicationMetadata b) {
           (_decimalKey(right) ?? _seriesText(right) ?? right);
 }
 
+/// The shelf a book stands on in a manga series (RFD 24), with the label of
+/// its position; [other] holds unnumbered books. Every other series has no
+/// units and labels _Book N_. RFD 24's Books shelf holds EPUB and catalog
+/// positions, which no series has yet.
+enum SeriesUnit { volume, chapter, other }
+
+// The unit and value one file's ComicInfo gives it in a manga series: with
+// Number it is a chapter, also when Volume is set; with Volume alone and the
+// Manga field saying yes, a collected volume. Without Manga, Volume is a run,
+// never a position.
+(SeriesUnit, String)? _unitOf(PublicationMetadata facts) {
+  if (facts.comicNumber case final number?) return (SeriesUnit.chapter, number);
+  if (facts.comicManga == true && facts.volume != null) {
+    return (SeriesUnit.volume, facts.volume!);
+  }
+  return null;
+}
+
+/// The unit, position and sort key [files] give one card in a manga series.
+/// Where any is a volume the card stands with the Volumes, under the volume's
+/// number when every volume agrees, whatever the chapters say; volumes, or
+/// chapters alone, that differ show every value, unsorted.
+(SeriesUnit?, String?, String?) _unitPosition(Iterable<EditionFile> files) {
+  final positions = files.map((f) => _unitOf(f.publication)).nonNulls.toList();
+  if (positions.isEmpty) return (null, null, null);
+  final unit = positions.any((p) => p.$1 == SeriesUnit.volume)
+      ? SeriesUnit.volume
+      : SeriesUnit.chapter;
+  final values = {
+    for (final (u, value) in positions)
+      if (u == unit) value,
+  };
+  final keys = values.map((v) => _decimalKey(v) ?? 'unknown:$v').toSet();
+  final sorted = values.toList()..sort();
+  if (keys.length == 1) return (unit, sorted.first, _decimalKey(sorted.first));
+  return (unit, sorted.join(' / '), null);
+}
+
 /// The position [files] give as text, and its decimal sort key when they
 /// agree on one Number; several different Numbers show together, unsorted.
 (String?, String?) _comicPosition(Iterable<EditionFile> files) {
@@ -962,6 +1000,7 @@ void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
   for (final entry in evidence.entries) {
     final files = entry.value;
     final (position, positionKey) = _comicPosition(files);
+    final (unit, unitPosition, unitKey) = _unitPosition(files);
     final lastRead = edition.files
         .map((f) => f.book?.lastRead)
         .nonNulls
@@ -971,7 +1010,8 @@ void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
               latest == null || latest.compareTo(value) < 0 ? value : latest,
         );
     db.execute(
-      '''INSERT INTO series_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+      '''INSERT INTO series_evidence VALUES
+        (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
       [
         edition.id,
         entry.key,
@@ -983,6 +1023,10 @@ void _saveSeriesEvidence(Database db, BookEdition edition, String title) {
         files.map((f) => f.key).reduce((a, b) => a.compareTo(b) < 0 ? a : b),
         lastRead,
         edition.files.any((f) => (f.book?.progress ?? 0) >= 1) ? 1 : 0,
+        files.any((f) => f.publication.comicManga == true) ? 1 : 0,
+        unit?.name,
+        unitPosition,
+        unitKey,
       ],
     );
   }
@@ -1011,7 +1055,8 @@ void _reconcileSeries(Database db) {
         FROM series_corrected WHERE removed = 0) WHERE rank = 1
     ), members AS (
       SELECT coalesce(a.target, e.identity) AS series_id, e.edition_id, e.position,
-        e.position_key, e.first_title, e.content_key, e.last_read, e.finished
+        e.position_key, e.first_title, e.content_key, e.last_read, e.finished,
+        e.manga, e.unit, e.unit_position, e.unit_key
       FROM series_evidence e LEFT JOIN series_aliases a ON a.identity = e.identity
       WHERE $_resolvedEvidence
         AND e.edition_id NOT IN (SELECT edition_id FROM placed)
@@ -1023,9 +1068,17 @@ void _reconcileSeries(Database db) {
         m.edition_id,
         (SELECT max(f.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') f),
         (SELECT coalesce(max((f.value ->> '\$[14][10]') >= 1), 0)
-          FROM json_each(p.payload, '\$[3]') f)
+          FROM json_each(p.payload, '\$[3]') f),
+        coalesce(n.manga, 0), n.unit, n.unit_position, n.unit_key
       FROM placed m JOIN edition_pages p ON p.id = m.edition_id
       LEFT JOIN edition_numbers n ON n.edition_id = m.edition_id
+    ), ranked_units AS (
+      -- A card stands with the Volumes when any of its assertions is a
+      -- volume, else with the Chapters; only that unit's values place it.
+      SELECT *, CASE
+        WHEN max(unit = 'volume') OVER card THEN 'volume'
+        WHEN max(unit = 'chapter') OVER card THEN 'chapter' END AS card_unit
+      FROM members WINDOW card AS (PARTITION BY series_id, edition_id)
     ), chapters AS (SELECT series_id, edition_id,
            CASE WHEN count(DISTINCT position_key) <= 1 AND
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
@@ -1034,10 +1087,31 @@ void _reconcileSeries(Database db) {
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
                 THEN min(position_key) END AS sort_position,
            min(first_title) AS title, min(content_key) AS content_key,
-           max(last_read) AS last_read, max(finished) AS finished
-    FROM members GROUP BY 1, 2)
-    SELECT series_id, edition_id, position, sort_position, sort_position IS NULL,
-      title, content_key, last_read, finished FROM chapters;
+           max(last_read) AS last_read, max(finished) AS finished,
+           max(manga) AS manga, min(card_unit) AS unit,
+           CASE WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) <= 1 AND
+                     count(DISTINCT unit_position) FILTER (
+                       WHERE unit = card_unit AND unit_key IS NULL) = 0
+                THEN min(unit_position) FILTER (WHERE unit = card_unit)
+                ELSE group_concat(DISTINCT unit_position) FILTER (WHERE unit = card_unit)
+           END AS unit_position,
+           CASE WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) = 1 AND
+                     count(DISTINCT unit_position) FILTER (
+                       WHERE unit = card_unit AND unit_key IS NULL) = 0
+                THEN min(unit_key) FILTER (WHERE unit = card_unit) END AS unit_key
+    FROM ranked_units GROUP BY 1, 2)
+    -- A series is a manga series when any of its files says Manga yes; there
+    -- each card stands on the shelf of its unit (RFD 24).
+    SELECT series_id, edition_id,
+      CASE WHEN series_manga THEN unit_position ELSE position END,
+      CASE WHEN series_manga THEN unit_key ELSE sort_position END,
+      CASE WHEN series_manga THEN unit_key ELSE sort_position END IS NULL,
+      title, content_key, last_read, finished,
+      CASE WHEN series_manga THEN coalesce(unit, 'other') END,
+      CASE WHEN NOT series_manga THEN 0 WHEN unit = 'volume' THEN 0
+        WHEN unit = 'chapter' THEN 1 ELSE 2 END
+    FROM (SELECT *, max(manga) OVER (PARTITION BY series_id) AS series_manga
+      FROM chapters);
   ''');
   db.execute('''
     CREATE TEMP TABLE IF NOT EXISTS series_assignment (
@@ -1062,11 +1136,13 @@ void _reconcileSeries(Database db) {
         first_value(p.author) OVER chapter_order AS first_author,
         first_value(p.missing_author) OVER chapter_order AS first_missing_author,
         row_number() OVER (series ORDER BY c.last_read DESC,
-          c.missing_position, c.position_key, c.title, c.content_key, c.edition_id) AS cover_rank
+          c.unit_rank, c.missing_position, c.position_key, c.title, c.content_key,
+          c.edition_id) AS cover_rank
       FROM series_assignment a JOIN series_chapters c USING (series_id, edition_id)
       JOIN edition_pages p ON p.id = c.edition_id
       WINDOW series AS (PARTITION BY c.series_id), chapter_order AS (
-        series ORDER BY c.missing_position, c.position_key, c.title, c.content_key, c.edition_id)
+        series ORDER BY c.unit_rank, c.missing_position, c.position_key, c.title,
+          c.content_key, c.edition_id)
     ) SELECT r.series_id, n.name, r.edition_id, r.assigned,
         (SELECT count(*) FROM series_chapters c WHERE c.series_id = r.series_id),
         r.read_count, CAST(lower(n.name) AS BLOB), r.first_author, r.first_missing_author, r.shelf_recent

@@ -45,6 +45,25 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String librarySeriesVolumePosition(String number) {
+    return '第$number巻';
+  }
+
+  @override
+  String librarySeriesChapterPosition(String number) {
+    return '第$number話';
+  }
+
+  @override
+  String get librarySeriesVolumesShelf => '単行本';
+
+  @override
+  String get librarySeriesChaptersShelf => '各話';
+
+  @override
+  String get librarySeriesOtherShelf => 'その他';
+
+  @override
   String get librarySelectAction => '選択';
 
   @override

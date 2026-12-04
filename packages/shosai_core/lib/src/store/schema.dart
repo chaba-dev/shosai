@@ -828,6 +828,53 @@ UPDATE edition_page_state SET dirty = 1;
 -- counting are derived again on next use.
 UPDATE series_generation SET value = -1;
 '''),
+  Migration(30, 'comic volume and chapter units', '''
+-- A manga series shows its volumes and chapters on separate shelves (RFD 24).
+-- Each edition's series evidence and Number keep, beside the position read
+-- as before, whether a file says Manga yes and the unit and value the
+-- edition takes in a manga series; series_chapters keeps the unit its
+-- shelf uses. All three are derived, so they are made again on next use,
+-- from the edition rows already materialized: series_evidence_pending asks
+-- for that, without regrouping editions.
+DROP TRIGGER series_evidence_delete;
+DROP TRIGGER edition_numbers_delete;
+DROP TABLE series_evidence;
+CREATE TABLE series_evidence (
+    edition_id TEXT NOT NULL, identity TEXT NOT NULL, name TEXT NOT NULL,
+    search_name TEXT NOT NULL,
+    position TEXT, position_key TEXT, first_title BLOB NOT NULL,
+    content_key TEXT NOT NULL, last_read TEXT, finished INTEGER NOT NULL,
+    manga INTEGER NOT NULL, unit TEXT, unit_position TEXT, unit_key TEXT,
+    PRIMARY KEY(edition_id, identity)
+);
+CREATE INDEX series_evidence_identity ON series_evidence(identity, name);
+CREATE TRIGGER series_evidence_delete AFTER DELETE ON edition_pages BEGIN
+    DELETE FROM series_evidence WHERE edition_id = old.id;
+END;
+DROP TABLE edition_numbers;
+CREATE TABLE edition_numbers (
+    edition_id TEXT PRIMARY KEY, position TEXT, position_key TEXT,
+    manga INTEGER NOT NULL, unit TEXT, unit_position TEXT, unit_key TEXT
+);
+CREATE TRIGGER edition_numbers_delete AFTER DELETE ON edition_pages BEGIN
+    DELETE FROM edition_numbers WHERE edition_id = old.id;
+END;
+DROP TABLE series_chapters;
+CREATE TABLE series_chapters (
+    series_id TEXT NOT NULL, edition_id TEXT NOT NULL, position TEXT,
+    position_key TEXT, missing_position INTEGER NOT NULL, title BLOB NOT NULL,
+    content_key TEXT NOT NULL, last_read TEXT, finished INTEGER NOT NULL,
+    unit TEXT, unit_rank INTEGER NOT NULL,
+    PRIMARY KEY(series_id, edition_id)
+);
+CREATE INDEX series_chapters_order ON series_chapters(series_id, unit_rank,
+    missing_position, position_key, title, content_key, edition_id);
+DELETE FROM series_cards;
+DELETE FROM series_standalone;
+UPDATE series_generation SET value = -1;
+CREATE TABLE series_evidence_pending (pending INTEGER NOT NULL);
+INSERT INTO series_evidence_pending VALUES (1);
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

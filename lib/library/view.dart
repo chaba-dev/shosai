@@ -14,6 +14,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookEdition,
         SeriesSummary,
         SeriesCandidate,
+        SeriesUnit,
         seriesNameLimit,
         EditionFile,
         BookFormat,

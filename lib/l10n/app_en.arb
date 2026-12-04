@@ -21,6 +21,16 @@
   "@librarySeriesPosition": {
     "placeholders": {"number": {"type": "String"}}
   },
+  "librarySeriesVolumePosition": "Volume {number}",
+  "@librarySeriesVolumePosition": {"description": "The position of a collected volume in a manga series.", "placeholders": {"number": {"type": "String"}}},
+  "librarySeriesChapterPosition": "Chapter {number}",
+  "@librarySeriesChapterPosition": {"description": "The position of a chapter in a manga series.", "placeholders": {"number": {"type": "String"}}},
+  "librarySeriesVolumesShelf": "Volumes",
+  "@librarySeriesVolumesShelf": {"description": "The heading over a manga series' collected volumes."},
+  "librarySeriesChaptersShelf": "Chapters",
+  "@librarySeriesChaptersShelf": {"description": "The heading over a manga series' chapters."},
+  "librarySeriesOtherShelf": "Other",
+  "@librarySeriesOtherShelf": {"description": "The heading over a manga series' unnumbered books."},
   "librarySelectAction": "Select",
   "librarySelectionCount": "{count} selected",
   "@librarySelectionCount": {

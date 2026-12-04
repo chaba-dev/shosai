@@ -33,6 +33,7 @@ void main() {
     String? volume,
     String? comicSeries,
     String? comicNumber,
+    bool? manga,
     List<String> identifiers = const [],
     bool embedded = true,
     String? name,
@@ -62,6 +63,7 @@ void main() {
           volume: volume,
           comicSeries: comicSeries,
           comicNumber: comicNumber,
+          comicManga: manga,
           genres: genres == null
               ? null
               : (taxonomyVersion: 1, aliases: 'h', ids: genres),
@@ -698,6 +700,89 @@ void main() {
           await filesOf(editions, [id('Voyage 1')], sources: sources),
         ),
         throwsA(isA<CoreException>()),
+      );
+    },
+  );
+
+  test(
+    'a manga series shelves volumes, then chapters, then the rest',
+    () async {
+      Future<Book> comic(
+        String title, {
+        String series = 'Moon',
+        String? number,
+        String? volume,
+        bool? manga = true,
+      }) => book(
+        title: title,
+        format: 'cbz',
+        edition: null,
+        comicSeries: series,
+        comicNumber: number,
+        volume: volume,
+        manga: manga,
+      );
+      // Chapters of one series, a chapter whose file does not say Manga yes,
+      // an unnumbered one, and a chapter tagged with its volume too.
+      await comic('Moon 10', number: '10', manga: null);
+      await comic('Moon 2', number: '2');
+      await comic('Moon 1.5', number: '1.5');
+      await comic('Moon extra');
+      await comic('Moon first', number: '1', volume: '1');
+      // A volume that says Manga yes, and one that does not, whose Volume
+      // stays a run and gives no position.
+      await comic('Moon volume 3', volume: '3');
+      await comic('Moon run 4', volume: '4', manga: null);
+      // An ordinary series keeps Book positions and no shelves.
+      await comic('Field 2', series: 'Field', number: '2', manga: null);
+      await comic('Field 1', series: 'Field', number: '1', manga: false);
+
+      var page = await shelf.page(sources: [], groupSeries: true);
+      final all = await shelf.page(sources: []);
+      String edition(String title) =>
+          all.editions.singleWhere((e) => e.displayFile.title == title).id;
+      final moon = page.series.values.singleWhere((s) => s.name == 'Moon').id;
+      final field = page.series.values.singleWhere((s) => s.name == 'Field').id;
+      // Each Volume is a run until RFD 24's Volume rule is read, so the reader
+      // places both volume files in the series of the chapters.
+      await shelf.addToSeries(
+        moon,
+        await filesOf(shelf, [edition('Moon volume 3'), edition('Moon run 4')]),
+      );
+
+      Future<List<(String, SeriesUnit?, String?)>> shelfOf(
+        String series,
+      ) async {
+        page = await shelf.page(sources: [], seriesId: series);
+        return [
+          for (final e in page.editions)
+            (
+              e.displayFile.title,
+              page.chapterUnits[e.id],
+              page.chapterPositions[e.id],
+            ),
+        ];
+      }
+
+      expect(await shelfOf(moon), [
+        ('Moon volume 3', SeriesUnit.volume, '3'),
+        ('Moon 1.5', SeriesUnit.chapter, '1.5'),
+        ('Moon 2', SeriesUnit.chapter, '2'),
+        ('Moon 10', SeriesUnit.chapter, '10'),
+        ('Moon extra', SeriesUnit.other, null),
+        ('Moon run 4', SeriesUnit.other, null),
+      ]);
+      final first = (await shelf.seriesOf(edition('Moon first')))!.id;
+      expect(await shelfOf(first), [('Moon first', SeriesUnit.chapter, '1')]);
+      expect(await shelfOf(field), [
+        ('Field 1', null, '1'),
+        ('Field 2', null, '2'),
+      ]);
+      // The card counts each member as one book, whatever its unit.
+      page = await shelf.page(sources: [], groupSeries: true);
+      expect(
+        page.series.values.singleWhere((s) => s.name == 'Moon').memberCount,
+        6,
       );
     },
   );

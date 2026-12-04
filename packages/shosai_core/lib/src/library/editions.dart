@@ -448,6 +448,7 @@ final class EditionPage {
     this.snapshot,
     this.series = const {},
     this.chapterPositions = const {},
+    this.chapterUnits = const {},
     this.seriesCandidates = const [],
     this.listings = const {},
   });
@@ -459,6 +460,11 @@ final class EditionPage {
   /// not its sibling chapters, is included in [editions].
   final Map<String, SeriesSummary> series;
   final Map<String, String> chapterPositions;
+
+  /// In a manga series, the shelf each listed edition stands on (RFD 24):
+  /// pages list Volumes, then Chapters, then Other. Empty in every
+  /// other series, whose positions are _Book N_.
+  final Map<String, SeriesUnit> chapterUnits;
 
   /// Creator-less ComicInfo series the reader may accept, on the first page of
   /// the folded shelf only. Accepting one is [LibraryEditions.acceptSeries].

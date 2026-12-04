@@ -683,6 +683,110 @@ void main() {
     });
   }
 
+  for (final dark in [false, true]) {
+    testWidgets('a manga series shelves volumes and chapters (dark=$dark)', (
+      tester,
+    ) async {
+      HarnessView(size: Size(dark ? 390 : 1024, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        // Chapters, one unnumbered extra, and a collected volume that says
+        // Manga yes and gives Volume alone.
+        for (final (name, fields) in [
+          ('3', '<Number>3</Number>'),
+          ('1', '<Number>1</Number>'),
+          ('2', '<Number>2</Number>'),
+          ('extra', '<Title>Harbor extra</Title>'),
+          ('volume', '<Title>Harbor volume 1</Title><Volume>1</Volume>'),
+        ]) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Series>Harbor Lights</Series>$fields<Writer>Ada Lee</Writer>
+              <Manga>YesAndRightToLeft</Manga></ComicInfo>'''),
+            );
+          final file = File('${directory.path}/$name.cbz')
+            ..writeAsBytesSync(ZipEncoder().encode(archive));
+          await data.library.importFile(file.path, managed: false);
+        }
+        // The volume's Volume is still read as a run, so the reader places
+        // it in the series of the chapters.
+        final all = await shelf.page(sources: [], groupSeries: true);
+        final volume = all.editions.singleWhere(
+          (e) => e.displayFile.title == 'Harbor volume 1',
+        );
+        final files = await shelf.seriesFiles([volume.id], sources: []);
+        await shelf.addToSeries(
+          all.series.values.single.id,
+          files[volume.id]!.keys,
+        );
+      });
+      final bridge = ApplicationBridge(data);
+      final card = find.text('0 of 5 read');
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => card.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await tester.runAsync(() async {
+        await tester.tap(card);
+        await tester.pump();
+      });
+      for (var i = 0; i < 30 && model().chapterUnits.length < 5; i++) {
+        await tester.runAsync(() async {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        });
+      }
+      expect(model().chapterUnits.values, [
+        core.SeriesUnit.volume,
+        core.SeriesUnit.chapter,
+        core.SeriesUnit.chapter,
+        core.SeriesUnit.chapter,
+        core.SeriesUnit.other,
+      ]);
+      for (final heading in ['Volumes', 'Chapters']) {
+        expect(find.text(heading), findsOneWidget);
+      }
+      expect(find.text('Volume 1 · Harbor volume 1'), findsOneWidget);
+      expect(find.text('Chapter 2 · Harbor Lights 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-manga-units-${dark ? 'dark' : 'light'}',
+      );
+      await tester.scrollUntilVisible(
+        find.text('Harbor extra'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Other'), findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'series-manga-other-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
   test(
     'source pages retain only loaded files and preview appended pages',
     () async {

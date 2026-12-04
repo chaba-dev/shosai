@@ -94,7 +94,12 @@ void main() {
       migrations: schemaMigrations.where((m) => m.version <= 28).toList(),
     );
     // Chapters derived under schema 28's correction rule look current.
-    await LibraryEditions(old).page(sources: [], groupSeries: true);
+    await old.transaction(
+      (db) => db.execute(
+        'UPDATE series_generation SET value = '
+        '(SELECT generation FROM edition_page_state)',
+      ),
+    );
     final current = await old.read(
       (db) => db
           .select(

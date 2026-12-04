@@ -57,6 +57,25 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String librarySeriesVolumePosition(String number) {
+    return 'Volume $number';
+  }
+
+  @override
+  String librarySeriesChapterPosition(String number) {
+    return 'Chapter $number';
+  }
+
+  @override
+  String get librarySeriesVolumesShelf => 'Volumes';
+
+  @override
+  String get librarySeriesChaptersShelf => 'Chapters';
+
+  @override
+  String get librarySeriesOtherShelf => 'Other';
+
+  @override
   String get librarySelectAction => 'Select';
 
   @override

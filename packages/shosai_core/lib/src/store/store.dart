@@ -15,7 +15,8 @@ import 'package:sqlite3/sqlite3.dart';
 import '../errors.dart';
 import 'schema.dart';
 
-export 'package:sqlite3/sqlite3.dart' show Database, Row, ResultSet;
+export 'package:sqlite3/sqlite3.dart'
+    show Database, PreparedStatement, Row, ResultSet;
 
 /// `PRAGMA application_id` of a database this core created ("Shsi").
 const shosaiApplicationId = 0x53687369;

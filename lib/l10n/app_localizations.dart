@@ -147,6 +147,36 @@ abstract class AppLocalizations {
   /// **'Book {number}'**
   String librarySeriesPosition(String number);
 
+  /// The position of a collected volume in a manga series.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume {number}'**
+  String librarySeriesVolumePosition(String number);
+
+  /// The position of a chapter in a manga series.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapter {number}'**
+  String librarySeriesChapterPosition(String number);
+
+  /// The heading over a manga series' collected volumes.
+  ///
+  /// In en, this message translates to:
+  /// **'Volumes'**
+  String get librarySeriesVolumesShelf;
+
+  /// The heading over a manga series' chapters.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapters'**
+  String get librarySeriesChaptersShelf;
+
+  /// The heading over a manga series' unnumbered books.
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get librarySeriesOtherShelf;
+
   /// No description provided for @librarySelectAction.
   ///
   /// In en, this message translates to:
