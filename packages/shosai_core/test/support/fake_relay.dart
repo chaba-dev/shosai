@@ -25,6 +25,11 @@ final class FakeRelay {
   int? nextStatus;
   Object? nextBody;
   bool hangNext = false;
+  bool stallBodyNext = false;
+  final bodyDisconnected = Completer<void>();
+  Socket? _stalledSocket;
+  String? dateOverride;
+  void Function(String path)? beforeReply;
   bool dropNextCommittedReply = false;
   int pageByteLimit = 4000000;
   void Function(Map<String, dynamic>)? mutatePage;
@@ -42,12 +47,36 @@ final class FakeRelay {
 
   Uri get origin => Uri.parse('http://127.0.0.1:${_server.port}');
 
-  Future<void> close() => _server.close(force: true);
+  Future<void> close() async {
+    _stalledSocket?.destroy();
+    await _server.close(force: true);
+  }
 
   Future<void> _handle(HttpRequest request) async {
     requests++;
-    request.response.headers.set(HttpHeaders.dateHeader, HttpDate.format(now));
+    request.response.headers.set(
+      HttpHeaders.dateHeader,
+      dateOverride ?? HttpDate.format(now),
+    );
     request.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    if (stallBodyNext) {
+      stallBodyNext = false;
+      await request.drain<void>();
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      _stalledSocket = socket;
+      socket.write(
+        'HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n{"partial":',
+      );
+      await socket.flush();
+      socket.listen(
+        (_) {},
+        onDone: () {
+          socket.destroy();
+          bodyDisconnected.complete();
+        },
+      );
+      return;
+    }
     if (hangNext) {
       hangNext = false;
       await request.drain<void>();
@@ -93,6 +122,7 @@ final class FakeRelay {
             ? fakeOtherAccount
             : fakeAccount,
         'created': ++_event,
+        'expires_at': now.millisecondsSinceEpoch + 1800000,
       };
       _accounts.putIfAbsent(session['account_id']!, _Account.new);
       _sessions['token-$id'] = session;
@@ -105,9 +135,17 @@ final class FakeRelay {
     final authorization = request.headers.value(
       HttpHeaders.authorizationHeader,
     );
-    final token = authorization?.replaceFirst('Bearer ', '');
+    final token = authorization?.startsWith('Bearer ') == true
+        ? authorization!.substring(7)
+        : null;
     final session = _sessions[token];
-    if (session == null) return _reply(request, 401, {'error': 'unauthorized'});
+    if (session == null ||
+        session['expires_at'] <= now.millisecondsSinceEpoch) {
+      return _reply(request, 401, {'error': 'unauthorized'});
+    }
+    if (session['device'] != null) {
+      session['last_seen_at'] = now.millisecondsSinceEpoch;
+    }
     if (route == 'GET /v1/session') return _reply(request, 200, session);
     if (route == 'DELETE /v1/session') {
       _sessions.remove(token);
@@ -189,6 +227,8 @@ final class FakeRelay {
       session['device'] = body['device'];
       session['enrollment'] =
           '00000000-0000-4000-a000-${(++_nextEnrollment).toString().padLeft(12, '0')}';
+      session['enrolled_at'] = now.millisecondsSinceEpoch;
+      session['last_seen_at'] = now.millisecondsSinceEpoch;
       _pairings.removeWhere(
         (_, pairing) => pairing['receiver_session'] == session['id'],
       );
@@ -250,7 +290,9 @@ final class FakeRelay {
         return _reply(request, 200, result);
       }
       if (!enrolled()) return error(404, 'not_found');
-      if (parts.last == 'offer') {
+      if (request.method == 'POST' &&
+          parts.length == 4 &&
+          parts.last == 'offer') {
         if (pairing['sender_device'] != null &&
             (pairing['sender_session'] != session['id'] ||
                 pairing['sender_public_key'] != body['public_key'])) {
@@ -261,7 +303,9 @@ final class FakeRelay {
         pairing['sender_public_key'] = body['public_key'];
         return _reply(request, 200, mailbox()..['sealed_key'] = null);
       }
-      if (parts.last == 'key') {
+      if (request.method == 'POST' &&
+          parts.length == 4 &&
+          parts.last == 'key') {
         if (session['id'] != pairing['sender_session']) {
           return error(409, 'pairing_used');
         }
@@ -279,13 +323,14 @@ final class FakeRelay {
         'devices': [
           for (final other in _sessions.values)
             if (other['account_id'] == session['account_id'] &&
-                other['device'] != null)
+                other['device'] != null &&
+                other['expires_at'] > now.millisecondsSinceEpoch)
               {
                 'device': other['device'],
                 'enrollment': other['enrollment'],
                 'current': identical(other, session),
-                'enrolled_at': now.millisecondsSinceEpoch,
-                'last_seen_at': now.millisecondsSinceEpoch ~/ 60000 * 60000,
+                'enrolled_at': other['enrolled_at'],
+                'last_seen_at': other['last_seen_at'] ~/ 60000 * 60000,
               },
         ],
       });
@@ -403,10 +448,18 @@ final class FakeRelay {
         'header',
         'box',
       ],
-      _ when request.uri.path.endsWith('/offer') => ['public_key'],
-      _ when request.uri.path.endsWith('/key') && request.method == 'POST' => [
-        'sealed_key',
-      ],
+      _
+          when request.method == 'POST' &&
+              request.uri.pathSegments.length == 4 &&
+              request.uri.path.startsWith('/v1/pairings/') &&
+              request.uri.path.endsWith('/offer') =>
+        ['public_key'],
+      _
+          when request.method == 'POST' &&
+              request.uri.pathSegments.length == 4 &&
+              request.uri.path.startsWith('/v1/pairings/') &&
+              request.uri.path.endsWith('/key') =>
+        ['sealed_key'],
       _ => <String>[],
     };
     if (body.length != fields.length ||
@@ -443,6 +496,9 @@ final class FakeRelay {
       if (base64Encode(value) != body[entry.key] || value.isEmpty) {
         throw const FormatException();
       }
+      if (entry.key == 'box' && value.length < 16) {
+        throw const FormatException();
+      }
       // Batch size violations are reported as 413 by the append route.
       if (!const ['header', 'box'].contains(entry.key) &&
           (value.length > entry.value ||
@@ -465,6 +521,7 @@ final class FakeRelay {
   }
 
   Future<void> _reply(HttpRequest request, int status, [Object? body]) async {
+    beforeReply?.call(request.uri.path);
     if (dropNextCommittedReply &&
         const [
           '/v1/setup',

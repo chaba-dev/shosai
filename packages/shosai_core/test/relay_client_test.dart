@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:openssl3/evp.dart' show AuthenticationException, X25519;
 import 'package:shosai_core/src/sync/crypto.dart';
@@ -45,6 +47,28 @@ void main() {
     final key = state.unlock(recoveryKey);
     await client.enroll(session, await client.challenge(session, deviceB), key);
     return session;
+  }
+
+  Future<int> rawRequest(
+    String method,
+    String path,
+    String authorization, [
+    Map<String, dynamic>? body,
+  ]) async {
+    final http = HttpClient();
+    try {
+      final request = await http.openUrl(method, relay.origin.resolve(path));
+      request.headers.set(HttpHeaders.authorizationHeader, authorization);
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final response = await request.close();
+      await response.drain<void>();
+      return response.statusCode;
+    } finally {
+      http.close(force: true);
+    }
   }
 
   setUp(() async {
@@ -797,6 +821,300 @@ void main() {
     );
     expect(relay.requests, 1);
   });
+
+  test(
+    'append rejects another device before changing the shared log',
+    () async {
+      final first = await setUpAccount();
+      final second = await secondDevice();
+      final batch = RelayBatch.seal(context, deviceA, libraryKey, [17, 23]);
+      await expectLater(
+        client.append(second, batch),
+        failsWith(RelayFailure.forbidden),
+      );
+      expect(relay.log, isEmpty);
+      expect(
+        (await client.catchUp(first, context, libraryKey, after: 0)).end,
+        0,
+      );
+      expect((await client.append(first, batch)).sequence, 1);
+      expect(
+        (await client.catchUp(
+          second,
+          context,
+          libraryKey,
+          after: 0,
+        )).batches.single.plaintext,
+        [17, 23],
+      );
+    },
+  );
+
+  test('received header bytes cannot normalize away a UTF-8 BOM', () async {
+    final session = await setUpAccount();
+    final batch = RelayBatch.seal(context, deviceA, libraryKey, [19, 24]);
+    await client.append(session, batch);
+    relay.mutatePage = (page) {
+      final item = (page['batches'] as List).single;
+      final header = base64Decode(item['header']);
+      final changed = Uint8List.fromList([
+        ...header.take(4),
+        0xef,
+        0xbb,
+        0xbf,
+        ...header.skip(4),
+      ]);
+      ByteData.sublistView(
+        changed,
+      ).setUint32(0, ByteData.sublistView(header).getUint32(0) + 3);
+      item['header'] = base64Encode(changed);
+    };
+    await expectLater(
+      client.catchUp(session, context, libraryKey, after: 0),
+      failsWith(RelayFailure.invalidResponse),
+    );
+  });
+
+  test(
+    'key write reconciliation uses the values sent, not mutable inputs',
+    () async {
+      final first = await signIn();
+      final setupChallenge = await client.challenge(first, deviceA);
+      final setupKey = libraryKey.toList();
+      relay.beforeReply = (path) {
+        if (path == '/v1/setup') setupKey.fillRange(0, setupKey.length, 0);
+      };
+      relay.dropNextCommittedReply = true;
+      expect(
+        (await client.setup(
+          first,
+          setupChallenge,
+          setupKey,
+          SyncCrypto.lock(libraryKey, recoveryKey, context),
+          recoveryKeySaved: true,
+        )).unlock(recoveryKey),
+        libraryKey,
+      );
+
+      final second = await signIn();
+      final enrollmentChallenge = await client.challenge(second, deviceB);
+      final enrollmentKey = libraryKey.toList();
+      relay.beforeReply = (path) {
+        if (path == '/v1/enrollment') {
+          enrollmentKey.fillRange(0, enrollmentKey.length, 0);
+        }
+      };
+      relay.dropNextCommittedReply = true;
+      expect(
+        (await client.enroll(
+          second,
+          enrollmentChallenge,
+          enrollmentKey,
+        )).enrolledDevice,
+        deviceB,
+      );
+
+      final previous = (await client.keyState(first)).lockedCopy!.toList();
+      final replacement = SyncCrypto.lock(
+        libraryKey,
+        List.filled(32, 71),
+        context,
+      ).toList();
+      final expected = replacement.toList();
+      relay.beforeReply = (path) {
+        if (path == '/v1/account/locked-copy') {
+          replacement.fillRange(0, replacement.length, 0);
+          previous.fillRange(0, previous.length, 0);
+        }
+      };
+      relay.dropNextCommittedReply = true;
+      expect(
+        (await client.replaceLockedCopy(
+          first,
+          previous,
+          replacement,
+          recoveryKeySaved: true,
+        )).lockedCopy,
+        expected,
+      );
+    },
+  );
+
+  test(
+    'deadline cancels a stalled response body and closes its socket',
+    () async {
+      final timed = RelayClient(
+        relay.origin,
+        timeout: const Duration(milliseconds: 150),
+      );
+      addTearDown(timed.close);
+      relay.stallBodyNext = true;
+      await expectLater(
+        timed.verifyCode('reader@example.test', '12345678'),
+        failsWith(RelayFailure.timeout),
+      );
+      await relay.bodyDisconnected.future.timeout(const Duration(seconds: 2));
+      expect(relay.requests, 1);
+      await timed.requestCode('reader@example.test');
+      expect(relay.requests, 2);
+    },
+  );
+
+  test('a broken Date hint does not discard a valid response', () async {
+    relay.dateOverride = 'not-a-date';
+    final session = await signIn();
+    expect(session.accountId, fakeAccount);
+    expect(client.clockOffset, isNull);
+  });
+
+  test('response identities must be lowercase UUIDs', () async {
+    Future<void> reject(
+      Object body,
+      Future<Object?> Function() read, {
+      int status = 200,
+    }) async {
+      relay.nextStatus = status;
+      relay.nextBody = body;
+      await expectLater(read(), failsWith(RelayFailure.invalidResponse));
+    }
+
+    for (final field in ['id', 'account_id']) {
+      await reject({
+        'session': {'id': deviceA, 'account_id': fakeAccount, field: 'invalid'},
+        'token': 'ordinary-token',
+        'expires_in_seconds': 1800,
+      }, signIn);
+    }
+    final session = await setUpAccount();
+    await reject({
+      'set_up': false,
+      'key_version': 1,
+      'log_generation': 1,
+      'enrolled_device': 'invalid',
+    }, () => client.keyState(session));
+    for (final field in ['device', 'enrollment']) {
+      await reject({
+        'devices': [
+          {
+            'device': deviceA,
+            'enrollment': deviceB,
+            field: 'INVALID',
+            'enrolled_at': 1,
+            'last_seen_at': 1,
+            'current': true,
+          },
+        ],
+      }, () => client.devices(session));
+    }
+    final fresh = await signIn();
+    await reject(
+      {'pairing': 'invalid', 'expires_at': 1},
+      () => client.createPairing(fresh, deviceB, List.filled(32, 1)),
+      status: 201,
+    );
+    for (final field in ['receiver_device', 'sender_device']) {
+      await reject({
+        'receiver_device': deviceA,
+        'sender_device': deviceB,
+        field: 'INVALID',
+        'receiver_public_key': base64Encode(List.filled(32, 1)),
+        'sender_public_key': base64Encode(List.filled(32, 2)),
+        'key_version': 1,
+        'log_generation': 1,
+        'expires_at': 1,
+      }, () => client.pairing(fresh, deviceC));
+    }
+  });
+
+  test(
+    'fake relay persists device times and expires sessions at 30 minutes',
+    () async {
+      final first = await setUpAccount();
+      final firstEnrolled = relay.now.millisecondsSinceEpoch;
+      relay.now = relay.now.add(const Duration(minutes: 2, seconds: 17));
+      final second = await secondDevice();
+      final secondEnrolled = relay.now.millisecondsSinceEpoch;
+      relay.now = relay.now.add(const Duration(minutes: 3, seconds: 7));
+      final listed = await client.devices(first);
+      expect(listed.first.enrolledAt, firstEnrolled);
+      expect(listed.last.enrolledAt, secondEnrolled);
+      expect(
+        listed.first.lastSeenAt,
+        relay.now.millisecondsSinceEpoch ~/ 60000 * 60000,
+      );
+      expect(listed.last.lastSeenAt, secondEnrolled ~/ 60000 * 60000);
+      relay.now = DateTime.fromMillisecondsSinceEpoch(
+        firstEnrolled + 1799999,
+        isUtc: true,
+      );
+      await client.checkSession(first);
+      relay.now = relay.now.add(const Duration(milliseconds: 1));
+      await expectLater(
+        client.checkSession(first),
+        failsWith(RelayFailure.unauthorized),
+      );
+      expect((await client.devices(second)).map((device) => device.id), [
+        deviceB,
+      ]);
+    },
+  );
+
+  test(
+    'fake relay refuses missing Bearer, malformed pairing routes and short boxes',
+    () async {
+      final first = await setUpAccount();
+      expect(await rawRequest('GET', '/v1/session', first.token), 401);
+      final receiver = await signIn();
+      final created = await client.createPairing(
+        receiver,
+        deviceB,
+        List.filled(32, 1),
+      );
+      for (final route in [
+        ('PUT', '/v1/pairings/${created.id}/offer'),
+        ('POST', '/v1/pairings/${created.id}/extra/offer'),
+      ]) {
+        expect(
+          await rawRequest(route.$1, route.$2, 'Bearer ${first.token}', {
+            'public_key': base64Encode(List.filled(32, 2)),
+          }),
+          400,
+        );
+        expect(
+          (await client.pairing(receiver, created.id)).senderDevice,
+          isNull,
+        );
+      }
+      await client.offerPairing(first, created.id, List.filled(32, 2));
+      for (final route in [
+        ('PUT', '/v1/pairings/${created.id}/key'),
+        ('POST', '/v1/pairings/${created.id}/extra/key'),
+      ]) {
+        expect(
+          await rawRequest(route.$1, route.$2, 'Bearer ${first.token}', {
+            'sealed_key': base64Encode(List.filled(48, 3)),
+          }),
+          400,
+        );
+        expect((await client.pairing(receiver, created.id)).sealedKey, isNull);
+      }
+      final batch = RelayBatch.seal(context, deviceA, libraryKey, [17]);
+      for (final size in [1, 15]) {
+        expect(
+          await rawRequest('POST', '/v1/batches', 'Bearer ${first.token}', {
+            'batch': batch.id,
+            'key_version': 1,
+            'log_generation': 1,
+            'header': base64Encode(batch.header),
+            'box': base64Encode(List.filled(size, 1)),
+          }),
+          400,
+        );
+        expect(relay.log, isEmpty);
+      }
+      expect((await client.append(first, batch)).sequence, 1);
+    },
+  );
 
   test('cleartext remote origins and URL credentials are refused', () {
     for (final origin in [

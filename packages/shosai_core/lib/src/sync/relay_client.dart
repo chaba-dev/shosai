@@ -111,8 +111,8 @@ final class RelayClient {
     return _decode(() {
       final session = _object(json['session']);
       return RelaySession(
-        id: _text(session, 'id'),
-        accountId: _text(session, 'account_id'),
+        id: _identity(session, 'id'),
+        accountId: _identity(session, 'account_id'),
         token: _text(json, 'token'),
         expiresInSeconds: _integer(json, 'expires_in_seconds', minimum: 1),
       );
@@ -122,8 +122,8 @@ final class RelayClient {
   Future<void> checkSession(RelaySession session) async {
     final json = await _request('GET', '/v1/session', 200, session: session);
     _decode(() {
-      if (_text(json, 'id') != session.id ||
-          _text(json, 'account_id') != session.accountId) {
+      if (_identity(json, 'id') != session.id ||
+          _identity(json, 'account_id') != session.accountId) {
         throw const FormatException();
       }
     });
@@ -161,7 +161,7 @@ final class RelayClient {
       _context(session, json),
       publicKey,
       lockedCopy,
-      _optionalText(json, 'enrolled_device'),
+      _optionalIdentity(json, 'enrolled_device'),
     );
   }
 
@@ -205,6 +205,8 @@ final class RelayClient {
     }
     _challenge(session, challenge);
     if (lockedCopy.length != 48) throw ArgumentError('Invalid locked copy');
+    final publicKey = base64Encode(SyncCrypto.enrollmentPublicKey(libraryKey));
+    final encodedCopy = base64Encode(lockedCopy);
     return _resolveKeyWrite(
       session,
       () => _request(
@@ -215,10 +217,8 @@ final class RelayClient {
         body: {
           'device': challenge.device,
           'challenge': base64Encode(challenge.bytes),
-          'enrollment_public_key': base64Encode(
-            SyncCrypto.enrollmentPublicKey(libraryKey),
-          ),
-          'locked_copy': base64Encode(lockedCopy),
+          'enrollment_public_key': publicKey,
+          'locked_copy': encodedCopy,
           'proof': base64Encode(
             SyncCrypto.enrollmentProof(
               libraryKey,
@@ -230,7 +230,7 @@ final class RelayClient {
           ),
         },
       ),
-      (state) => _enrolledAs(state, challenge, libraryKey),
+      (state) => _enrolledAs(state, challenge, publicKey),
       {'already_set_up'},
     );
   }
@@ -241,6 +241,7 @@ final class RelayClient {
     List<int> libraryKey,
   ) async {
     _challenge(session, challenge);
+    final publicKey = base64Encode(SyncCrypto.enrollmentPublicKey(libraryKey));
     return _resolveKeyWrite(
       session,
       () => _request(
@@ -262,7 +263,7 @@ final class RelayClient {
           ),
         },
       ),
-      (state) => _enrolledAs(state, challenge, libraryKey),
+      (state) => _enrolledAs(state, challenge, publicKey),
       {'invalid_proof'},
     );
   }
@@ -270,14 +271,13 @@ final class RelayClient {
   bool _enrolledAs(
     RelayKeyState state,
     RelayChallenge challenge,
-    List<int> libraryKey,
+    String publicKey,
   ) =>
       state.enrolledDevice == challenge.device &&
       state.context.version == challenge.context.version &&
       state.context.generation == challenge.context.generation &&
       state.publicKey != null &&
-      base64Encode(state.publicKey!) ==
-          base64Encode(SyncCrypto.enrollmentPublicKey(libraryKey));
+      base64Encode(state.publicKey!) == publicKey;
 
   Future<RelayKeyState> _resolveKeyWrite(
     RelaySession session,
@@ -327,6 +327,8 @@ final class RelayClient {
     if (previous.length != 48 || lockedCopy.length != 48) {
       throw ArgumentError('Invalid locked copy');
     }
+    final encodedPrevious = base64Encode(previous);
+    final encodedCopy = base64Encode(lockedCopy);
     return _resolveKeyWrite(
       session,
       () => _request(
@@ -334,14 +336,11 @@ final class RelayClient {
         '/v1/account/locked-copy',
         200,
         session: session,
-        body: {
-          'previous': base64Encode(previous),
-          'locked_copy': base64Encode(lockedCopy),
-        },
+        body: {'previous': encodedPrevious, 'locked_copy': encodedCopy},
       ),
       (state) =>
           state.lockedCopy != null &&
-          base64Encode(state.lockedCopy!) == base64Encode(lockedCopy),
+          base64Encode(state.lockedCopy!) == encodedCopy,
       {'locked_copy_changed'},
     );
   }
@@ -349,6 +348,12 @@ final class RelayClient {
   Future<RelayAppend> append(RelaySession session, RelayBatch batch) async {
     if (batch.envelope.context.account != session.accountId) {
       throw ArgumentError('Wrong account');
+    }
+    // The relay cannot inspect authenticated headers. Check this session's
+    // enrollment before sending ciphertext that could poison the shared log.
+    final state = await keyState(session);
+    if (state.enrolledDevice != batch.envelope.device) {
+      throw const RelayException(RelayFailure.forbidden, code: 'wrong_device');
     }
     final json = await _request(
       'POST',
@@ -412,7 +417,7 @@ final class RelayClient {
         final version = _integer(item, 'key_version', minimum: 1);
         if (version != context.version) throw const UnknownSyncKeyVersion();
         final batch = RelayBatch.restore(
-          _text(item, 'batch'),
+          _identity(item, 'batch'),
           _binary(item, 'header', maximum: 1024),
           _binary(item, 'box', maximum: relayBatchByteLimit),
         );
@@ -420,7 +425,7 @@ final class RelayClient {
         if (header.context.account != context.account ||
             header.context.version != context.version ||
             header.context.generation != context.generation ||
-            header.device != _text(item, 'device') ||
+            header.device != _identity(item, 'device') ||
             !ids.add(batch.id)) {
           throw const FormatException();
         }
@@ -452,8 +457,8 @@ final class RelayClient {
           final current = item['current'];
           if (current is! bool) throw const FormatException();
           return RelayDevice(
-            _text(item, 'device'),
-            _text(item, 'enrollment'),
+            _identity(item, 'device'),
+            _identity(item, 'enrollment'),
             _integer(item, 'enrolled_at'),
             _integer(item, 'last_seen_at'),
             current,
@@ -500,7 +505,7 @@ final class RelayClient {
     );
     return _decode(
       () => RelayPairingCreated(
-        _text(json, 'pairing'),
+        _identity(json, 'pairing'),
         _integer(json, 'expires_at'),
       ),
     );
@@ -552,7 +557,7 @@ final class RelayClient {
   }
 
   RelayPairing _pairing(RelaySession session, Map<String, dynamic> json) {
-    final sender = _optionalText(json, 'sender_device');
+    final sender = _optionalIdentity(json, 'sender_device');
     final publicKey = sender == null
         ? null
         : _binary(json, 'sender_public_key', length: 32);
@@ -560,7 +565,7 @@ final class RelayClient {
       throw const FormatException();
     }
     return RelayPairing(
-      _text(json, 'receiver_device'),
+      _identity(json, 'receiver_device'),
       _binary(json, 'receiver_public_key', length: 32),
       sender,
       publicKey,
@@ -588,6 +593,7 @@ final class RelayClient {
   }) async {
     if (_closed) throw StateError('Relay client closed');
     HttpClientRequest? request;
+    StreamIterator<List<int>>? responseBody;
     var expired = false;
     // One deadline covers connect, headers and the complete bounded body.
     Future<Map<String, dynamic>> run() async {
@@ -610,11 +616,17 @@ final class RelayClient {
         outgoing.add(utf8.encode(jsonEncode(body)));
       }
       final incoming = await outgoing.close();
+      final iterator = StreamIterator<List<int>>(incoming);
+      responseBody = iterator;
+      if (_closed || expired) {
+        await iterator.cancel();
+        throw const RelayException(RelayFailure.network);
+      }
       final date = incoming.headers.value(HttpHeaders.dateHeader);
       if (date != null) {
         try {
           clockOffset = HttpDate.parse(date).difference(_now().toUtc());
-        } on FormatException {
+        } on HttpException {
           // An absent/broken clock hint must not prevent local work or sync.
         }
       }
@@ -623,12 +635,16 @@ final class RelayClient {
           incoming.statusCode == alsoExpected;
       final limit = success ? responseLimit : 4096;
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in incoming) {
-        if (bytes.length + chunk.length > limit) {
-          outgoing.abort();
-          throw const RelayException(RelayFailure.invalidResponse);
+      try {
+        while (await iterator.moveNext()) {
+          final chunk = iterator.current;
+          if (bytes.length + chunk.length > limit) {
+            throw const RelayException(RelayFailure.invalidResponse);
+          }
+          bytes.add(chunk);
         }
-        bytes.add(chunk);
+      } finally {
+        await iterator.cancel();
       }
       if (!success) {
         String? code;
@@ -683,9 +699,10 @@ final class RelayClient {
     try {
       return await run().timeout(
         timeout,
-        onTimeout: () {
+        onTimeout: () async {
           expired = true;
           request?.abort();
+          await responseBody?.cancel();
           throw const RelayException(RelayFailure.timeout);
         },
       );
@@ -728,8 +745,18 @@ int _integer(Map<String, dynamic> json, String field, {int minimum = 0}) {
   return value;
 }
 
-String? _optionalText(Map<String, dynamic> json, String field) =>
-    json[field] == null ? null : _text(json, field);
+final _identityPattern = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
+String _identity(Map<String, dynamic> json, String field) {
+  final value = _text(json, field);
+  if (!_identityPattern.hasMatch(value)) throw const FormatException();
+  return value;
+}
+
+String? _optionalIdentity(Map<String, dynamic> json, String field) =>
+    json[field] == null ? null : _identity(json, field);
 
 Uint8List _binary(
   Map<String, dynamic> json,
@@ -748,9 +775,7 @@ Uint8List _binary(
 }
 
 void _device(String device) {
-  if (!RegExp(
-    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-  ).hasMatch(device)) {
+  if (!_identityPattern.hasMatch(device)) {
     throw ArgumentError('Invalid device ID');
   }
 }

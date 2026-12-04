@@ -115,15 +115,17 @@ final class RelayBatch {
       final device = utf8.decode(field());
       final salt = field();
       if (offset != bytes.length) throw const FormatException();
-      return RelayBatch._(
-        id,
-        SyncEnvelope(
-          SyncKeyContext(account, version: version, generation: generation),
-          device,
-          salt,
-        ),
-        box,
+      final envelope = SyncEnvelope(
+        SyncKeyContext(account, version: version, generation: generation),
+        device,
+        salt,
       );
+      // Authentication must use the bytes received, not normalized UTF-8 text
+      // (for example, a decoder strips a leading byte-order mark).
+      if (base64Encode(envelope.header) != base64Encode(bytes)) {
+        throw const FormatException();
+      }
+      return RelayBatch._(id, envelope, box);
     } on ArgumentError {
       throw const FormatException('Invalid relay batch header');
     }
