@@ -123,6 +123,8 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Export bounded classification evidence (#451)
 - *(library)* Group books into series by hand (#452)
 - *(search)* Filter personal books and notes by genre (#455)
+- *(sync)* Add an isolated relay client and fake relay (#457)
+- *(sync)* Support encrypted device names (#458)
 
 ### 🐛 Bug Fixes
 
@@ -221,6 +223,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Keep offered series in place and let a grouped series be ungrouped (#449)
 - *(library)* Keep removed copies out of series decisions (#453)
 - *(catalog)* Align Android genre link accessibility bounds (#454)
+- *(build)* Reserve Amp workload identity for orbs (#456)
 
 ### 🚜 Refactor
 
