@@ -224,6 +224,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Keep removed copies out of series decisions (#453)
 - *(catalog)* Align Android genre link accessibility bounds (#454)
 - *(build)* Reserve Amp workload identity for orbs (#456)
+- *(sync)* Match merged relay device contract (#459)
 
 ### 🚜 Refactor
 
