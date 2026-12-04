@@ -148,6 +148,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesClearName => 'Use original name';
 
   @override
+  String get librarySeriesChanged => 'This series changed. Look at it again.';
+
+  @override
   String get librarySeriesActions => 'Series actions';
 
   @override

@@ -33,6 +33,7 @@
   "librarySeriesRenameEarlier": "以前につけた名前",
   "librarySeriesRenameSave": "保存",
   "librarySeriesClearName": "元の名前に戻す",
+  "librarySeriesChanged": "このシリーズは変更されました。もう一度確認してください。",
   "librarySeriesActions": "シリーズの操作",
   "librarySeriesPickerAddTitle": "{count}冊をシリーズに追加",
   "librarySeriesPickerMergeTitle": "{name}の統合先…",

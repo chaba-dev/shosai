@@ -130,6 +130,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesClearName => '元の名前に戻す';
 
   @override
+  String get librarySeriesChanged => 'このシリーズは変更されました。もう一度確認してください。';
+
+  @override
   String get librarySeriesActions => 'シリーズの操作';
 
   @override

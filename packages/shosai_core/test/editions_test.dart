@@ -128,6 +128,12 @@ void main() {
     );
     expect(chapters.chapterPositions.values, ['1']);
     expect(chapters.bookCount, 1);
+    // The open series' summary is hidden with it.
+    expect(chapters.activeSeries, isNull);
+    expect(
+      (await shelf.page(sources: [], seriesId: mixed)).activeSeries?.name,
+      'Mixed',
+    );
     // A creator-less candidate with an adult chapter is not offered either.
     for (final (issue, genres) in [
       ('1', null),
@@ -1310,17 +1316,29 @@ void main() {
         final chapters = (await seriesOfBook(chapter)).id;
         await shelf.renameSeries(await shelf.seriesNaming(chapters), 'Ours');
         expect((await seriesOfBook(chapter)).name, 'Ours');
+        final early = await shelf.seriesNaming(mine);
         await sayManga(volumes);
         final joined = await seriesOfBook(volumes[0]);
         expect((joined.name, joined.moved), ('Star', true));
         expect((await shelf.seriesOf(other))!.id, joined.id);
         expect((await shelf.seriesNaming(joined.id)).offers, ['Mine', 'Ours']);
+        // Mine is now a part the joined series shows as another: a name
+        // typed for it as it was is refused, and it is named no more.
+        await expectLater(
+          shelf.renameSeries(early, 'North'),
+          throwsCoreError(CoreErrorKind.conflict),
+        );
+        await expectLater(
+          shelf.seriesNaming(mine),
+          throwsCoreError(CoreErrorKind.notFound),
+        );
+        expect((await seriesOfBook(volumes[0])).name, 'Star');
         await shelf.useSourceMetadata(joined.id);
         expect((await shelf.seriesOf(other))!.name, 'Mine');
         final restored = await seriesOfBook(chapter);
         expect((restored.name, restored.named), ('Ours', true));
         // Clearing the name changes only the name.
-        await shelf.clearSeriesName(restored.id);
+        await shelf.clearSeriesName(restored.id, restored.parts);
         expect((await seriesOfBook(chapter)).name, 'Star');
         expect((await shelf.seriesOf(other))!.name, 'Mine');
         // Volume 1 is where its assertion names now, with the chapters.
@@ -1354,6 +1372,7 @@ void main() {
         // Theirs joins later: North was not given to the series as it is,
         // and a name typed for the series as it was is refused.
         final stale = await shelf.seriesNaming(joined);
+        final before = await seriesOfBook(volumes[0]);
         await sayManga(second);
         await expectLater(
           shelf.renameSeries(stale, 'South'),
@@ -1361,6 +1380,11 @@ void main() {
         );
         expect((await seriesOfBook(second[0])).id, joined);
         expect((await seriesOfBook(volumes[0])).name, 'Star');
+        // Clearing the name of the series as it was is refused too.
+        await expectLater(
+          shelf.clearSeriesName(before.id, before.parts),
+          throwsCoreError(CoreErrorKind.conflict),
+        );
         expect((await shelf.seriesNaming(joined)).offers, ['North', 'Theirs']);
         await shelf.useSourceMetadata(joined);
         // Every part named North keeps it; Theirs was not one of them.
@@ -1368,6 +1392,26 @@ void main() {
         expect((await seriesOfBook(volumes[0])).name, 'North');
         expect((await seriesOfBook(another)).name, 'Theirs');
       });
+    });
+
+    test('a move a name alone made stays when the name is cleared', () async {
+      // Volume 1 in two files, only one of them read again with Manga yes,
+      // and a chapter. Naming the run is its only correction.
+      final reread = await comic('Star v1', volume: '1');
+      final unread = await comic('Star v1 b', volume: '1');
+      final chapter = await comic('Star 1', number: '1');
+      final run = (await shelf.seriesOf(await editionOf(reread)))!.id;
+      await shelf.renameSeries(await shelf.seriesNaming(run), 'North');
+      await sayManga([reread]);
+      final joined = (await shelf.seriesOf(await editionOf(unread)))!;
+      expect((joined.memberCount, joined.moved), (3, true));
+      expect((await shelf.seriesOf(await editionOf(chapter)))!.id, joined.id);
+      await shelf.clearSeriesName(joined.id, joined.parts);
+      final cleared = (await shelf.seriesOf(await editionOf(unread)))!;
+      expect(
+        (cleared.id, cleared.memberCount, cleared.moved, cleared.named),
+        (joined.id, 3, true, false),
+      );
     });
   });
 

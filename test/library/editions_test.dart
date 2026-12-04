@@ -68,7 +68,13 @@ Future<void> _importChapters(
 /// Alpha in two files read before the Manga field was kept, each Volume a
 /// run, now saying Manga yes; and two chapters of Alpha. Mine has moved and
 /// joins Alpha's chapters, showing as Alpha.
-Future<void> _importMovedSeries(ShosaiCore data, Directory directory) async {
+/// With [move] false the volumes do not say Manga yes yet: [_sayManga]
+/// moves Mine later.
+Future<void> _importMovedSeries(
+  ShosaiCore data,
+  Directory directory, {
+  bool move = true,
+}) async {
   await data.store.transaction((db) => db.execute('DELETE FROM books'));
   final sample = ZipDecoder().decodeBytes(
     File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
@@ -126,16 +132,14 @@ Future<void> _importMovedSeries(ShosaiCore data, Directory directory) async {
     (await editions.seriesOf(await editionOf(volumes.first)))!.id,
     mine,
   );
-  await _execute(
-    data.store,
-    '''UPDATE books SET publication_metadata = json_set(
-        publication_metadata, '\$.comic_manga', json('true'))
-      WHERE id IN (SELECT value FROM json_each(?))''',
-    [
-      jsonEncode([for (final b in volumes) b.id]),
-    ],
-  );
+  if (move) await _sayManga(data.store);
 }
+
+/// Marks every comic with a Volume Manga yes, as reading it again does.
+Future<void> _sayManga(core.Store store) =>
+    _execute(store, '''UPDATE books SET publication_metadata = json_set(
+      publication_metadata, '\$.comic_manga', json('true'))
+    WHERE publication_metadata ->> '\$.volume' IS NOT NULL''', const []);
 
 /// Removes one imported chapter behind the controller, as a rescan would.
 Future<void> _removeChapter(core.Store store, String name) => store.transaction(
@@ -1451,6 +1455,68 @@ void main() {
       expect((await bridge.editions.seriesOf(beta.id))?.name, 'Mine');
     },
   );
+
+  test('an open series that joins another returns to All books, and a name '
+      'cleared on a series that changed is decided again', () async {
+    await _importMovedSeries(data, directory, move: false);
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    final mine = controller.model.series.values.singleWhere(
+      (s) => s.name == 'Mine',
+    );
+    controller.dispatch(LibrarySeriesSelected(mine));
+    await _until(
+      () =>
+          controller.model.activeSeries?.parts.isNotEmpty == true &&
+          !controller.model.busy,
+    );
+    // Mine joins Alpha's chapters, which the joined series shows as.
+    await _sayManga(data.store);
+    controller.dispatch(const LibraryRefreshed());
+    await _until(
+      () => controller.model.activeSeries == null && !controller.model.busy,
+    );
+    final joined = controller.model.series.values.single;
+    await bridge.editions.renameSeries(
+      await bridge.editions.seriesNaming(joined.id),
+      'North',
+    );
+    controller.dispatch(LibrarySeriesSelected(joined));
+    await _until(
+      () =>
+          controller.model.activeSeries?.named == true &&
+          !controller.model.busy,
+    );
+    final shown = controller.model.activeSeries!;
+    expect((shown.name, shown.parts.length), ('North', 2));
+    // The move is undone behind the open page: the clear names parts the
+    // series no longer has, so nothing is cleared and Retry reloads.
+    await bridge.editions.useSourceMetadata(shown.id);
+    controller.dispatch(LibrarySeriesNameCleared(shown));
+    await _until(() => !controller.model.busy);
+    expect(controller.model.error, 'This series changed. Look at it again.');
+    controller.dispatch(const LibraryRetryRequested());
+    await _until(
+      () =>
+          controller.model.activeSeries?.parts.length == 1 &&
+          !controller.model.busy,
+    );
+    expect(controller.model.activeSeries?.name, 'North');
+    // Retry did not repeat the clear against the parts the series had.
+    expect(controller.model.error, isNull);
+  });
 
   test(
     'select mode groups, removes and merges books the reader chose',

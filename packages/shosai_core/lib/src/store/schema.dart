@@ -1029,11 +1029,12 @@ CREATE TABLE series_run_offers (
 -- had then, in place of any name there; parts lists those parts, sorted, or
 -- only series_id for a series that was not joined. The name shows while the
 -- series is as it was named, and stays on each part after the move is
--- undone.
+-- undone. A name the reader cleared is NULL: the series stays one they
+-- corrected.
 CREATE TABLE series_given_names (
     series_id   TEXT PRIMARY KEY NOT NULL,
-    name        TEXT NOT NULL CHECK (length(name) > 0),
-    search_name TEXT NOT NULL,
+    name        TEXT CHECK (name IS NULL OR length(name) > 0),
+    search_name TEXT,
     parts       TEXT NOT NULL,
     given_at    TEXT NOT NULL
 ) STRICT;

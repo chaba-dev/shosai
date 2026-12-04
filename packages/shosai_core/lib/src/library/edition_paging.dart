@@ -245,7 +245,7 @@ EditionPage _indexedPage(
     listings: Map.unmodifiable(_seriesListings(db)),
     activeSeries: seriesId == null
         ? null
-        : _seriesSummary(db, 'SELECT ?1', seriesId),
+        : _seriesSummary(db, 'SELECT ?1', seriesId, hideAdult: hideAdult),
     snapshot: db
         .select('SELECT generation FROM edition_page_state')
         .single

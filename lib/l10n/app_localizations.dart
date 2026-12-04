@@ -297,6 +297,12 @@ abstract class AppLocalizations {
   /// **'Use original name'**
   String get librarySeriesClearName;
 
+  /// Shown when the reader acted on a series that another series has joined, or that changed otherwise, since it was shown; nothing was changed.
+  ///
+  /// In en, this message translates to:
+  /// **'This series changed. Look at it again.'**
+  String get librarySeriesChanged;
+
   /// No description provided for @librarySeriesActions.
   ///
   /// In en, this message translates to:

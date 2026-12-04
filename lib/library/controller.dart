@@ -353,6 +353,9 @@ class LibraryController implements Listenable {
             if (_failedSeriesDecision case final decision?) {
               dispatch(decision);
             } else {
+              // Nothing to repeat: the reader decides again on the shelf as
+              // it is now.
+              _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
               _load();
             }
         }
@@ -578,7 +581,7 @@ class LibraryController implements Listenable {
       case LibrarySeriesNameCleared(:final series):
         _decideSeries(
           message,
-          (editions) => editions.clearSeriesName(series.id),
+          (editions) => editions.clearSeriesName(series.id, series.parts),
         );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
         // A superseded decision only releases its effect.
@@ -586,8 +589,13 @@ class LibraryController implements Listenable {
           dispatch(const _LibraryEffectFinished());
           break;
         }
-        // The alert's Retry repeats the failed decision itself.
-        _failedSeriesDecision = error == null ? null : decision;
+        // The alert's Retry repeats the failed decision itself. A cleared
+        // name is decided again on the series as it is now, so its Retry
+        // reloads it.
+        _failedSeriesDecision =
+            error == null || decision is LibrarySeriesNameCleared
+            ? null
+            : decision;
         _emit(
           _model.copyWith(
             error: error,
@@ -888,6 +896,14 @@ class LibraryController implements Listenable {
           // The open series' header follows the core, as another series
           // joining it or a name given to it changes what it shows.
           final current = message.activeSeries;
+          // An open series the shelf no longer shows, one that joined
+          // another or that Hide 18+ hides, returns to All books.
+          final gone =
+              message.editions != null &&
+              !message.cached &&
+              !message.append &&
+              _model.activeSeries != null &&
+              current?.id != _model.activeSeries?.id;
           _emit(
             _model.copyWith(
               activeSeries:
@@ -972,7 +988,10 @@ class LibraryController implements Listenable {
           }
           // A series page a decision emptied returns to All books; its
           // count ignores the filter.
-          if (!message.cached && !message.append && _leaveEmptySeries) {
+          if (gone) {
+            _leaveEmptySeries = false;
+            _showSeries(null);
+          } else if (!message.cached && !message.append && _leaveEmptySeries) {
             _leaveEmptySeries = false;
             if (_model.activeSeries != null && message.page.bookCount == 0) {
               _showSeries(null);
@@ -2166,9 +2185,13 @@ class LibraryController implements Listenable {
     return keys.toList();
   }
 
-  String _seriesError(Object failure) =>
+  /// A conflict about [decision]'s series itself, as a cleared name's,
+  /// says the series changed; any other says the chosen books did.
+  String _seriesError(Object failure, [LibraryMessage? decision]) =>
       failure is CoreException && failure.kind == CoreErrorKind.conflict
-      ? _localizations().librarySeriesFilesChanged
+      ? decision is LibrarySeriesNameCleared
+            ? _localizations().librarySeriesChanged
+            : _localizations().librarySeriesFilesChanged
       : safeError(failure, _localizations());
 
   /// Lists series for the open picker; only the latest search reports.
@@ -2284,7 +2307,7 @@ class LibraryController implements Listenable {
           finish(const _LibraryEffectFinished());
           return;
         }
-        error = _seriesError(failure);
+        error = _seriesError(failure, decision);
       }
       finish(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());
