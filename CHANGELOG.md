@@ -125,6 +125,7 @@ All notable changes to this project will be documented in this file.
 - *(search)* Filter personal books and notes by genre (#455)
 - *(sync)* Add an isolated relay client and fake relay (#457)
 - *(sync)* Support encrypted device names (#458)
+- *(library)* Read comic volumes and chapters by the Manga field (#461)
 
 ### 🐛 Bug Fixes
 
