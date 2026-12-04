@@ -624,6 +624,14 @@ void main() {
       final senderSession = await setUpAccount();
       final receiverSession = await signIn();
       await expectLater(
+        client.createPairing(senderSession, deviceB, List.filled(32, 15)),
+        throwsA(
+          isA<RelayException>()
+              .having((error) => error.statusCode, 'status', 403)
+              .having((error) => error.code, 'code', 'wrong_device'),
+        ),
+      );
+      await expectLater(
         client.createPairing(senderSession, deviceA, List.filled(32, 15)),
         throwsA(
           isA<RelayException>()

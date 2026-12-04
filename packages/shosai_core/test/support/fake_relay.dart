@@ -255,6 +255,9 @@ final class FakeRelay {
       return _reply(request, 200, state());
     }
     if (route == 'POST /v1/pairings') {
+      if (session['bound'] != null && session['bound'] != body['device']) {
+        return error(403, 'wrong_device');
+      }
       if (account.publicKey == null) return error(409, 'not_set_up');
       if (enrolled()) return error(409, 'already_enrolled');
       if (!bindDevice()) return error(403, 'wrong_device');
