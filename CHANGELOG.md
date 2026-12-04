@@ -220,6 +220,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Turn a page for every quick edge tap on PDFs and comics (#447)
 - *(library)* Keep offered series in place and let a grouped series be ungrouped (#449)
 - *(library)* Keep removed copies out of series decisions (#453)
+- *(catalog)* Align Android genre link accessibility bounds (#454)
 
 ### 🚜 Refactor
 
