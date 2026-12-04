@@ -478,6 +478,7 @@ Future<BookMetadata> _inspectComic(
         volume: info.volume,
         comicSeries: info.series,
         comicNumber: info.number,
+        comicManga: info.manga.rightToLeft,
         comicInspected: true,
         genreStrings: genreStrings(
           genre: info.genre,

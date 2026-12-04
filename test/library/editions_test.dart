@@ -317,7 +317,7 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  test('startup backfills admitted and kept offline comics with pre-series metadata', () async {
+  test('startup backfills admitted and kept offline comics with pre-series or pre-Manga metadata', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
     final sample = ZipDecoder().decodeBytes(
       File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
@@ -331,7 +331,8 @@ void main() {
           ArchiveFile.string(
             'ComicInfo.xml',
             '<ComicInfo><Series>${issue <= 2 ? 'Legacy Trails' : 'Offline Trails'}</Series>'
-                '<Number>$issue</Number><Writer>Ada Lee</Writer></ComicInfo>',
+                '<Number>$issue</Number><Writer>Ada Lee</Writer>'
+                '<Manga>${issue.isOdd ? 'YesAndRightToLeft' : 'No'}</Manga></ComicInfo>',
           ),
         );
       final file = File('${directory.path}/$issue.cbz')
@@ -353,11 +354,30 @@ void main() {
     }
     await data.store.transaction(
       (db) => db.execute(
-        '''UPDATE books SET publication_metadata =
-      json_remove(publication_metadata, '\$.comic_series', '\$.comic_number', '\$.comic_inspected')''',
+        // Legacy Trails was read before series were kept, Offline Trails
+        // before Manga was.
+        '''UPDATE books SET publication_metadata = CASE
+          WHEN publication_metadata ->> '\$.comic_series' = 'Legacy Trails'
+          THEN json_remove(publication_metadata, '\$.comic_series',
+            '\$.comic_number', '\$.comic_inspected', '\$.comic_manga')
+          ELSE json_remove(publication_metadata, '\$.comic_manga') END''',
       ),
     );
-    expect((await shelf.page(sources: [], groupSeries: true)).series, isEmpty);
+    Future<Map<String, Object?>> manga() async => {
+      for (final row in await data.store.read(
+        (db) => db.select('''SELECT file_path, publication_metadata ->> '\$.comic_manga' AS manga
+          FROM books'''),
+      ))
+        (row['file_path'] as String).split('/').last: row['manga'],
+    };
+    expect((await manga()).values.toSet(), {null});
+    expect(
+      (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.map((s) => s.name),
+      ['Offline Trails'],
+    );
     await data.close();
     dataClosed = true;
     data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
@@ -372,6 +392,7 @@ void main() {
       },
       {'Legacy Trails': 2, 'Offline Trails': 2},
     );
+    expect(await manga(), {'1.cbz': 1, '2.cbz': 0, '3.cbz': 1, '4.cbz': 0});
     bridge.dispose();
     await bridge.drain();
   });

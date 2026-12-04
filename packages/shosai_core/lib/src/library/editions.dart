@@ -28,6 +28,7 @@ final class PublicationMetadata {
     this.volume,
     this.comicSeries,
     this.comicNumber,
+    this.comicManga,
     this.comicInspected = false,
     this.genreStrings,
     this.genres,
@@ -42,6 +43,12 @@ final class PublicationMetadata {
   final String? volume;
   final String? comicSeries;
   final String? comicNumber;
+
+  /// Whether ComicInfo's `Manga` field says yes (`Yes` or
+  /// `YesAndRightToLeft`): then `Volume` is the collected volume, not the run
+  /// (RFD 24). Null when the file was read before `Manga` was kept, or is not
+  /// a comic.
+  final bool? comicManga;
   final bool comicInspected;
 
   PublicationMetadata withComicInfo(PublicationMetadata comic) =>
@@ -54,6 +61,7 @@ final class PublicationMetadata {
         volume: comic.volume,
         comicSeries: comic.comicSeries,
         comicNumber: comic.comicNumber,
+        comicManga: comic.comicManga,
         comicInspected: true,
         genreStrings: genreStrings,
         genres: genres,
@@ -76,6 +84,7 @@ final class PublicationMetadata {
           volume: volume,
           comicSeries: series,
           comicNumber: number,
+          comicManga: comicManga,
           comicInspected: comicInspected,
           genreStrings: genreStrings,
           genres: genres,
@@ -137,6 +146,7 @@ final class PublicationMetadata {
     volume: volume,
     comicSeries: comicSeries,
     comicNumber: comicNumber,
+    comicManga: comicManga,
     comicInspected: comicInspected,
     genreStrings: genreStrings,
     genres: genres,
@@ -154,6 +164,7 @@ final class PublicationMetadata {
     'volume': volume,
     if (comicSeries != null) 'comic_series': comicSeries,
     if (comicNumber != null) 'comic_number': comicNumber,
+    if (comicManga != null) 'comic_manga': comicManga,
     if (comicInspected) 'comic_inspected': true,
     if (genreStrings case final strings?)
       'genre_strings': [
@@ -212,6 +223,7 @@ final class PublicationMetadata {
       volume: value['volume'] as String?,
       comicSeries: value['comic_series'] as String?,
       comicNumber: value['comic_number'] as String?,
+      comicManga: value['comic_manga'] as bool?,
       comicInspected: value['comic_inspected'] == true,
       genreStrings: switch (value['genre_strings']) {
         final List strings => [
