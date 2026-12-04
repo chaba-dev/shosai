@@ -50,10 +50,13 @@ gcloud auth login
   expands the path as data, not shell source. Standard input is preserved.
 - Uses existing gcloud authentication, including
   `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` exported by GitHub's auth action.
-- When `SHOSAI_AMP_WORKLOAD_IDENTITY_PROVIDER` is set, creates a temporary
+- Inside an Amp orb (`AMP_ORB=1`), when
+  `SHOSAI_AMP_WORKLOAD_IDENTITY_PROVIDER` is set, creates a temporary
   executable-credential configuration using `scripts/amp-gcp-identity.py`.
   `SHOSAI_AMP_OIDC_AUDIENCE` must match the development provider's audience.
   This path only permits `development`; Google IAM is the actual access control.
+  Runners use existing gcloud authentication even when they inherit these project
+  variables: `amp orb id-token` cannot mint an orb identity on a runner.
 - Returns nonzero on failure. Stops the command's process group and removes
   temporary defines/federation files on success, failure, SIGINT or SIGTERM.
   Startup cancellation waits for PID registration. Cleanup allows about one
