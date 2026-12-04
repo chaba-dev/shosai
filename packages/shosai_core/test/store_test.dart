@@ -127,6 +127,10 @@ void main() {
     );
     await book('Star 1', meta(number: '1'));
     await book('Star 2', meta(number: '2'));
+    // Run 3: one of its files the reader placed in runless Star and then
+    // took out of it again.
+    final run3 = await book('Star v3', meta(volume: '3'));
+    final run3b = await book('Star v3 b', meta(volume: '3'));
     // Two unopened files of run 1 in connected storage, one whose digest is
     // known and which the reader removed by it. The shelf was never built
     // for the connection: the cache is out of date and out of scope.
@@ -149,6 +153,13 @@ void main() {
         revision: 'r1',
         sha256: removedSource,
       ),
+      // Listed without a revision, so not known to be the bytes read.
+      const LocationEntry(
+        key: 'id:c',
+        name: 'Star v1 c.cbz',
+        isDirectory: false,
+        size: 32,
+      ),
     ];
     await locations.scan('cloud', generation, listed);
     for (final entry in listed) {
@@ -168,7 +179,31 @@ void main() {
       ['ada lee'],
       '1',
     ]);
+    final runless = jsonEncode([
+      'comicinfo',
+      'star',
+      ['ada lee'],
+      '',
+    ]);
+    String moon(String run) => jsonEncode([
+      'comicinfo',
+      'moon',
+      ['bo'],
+      run,
+    ]);
     await old.transaction((db) {
+      db.execute('INSERT INTO series_file_corrections VALUES (?, ?, 1, 4)', [
+        'hash:$run3',
+        runless,
+      ]);
+      // Runs 1 and 2 of another name merged, then the result merged into a
+      // series the reader named: v29 kept only the flattened aliases.
+      for (final run in ['1', '2']) {
+        db.execute('INSERT INTO series_aliases VALUES (?, ?)', [
+          moon(run),
+          'manual:m',
+        ]);
+      }
       db.execute('INSERT INTO series_file_corrections VALUES (?, ?, 0, 1)', [
         'hash:$companion',
         run1,
@@ -196,6 +231,8 @@ void main() {
       'hash:$volume',
       'hash:$removed',
       'hash:$removedSource',
+      'hash:$run3',
+      'hash:$run3b',
       'source:${jsonEncode(['cloud', 'id:a', 30, 'r1'])}',
       'source:${jsonEncode(['cloud', 'id:b', 31, 'r1'])}',
     });
@@ -207,7 +244,18 @@ void main() {
       )).series.values)
         s.memberCount,
     ]..sort();
-    expect(await counts(), [2, 3]);
+    expect(await counts(), [2, 2, 4]);
+    expect(
+      await store.read(
+        (db) => {
+          for (final row in db.select(
+            'SELECT identity FROM series_runs_joined',
+          ))
+            row.columnAt(0) as String,
+        },
+      ),
+      {moon('1'), moon('2')},
+    );
 
     // Every Volume file says Manga yes now: the corrected run moves onto
     // the chapters, and neither removed file comes back.
@@ -222,8 +270,10 @@ void main() {
       sourceLocations: ['cloud'],
       groupSeries: true,
     );
+    // The run 3 file whose removal from runless Star suppressed nothing it
+    // then asserted names runless Star now, which that removal covers.
     expect(page.series.values.map((s) => (s.memberCount, s.moved)), [
-      (5, true),
+      (7, true),
     ]);
 
     // A digest learned later for the listed bytes keeps the file one that
@@ -243,6 +293,23 @@ void main() {
         ),
       ),
       hasLength(1),
+    );
+    // Not for a file listed without a revision: other bytes may be there.
+    final replaced = hash();
+    await store.transaction(
+      (db) => db.execute(
+        "UPDATE library_source_files SET content_hash = ? WHERE locator_key = 'id:c'",
+        [replaced],
+      ),
+    );
+    expect(
+      await store.read(
+        (db) => db.select(
+          'SELECT 1 FROM series_premove_files WHERE file_key = ?',
+          ['hash:$replaced'],
+        ),
+      ),
+      isEmpty,
     );
   });
 

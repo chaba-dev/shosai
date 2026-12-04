@@ -1207,6 +1207,49 @@ void main() {
       );
     });
 
+    test('Treat as one series merged into another stays undoable', () async {
+      await comic('Star v1', volume: '1');
+      await comic('Star v1 b', volume: '1');
+      await comic('Star v2', volume: '2');
+      await comic('Star 1', number: '1');
+      await shelf.treatAsOneSeries(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.singleWhere((c) => c.mergesRuns).id,
+      );
+      final mine = await shelf.createSeries('Mine', [
+        contentEditionKey((await book(title: 'Other')).contentHash),
+      ]);
+      await shelf.aliasSeries(await seriesId('Star'), mine);
+      final merged = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.single;
+      expect((merged.id, merged.runsMerged), (mine, true));
+      await shelf.useSourceMetadata(mine);
+      expect(await counts(), [(2, false), (2, false)]);
+    });
+
+    test('a removed file counts toward no offer', () async {
+      final sole = await comic('Star v1', volume: '1');
+      await comic('Star v2', volume: '2');
+      await comic('Star v2 b', volume: '2');
+      Future<List<int>> offers() async => [
+        for (final c in (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates)
+          if (c.mergesRuns) c.runCount,
+      ];
+      expect(await offers(), [2]);
+      await shelf.removeFromSeries(
+        (await shelf.seriesOf(await editionOf(sole)))!.id,
+        [contentEditionKey(sole.contentHash)],
+      );
+      expect(await offers(), isEmpty);
+    });
+
     test('a moved series shows the spelling most of its files give', () async {
       final volumes = [
         await comic('a', volume: '1', series: 'STAR'),

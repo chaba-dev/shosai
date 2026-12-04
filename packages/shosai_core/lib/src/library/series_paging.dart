@@ -703,18 +703,27 @@ bool _seriesExists(Database db, String id) => db
 
 bool _readerNamed(String series) => series.startsWith('manual:');
 
-/// Whether [a] and [b] are ComicInfo series of one name and creators that
-/// only their runs tell apart.
-bool _differOnlyByRun(String a, String b) {
-  if (!a.startsWith('[') || !b.startsWith('[')) return false;
-  final [kindA, nameA, creatorsA, runA] = jsonDecode(a) as List;
-  final [kindB, nameB, creatorsB, runB] = jsonDecode(b) as List;
-  return kindA == 'comicinfo' &&
-      kindB == 'comicinfo' &&
-      nameA == nameB &&
-      jsonEncode(creatorsA) == jsonEncode(creatorsB) &&
-      runA != runB;
-}
+/// Record as merged by hand the runs [target] now holds that only their
+/// runs tell apart: itself and the identities aliased to it, of one
+/// ComicInfo name and creators under two or more runs. Returns those newly
+/// recorded.
+Set<String> _recordJoinedRuns(Database db, String target) => {
+  for (final row in db.select(
+    '''WITH held AS (SELECT identity AS id FROM series_aliases WHERE target = ?1
+      UNION SELECT ?1)
+    INSERT OR IGNORE INTO series_runs_joined
+    SELECT h.id, ?2 FROM held h
+    WHERE h.id GLOB '[[]*' AND json_extract(h.id, '\$[0]') = 'comicinfo'
+      AND EXISTS (SELECT 1 FROM held o WHERE o.id GLOB '[[]*'
+        AND json_extract(o.id, '\$[0]') = 'comicinfo'
+        AND json_extract(o.id, '\$[1]') = json_extract(h.id, '\$[1]')
+        AND json(json_extract(o.id, '\$[2]')) = json(json_extract(h.id, '\$[2]'))
+        AND json_extract(o.id, '\$[3]') != json_extract(h.id, '\$[3]'))
+    RETURNING identity''',
+    [target, DateTime.now().toUtc().toIso8601String()],
+  ))
+    row.columnAt(0) as String,
+};
 
 String _seriesRun(String series) =>
     _readerNamed(series) ? '' : (jsonDecode(series) as List)[3] as String;
@@ -1114,13 +1123,13 @@ const _seriesDecisions = '''SELECT edition_id, file_key, series_id, removed,
       ORDER BY decided DESC, removed DESC) AS latest FROM (
       SELECT f.edition_id, f.file_key, c.series_id, c.removed, c.decided,
         coalesce(c.covers, json_array(c.series_id)) AS covers,
-        coalesce(c.suppressed, '[]') AS suppressed
+        c.suppressed AS suppressed
       FROM series_file_corrections c
       JOIN series_file_evidence f ON f.file_key = c.file_key
       UNION ALL
       SELECT f.edition_id, f.file_key, c.series_id, c.removed, c.decided,
         coalesce(c.covers, json_array(c.series_id)),
-        coalesce(c.suppressed, '[]')
+        c.suppressed
       FROM series_file_corrections c
       JOIN series_file_evidence f ON f.hash_key = c.file_key
         AND f.file_key != c.file_key))
@@ -1130,25 +1139,34 @@ const _runsPrefix = 'runs:';
 
 /// Whether the series `n.id` is a ComicInfo series whose name and creators
 /// the reader treated as one series, or holds runs they merged by hand.
-const _runsMergedSql = """((n.id GLOB '[[]*' AND EXISTS (
-  SELECT 1 FROM series_runs_merged m
-  WHERE m.name = json_extract(n.id, '\$[1]')
-    AND json(m.creators) = json(json_extract(n.id, '\$[2]'))))
+const _runsMergedSql =
+    """(EXISTS (SELECT 1 FROM series_runs_merged m
+    LEFT JOIN series_aliases a ON a.identity = $_runlessOfMerge
+    WHERE coalesce(a.target, $_runlessOfMerge) = n.id)
   OR EXISTS (SELECT 1 FROM series_runs_joined j
     LEFT JOIN series_aliases a ON a.identity = j.identity
     WHERE coalesce(a.target, j.identity) = n.id))""";
 
+/// The runless identity of the series_runs_merged row `m`.
+const _runlessOfMerge = "json_array('comicinfo', m.name, json(m.creators), '')";
+
 /// The merged name and creators, as series_runs_merged keeps them, that
 /// [series] belongs to, or null.
 (String, String)? _runsMergeOf(Database db, String series) {
-  if (_readerNamed(series)) return null;
-  final [_, name as String, creators as List, _] = jsonDecode(series) as List;
-  final row = db.select(
-    'SELECT creators FROM series_runs_merged '
-    'WHERE name = ? AND json(creators) = json(?)',
-    [name, jsonEncode(creators)],
-  ).firstOrNull;
-  return row == null ? null : (name, row.columnAt(0) as String);
+  // Resolved through the series that holds the runless identity now, so a
+  // later merge of it elsewhere keeps it undoable there.
+  final row = db
+      .select(
+        '''SELECT m.name, m.creators FROM series_runs_merged m
+    LEFT JOIN series_aliases a ON a.identity = $_runlessOfMerge
+    WHERE coalesce(a.target, $_runlessOfMerge) = ?
+    ORDER BY m.name, m.creators LIMIT 1''',
+        [series],
+      )
+      .firstOrNull;
+  return row == null
+      ? null
+      : (row.columnAt(0) as String, row.columnAt(1) as String);
 }
 
 /// Derive again the series evidence and Numbers of the editions asserting
@@ -1390,6 +1408,23 @@ void _saveSeriesEvidence(
   }
 }
 
+/// Whether the ComicInfo assertion of the series_file_evidence row [f]
+/// still counts: the reader placed the file nowhere, and no removal of the
+/// file keeps it out. A removal keeps out an assertion that names an
+/// identity it covers, and the assertions it suppressed under whatever
+/// identity they name now; one made before RFD 24's reading of Volume
+/// (suppressed NULL) suppressed the assertion as that reading named it.
+String _assertionCounts(String f) =>
+    '''NOT EXISTS (SELECT 1 FROM series_placed p
+      WHERE p.edition_id = $f.edition_id AND p.file_key = $f.file_key)
+    AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
+      AND r.edition_id = $f.edition_id AND r.file_key = $f.file_key AND (
+        EXISTS (SELECT 1 FROM json_each(r.covers) WHERE value = $f.identity)
+        OR (r.suppressed IS NULL AND EXISTS (SELECT 1 FROM json_each(r.covers)
+          WHERE value = coalesce($f.run_identity, $f.identity)))
+        OR EXISTS (SELECT 1 FROM json_each(r.suppressed)
+          WHERE value IN ($f.identity, $f.run_identity, $f.volume_identity))))''';
+
 /// The identities series the reader corrected gain under RFD 24's reading of
 /// Volume. Each ComicInfo assertion that put a file in such a series under
 /// the earlier reading, where every Volume was a run, names an identity now,
@@ -1517,13 +1552,7 @@ void _reconcileSeries(Database db) {
     LEFT JOIN series_aliases a ON a.identity = f.identity
     LEFT JOIN series_parts j ON j.part_id = coalesce(a.target, f.identity)
     WHERE $_resolvedEvidence
-      AND NOT EXISTS (SELECT 1 FROM series_placed p
-        WHERE p.edition_id = f.edition_id AND p.file_key = f.file_key)
-      AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
-        AND r.edition_id = f.edition_id AND r.file_key = f.file_key AND (
-          EXISTS (SELECT 1 FROM json_each(r.covers) WHERE value = f.identity)
-          OR EXISTS (SELECT 1 FROM json_each(r.suppressed)
-            WHERE value IN (f.identity, f.run_identity, f.volume_identity))))
+      AND ${_assertionCounts('f')}
     UNION ALL
     -- A placed file keeps its own Number and unit, whatever series it names.
     SELECT coalesce(j.series_id, m.series_id), m.series_id, m.edition_id,
@@ -1653,9 +1682,7 @@ void _reconcileSeries(Database db) {
       count(DISTINCT e.edition_id), max(e.edition_id IN ($_adultEditionIds))
     FROM series_file_evidence e LEFT JOIN series_aliases a USING (identity)
     WHERE e.identity IS NOT NULL AND NOT $_resolvedEvidence
-      AND NOT EXISTS (SELECT 1 FROM series_corrected d
-        WHERE d.edition_id = e.edition_id AND d.file_key = e.file_key
-          AND (d.removed = 0 OR d.series_id = e.identity))
+      AND ${_assertionCounts('e')}
     GROUP BY e.identity HAVING count(DISTINCT e.edition_id) >= 2;
     DELETE FROM series_run_offers;
     INSERT INTO series_run_offers
@@ -1665,8 +1692,7 @@ void _reconcileSeries(Database db) {
         json(json_extract(e.identity, '\$[2]')) AS creators,
         json_extract(e.identity, '\$[3]') AS run, e.name, e.edition_id
       FROM series_file_evidence e
-      WHERE e.identity IS NOT NULL AND NOT EXISTS (SELECT 1 FROM series_placed p
-        WHERE p.edition_id = e.edition_id AND p.file_key = e.file_key))
+      WHERE e.identity IS NOT NULL AND ${_assertionCounts('e')})
       AS o
     WHERE NOT EXISTS (SELECT 1 FROM series_runs_merged m
       WHERE m.name = o.key_name AND json(m.creators) = o.creators)

@@ -843,11 +843,13 @@ CREATE TABLE series_premove_files (file_key TEXT PRIMARY KEY NOT NULL) STRICT;
 INSERT OR IGNORE INTO series_premove_files
   SELECT 'hash:' || content_hash FROM books
   WHERE publication_metadata ->> '\$.volume' IS NOT NULL;
+-- A source key names the same bytes later only by its provider revision,
+-- which is never reused; a file listed without one is known by its digest.
 INSERT OR IGNORE INTO series_premove_files
   SELECT 'source:' || json_array(f.location_id, f.locator_key, f.size, f.revision)
   FROM library_source_files f JOIN library_source_previews p
     ON p.location_id = f.location_id AND p.locator_key = f.locator_key
-      AND p.size IS f.size AND p.revision IS f.revision
+      AND p.size IS f.size AND p.revision = f.revision
   WHERE p.publication_metadata ->> '\$.volume' IS NOT NULL;
 INSERT OR IGNORE INTO series_premove_files
   SELECT 'hash:' || f.content_hash
@@ -856,16 +858,19 @@ INSERT OR IGNORE INTO series_premove_files
       AND p.size IS f.size AND p.revision IS f.revision
   WHERE f.content_hash IS NOT NULL
     AND p.publication_metadata ->> '\$.volume' IS NOT NULL;
--- A digest learned later for those very bytes names the same file.
+-- A digest learned later for those very bytes, the same listed revision,
+-- names the same file.
 CREATE TRIGGER series_premove_digest AFTER UPDATE OF content_hash
-    ON library_source_files WHEN new.content_hash IS NOT NULL BEGIN
+    ON library_source_files WHEN new.content_hash IS NOT NULL
+    AND new.revision IS NOT NULL BEGIN
   INSERT OR IGNORE INTO series_premove_files
   SELECT 'hash:' || new.content_hash WHERE EXISTS (
     SELECT 1 FROM series_premove_files WHERE file_key = 'source:'
       || json_array(new.location_id, new.locator_key, new.size, new.revision));
 END;
 CREATE TRIGGER series_premove_digest_insert AFTER INSERT
-    ON library_source_files WHEN new.content_hash IS NOT NULL BEGIN
+    ON library_source_files WHEN new.content_hash IS NOT NULL
+    AND new.revision IS NOT NULL BEGIN
   INSERT OR IGNORE INTO series_premove_files
   SELECT 'hash:' || new.content_hash WHERE EXISTS (
     SELECT 1 FROM series_premove_files WHERE file_key = 'source:'
@@ -874,9 +879,10 @@ END;
 -- A removal covers the identities its series held when the book was
 -- removed (covers), and suppresses the file's assertions that then named
 -- one of them, under whatever identity they name later (suppressed). Both
--- are JSON arrays of identities, NULL for a placement. Under the earlier
--- reading an assertion named its series by its run identity, so a removal
--- made before suppresses the assertions whose run identity it covers.
+-- are JSON arrays of identities, NULL for a placement. A removal made
+-- before this reading keeps suppressed NULL: it suppresses the file's
+-- assertion as the earlier reading named it, its run where it has Volume,
+-- when that is an identity it covers.
 ALTER TABLE series_file_corrections ADD COLUMN covers TEXT;
 ALTER TABLE series_file_corrections ADD COLUMN suppressed TEXT;
 UPDATE series_file_corrections SET covers = (SELECT json_group_array(id) FROM (
@@ -884,28 +890,31 @@ UPDATE series_file_corrections SET covers = (SELECT json_group_array(id) FROM (
     UNION SELECT identity FROM series_aliases
       WHERE target = series_file_corrections.series_id))
   WHERE removed = 1;
-UPDATE series_file_corrections SET suppressed = covers WHERE removed = 1;
 -- Runs the reader merged by hand with Edit series, by identity: their
 -- Volume is read as the collected volume, whatever series holds them.
 CREATE TABLE series_runs_joined (
     identity  TEXT PRIMARY KEY NOT NULL,
     joined_at TEXT NOT NULL
 ) STRICT;
+-- Every alias target holds itself and the identities aliased to it; v29
+-- flattened its aliases, so the identities one series holds are the record.
 INSERT OR IGNORE INTO series_runs_joined
-  SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM (
-    SELECT identity AS id, target FROM series_aliases UNION ALL
-    SELECT target, identity FROM series_aliases) x
-  WHERE id GLOB '[[]*' AND target GLOB '[[]*'
-    AND json_extract(id, '\$[1]') = json_extract(target, '\$[1]')
-    AND json(json_extract(id, '\$[2]')) = json(json_extract(target, '\$[2]'))
-    AND json_extract(id, '\$[3]') != json_extract(target, '\$[3]');
+  WITH held AS (SELECT identity AS id, target FROM series_aliases
+    UNION SELECT target, target FROM series_aliases)
+  SELECT h.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM held h
+  WHERE h.id GLOB '[[]*' AND json_extract(h.id, '\$[0]') = 'comicinfo'
+    AND EXISTS (SELECT 1 FROM held o WHERE o.target = h.target
+      AND o.id GLOB '[[]*' AND json_extract(o.id, '\$[0]') = 'comicinfo'
+      AND json_extract(o.id, '\$[1]') = json_extract(h.id, '\$[1]')
+      AND json(json_extract(o.id, '\$[2]')) = json(json_extract(h.id, '\$[2]'))
+      AND json_extract(o.id, '\$[3]') != json_extract(h.id, '\$[3]'));
 -- Derived with series_chapters, durable so every connection reads the
 -- same inputs: the standing decisions about each shown file, each file's
 -- placement, and each file's membership.
 CREATE TABLE series_corrected (
     edition_id TEXT NOT NULL, file_key TEXT NOT NULL,
     series_id TEXT NOT NULL, removed INTEGER NOT NULL,
-    decided INTEGER NOT NULL, covers TEXT NOT NULL, suppressed TEXT NOT NULL);
+    decided INTEGER NOT NULL, covers TEXT NOT NULL, suppressed TEXT);
 CREATE INDEX series_corrected_file ON series_corrected(edition_id, file_key);
 CREATE TABLE series_placed (
     edition_id TEXT NOT NULL, file_key TEXT NOT NULL,

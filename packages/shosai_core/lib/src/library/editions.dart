@@ -644,16 +644,7 @@ final class LibraryEditions {
         // Runs of one name and creators merged by hand read Volume as the
         // collected volume, recorded by identity so a later merge of the
         // result elsewhere keeps the reading (RFD 24).
-        if (_differOnlyByRun(source, destination)) {
-          final now = DateTime.now().toUtc().toIso8601String();
-          for (final id in [source, destination]) {
-            db.execute(
-              'INSERT OR IGNORE INTO series_runs_joined VALUES (?, ?)',
-              [id, now],
-            );
-          }
-          _rederiveIdentities(db, {source, destination});
-        }
+        _rederiveIdentities(db, _recordJoinedRuns(db, destination));
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
 
