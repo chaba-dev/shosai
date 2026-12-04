@@ -119,6 +119,7 @@ final class LibraryModel {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.covers = const {},
     this.sourceCovers = const {},
@@ -168,6 +169,10 @@ final class LibraryModel {
   /// The shelf each listed edition of a manga series stands on (RFD 24);
   /// empty on every other page.
   final Map<String, SeriesUnit> chapterUnits;
+
+  /// The gaps each shelf of the open manga series names (RFD 24); empty on
+  /// every other page.
+  final Map<SeriesUnit, SeriesGaps> seriesGaps;
 
   /// Creator-less ComicInfo series All books offers to group (RFD 24).
   final List<SeriesCandidate> seriesCandidates;
@@ -316,6 +321,7 @@ final class LibraryModel {
     Map<String, SeriesSummary>? series,
     Map<String, String>? chapterPositions,
     Map<String, SeriesUnit>? chapterUnits,
+    Map<SeriesUnit, SeriesGaps>? seriesGaps,
     List<SeriesCandidate>? seriesCandidates,
     Map<int, Uint8List>? covers,
     Map<BookLocator, Uint8List>? sourceCovers,
@@ -365,6 +371,7 @@ final class LibraryModel {
     series: series ?? this.series,
     chapterPositions: chapterPositions ?? this.chapterPositions,
     chapterUnits: chapterUnits ?? this.chapterUnits,
+    seriesGaps: seriesGaps ?? this.seriesGaps,
     seriesCandidates: seriesCandidates ?? this.seriesCandidates,
     covers: covers ?? this.covers,
     sourceCovers: sourceCovers ?? this.sourceCovers,

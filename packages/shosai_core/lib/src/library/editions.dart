@@ -440,6 +440,26 @@ final class BookEdition {
       (file.author != null ? 1 : 0);
 }
 
+/// The whole numbers missing between a shelf's numbered members, as
+/// [ranges] of first and last missing number, at most [seriesGapRanges] of
+/// them, and how many numbers are [missing] in all.
+final class SeriesGaps {
+  const SeriesGaps(this.ranges, this.missing);
+
+  final List<(BigInt, BigInt)> ranges;
+  final BigInt missing;
+
+  /// How many numbers [ranges] names.
+  BigInt get named =>
+      ranges.fold(BigInt.zero, (sum, r) => sum + r.$2 - r.$1 + BigInt.one);
+
+  /// Whether more numbers are missing than [ranges] names.
+  bool get truncated => missing > named;
+}
+
+/// The most gap ranges one shelf names.
+const seriesGapRanges = 8;
+
 final class EditionPage {
   const EditionPage(
     this.editions, {
@@ -449,6 +469,7 @@ final class EditionPage {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.listings = const {},
   });
@@ -465,6 +486,13 @@ final class EditionPage {
   /// pages list Volumes, then Chapters, then Other. Empty in every
   /// other series, whose positions are _Book N_.
   final Map<String, SeriesUnit> chapterUnits;
+
+  /// In a manga series, the gaps each shelf names (RFD 24), on the series'
+  /// first page: whole numbers missing between the shelf's numbered
+  /// members, none before the first or after the last. No gap is named
+  /// among the chapters when the series has volumes, as a missing chapter
+  /// may be inside one. Empty in every other series and on later pages.
+  final Map<SeriesUnit, SeriesGaps> seriesGaps;
 
   /// Creator-less ComicInfo series the reader may accept, on the first page of
   /// the folded shelf only. Accepting one is [LibraryEditions.acceptSeries].

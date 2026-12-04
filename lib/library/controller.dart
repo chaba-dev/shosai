@@ -11,6 +11,7 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,
+        SeriesGaps,
         SeriesChoice,
         SeriesCorrections,
         SeriesFiles,
@@ -907,6 +908,9 @@ class LibraryController implements Listenable {
                 if (message.append) ..._model.chapterUnits,
                 ...message.chapterUnits,
               }),
+              seriesGaps: message.append
+                  ? _model.seriesGaps
+                  : message.seriesGaps,
               seriesCandidates: message.append
                   ? _model.seriesCandidates
                   : _stableCandidates(
@@ -1578,6 +1582,7 @@ class LibraryController implements Listenable {
           final series = <String, SeriesSummary>{};
           final chapterPositions = <String, String>{};
           final chapterUnits = <String, SeriesUnit>{};
+          var seriesGaps = const <SeriesUnit, SeriesGaps>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
           var listings = const <String, int>{};
@@ -1621,6 +1626,7 @@ class LibraryController implements Listenable {
                 listings = attemptListings;
                 if (pageOffset + editions.length == 0) {
                   seriesCandidates = grouped.seriesCandidates;
+                  seriesGaps = grouped.seriesGaps;
                 }
                 editions.addAll(grouped.editions);
                 series.addAll(grouped.series);
@@ -1693,6 +1699,7 @@ class LibraryController implements Listenable {
               series: series,
               chapterPositions: chapterPositions,
               chapterUnits: chapterUnits,
+              seriesGaps: seriesGaps,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
               listings: listings,
@@ -1943,6 +1950,7 @@ class LibraryController implements Listenable {
         series: const {},
         chapterPositions: const {},
         chapterUnits: const {},
+        seriesGaps: const {},
         continueReading: null,
         bookCount: null,
         hasMore: false,
