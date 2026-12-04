@@ -57,6 +57,7 @@ class LibraryController implements Listenable {
     this._pickEdition,
     this._groupEdition,
     this._pickSeries,
+    this._nameSeries,
     this._manageConnections,
     this._confirmAdult = _declineAdult,
     this._retryProviderCleanup = _ignoreProviderCleanupRetry,
@@ -97,6 +98,7 @@ class LibraryController implements Listenable {
   final LibraryEditionPicker? _pickEdition;
   final LibraryEditionGrouper? _groupEdition;
   final LibrarySeriesPicker? _pickSeries;
+  final LibrarySeriesNamer? _nameSeries;
   final LibraryConnectionsManager? _manageConnections;
   final LibraryProviderCleanupRetrier _retryProviderCleanup;
   final LibraryImportAdapterCanceller _cancelImportAdapter;
@@ -568,6 +570,13 @@ class LibraryController implements Listenable {
           message,
           (editions) => editions.useSourceMetadata(series.id),
         );
+      case LibrarySeriesRenameRequested(:final series):
+        _askSeriesName(series);
+      case LibrarySeriesRenamed(:final series, :final name):
+        _decideSeries(
+          message,
+          (editions) => editions.renameSeries(series.id, name),
+        );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
         // A superseded decision only releases its effect.
         if (!_ownsAdapter(message.revision)) {
@@ -607,6 +616,25 @@ class LibraryController implements Listenable {
           case LibrarySeriesMergeRequested(:final series)
               when error == null && active?.id == series.id:
             _showSeries(null);
+          // The open view shows the name the reader just gave it.
+          case LibrarySeriesRenamed(:final series, :final name)
+              when error == null && active?.id == series.id:
+            _emit(
+              _model.copyWith(
+                activeSeries: SeriesSummary(
+                  series.id,
+                  name.trim(),
+                  active!.assignedCount,
+                  active.memberCount,
+                  active.finishedCount,
+                  accepted: active.accepted,
+                  moved: active.moved,
+                  runsMerged: active.runsMerged,
+                  named: true,
+                ),
+              ),
+            );
+            _load(preserveVisible: true);
           // Its parts separate again, so the open view returns to All books.
           case LibrarySeriesSourceRestored(:final series)
               when error == null && active?.id == series.id:
@@ -2170,6 +2198,41 @@ class LibraryController implements Listenable {
         error = safeError(failure, _localizations());
       }
       dispatch(_LibrarySeriesChoicesLoaded(revision, query, choices, error));
+    }());
+  }
+
+  /// Asks for [series]' name, offering the names its parts carry, then
+  /// records it as [LibrarySeriesRenamed], which a Retry repeats.
+  void _askSeriesName(SeriesSummary series) {
+    final host = _bridge;
+    final nameSeries = _nameSeries;
+    if (_closing ||
+        _model.busy ||
+        nameSeries == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    unawaited(() async {
+      LibraryMessage decision = LibrarySeriesRenameRequested(series);
+      String? error;
+      try {
+        final offers = await editions.seriesNameOffers(series.id);
+        final name = _ownsAdapter(revision)
+            ? await nameSeries(series.name, offers)
+            : null;
+        if (name == null || !_ownsAdapter(revision)) {
+          dispatch(const _LibraryEffectFinished());
+          return;
+        }
+        decision = LibrarySeriesRenamed(series, name);
+        await editions.renameSeries(series.id, name);
+      } catch (failure) {
+        error = _seriesError(failure);
+      }
+      dispatch(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());
   }
 

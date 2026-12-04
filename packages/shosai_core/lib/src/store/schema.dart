@@ -1023,6 +1023,24 @@ CREATE TABLE series_run_offers (
     PRIMARY KEY (key_name, creators)
 );
 '''),
+  Migration(31, 'series names after a move', '''
+-- Names the reader gives a series (RFD 24), kept on each series they were
+-- recorded on. A name given to a joined series is recorded on every part it
+-- had then, in place of any name there; parts lists those parts, sorted, or
+-- only series_id for a series that was not joined. The name shows while the
+-- series is as it was named, and stays on each part after the move is
+-- undone.
+CREATE TABLE series_given_names (
+    series_id   TEXT PRIMARY KEY NOT NULL,
+    name        TEXT NOT NULL CHECK (length(name) > 0),
+    search_name TEXT NOT NULL,
+    parts       TEXT NOT NULL,
+    given_at    TEXT NOT NULL
+) STRICT;
+-- A series that moved now shows the name its files give, also where the
+-- reader named it before the move; its card is derived again on next use.
+UPDATE series_generation SET value = -1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

@@ -23,6 +23,20 @@ final class LibrarySeriesSourceRestored extends LibraryMessage {
   final SeriesSummary series;
 }
 
+/// The reader asks to name a series: one they made or named, or one that
+/// moved (RFD 24). The namer offers the names its parts carry.
+final class LibrarySeriesRenameRequested extends LibraryMessage {
+  const LibrarySeriesRenameRequested(this.series);
+  final SeriesSummary series;
+}
+
+/// The reader named [series] [name]; the decision its Retry repeats.
+final class LibrarySeriesRenamed extends LibraryMessage {
+  const LibrarySeriesRenamed(this.series, this.name);
+  final SeriesSummary series;
+  final String name;
+}
+
 /// The reader undoes an accepted series; its books return to the shelf.
 final class LibrarySeriesUngrouped extends LibraryMessage {
   const LibrarySeriesUngrouped(this.series);

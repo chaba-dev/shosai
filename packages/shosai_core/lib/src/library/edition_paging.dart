@@ -124,8 +124,10 @@ const _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
         SELECT coalesce(a.target, e.identity) FROM series_evidence e
         LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?) > 0
         UNION SELECT id FROM series_names WHERE instr(search_name, ?) > 0
+        UNION SELECT series_id FROM series_given_names
+          WHERE instr(search_name, ?) > 0
       )))''';
-    arguments.addAll([needle, needle, needle]);
+    arguments.addAll([needle, needle, needle, needle]);
   }
   return (conditions: conditions, arguments: arguments, folds: folds);
 }
@@ -185,7 +187,8 @@ EditionPage _indexedPage(
           OR s.id GLOB 'manual:*')
           AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted,
         s.id IN (SELECT series_id FROM series_parts) AS moved,
-        ${_runsMergedSql.replaceAll('n.id', 's.id')} AS runs_merged
+        ${_runsMergedSql.replaceAll('n.id', 's.id')} AS runs_merged,
+        ${_namedSql.replaceAll('n.id', 's.id')} AS named
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
       ORDER BY v.${order.replaceAll(', ', ', v.')}''',
@@ -208,6 +211,7 @@ EditionPage _indexedPage(
         accepted: row['accepted'] == 1,
         moved: row['moved'] == 1,
         runsMerged: row['runs_merged'] == 1,
+        named: row['named'] == 1,
       );
     } else {
       // A card shows its representative only; possible matches are looked up

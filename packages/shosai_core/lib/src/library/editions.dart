@@ -634,6 +634,9 @@ final class LibraryEditions {
           ]);
         }
         db.execute('DELETE FROM series_names WHERE id = ?', [source]);
+        db.execute('DELETE FROM series_given_names WHERE series_id = ?', [
+          source,
+        ]);
         // A file's decisions about the merged series follow it to [target].
         db.execute(
           '''INSERT INTO series_file_corrections

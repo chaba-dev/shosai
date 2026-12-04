@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -67,6 +68,10 @@ Future<void> _importChapters(
 Future<void> _removeChapter(core.Store store, String name) => store.transaction(
   (db) => db.execute('DELETE FROM books WHERE file_path LIKE ?', ['%/$name']),
 );
+
+/// Runs [sql] on [store] behind the controller.
+Future<void> _execute(core.Store store, String sql, List<Object?> arguments) =>
+    store.transaction((db) => db.execute(sql, arguments));
 
 /// Writes a series acceptance behind the controller, as another device would.
 Future<void> _setAccepted(core.Store store, String identity, bool present) =>
@@ -1220,6 +1225,155 @@ void main() {
       await tap(find.byKey(const ValueKey('library-series-actions')));
       expect(find.text('Merge into…'), findsOneWidget);
       await captureHarnessArtifact(tester, 'series-menu-$theme-$size');
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  for (final (dark, width) in [(false, 390.0), (true, 1024.0)]) {
+    testWidgets('a moved series is renamed from its menu, offered the name '
+        'given before the move (dark=$dark, width=$width)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        // Two files of Volume 1 read before the Manga field was kept, each
+        // Volume a run, and two chapters of the same series.
+        final volumes = <core.Book>[];
+        for (final (title, field) in [
+          ('v1a', '<Volume>1</Volume>'),
+          ('v1b', '<Volume>1</Volume>'),
+          ('c1', '<Number>1</Number>'),
+          ('c2', '<Number>2</Number>'),
+        ]) {
+          final file = File('${directory.path}/$title.cbz')
+            ..writeAsBytesSync(
+              ZipEncoder().encode(
+                Archive()
+                  ..addFile(ArchiveFile('01.png', image.size, image.content))
+                  ..addFile(
+                    ArchiveFile.string(
+                      'ComicInfo.xml',
+                      '<ComicInfo><Series>Alpha</Series><Title>$title</Title>'
+                          '<Writer>Ada Lee</Writer>$field</ComicInfo>',
+                    ),
+                  ),
+              ),
+            );
+          final book = (await data.library.importFile(
+            file.path,
+            managed: false,
+          )).book!;
+          if (field.startsWith('<Volume>')) volumes.add(book);
+        }
+        await _execute(
+          data.store,
+          'INSERT INTO series_premove_files SELECT value FROM json_each(?)',
+          [
+            jsonEncode([
+              for (final b in volumes) core.contentEditionKey(b.contentHash),
+            ]),
+          ],
+        );
+        await _importChapters(data, directory, 'Beta', ['1']);
+        final editions = core.LibraryEditions(data.store);
+        Future<String> editionOf(core.Book b) async =>
+            (await editions.find(bookId: b.id, sourceLocations: const []))!.id;
+        final beta = (await editions.page(sources: [])).editions
+            .singleWhere((e) => e.displayFile.name.startsWith('Beta'));
+        // The reader named the volumes' series Mine before the move.
+        final mine = await editions.createSeries('Mine', [
+          ...(await editions.seriesFiles([
+            beta.id,
+          ], sources: [])).values.single.keys,
+        ]);
+        await editions.aliasSeries(
+          (await editions.seriesOf(await editionOf(volumes.first)))!.id,
+          mine,
+        );
+        await _execute(
+          data.store,
+          '''UPDATE books SET publication_metadata = json_set(
+            publication_metadata, '\$.comic_manga', json('true'))
+          WHERE id IN (SELECT value FROM json_each(?))''',
+          [
+            jsonEncode([for (final b in volumes) b.id]),
+          ],
+        );
+      });
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => find.text('Alpha').evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitForModel(bool Function() ready) async {
+        for (var i = 0; i < 30 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      Future<void> tap(Finder finder) => tester.runAsync(() async {
+        await tester.tap(finder);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      });
+
+      // The joined series shows the name its files give.
+      expect(model().series.values.map((s) => s.name), ['Alpha']);
+      await tap(find.text('Alpha'));
+      await waitForModel(
+        () => model().activeSeries?.name == 'Alpha' && !model().busy,
+      );
+      await tap(find.byKey(const ValueKey('library-series-actions')));
+      await tap(find.byKey(const ValueKey('library-series-rename')));
+      await waitForModel(
+        () => find
+            .byKey(const ValueKey('series-name-offer-Mine'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.text('NAMES GIVEN EARLIER'), findsOneWidget);
+      // The dialog's entrance ends before the capture.
+      await tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+      final theme = dark ? 'dark' : 'light';
+      await captureHarnessArtifact(
+        tester,
+        'series-rename-$theme-${width.toInt()}',
+      );
+      await tap(find.byKey(const ValueKey('series-name-offer-Mine')));
+      await tap(find.byKey(const ValueKey('series-name-save')));
+      await waitForModel(
+        () => model().activeSeries?.name == 'Mine' && !model().busy,
+      );
+      expect(find.text('Mine'), findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'series-renamed-$theme-${width.toInt()}',
+      );
       expect(tester.takeException(), isNull);
       await tester.runAsync(() async {
         await tester.pumpWidget(const SizedBox());

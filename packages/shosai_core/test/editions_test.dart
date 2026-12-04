@@ -1279,6 +1279,88 @@ void main() {
       await sayManga(volumes);
       expect(await cards(), {'Star': (6, true)});
     });
+
+    group('naming', () {
+      // Volume 1 of Star, merged into the reader's series Mine, and two
+      // chapters of Star: once the volumes say Manga yes, Mine joins Star.
+      late List<Book> volumes;
+      late String mine;
+      late String other;
+      late Book chapter;
+      Future<SeriesSummary> seriesOfBook(Book b) async =>
+          (await shelf.seriesOf(await editionOf(b)))!;
+      setUp(() async {
+        volumes = [
+          await comic('Star v1', volume: '1'),
+          await comic('Star v1 b', volume: '1'),
+        ];
+        chapter = await comic('Star 1', number: '1');
+        await comic('Star 2', number: '2');
+        final kept = await book(title: 'Other');
+        other = await editionOf(kept);
+        mine = await shelf.createSeries('Mine', [
+          contentEditionKey(kept.contentHash),
+        ]);
+        await shelf.aliasSeries((await seriesOfBook(volumes[0])).id, mine);
+      });
+
+      test('a name given before the move is kept and offered, and shows '
+          'again after the undo', () async {
+        // A ComicInfo series the reader neither named nor moved keeps the
+        // name its books give.
+        await expectLater(
+          shelf.renameSeries((await seriesOfBook(chapter)).id, 'Mine'),
+          throwsCoreError(CoreErrorKind.notFound),
+        );
+        // The chapters, merged into the reader's series Ours, are the part
+        // the joined series shows as.
+        final ours = await shelf.createSeries('Ours', [
+          contentEditionKey((await book(title: 'Third')).contentHash),
+        ]);
+        await shelf.aliasSeries((await seriesOfBook(chapter)).id, ours);
+        await sayManga(volumes);
+        final joined = await seriesOfBook(volumes[0]);
+        expect((joined.id, joined.name, joined.moved), (ours, 'Star', true));
+        expect((await shelf.seriesOf(other))!.id, ours);
+        expect(await shelf.seriesNameOffers(ours), ['Mine', 'Ours']);
+        await shelf.useSourceMetadata(ours);
+        expect((await shelf.seriesOf(other))!.name, 'Mine');
+        expect((await seriesOfBook(chapter)).name, 'Ours');
+      });
+
+      test('a name given after the move shows until another series joins, '
+          'and stays on each part after the undo', () async {
+        final second = [
+          await comic('Star v2', volume: '2'),
+          await comic('Star v2 b', volume: '2'),
+        ];
+        final another = await book(title: 'Another');
+        final theirs = await shelf.createSeries('Theirs', [
+          contentEditionKey(another.contentHash),
+        ]);
+        await shelf.aliasSeries((await seriesOfBook(second[0])).id, theirs);
+        await sayManga(volumes);
+        final joined = (await seriesOfBook(volumes[0])).id;
+        await shelf.renameSeries(joined, ' North ');
+        final named = await seriesOfBook(volumes[0]);
+        expect((named.name, named.named), ('North', true));
+        expect(await shelf.seriesNameOffers(joined), isEmpty);
+        expect(
+          [for (final c in await shelf.seriesChoices(query: 'nort')) c.id],
+          [joined],
+        );
+        // Theirs joins later: North was not given to the series as it is.
+        await sayManga(second);
+        expect((await seriesOfBook(second[0])).id, joined);
+        expect((await seriesOfBook(volumes[0])).name, 'Star');
+        expect(await shelf.seriesNameOffers(joined), ['North', 'Theirs']);
+        await shelf.useSourceMetadata(joined);
+        // Every part named North keeps it; Theirs was not one of them.
+        expect((await shelf.seriesOf(other))!.name, 'North');
+        expect((await seriesOfBook(volumes[0])).name, 'North');
+        expect((await seriesOfBook(another)).name, 'Theirs');
+      });
+    });
   });
 
   test('a merge by hand of two runs reads their Volume as collected', () async {

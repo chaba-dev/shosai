@@ -267,6 +267,30 @@ abstract class AppLocalizations {
   /// **'Merge into…'**
   String get librarySeriesMerge;
 
+  /// Series menu item that opens a dialog to name the open series.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename series…'**
+  String get librarySeriesRename;
+
+  /// No description provided for @librarySeriesRenameTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename series'**
+  String get librarySeriesRenameTitle;
+
+  /// Heading over names the reader gave this series, or the series it joined, before it became what it is now; tapping one fills the name field.
+  ///
+  /// In en, this message translates to:
+  /// **'Names given earlier'**
+  String get librarySeriesRenameEarlier;
+
+  /// No description provided for @librarySeriesRenameSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get librarySeriesRenameSave;
+
   /// No description provided for @librarySeriesActions.
   ///
   /// In en, this message translates to:
