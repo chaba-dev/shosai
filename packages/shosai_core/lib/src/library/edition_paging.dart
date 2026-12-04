@@ -552,35 +552,6 @@ bool _rederiveSeriesEvidence(Database db, {required bool rebuilt}) {
   return true;
 }
 
-const _insertEditionNumbers =
-    'INSERT INTO edition_numbers VALUES (?, ?, ?, ?, ?, ?, ?)';
-
-void _saveEditionNumbers(
-  PreparedStatement numbers,
-  BookEdition edition,
-  Set<String> mergedRuns,
-) {
-  final (position, positionKey) = _comicPosition(edition.files);
-  final (unit, unitPosition, unitKey) = _unitPosition(
-    edition.files,
-    mergedRuns,
-  );
-  final manga = edition.files.any(
-    (f) => _readsCollectedVolume(f.publication, mergedRuns),
-  );
-  if (position != null || unit != null || manga) {
-    numbers.execute([
-      edition.id,
-      position,
-      positionKey,
-      manga ? 1 : 0,
-      unit?.name,
-      unitPosition,
-      unitKey,
-    ]);
-  }
-}
-
 void _savePageEditions(Database db, Iterable<BookEdition> editions) {
   final page = db.prepare(
     'INSERT INTO edition_pages VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -592,7 +563,6 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
     'INSERT OR IGNORE INTO edition_page_keys VALUES (?, ?)',
   );
   final search = db.prepare('INSERT INTO edition_page_search VALUES (?, ?)');
-  final numbers = db.prepare(_insertEditionNumbers);
   final mergedRuns = _mergedRuns(db);
   try {
     for (final edition in editions) {
@@ -607,7 +577,6 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
         _encodeEdition(edition),
       ]);
       _saveSeriesEvidence(db, edition, keys.title, mergedRuns);
-      _saveEditionNumbers(numbers, edition, mergedRuns);
       for (final file in edition.files) {
         if (file.locator case final locator?) {
           locatorRow.execute([locator.locationId, locator.key, edition.id]);
@@ -626,7 +595,6 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
     locatorRow.close();
     keyRow.close();
     search.close();
-    numbers.close();
   }
 }
 

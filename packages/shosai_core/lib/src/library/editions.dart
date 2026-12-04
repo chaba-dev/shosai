@@ -619,6 +619,7 @@ final class LibraryEditions {
             throw const CoreException.notFound('Series not found.');
           }
         }
+        final runsBefore = _mergedRuns(db).runs;
         db.execute('UPDATE series_aliases SET target = ? WHERE target = ?', [
           destination,
           source,
@@ -633,7 +634,7 @@ final class LibraryEditions {
         // A file's decisions about the merged series follow it to [target].
         db.execute(
           '''INSERT INTO series_file_corrections
-          SELECT file_key, ?1, removed, decided
+          SELECT file_key, ?1, removed, decided, covers, suppressed
           FROM series_file_corrections WHERE series_id = ?2 $_keepLater''',
           [destination, source],
         );
@@ -641,6 +642,12 @@ final class LibraryEditions {
           source,
         ]);
         _keepSeriesName(db, destination);
+        // Runs merged by hand read Volume as the collected volume.
+        final runsAfter = _mergedRuns(db).runs;
+        _rederiveIdentities(db, {
+          ...runsAfter.difference(runsBefore),
+          ...runsBefore.difference(runsAfter),
+        });
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
 

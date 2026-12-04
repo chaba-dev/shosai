@@ -1274,7 +1274,10 @@ final class LibraryFolders {
         final previewer = _previewers[file.format]!;
         metadata =
             await (previewer is CbzPreviewer && !coverOnly
-                    ? const CbzPreviewer(includeCover: false)
+                    ? CbzPreviewer(
+                        includeCover: false,
+                        pinned: file.preview?.mangaPending ?? false,
+                      )
                     : previewer)
                 .preview(location, file.entry, cancellation: token);
       } on CoreException catch (error) {

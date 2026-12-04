@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
 import 'package:shosai_core/shosai_core.dart';
 import 'package:test/test.dart';
 
@@ -12,6 +13,12 @@ final class _Files implements LibraryLocation {
 
   final Map<String, Uint8List> files;
   final List<(String, int, int?)> reads = [];
+
+  /// The revision [stat] reports for each key, as the provider has it now.
+  final Map<String, String> revisions = {};
+
+  /// Called before each read, so a test can change the file meanwhile.
+  void Function()? onRead;
 
   @override
   String get id => 'cloud';
@@ -33,6 +40,7 @@ final class _Files implements LibraryLocation {
     name: key,
     isDirectory: false,
     size: files[key]!.length,
+    revision: revisions[key],
   );
 
   @override
@@ -43,6 +51,7 @@ final class _Files implements LibraryLocation {
     CancellationToken? cancellation,
   }) async* {
     reads.add((key, start, end));
+    onRead?.call();
     final bytes = files[key]!;
     final stop = end == null || end > bytes.length ? bytes.length : end;
     // Two chunks, as a network body would arrive.
@@ -314,6 +323,52 @@ void main() {
     expect(
       await locations.previewCover((locationId: 'cloud', key: 'id:volume')),
       [1, 2, 3],
+    );
+  });
+
+  test('a pinned comic reread reads only the listed revision, and no RAR '
+      'beyond its signature', () async {
+    final zip = File(
+      p.join('..', '..', 'fixtures', 'cbz', 'sample-manga.cbz'),
+    ).readAsBytesSync();
+    final rar = File(
+      p.join('..', '..', 'fixtures', 'cbr', 'sample-rar5.cbr'),
+    ).readAsBytesSync();
+    final location = _Files({'zip': zip, 'rar': rar})
+      ..revisions.addAll({'zip': 'r1', 'rar': 'r1'});
+    const pinned = CbzPreviewer(includeCover: false, pinned: true);
+    LocationEntry listed(String key, String? revision) => LocationEntry(
+      key: key,
+      name: '$key.cbz',
+      isDirectory: false,
+      size: location.files[key]!.length,
+      revision: revision,
+    );
+    Future<Object?> outcome(LocationEntry entry) async {
+      try {
+        return await pinned.preview(location, entry);
+      } on CoreException catch (error) {
+        return error.kind;
+      }
+    }
+
+    expect(await outcome(listed('zip', 'r1')), isA<BookMetadata>());
+    // Not the listed revision, before or during the reads, or none listed.
+    expect(await outcome(listed('zip', 'r0')), CoreErrorKind.unsupported);
+    expect(await outcome(listed('zip', null)), CoreErrorKind.unsupported);
+    location.onRead = () => location.revisions['zip'] = 'r2';
+    expect(await outcome(listed('zip', 'r1')), CoreErrorKind.unsupported);
+    location.onRead = null;
+    // A RAR named .cbz is refused after one block, not buffered.
+    location.reads.clear();
+    expect(await outcome(listed('rar', 'r1')), CoreErrorKind.unsupported);
+    expect(location.reads, hasLength(1));
+    // Unpinned, the same RAR still previews, as a .cbr does.
+    expect(
+      await const CbzPreviewer(
+        includeCover: false,
+      ).preview(location, listed('rar', 'r1')),
+      isA<BookMetadata>(),
     );
   });
 

@@ -1762,7 +1762,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                           ),
                     child: Text(l10n.librarySelectAction),
                   ),
-                if (series.accepted)
+                // Grouping made by Treat as one series is undone with it.
+                if (series.accepted && !series.runsMerged)
                   ShadButton.outline(
                     height: shosaiShadButtonHeight(context),
                     onPressed: model.busy

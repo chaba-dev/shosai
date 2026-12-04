@@ -386,10 +386,18 @@ final class CbzInspector implements BookInspector {
 /// ranges, at most [maxPreviewReadBytes] in all. ZIP reads the directory,
 /// metadata and cover; RAR buffers the source and has no preview if the
 /// archive exceeds that budget.
+///
+/// With [pinned], used to read again a comic whose preview is already
+/// stored, the listed revision and size must hold before and after the
+/// reads (a revision is never reused, so equal ends mean every range read
+/// that revision), and a RAR is refused after its signature, without
+/// buffering it: a file with no listed revision, or one that changed, has
+/// no preview.
 final class CbzPreviewer implements BookPreviewer {
-  const CbzPreviewer({this.includeCover = true});
+  const CbzPreviewer({this.includeCover = true, this.pinned = false});
 
   final bool includeCover;
+  final bool pinned;
 
   @override
   Future<BookMetadata> preview(
@@ -414,13 +422,38 @@ final class CbzPreviewer implements BookPreviewer {
       budget: maxPreviewReadBytes,
       cancellation: cancellation,
     );
+    Future<void> checkListed() async {
+      final now = await location.stat(entry.key, cancellation: cancellation);
+      if (entry.revision == null ||
+          now.revision != entry.revision ||
+          now.size != size) {
+        throw const CoreException(
+          CoreErrorKind.unsupported,
+          'The file is not the listed revision.',
+        );
+      }
+    }
+
     try {
-      return await _inspectComic(
+      if (pinned) {
+        await checkListed();
+        final signature = Uint8List(6);
+        final read = await ranges.read(signature, 0, 6);
+        if (read == 6 && latin1.decode(signature) == 'Rar!\x1a\x07') {
+          throw const CoreException(
+            CoreErrorKind.unsupported,
+            'A RAR comic is not read again.',
+          );
+        }
+      }
+      final metadata = await _inspectComic(
         _RangedComic(ranges),
         const CbzLimits(),
         cancellation,
         includeCover: includeCover,
       );
+      if (pinned) await checkListed();
+      return metadata;
     } on CoreException {
       if (ranges.failure case final failure?) throw failure;
       rethrow;
