@@ -1296,6 +1296,98 @@ void main() {
   );
 
   test(
+    'named enrollment recovery must confirm the exact stored name',
+    () async {
+      final session = await setUpAccount(name: 'Original');
+      final saved = relay.names[deviceA];
+      final expired = await client.challenge(session, deviceA);
+      relay.now = relay.now.add(const Duration(minutes: 6));
+      await expectLater(
+        client.enroll(session, expired, libraryKey, name: 'Not committed'),
+        throwsA(
+          isA<RelayException>().having(
+            (error) => error.code,
+            'code',
+            'invalid_proof',
+          ),
+        ),
+      );
+      expect(relay.names[deviceA], saved);
+
+      final fresh = await client.challenge(session, deviceA);
+      relay.dropNextCommittedReply = true;
+      await client.enroll(session, fresh, libraryKey, name: 'Committed');
+      expect(
+        (await client.devices(session)).single.name(context, libraryKey),
+        'Committed',
+      );
+
+      // Even the same plaintext from another writer is not our committed write.
+      relay.beforeReply = (path) {
+        if (path == '/v1/enrollment') {
+          relay.names[deviceA] = base64Encode(
+            SyncCrypto.sealDeviceName(
+              context,
+              deviceA,
+              libraryKey,
+              'Concurrent',
+            ),
+          );
+        }
+      };
+      final concurrent = await client.challenge(session, deviceA);
+      relay.dropNextCommittedReply = true;
+      await expectLater(
+        client.enroll(session, concurrent, libraryKey, name: 'Concurrent'),
+        failsWith(RelayFailure.network),
+      );
+    },
+  );
+
+  test(
+    'device lists admit padded names over 64 KiB but remain bounded',
+    () async {
+      final session = await setUpAccount();
+      final rows = [
+        for (var i = 1; i <= 80; i++)
+          {
+            'device':
+                '00000000-0000-4000-b000-${i.toString().padLeft(12, '0')}',
+            'enrollment': deviceA,
+            'enrolled_at': 1,
+            'last_seen_at': 2,
+            'current': i == 1,
+            'name': base64Encode(
+              SyncCrypto.sealDeviceName(
+                context,
+                '00000000-0000-4000-b000-${i.toString().padLeft(12, '0')}',
+                libraryKey,
+                'Device $i',
+              ),
+            ),
+          },
+      ];
+      expect(
+        utf8.encode(jsonEncode({'devices': rows})).length,
+        greaterThan(65536),
+      );
+      relay.nextStatus = 200;
+      relay.nextBody = {'devices': rows};
+      final listed = await client.devices(session);
+      expect(listed.map((device) => device.name(context, libraryKey)), [
+        for (var i = 1; i <= 80; i++) 'Device $i',
+      ]);
+
+      relay.nextStatus = 200;
+      relay.nextBody = {'devices': List.filled(5000, rows.first)};
+      await expectLater(
+        client.devices(session),
+        failsWith(RelayFailure.invalidResponse),
+      );
+    },
+  );
+
+  test(
     'rename binds the target, is last-write-wins and never retries an ambiguous write',
     () async {
       final first = await setUpAccount(name: 'Pocket');

@@ -291,6 +291,14 @@ final class RelayClient {
       ),
       (state) => _enrolledAs(state, challenge, publicKey),
       {'invalid_proof'},
+      reconciled: encryptedName == null
+          ? null
+          : () async => (await devices(session)).any(
+              (device) =>
+                  device.id == challenge.device &&
+                  device.encryptedName != null &&
+                  base64Encode(device.encryptedName!) == encryptedName,
+            ),
     );
   }
 
@@ -309,8 +317,9 @@ final class RelayClient {
     RelaySession session,
     Future<Map<String, dynamic>> Function() write,
     bool Function(RelayKeyState) succeeded,
-    Set<String> conflicts,
-  ) async {
+    Set<String> conflicts, {
+    Future<bool> Function()? reconciled,
+  }) async {
     // Execute the write exactly once. Only a read can resolve a lost answer.
     try {
       final json = await write();
@@ -328,7 +337,9 @@ final class RelayClient {
             RelayFailure.invalidResponse,
           }.contains(error.failure)) {
         final current = await keyState(session);
-        if (succeeded(current)) return current;
+        if (succeeded(current) && (reconciled == null || await reconciled())) {
+          return current;
+        }
       }
       rethrow;
     }
@@ -476,7 +487,15 @@ final class RelayClient {
   }
 
   Future<List<RelayDevice>> devices(RelaySession session) async {
-    final json = await _request('GET', '/v1/devices', 200, session: session);
+    final json = await _request(
+      'GET',
+      '/v1/devices',
+      200,
+      session: session,
+      // Padded names add 684 base64 bytes per row. Keep a bounded list budget
+      // separate from the 64 KiB budget for small control responses.
+      responseLimit: 4000000,
+    );
     return _decode(() {
       final list = json['devices'];
       if (list is! List) throw const FormatException();
