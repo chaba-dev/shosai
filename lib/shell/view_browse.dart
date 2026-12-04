@@ -113,16 +113,18 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
         ),
       for (final id in c.genres)
         (
-          label: switch (model.taxonomy
-              .where((value) => value.id == id)
-              .firstOrNull) {
-            final value? => _taxonomyLabel(
-              context,
-              value.labelEn,
-              value.labelJa,
-            ),
-            null => id,
-          },
+          label: id == catalogAdultAudience
+              ? '18+'
+              : switch (model.taxonomy
+                    .where((value) => value.id == id)
+                    .firstOrNull) {
+                  final value? => _taxonomyLabel(
+                    context,
+                    value.labelEn,
+                    value.labelJa,
+                  ),
+                  null => id,
+                },
           remove: () => _change(
             genres: [
               for (final other in c.genres)
@@ -156,10 +158,7 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
     }
     final catalog =
         c.filter == BrowseFilter.all || c.filter == BrowseFilter.freeBooks;
-    final discovery =
-        c.query.trim().isEmpty &&
-        c.filter == BrowseFilter.all &&
-        !browseFreeBooksOnly(c);
+    final discovery = browseDiscovery(c);
     final applied = _applied(l10n);
     final heading =
         c.author?.name ?? _categoryLabel(c.category) ?? l10n.catalogFreeBooks;
@@ -286,7 +285,10 @@ class _ShellBrowsePageState extends State<ShellBrowsePage> {
             ],
             if (model.refreshing) _status(l10n.catalogUpdating),
             if (model.offline) _status(l10n.catalogOffline),
-            if (c.query.trim().isNotEmpty &&
+            if ((c.query.trim().isNotEmpty ||
+                    c.genres.isNotEmpty ||
+                    c.filter == BrowseFilter.yourBooks ||
+                    c.filter == BrowseFilter.notes) &&
                 !browseFreeBooksOnly(c) &&
                 (c.filter == BrowseFilter.all ||
                     c.filter == BrowseFilter.yourBooks ||
@@ -1656,7 +1658,9 @@ List<(String, String)> _subjectTags(List<String> subjects) {
 /// A taxonomy value's label in the interface language. The catalog carries
 /// English and Japanese labels; other languages read English.
 String _genreLabel(BuildContext context, CatalogGenre genre) =>
-    Localizations.localeOf(context).languageCode == 'ja'
+    genre.id == catalogAdultAudience
+    ? '18+'
+    : Localizations.localeOf(context).languageCode == 'ja'
     ? genre.labelJa
     : genre.labelEn;
 
@@ -2070,7 +2074,9 @@ String _taxonomyLabel(BuildContext context, String en, String ja) =>
     Localizations.localeOf(context).languageCode == 'ja' ? ja : en;
 
 String _facetLabel(BuildContext context, CatalogFacet value) =>
-    _taxonomyLabel(context, value.labelEn, value.labelJa);
+    value.id == catalogAdultAudience
+    ? '18+'
+    : _taxonomyLabel(context, value.labelEn, value.labelJa);
 
 /// Genres the filter panel lists under Forms with the form values, and under
 /// Nonfiction; every other genre, including one a later taxonomy adds, is
@@ -2335,7 +2341,7 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
               spacing: ShosaiTokens.space2,
               children: [
                 Flexible(child: Text(_facetLabel(context, value))),
-                ShellCount(count: value.books),
+                if (model.facetsKnown) ShellCount(count: value.books),
               ],
             ),
             selected: c.genres.contains(value.id),
@@ -2351,7 +2357,7 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
           ),
       ],
     );
-    final facets = catalog ? model.facets.values : const <CatalogFacet>[];
+    final facets = model.facets.values;
     final audiences = [
       for (final value in facets)
         if (value.kind == 'audience') value,
@@ -2424,15 +2430,16 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
                     filter == BrowseFilter.all ||
                         filter == BrowseFilter.freeBooks
                     ? onChange(filter: filter)
-                    // The reader's books, notes and authors carry no
-                    // free-book metadata, so its filters drop away.
+                    // Personal books share genres, not source metadata.
                     : onChange(
                         filter: filter,
                         category: () => null,
                         language: () => null,
                         source: () => null,
                         author: () => null,
-                        genres: const [],
+                        genres: filter == BrowseFilter.authors
+                            ? const []
+                            : c.genres,
                       ),
               ),
           ],
@@ -2583,9 +2590,10 @@ class _BrowseFilterPanelState extends State<ShellBrowseFilterSheet> {
                                       height: buttonHeight,
                                       onPressed: onClose,
                                       child: Text(
-                                        catalog &&
+                                        c.filter != BrowseFilter.authors &&
+                                                !browseDiscovery(c) &&
                                                 !model.facetsBusy &&
-                                                browseFreeBooksOnly(c)
+                                                model.facetsKnown
                                             ? l10n.catalogShowResults(
                                                 model.facets.books,
                                               )

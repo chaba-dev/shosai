@@ -123,8 +123,10 @@ final class LibraryRecords {
     int limit,
     int offset,
     bool hideAdult,
+    Set<int>? bookIds,
   ) => _store.read(
-    (db) => _page(db, query, format?.name, sort, limit, offset, hideAdult),
+    (db) =>
+        _page(db, query, format?.name, sort, limit, offset, hideAdult, bookIds),
   );
 
   Future<Book?> continueReading({bool hideAdult = false}) =>
@@ -487,10 +489,16 @@ LibraryPage _page(
   int limit,
   int offset,
   bool hideAdult,
+  Set<int>? bookIds,
 ) {
   const notAdult = _notAdultBook;
-  final where = <String>[if (hideAdult) notAdult];
-  final arguments = <Object?>[];
+  final where = <String>[
+    if (hideAdult) notAdult,
+    if (bookIds != null) 'id IN (SELECT value FROM json_each(?))',
+  ];
+  final arguments = <Object?>[
+    if (bookIds != null) jsonEncode(bookIds.toList()),
+  ];
   if (query != null && query.isNotEmpty) {
     final pattern =
         '%${query.replaceAllMapped(RegExp(r'[\\%_]'), (m) => '\\${m[0]}')}%';

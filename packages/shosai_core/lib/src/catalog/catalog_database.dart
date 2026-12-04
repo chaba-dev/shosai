@@ -422,6 +422,7 @@ List<CatalogBook> searchCatalog(
   int limit,
   int offset, {
   required bool adult,
+  Map<String, String> genreKinds = const {},
 }) {
   if (!File(path).existsSync()) return const [];
   return _read(path, (db) {
@@ -434,6 +435,7 @@ List<CatalogBook> searchCatalog(
       author,
       genres,
       adult: adult,
+      genreKinds: genreKinds,
     );
     final rows = db.select(
       'SELECT b.id, b.title $from '
@@ -477,6 +479,7 @@ CatalogFacets catalogFacets(
   String? author,
   List<String> genres, {
   required bool adult,
+  Map<String, String> genreKinds = const {},
 }) {
   if (!File(path).existsSync()) return (books: 0, values: const []);
   return _read(path, (db) {
@@ -489,6 +492,7 @@ CatalogFacets catalogFacets(
       author,
       genres,
       adult: adult,
+      genreKinds: genreKinds,
     );
     final books =
         db.select('SELECT COUNT(*) AS n $from', values).single['n'] as int;
@@ -504,6 +508,7 @@ CatalogFacets catalogFacets(
         genres,
         adult: adult,
         exceptKind: kind,
+        genreKinds: genreKinds,
       );
       counted.addAll(
         db
@@ -550,6 +555,7 @@ CatalogFacets catalogFacets(
   List<String> genres, {
   required bool adult,
   String? exceptKind,
+  Map<String, String> genreKinds = const {},
 }) {
   final folded = caseFold(query.trim());
   final where = <String>[if (!adult) _notAdult('b.id')];
@@ -593,6 +599,7 @@ CatalogFacets catalogFacets(
         genres,
       ))
         row['id'] as String: row['kind'] as String,
+      ...genreKinds,
     };
     for (final id in genres) {
       (kinds[known[id]] ??= []).add(id);

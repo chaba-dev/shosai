@@ -414,6 +414,10 @@ final class CoreRecords implements ShosaiRecords {
   final ShosaiCore _core;
   final OpenDocuments _documents;
 
+  ({String query, bool notesOnly, bool textOnly, bool hideAdult, int revision})?
+  _facetQuery;
+  Set<int> _facetMatches = const {};
+
   /// The core cancellation behind each bridge cancellation id the records
   /// were given, until the id is released.
   final Map<BigInt, CancellationToken> _tokens = {};
@@ -509,8 +513,99 @@ final class CoreRecords implements ShosaiRecords {
   }
 
   @override
+  List<GenreTaxonomyValue> get genreTaxonomy =>
+      _core.library.genreAliases?.taxonomy ?? const [];
+
+  @override
+  Future<Set<int>?> librarySearchBookIds({
+    required List<String> genres,
+    Map<String, String> genreKinds = const {},
+    bool notesOnly = false,
+    required BigInt cancellationId,
+  }) => _guard(() async {
+    final cancellation = _token(cancellationId);
+    final hideAdult = await _core.librarySettings.loadHideAdult();
+    cancellation.throwIfCancelled();
+    if (genres.isEmpty && !notesOnly && !hideAdult) return null;
+    final index = await _core.search.genreIndex(
+      genreTaxonomy,
+      hideAdult: hideAdult,
+      notesOnly: notesOnly,
+      cancellation: cancellation,
+    );
+    return index.matching(genres, genreKinds: genreKinds);
+  });
+
+  @override
+  Future<GenreFacets> librarySearchFacets({
+    required String query,
+    required List<String> genres,
+    Map<String, String> genreKinds = const {},
+    int? libraryRevision,
+    bool notesOnly = false,
+    bool textOnly = false,
+    required BigInt cancellationId,
+  }) => _guard(() async {
+    query = query.trim();
+    final hideAdult = await _core.librarySettings.loadHideAdult();
+    final index = await _core.search.genreIndex(
+      genreTaxonomy,
+      notesOnly: notesOnly && query.isEmpty,
+      hideAdult: hideAdult,
+      cancellation: _token(cancellationId),
+    );
+    if (query.isEmpty) return index.facets(genres, genreKinds: genreKinds);
+    final key = (
+      query: query,
+      notesOnly: notesOnly,
+      textOnly: textOnly,
+      hideAdult: hideAdult,
+      revision: libraryRevision ?? 0,
+    );
+    if (libraryRevision != null && key == _facetQuery) {
+      return index.facets(
+        genres,
+        genreKinds: genreKinds,
+        matchingBooks: _facetMatches,
+      );
+    }
+    final cancellation = _token(cancellationId);
+    final visible = index.books.keys.toSet();
+    final matches = <int>{};
+    if (!notesOnly) {
+      matches.addAll(
+        (await _core.search.matchingTitleBooks(query)).intersection(visible),
+      );
+      cancellation.throwIfCancelled();
+      matches.addAll(
+        await _core.search.matchingTextBooks(
+          query,
+          bookIds: visible,
+          read: (book, read) => _readBookText(book, read, cancellation),
+          cancellation: cancellation,
+        ),
+      );
+    }
+    if (!textOnly) {
+      final notes = await _core.search.matchingNoteBooks(
+        query,
+        bookIds: visible,
+        cancellation: cancellation,
+      );
+      matches.addAll(notes);
+    }
+    cancellation.throwIfCancelled();
+    if (libraryRevision != null) {
+      _facetQuery = key;
+      _facetMatches = matches;
+    }
+    return index.facets(genres, genreKinds: genreKinds, matchingBooks: matches);
+  });
+
+  @override
   Future<FlutterLibraryPage> libraryPage({
     String? query,
+    Set<int>? bookIds,
     FlutterBookFormat? format,
     FlutterLibrarySort sort = FlutterLibrarySort.recent,
     required int limit,
@@ -521,6 +616,7 @@ final class CoreRecords implements ShosaiRecords {
     cancellation.throwIfCancelled();
     final page = await _core.library.page(
       query: query,
+      bookIds: bookIds,
       format: format == null ? null : _bookFormat(format),
       sort: LibrarySort.values.byName(sort.name),
       limit: limit,
@@ -1202,11 +1298,13 @@ final class CoreRecords implements ShosaiRecords {
   Future<List<FlutterBookNoteHits>> searchLibraryNotes({
     required String query,
     int? bookId,
+    Set<int>? bookIds,
     required BigInt cancellationId,
   }) => _guard(() async {
     final books = await _core.search.notes(
       query,
       bookId: bookId,
+      bookIds: bookIds,
       cancellation: _token(cancellationId),
     );
     return [
@@ -1235,6 +1333,7 @@ final class CoreRecords implements ShosaiRecords {
   Future<void> searchLibraryText({
     required String query,
     int? bookId,
+    Set<int>? bookIds,
     required void Function(FlutterBookTextHits hits) onBook,
     required BigInt cancellationId,
   }) => _guard(() async {
@@ -1242,6 +1341,7 @@ final class CoreRecords implements ShosaiRecords {
     await for (final hits in _core.search.text(
       query,
       bookId: bookId,
+      bookIds: bookIds,
       read: (book, read) => _readBookText(book, read, cancellation),
       cancellation: cancellation,
     )) {

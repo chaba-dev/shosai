@@ -167,6 +167,7 @@ final class CatalogClient {
     String? source,
     String? author,
     List<String> genres = const [],
+    Map<String, String> genreKinds = const {},
     int limit = 30,
     int offset = 0,
     bool adult = false,
@@ -189,6 +190,7 @@ final class CatalogClient {
         limit,
         offset,
         adult: adult,
+        genreKinds: genreKinds,
       ),
       cancellation: cancellation,
     );
@@ -215,6 +217,7 @@ final class CatalogClient {
     String? source,
     String? author,
     List<String> genres = const [],
+    Map<String, String> genreKinds = const {},
     bool adult = false,
     CancellationToken? cancellation,
   }) {
@@ -230,6 +233,7 @@ final class CatalogClient {
         author,
         genres,
         adult: adult,
+        genreKinds: genreKinds,
       ),
       cancellation: cancellation,
     );

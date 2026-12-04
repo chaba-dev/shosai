@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_core/shosai_core.dart'
     show
         BookAnchor,
+        GenreAliasTable,
         FolderLocation,
         LibraryEditions,
         LocationFailure,
@@ -173,6 +174,22 @@ void Function(dynamic) _markAdult(int id) =>
      WHERE id = ?''',
       [id],
     );
+
+void Function(dynamic) _tagBooks(Map<int, List<String>> tags) {
+  final rows = [
+    for (final entry in tags.entries) (entry.key, jsonEncode(entry.value)),
+  ];
+  return (db) {
+    for (final (id, ids) in rows) {
+      db.execute(
+        '''UPDATE books SET publication_metadata = json_set(
+        coalesce(publication_metadata, '{}'), '\$.genres',
+        json_array(json_object('source', 'file', 'ids', json(?)))) WHERE id = ?''',
+        [ids, id],
+      );
+    }
+  };
+}
 
 void main() {
   late Directory directory;
@@ -1223,6 +1240,107 @@ void main() {
       );
       expect(await listed(bridge), unorderedEquals([epub.bookId, pdf.bookId]));
       expect(await listed(search), unorderedEquals([epub.bookId, pdf.bookId]));
+    },
+  );
+
+  test(
+    'personal genre counts include titles, passages and notes offline',
+    () async {
+      final genreCore = await ShosaiCore.open(
+        '${directory.path}/genres',
+        pdfEngine: _PdfEngine(),
+        genreAliases: GenreAliasTable.parse(
+          File('assets/genres/aliases.json').readAsStringSync(),
+          File('assets/genres/taxonomy.json').readAsStringSync(),
+        ),
+      );
+      try {
+        final app = ApplicationBridge(genreCore);
+        final records = app.records;
+        final report = await app.importPaths(
+          pathKeys: [
+            File(_epubFixture).absolute.path,
+            File(_pdfFixture).absolute.path,
+          ],
+          managed: false,
+          cancellationId: app.createCancellation(),
+        );
+        final epub = report.items[0].book!.bookId;
+        final pdf = report.items[1].book!.bookId;
+        await genreCore.store.transaction(
+          _tagBooks({
+            epub: ['romance', 'shonen', 'comic'],
+            pdf: ['mystery', 'adult', 'novel'],
+          }),
+        );
+        await genreCore.annotations.createNote(
+          epub,
+          const BookAnchor(),
+          'signal',
+        );
+        final pdfNote = await genreCore.annotations.createNote(
+          pdf,
+          const BookAnchor(),
+          'signal',
+        );
+        Future<int> count(
+          String query, {
+          bool notes = false,
+          bool text = false,
+          int? revision,
+          List<String> genres = const [],
+        }) async => (await records.librarySearchFacets(
+          query: query,
+          genres: genres,
+          libraryRevision: revision,
+          notesOnly: notes,
+          textOnly: text,
+          cancellationId: app.createCancellation(),
+        )).books;
+        expect(await count(''), 2);
+        expect(await count('Engine Title'), 1); // title only
+        expect(await count(' Engine Title '), 1);
+        expect(await count('wise quote'), 1); // passage only
+        expect(await count(' wise quote '), 1);
+        expect(await count('signal'), 2); // notes only, distinct books
+        expect(await count(' signal ', notes: true), 2);
+        expect(await count('signal', text: true), 0);
+        expect(await count('signal', notes: true, genres: ['romance']), 1);
+        expect(await count('Sample'), 1); // title and text, counted once
+        final selected = await records.librarySearchBookIds(
+          genres: ['romance', 'comic'],
+          cancellationId: app.createCancellation(),
+        );
+        final page = await records.libraryPage(
+          bookIds: selected,
+          limit: 1,
+          offset: 0,
+          cancellationId: app.createCancellation(),
+        );
+        expect(page.books.single.bookId, epub);
+        final settings = await app.loadReaderSettings(
+          cancellationId: app.createCancellation(),
+        );
+        await app.saveReaderSettings(
+          value: settings.copyWith(hideAdultBooks: true),
+        );
+        expect(await count(''), 1);
+        expect(await count('signal'), 1);
+        expect(await count('', genres: ['adult']), 0);
+        await app.saveReaderSettings(
+          value: settings.copyWith(showAdultBooks: true, hideAdultBooks: true),
+        );
+        expect(await count('', genres: ['adult']), 0);
+        await app.saveReaderSettings(value: settings);
+        expect(await count('', genres: ['adult']), 1);
+        expect(await count(''), 2);
+        expect(await count('signal', revision: 20), 2);
+        await genreCore.annotations.delete(pdf, pdfNote.id);
+        expect(await count('signal', revision: 21), 1);
+        expect(await count('signal', genres: ['romance'], revision: 21), 1);
+      } finally {
+        await genreCore.close();
+      }
     },
   );
 

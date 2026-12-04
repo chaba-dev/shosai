@@ -234,7 +234,7 @@ class ShellSearchResults extends StatelessWidget {
     );
     final error = model.error;
     final children = <Widget>[
-      if (query.isEmpty)
+      if (query.isEmpty && !model.browseLibrary)
         _ShellSearchLine(text: l10n.shellSearchHint)
       else ...[
         for (final book in model.books)

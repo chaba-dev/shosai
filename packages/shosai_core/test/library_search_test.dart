@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shosai_core/shosai_core.dart';
 import 'package:test/test.dart';
 
@@ -73,6 +75,183 @@ void main() {
     opened.clear();
     failing.clear();
   });
+
+  test(
+    'genre scopes count books, OR within kinds and AND between kinds',
+    () async {
+      const taxonomy = [
+        (id: 'romance', kind: 'genre', labelEn: 'Romance', labelJa: '恋愛'),
+        (id: 'mystery', kind: 'genre', labelEn: 'Mystery', labelJa: '推理'),
+        (id: 'shonen', kind: 'audience', labelEn: 'Shōnen', labelJa: '少年'),
+        (id: 'adult', kind: 'audience', labelEn: '18+', labelJa: '18+'),
+        (id: 'comic', kind: 'form', labelEn: 'Comic', labelJa: 'コミック'),
+        (id: 'novel', kind: 'form', labelEn: 'Novel', labelJa: '長編小説'),
+      ];
+      final a = await book('epub', ['needle'], title: 'Match A');
+      final b = await book('pdf', ['needle'], title: 'Match B');
+      final c = await book('epub', ['needle'], title: 'Match C');
+      final untagged = await book('pdf', ['needle'], title: 'Match D');
+      for (final (id, ids) in [
+        (a, ['romance', 'mystery', 'shonen', 'comic']),
+        (b, ['mystery', 'novel']),
+        (c, ['romance', 'adult', 'novel']),
+      ]) {
+        await t.execute(
+          'UPDATE books SET publication_metadata = ? WHERE id = ?',
+          [
+            jsonEncode({
+              'genres': [
+                {'source': 'file', 'ids': ids},
+              ],
+            }),
+            id,
+          ],
+        );
+      }
+      await annotations.createNote(a, const BookAnchor(), 'needle needle');
+      await annotations.createNote(c, const BookAnchor(), 'needle');
+      final deleted = await annotations.createNote(
+        b,
+        const BookAnchor(),
+        'gone',
+      );
+      await annotations.delete(b, deleted.id);
+      final index = await search.genreIndex(taxonomy);
+      expect(index.matching([]), {a, b, c, untagged});
+      expect(index.matching(['romance', 'mystery']), {a, b, c});
+      expect(index.matching(['romance', 'novel']), {c});
+      expect(index.matching(['unknown', 'romance']), isEmpty);
+      const mergedKinds = {'catalog-only': 'genre'};
+      expect(
+        index.matching(['romance', 'catalog-only'], genreKinds: mergedKinds),
+        {a, c},
+      );
+      final unavailable = index.facets([
+        'catalog-only',
+      ], genreKinds: mergedKinds);
+      expect(unavailable.books, 0);
+      expect(unavailable.values.singleWhere((v) => v.id == 'romance').books, 2);
+      expect(index.facets(['unknown']).values, isEmpty);
+      final facets = index.facets(['romance', 'novel']);
+      expect(facets.books, 1);
+      expect(
+        {for (final v in facets.values) v.id: v.books},
+        {'romance': 1, 'mystery': 1, 'adult': 1, 'comic': 1, 'novel': 1},
+      );
+      // The query's matching books constrain every facet, even its own kind.
+      expect(index.facets(['romance'], matchingBooks: {a, b}).books, 1);
+      final hidden = await search.genreIndex(taxonomy, hideAdult: true);
+      expect(hidden.matching(['romance']), {a});
+      expect(hidden.facets([]).values.any((v) => v.id == 'adult'), isFalse);
+      final notes = await search.genreIndex(taxonomy, notesOnly: true);
+      expect(notes.matching([]), {a, c});
+      expect(await search.matchingNoteBooks('needle', bookIds: {a, b}), {a});
+      // Filter before paging or reading text, not after a page/hit limit.
+      final page = await t.library.page(bookIds: {a, b}, limit: 1);
+      final next = await t.library.page(bookIds: {a, b}, limit: 1, offset: 1);
+      expect({page.books.single.id, next.books.single.id}, {a, b});
+      expect(page.hasMore, isTrue);
+      expect(next.hasMore, isFalse);
+      final hits = await search
+          .text('needle', bookIds: {a}, read: reader)
+          .toList();
+      expect(hits.map((hit) => hit.book.id), [a]);
+      expect(opened, [a]);
+      expect(
+        (await search.notes('needle', bookIds: {c})).map((hit) => hit.book.id),
+        [c],
+      );
+      expect((await t.library.page(bookIds: {})).books, isEmpty);
+    },
+  );
+
+  test(
+    'title counts use literal shelf matching without a page limit',
+    () async {
+      final ids = <int>{};
+      for (var i = 0; i < 120; i++) {
+        ids.add(await book('cbz', [], title: '100%_\\code literal $i'));
+      }
+      final author = await book('pdf', [], title: 'Other');
+      await t.execute('UPDATE books SET author = ? WHERE id = ?', [
+        'A contributor',
+        author,
+      ]);
+      await book('epub', [], title: '100xxxcode');
+      expect(await search.matchingTitleBooks(r'%_\code'), ids);
+      expect(await search.matchingTitleBooks('LITERAL'), ids);
+      expect(await search.matchingTitleBooks('contributor'), {author});
+      expect(await search.matchingTitleBooks('absent'), isEmpty);
+      // Comic metadata participates, but comics have no searchable text.
+      expect(await searchText('literal'), isEmpty);
+    },
+  );
+
+  test(
+    'passage counts include late books, reuse saved text and honor scope',
+    () async {
+      final selected = <int>{};
+      final expected = <int>{};
+      for (var i = 0; i < 105; i++) {
+        final id = await book(i.isEven ? 'epub' : 'pdf', [
+          i % 3 == 0 ? 'Straße needle' : 'Other text',
+        ]);
+        selected.add(id);
+        if (i % 3 == 0) expected.add(id);
+      }
+      await book('epub', ['needle']); // Outside the selected scope.
+      selected.add(await book('cbz', ['needle'])); // No searchable text.
+      final missing = await book('pdf', ['needle']);
+      selected.add(missing);
+      failing[missing] = const CoreException(
+        CoreErrorKind.inaccessible,
+        'Missing',
+      );
+      expect(
+        await search.matchingTextBooks(
+          'needle',
+          bookIds: selected,
+          read: reader,
+        ),
+        expected,
+      );
+      expect(
+        await search.matchingTextBooks(
+          'NEEDLE',
+          bookIds: selected,
+          read: reader,
+        ),
+        expected,
+      );
+      expect(
+        await search.matchingTextBooks(
+          'straße',
+          bookIds: selected,
+          read: reader,
+        ),
+        expected,
+      );
+      expect(
+        await search.matchingTextBooks(
+          'absent',
+          bookIds: selected,
+          read: reader,
+        ),
+        isEmpty,
+      );
+      // Every accessible document is opened once, not once per count query.
+      expect(opened.where((id) => id != missing).length, 105);
+      await expectLater(
+        search.matchingTextBooks(
+          'needle',
+          bookIds: selected,
+          read: reader,
+          cancellation: CancellationToken()..cancel(),
+        ),
+        throwsCoreError(CoreErrorKind.cancelled),
+      );
+    },
+  );
 
   group('notes', () {
     test('finds quotes and bodies across books, recent first', () async {
@@ -161,6 +340,16 @@ void main() {
       );
       await annotations.createNote(recent, const BookAnchor(), 'match');
       await fill(recent, maxLibraryNoteHits);
+      final laterMatch = await book('epub', []);
+      await annotations.createNote(laterMatch, const BookAnchor(), 'match');
+      expect(
+        await search.matchingNoteBooks('match', bookIds: {recent, laterMatch}),
+        {recent, laterMatch},
+      );
+      expect(
+        (await search.notes('match', bookIds: {laterMatch})).single.book.id,
+        laterMatch,
+      );
       // Older books hold more notes than one search reads.
       for (var index = 0; index < 65; index++) {
         final older = await book('epub', []);
