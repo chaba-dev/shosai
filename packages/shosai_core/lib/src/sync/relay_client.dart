@@ -740,6 +740,7 @@ final class RelayClient {
             'not_found',
             'not_set_up',
             'already_set_up',
+            'already_enrolled',
             'stale_key',
             'locked_copy_changed',
             'pairing_used',
