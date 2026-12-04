@@ -158,8 +158,9 @@ Set these **non-secret** Amp project variables with `manage_amp`:
 - `SHOSAI_AMP_OIDC_AUDIENCE`: `urn:shosai:google-cloud:development`.
 
 No `SOPS_AGE_KEY` or Google service-account key is needed. Refresh/restart
-already-running orbs after configuration changes. Local runners do not inherit
-Amp project variables; use local Google login and the project variable instead.
+already-running orbs after configuration changes. Physical runners may inherit
+the project variables, but cannot use orb OIDC. Use existing gcloud authentication
+and set `SHOSAI_SECRETS_PROJECT` if it is not already set.
 Grant developers `roles/secretmanager.secretAccessor` on the **development
 secret**, not at project level. Any owner/recovery access to release is a separate
 explicit secret-level grant to the chosen administrator.
