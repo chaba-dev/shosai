@@ -619,6 +619,10 @@ final class LibraryEditions {
             throw const CoreException.notFound('Series not found.');
           }
         }
+        // Runs of one name and creators merged by hand read Volume as the
+        // collected volume, recorded by identity so a later merge of the
+        // result elsewhere keeps the reading (RFD 24).
+        final joined = _recordJoinedRuns(db, source, destination);
         db.execute('UPDATE series_aliases SET target = ? WHERE target = ?', [
           destination,
           source,
@@ -641,10 +645,7 @@ final class LibraryEditions {
           source,
         ]);
         _keepSeriesName(db, destination);
-        // Runs of one name and creators merged by hand read Volume as the
-        // collected volume, recorded by identity so a later merge of the
-        // result elsewhere keeps the reading (RFD 24).
-        _rederiveIdentities(db, _recordJoinedRuns(db, destination));
+        _rederiveIdentities(db, joined);
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
 

@@ -703,27 +703,33 @@ bool _seriesExists(Database db, String id) => db
 
 bool _readerNamed(String series) => series.startsWith('manual:');
 
-/// Record as merged by hand the runs [target] now holds that only their
-/// runs tell apart: itself and the identities aliased to it, of one
-/// ComicInfo name and creators under two or more runs. Returns those newly
+/// Record as merged by hand the runs that merging [source] into
+/// [destination] brings together: identities of one ComicInfo name and
+/// creators, under different runs, one held by each side before the merge
+/// (the series itself and the identities aliased to it). Runs already
+/// together on one side stay as the reader left them, also after they undid
+/// their reading. Call before the aliases are flattened. Returns those newly
 /// recorded.
-Set<String> _recordJoinedRuns(Database db, String target) => {
-  for (final row in db.select(
-    '''WITH held AS (SELECT identity AS id FROM series_aliases WHERE target = ?1
-      UNION SELECT ?1)
+Set<String> _recordJoinedRuns(Database db, String source, String destination) =>
+    {
+      for (final row in db.select(
+        '''WITH held AS (
+      SELECT identity AS id, target AS side FROM series_aliases
+        WHERE target IN (?1, ?2)
+      UNION SELECT ?1, ?1 UNION SELECT ?2, ?2)
     INSERT OR IGNORE INTO series_runs_joined
-    SELECT h.id, ?2 FROM held h
+    SELECT h.id, ?3 FROM held h
     WHERE h.id GLOB '[[]*' AND json_extract(h.id, '\$[0]') = 'comicinfo'
-      AND EXISTS (SELECT 1 FROM held o WHERE o.id GLOB '[[]*'
-        AND json_extract(o.id, '\$[0]') = 'comicinfo'
+      AND EXISTS (SELECT 1 FROM held o WHERE o.side != h.side
+        AND o.id GLOB '[[]*' AND json_extract(o.id, '\$[0]') = 'comicinfo'
         AND json_extract(o.id, '\$[1]') = json_extract(h.id, '\$[1]')
         AND json(json_extract(o.id, '\$[2]')) = json(json_extract(h.id, '\$[2]'))
         AND json_extract(o.id, '\$[3]') != json_extract(h.id, '\$[3]'))
     RETURNING identity''',
-    [target, DateTime.now().toUtc().toIso8601String()],
-  ))
-    row.columnAt(0) as String,
-};
+        [source, destination, DateTime.now().toUtc().toIso8601String()],
+      ))
+        row.columnAt(0) as String,
+    };
 
 String _seriesRun(String series) =>
     _readerNamed(series) ? '' : (jsonDecode(series) as List)[3] as String;

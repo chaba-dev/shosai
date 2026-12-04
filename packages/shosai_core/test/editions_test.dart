@@ -1170,10 +1170,15 @@ void main() {
       expect(summary.runsMerged, isTrue);
       await shelf.useSourceMetadata(named);
       expect(await units(), isNot(contains(SeriesUnit.volume)));
+      // An unrelated merge into the series leaves the undone reading undone.
+      await comic('Comet 1', series: 'Comet', number: '1');
+      await comic('Comet 2', series: 'Comet', number: '2');
+      await shelf.aliasSeries(await seriesId('Comet'), named);
+      expect(await units(), isNot(contains(SeriesUnit.volume)));
       // The merges themselves stand.
       expect(
         (await shelf.page(sources: [], seriesId: named)).editions,
-        hasLength(5),
+        hasLength(7),
       );
     });
 
