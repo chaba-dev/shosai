@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-03
+## [0.1.0] - 2026-12-04
 
 ### 🚀 Features
 
@@ -122,6 +122,7 @@ All notable changes to this project will be documented in this file.
 - *(sync)* Add RFD 11 key protocol vectors (#448)
 - *(catalog)* Export bounded classification evidence (#451)
 - *(library)* Group books into series by hand (#452)
+- *(search)* Filter personal books and notes by genre (#455)
 
 ### 🐛 Bug Fixes
 
