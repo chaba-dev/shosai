@@ -828,8 +828,12 @@ UPDATE edition_page_state SET dirty = 1;
 -- counting are derived again on next use.
 UPDATE series_generation SET value = -1;
 '''),
-  Migration(30, 'comic volume and chapter units', '''
--- A manga series shows its volumes and chapters on separate shelves (RFD 24).
+  Migration(30, 'comic volumes and chapters', '''
+-- RFD 24 reads a comic's Volume by its own Manga field: the collected volume
+-- when it says yes, else the run. identity is the series identity under that
+-- reading; run_identity keeps Volume as the run, as every file was read
+-- before, so series the reader corrected then move onto the new reading.
+-- A manga series shows its volumes and chapters on separate shelves.
 -- Each edition's series evidence and Number keep, beside the position read
 -- as before, whether a file says Manga yes and the unit and value the
 -- edition takes in a manga series; series_chapters keeps the unit its
@@ -845,9 +849,12 @@ CREATE TABLE series_evidence (
     position TEXT, position_key TEXT, first_title BLOB NOT NULL,
     content_key TEXT NOT NULL, last_read TEXT, finished INTEGER NOT NULL,
     manga INTEGER NOT NULL, unit TEXT, unit_position TEXT, unit_key TEXT,
+    run_identity TEXT NOT NULL,
     PRIMARY KEY(edition_id, identity)
 );
 CREATE INDEX series_evidence_identity ON series_evidence(identity, name);
+CREATE INDEX series_evidence_run_identity ON series_evidence(run_identity)
+    WHERE run_identity != identity;
 CREATE TRIGGER series_evidence_delete AFTER DELETE ON edition_pages BEGIN
     DELETE FROM series_evidence WHERE edition_id = old.id;
 END;
@@ -874,6 +881,33 @@ DELETE FROM series_standalone;
 UPDATE series_generation SET value = -1;
 CREATE TABLE series_evidence_pending (pending INTEGER NOT NULL);
 INSERT INTO series_evidence_pending VALUES (1);
+-- The reader's _Treat as one series_ (RFD 24): for a normalized ComicInfo
+-- series name and creators (the JSON array of the identity), the run is left
+-- out and Volume is read as the collected volume. accepted records that the
+-- same tap grouped the creator-less name, so undoing it ungroups it too.
+CREATE TABLE series_runs_merged (
+    name     TEXT NOT NULL,
+    creators TEXT NOT NULL,
+    accepted INTEGER NOT NULL CHECK (accepted IN (0, 1)),
+    PRIMARY KEY (name, creators)
+) STRICT;
+-- Series the reader moved back with _Use source metadata_: they gain no
+-- identity from the new reading again.
+CREATE TABLE series_moves_undone (
+    series_id TEXT PRIMARY KEY NOT NULL,
+    undone_at TEXT NOT NULL
+) STRICT;
+-- Derived with series_chapters: the identities corrected series gain under
+-- the new reading, each moved series' part and the series it shows as, and
+-- the name a moved series shows, the one its files give.
+CREATE TABLE series_gains (
+    series_id TEXT NOT NULL, identity TEXT NOT NULL,
+    PRIMARY KEY (series_id, identity)
+);
+CREATE INDEX series_gains_identity ON series_gains(identity);
+CREATE TABLE series_parts (part_id TEXT PRIMARY KEY, series_id TEXT NOT NULL);
+CREATE INDEX series_parts_series ON series_parts(series_id);
+CREATE TABLE series_moved_names (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 '''),
 ];
 

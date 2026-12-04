@@ -183,7 +183,8 @@ EditionPage _indexedPage(
         s.assigned_count, s.member_count, s.finished,
         (s.id IN (SELECT identity FROM series_accepted)
           OR s.id GLOB 'manual:*')
-          AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted
+          AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted,
+        s.id IN (SELECT series_id FROM series_parts) AS moved
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
       ORDER BY v.${order.replaceAll(', ', ', v.')}''',
@@ -204,6 +205,7 @@ EditionPage _indexedPage(
         row['member_count'] as int,
         row['finished'] as int,
         accepted: row['accepted'] == 1,
+        moved: row['moved'] == 1,
       );
     } else {
       // A card shows its representative only; possible matches are looked up
@@ -541,6 +543,7 @@ bool _rederiveSeriesEvidence(Database db, {required bool rebuilt}) {
   if (!rebuilt) {
     db.execute('DELETE FROM series_evidence; DELETE FROM edition_numbers;');
     final numbers = db.prepare(_insertEditionNumbers);
+    final mergedRuns = _mergedRuns(db);
     try {
       for (final row in db.select('SELECT payload FROM edition_pages')) {
         final edition = _decodeEdition(row['payload'] as String);
@@ -548,8 +551,9 @@ bool _rederiveSeriesEvidence(Database db, {required bool rebuilt}) {
           db,
           edition,
           _normalized(edition.displayFile.title),
+          mergedRuns,
         );
-        _saveEditionNumbers(numbers, edition);
+        _saveEditionNumbers(numbers, edition, mergedRuns);
       }
     } finally {
       numbers.close();
@@ -562,10 +566,19 @@ bool _rederiveSeriesEvidence(Database db, {required bool rebuilt}) {
 const _insertEditionNumbers =
     'INSERT INTO edition_numbers VALUES (?, ?, ?, ?, ?, ?, ?)';
 
-void _saveEditionNumbers(PreparedStatement numbers, BookEdition edition) {
+void _saveEditionNumbers(
+  PreparedStatement numbers,
+  BookEdition edition,
+  Set<String> mergedRuns,
+) {
   final (position, positionKey) = _comicPosition(edition.files);
-  final (unit, unitPosition, unitKey) = _unitPosition(edition.files);
-  final manga = edition.files.any((f) => f.publication.comicManga == true);
+  final (unit, unitPosition, unitKey) = _unitPosition(
+    edition.files,
+    mergedRuns,
+  );
+  final manga = edition.files.any(
+    (f) => _readsCollectedVolume(f.publication, mergedRuns),
+  );
   if (position != null || unit != null || manga) {
     numbers.execute([
       edition.id,
@@ -591,6 +604,7 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
   );
   final search = db.prepare('INSERT INTO edition_page_search VALUES (?, ?)');
   final numbers = db.prepare(_insertEditionNumbers);
+  final mergedRuns = _mergedRuns(db);
   try {
     for (final edition in editions) {
       final keys = _EditionSortKeys(edition);
@@ -603,8 +617,8 @@ void _savePageEditions(Database db, Iterable<BookEdition> editions) {
         edition.formats.fold<int>(0, (bits, f) => bits | (1 << f.index)),
         _encodeEdition(edition),
       ]);
-      _saveSeriesEvidence(db, edition, keys.title);
-      _saveEditionNumbers(numbers, edition);
+      _saveSeriesEvidence(db, edition, keys.title, mergedRuns);
+      _saveEditionNumbers(numbers, edition, mergedRuns);
       for (final file in edition.files) {
         if (file.locator case final locator?) {
           locatorRow.execute([locator.locationId, locator.key, edition.id]);

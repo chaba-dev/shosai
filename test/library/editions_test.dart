@@ -718,17 +718,6 @@ void main() {
             ..writeAsBytesSync(ZipEncoder().encode(archive));
           await data.library.importFile(file.path, managed: false);
         }
-        // The volume's Volume is still read as a run, so the reader places
-        // it in the series of the chapters.
-        final all = await shelf.page(sources: [], groupSeries: true);
-        final volume = all.editions.singleWhere(
-          (e) => e.displayFile.title == 'Harbor volume 1',
-        );
-        final files = await shelf.seriesFiles([volume.id], sources: []);
-        await shelf.addToSeries(
-          all.series.values.single.id,
-          files[volume.id]!.keys,
-        );
       });
       final bridge = ApplicationBridge(data);
       final card = find.text('0 of 5 read');
