@@ -68,7 +68,9 @@ signal.signal(signal.SIGINT, signal.SIG_DFL)
 temporary, environment, command = sys.argv[1:]
 provider = os.environ.get("SHOSAI_AMP_WORKLOAD_IDENTITY_PROVIDER")
 try:
-    if provider:
+    # Project configuration also reaches runners, but only orbs can mint the
+    # Amp workload identity. Runners use their existing gcloud credentials.
+    if provider and os.environ.get("AMP_ORB") == "1":
         if environment != "development":
             sys.exit("error: Amp federation is for development only")
         credentials = str(Path(temporary) / "federation.json")
