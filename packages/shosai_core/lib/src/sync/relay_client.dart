@@ -71,7 +71,7 @@ final class RelayClient {
   /// A warning is advisory only; it never changes operation stamps or sync.
   Duration? clockOffset;
   bool get clockNeedsCorrection =>
-      clockOffset != null && clockOffset!.abs() >= const Duration(minutes: 5);
+      clockOffset != null && clockOffset!.abs() > const Duration(minutes: 5);
 
   /// Cleartext is allowed only on literal loopback addresses for fake relays.
   /// There is no production relay URL or credential embedded in this client.
