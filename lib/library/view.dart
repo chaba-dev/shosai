@@ -206,8 +206,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     pickImport: _pickImport,
     openBook: _openBook,
     onBookRemoved: (id) => _shell.dispatch(ShellBookClosed(id)),
-    onHideAdultSaved: () =>
-        _browse.local.dispatch(const ShellSearchRefreshed()),
+    onHideAdultSaved: () => _browse.dispatch(const BrowseLibraryChanged()),
     passwordPrompt: (request) =>
         _showOwnedDialog<String>((_) => PdfPasswordDialog(request: request)),
     showLockedBook: () async {
@@ -269,6 +268,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     if (!identical(books, _listedBooks)) {
       _listedBooks = books;
       _shell.dispatch(ShellLibraryBooksChanged(books));
+      if (_browseShowing) _browse.dispatch(const BrowseLibraryChanged());
     }
     // Search shows adult free books only as Settings allows. Both start
     // hidden, so Search is not built just to be told so.

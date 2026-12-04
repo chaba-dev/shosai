@@ -1168,7 +1168,7 @@ void main() {
       expect(find.semantics.byLabel('Library'), findsNothing);
       tester.semantics.tap(find.semantics.byLabel('Notes'));
       await tester.pumpAndSettle();
-      tester.semantics.tap(find.semantics.byLabel('Show results'));
+      tester.semantics.tap(find.semantics.byLabel('Show 1 result'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('browse-filter-sheet')), findsNothing);
       expect(find.semantics.byLabel('Library'), findsWidgets);

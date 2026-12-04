@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:shosai_core/shosai_core.dart'
+    show LibraryGenreIndex, GenreFacets, GenreTaxonomyValue;
 import 'package:shosai_flutter/core/records.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 
@@ -15,6 +17,9 @@ import 'package:shosai_flutter/core/bridge.dart';
 /// The mixin also keeps the bridge's page notes and book notes, so a fake
 /// answers note calls without writing them itself.
 mixin BridgeRecords implements RecordsHost {
+  LibraryGenreIndex genreIndex = const LibraryGenreIndex();
+  FlutterBridgeError? genreFacetFailure;
+
   @override
   late final ShosaiRecords records = BridgeForwardingRecords(
     this as FlutterBridge,
@@ -178,22 +183,92 @@ final class BridgeForwardingRecords implements ShosaiRecords {
 
   final FlutterBridge bridge;
 
+  LibraryGenreIndex _genreIndex(bool notesOnly) {
+    final records = bridge as BridgeRecords;
+    if (!notesOnly) return records.genreIndex;
+    final noted = {
+      for (final book in records.libraryBookNotes) book.book.bookId,
+      for (final book in records.libraryNoteHits) book.book.bookId,
+    };
+    return LibraryGenreIndex(
+      taxonomy: records.genreIndex.taxonomy,
+      books: {
+        for (final id in noted) id: records.genreIndex.books[id] ?? const [],
+      },
+    );
+  }
+
+  @override
+  List<GenreTaxonomyValue> get genreTaxonomy =>
+      (bridge as BridgeRecords).genreIndex.taxonomy;
+
+  @override
+  Future<Set<int>?> librarySearchBookIds({
+    required List<String> genres,
+    Map<String, String> genreKinds = const {},
+    bool notesOnly = false,
+    required BigInt cancellationId,
+  }) async => genres.isEmpty && !notesOnly
+      ? null
+      : _genreIndex(notesOnly).matching(genres, genreKinds: genreKinds);
+
+  @override
+  Future<GenreFacets> librarySearchFacets({
+    required String query,
+    required List<String> genres,
+    Map<String, String> genreKinds = const {},
+    int? libraryRevision,
+    bool notesOnly = false,
+    bool textOnly = false,
+    required BigInt cancellationId,
+  }) async {
+    if ((bridge as BridgeRecords).genreFacetFailure case final failure?) {
+      throw failure;
+    }
+    return _genreIndex(notesOnly).facets(genres, genreKinds: genreKinds);
+  }
+
   @override
   Future<FlutterLibraryPage> libraryPage({
     String? query,
+    Set<int>? bookIds,
     FlutterBookFormat? format,
     FlutterLibrarySort sort = FlutterLibrarySort.recent,
     required int limit,
     required int offset,
     required BigInt cancellationId,
-  }) => bridge.libraryPage(
-    query: query,
-    format: format,
-    sort: sort,
-    limit: limit,
-    offset: offset,
-    cancellationId: cancellationId,
-  );
+  }) async {
+    if (bookIds != null) {
+      final books = <FlutterLibraryBook>[];
+      var next = 0;
+      while (true) {
+        final page = await bridge.libraryPage(
+          query: query,
+          format: format,
+          sort: sort,
+          limit: 500,
+          offset: next,
+          cancellationId: cancellationId,
+        );
+        books.addAll(page.books.where((book) => bookIds.contains(book.bookId)));
+        if (!page.hasMore) break;
+        next += page.books.length;
+      }
+      return FlutterLibraryPage(
+        books: books.skip(offset).take(limit).toList(),
+        hasMore: books.length > offset + limit,
+        bookCount: books.length,
+      );
+    }
+    return bridge.libraryPage(
+      query: query,
+      format: format,
+      sort: sort,
+      limit: limit,
+      offset: offset,
+      cancellationId: cancellationId,
+    );
+  }
 
   @override
   Future<Uint8List?> libraryCover({
@@ -205,23 +280,32 @@ final class BridgeForwardingRecords implements ShosaiRecords {
   Future<List<FlutterBookNoteHits>> searchLibraryNotes({
     required String query,
     int? bookId,
+    Set<int>? bookIds,
     required BigInt cancellationId,
-  }) => bridge.searchLibraryNotes(
-    query: query,
-    bookId: bookId,
-    cancellationId: cancellationId,
-  );
+  }) async =>
+      (await bridge.searchLibraryNotes(
+            query: query,
+            bookId: bookId,
+            cancellationId: cancellationId,
+          ))
+          .where(
+            (hits) => bookIds == null || bookIds.contains(hits.book.bookId),
+          )
+          .toList();
 
   @override
   Future<void> searchLibraryText({
     required String query,
     int? bookId,
+    Set<int>? bookIds,
     required void Function(FlutterBookTextHits hits) onBook,
     required BigInt cancellationId,
   }) => bridge.searchLibraryText(
     query: query,
     bookId: bookId,
-    onBook: onBook,
+    onBook: (hits) {
+      if (bookIds == null || bookIds.contains(hits.book.bookId)) onBook(hits);
+    },
     cancellationId: cancellationId,
   );
 
