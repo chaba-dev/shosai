@@ -623,6 +623,19 @@ void main() {
     () async {
       final senderSession = await setUpAccount();
       final receiverSession = await signIn();
+      await expectLater(
+        client.createPairing(senderSession, deviceA, List.filled(32, 15)),
+        throwsA(
+          isA<RelayException>()
+              .having(
+                (error) => error.failure,
+                'failure',
+                RelayFailure.conflict,
+              )
+              .having((error) => error.statusCode, 'status', 409)
+              .having((error) => error.code, 'code', 'already_enrolled'),
+        ),
+      );
       final stranger = await signIn();
       final receiverPrivate = List.filled(32, 34);
       final senderPrivate = List.filled(32, 56);
@@ -1064,6 +1077,14 @@ void main() {
       );
       expect(listed.last.lastSeenAt, secondEnrolled ~/ 60000 * 60000);
       relay.now = DateTime.fromMillisecondsSinceEpoch(
+        firstEnrolled - 1,
+        isUtc: true,
+      );
+      await client.checkSession(second);
+      final afterClockChange = await client.devices(first);
+      expect(afterClockChange.first.lastSeenAt, firstEnrolled ~/ 60000 * 60000);
+      expect(afterClockChange.last.lastSeenAt, secondEnrolled ~/ 60000 * 60000);
+      relay.now = DateTime.fromMillisecondsSinceEpoch(
         firstEnrolled + 1799999,
         isUtc: true,
       );
@@ -1136,36 +1157,42 @@ void main() {
     },
   );
 
-  test(
-    'an expired enrollment cannot remove a fresh sign-in or its challenge',
-    () async {
-      await setUpAccount();
-      final enrolledAt = relay.now;
-      relay.now = relay.now.add(const Duration(minutes: 2));
-      final second = await secondDevice();
-      final old = (await client.devices(second)).first;
-      relay.now = enrolledAt.add(const Duration(minutes: 30));
-      final fresh = await signIn();
-      final challenge = await client.challenge(fresh, deviceA);
-      expect(
-        await rawRequest(
-          'DELETE',
-          '/v1/devices/extra/${old.id}?enrollment=${old.enrollment}',
-          'Bearer ${second.token}',
-        ),
-        400,
-      );
-      await client.removeDevice(second, old);
-      expect(
-        (await client.enroll(fresh, challenge, libraryKey)).enrolledDevice,
-        deviceA,
-      );
-      expect(
-        (await client.devices(second)).map((device) => device.id),
-        unorderedEquals([deviceA, deviceB]),
-      );
-    },
-  );
+  for (final signedOut in [false, true]) {
+    test(
+      'an enrollment ended by ${signedOut ? 'sign-out' : 'expiry'} cannot remove a fresh sign-in or its challenge',
+      () async {
+        final first = await setUpAccount();
+        final enrolledAt = relay.now;
+        relay.now = relay.now.add(const Duration(minutes: 2));
+        final second = await secondDevice();
+        final old = (await client.devices(second)).first;
+        if (signedOut) {
+          await client.revokeSession(first);
+        } else {
+          relay.now = enrolledAt.add(const Duration(minutes: 30));
+        }
+        final fresh = await signIn();
+        final challenge = await client.challenge(fresh, deviceA);
+        expect(
+          await rawRequest(
+            'DELETE',
+            '/v1/devices/extra/${old.id}?enrollment=${old.enrollment}',
+            'Bearer ${second.token}',
+          ),
+          400,
+        );
+        await client.removeDevice(second, old);
+        expect(
+          (await client.enroll(fresh, challenge, libraryKey)).enrolledDevice,
+          deviceA,
+        );
+        expect(
+          (await client.devices(second)).map((device) => device.id),
+          unorderedEquals([deviceA, deviceB]),
+        );
+      },
+    );
+  }
 
   test(
     'a losing setup consumes its challenge before returning conflict',

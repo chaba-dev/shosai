@@ -150,7 +150,10 @@ final class FakeRelay {
       return _reply(request, 401, {'error': 'unauthorized'});
     }
     if (session['device'] != null) {
-      session['last_seen_at'] = now.millisecondsSinceEpoch;
+      final seen = now.millisecondsSinceEpoch;
+      session['last_seen_at'] = seen < session['enrolled_at']
+          ? session['enrolled_at']
+          : seen;
     }
     if (route == 'GET /v1/session') return _reply(request, 200, session);
     if (route == 'DELETE /v1/session') {
@@ -253,7 +256,7 @@ final class FakeRelay {
     }
     if (route == 'POST /v1/pairings') {
       if (account.publicKey == null) return error(409, 'not_set_up');
-      if (enrolled()) return error(403, 'not_enrolled');
+      if (enrolled()) return error(409, 'already_enrolled');
       if (!bindDevice()) return error(403, 'wrong_device');
       final id =
           '00000000-0000-4000-9000-${(++_nextPairing).toString().padLeft(12, '0')}';
