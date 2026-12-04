@@ -140,7 +140,9 @@ final class LibraryRecords {
             EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash) AS connected
           FROM books
           WHERE id > ? AND format IN ('cbz', 'cbr')
-          AND (publication_metadata ->> '\$.comic_inspected') IS NOT 1
+          -- Read before ComicInfo was kept, or before its Manga field was.
+          AND ((publication_metadata ->> '\$.comic_inspected') IS NOT 1
+            OR (publication_metadata ->> '\$.comic_manga') IS NULL)
           AND (NOT connected OR EXISTS (SELECT 1 FROM book_file_cache WHERE content_hash = books.content_hash))
           ORDER BY id LIMIT 50''',
         [after],

@@ -828,6 +828,201 @@ UPDATE edition_page_state SET dirty = 1;
 -- counting are derived again on next use.
 UPDATE series_generation SET value = -1;
 '''),
+  Migration(30, 'comic volumes and chapters', '''
+-- RFD 24 reads a comic's Volume by its own Manga field: the collected volume
+-- when it says yes, else the run. Every file was read before with Volume as
+-- the run, and series the reader corrected then move onto the new reading
+-- with the files that were in them; what each removal covered stays as it
+-- was. A manga series shows its volumes and chapters on separate shelves.
+-- The files with Volume in the library before this reading, by every key a
+-- decision or an edition may name them with: only an assertion of one of
+-- them put a book in a series under the earlier reading. Read from the
+-- books and listed previews themselves, not from the cached shelf, which
+-- may cover only some connections or be out of date.
+CREATE TABLE series_premove_files (file_key TEXT PRIMARY KEY NOT NULL) STRICT;
+INSERT OR IGNORE INTO series_premove_files
+  SELECT 'hash:' || content_hash FROM books
+  WHERE publication_metadata ->> '\$.volume' IS NOT NULL;
+-- A source key names the same bytes later only by its provider revision,
+-- which is never reused; a file listed without one is known by its digest.
+INSERT OR IGNORE INTO series_premove_files
+  SELECT 'source:' || json_array(f.location_id, f.locator_key, f.size, f.revision)
+  FROM library_source_files f JOIN library_source_previews p
+    ON p.location_id = f.location_id AND p.locator_key = f.locator_key
+      AND p.size IS f.size AND p.revision = f.revision
+  WHERE p.publication_metadata ->> '\$.volume' IS NOT NULL;
+INSERT OR IGNORE INTO series_premove_files
+  SELECT 'hash:' || f.content_hash
+  FROM library_source_files f JOIN library_source_previews p
+    ON p.location_id = f.location_id AND p.locator_key = f.locator_key
+      AND p.size IS f.size AND p.revision IS f.revision
+  WHERE f.content_hash IS NOT NULL
+    AND p.publication_metadata ->> '\$.volume' IS NOT NULL;
+-- A digest learned later for those very bytes, the same listed revision,
+-- names the same file.
+CREATE TRIGGER series_premove_digest AFTER UPDATE OF content_hash
+    ON library_source_files WHEN new.content_hash IS NOT NULL
+    AND new.revision IS NOT NULL BEGIN
+  INSERT OR IGNORE INTO series_premove_files
+  SELECT 'hash:' || new.content_hash WHERE EXISTS (
+    SELECT 1 FROM series_premove_files WHERE file_key = 'source:'
+      || json_array(new.location_id, new.locator_key, new.size, new.revision));
+END;
+CREATE TRIGGER series_premove_digest_insert AFTER INSERT
+    ON library_source_files WHEN new.content_hash IS NOT NULL
+    AND new.revision IS NOT NULL BEGIN
+  INSERT OR IGNORE INTO series_premove_files
+  SELECT 'hash:' || new.content_hash WHERE EXISTS (
+    SELECT 1 FROM series_premove_files WHERE file_key = 'source:'
+      || json_array(new.location_id, new.locator_key, new.size, new.revision));
+END;
+-- A removal covers the identities its series held when the book was
+-- removed (covers), and suppresses the file's assertions that then named
+-- one of them, under whatever identity they name later (suppressed). Both
+-- are JSON arrays of identities, NULL for a placement. A removal made
+-- before this reading keeps suppressed NULL: it suppresses the file's
+-- assertion as the earlier reading named it, its run where it has Volume,
+-- when that is an identity it covers.
+ALTER TABLE series_file_corrections ADD COLUMN covers TEXT;
+ALTER TABLE series_file_corrections ADD COLUMN suppressed TEXT;
+UPDATE series_file_corrections SET covers = (SELECT json_group_array(id) FROM (
+    SELECT series_file_corrections.series_id AS id
+    UNION SELECT identity FROM series_aliases
+      WHERE target = series_file_corrections.series_id))
+  WHERE removed = 1;
+-- Runs the reader merged by hand with Edit series, by identity: their
+-- Volume is read as the collected volume, whatever series holds them.
+CREATE TABLE series_runs_joined (
+    identity  TEXT PRIMARY KEY NOT NULL,
+    joined_at TEXT NOT NULL
+) STRICT;
+-- Every alias target holds itself and the identities aliased to it; v29
+-- flattened its aliases, so the identities one series holds are the record.
+INSERT OR IGNORE INTO series_runs_joined
+  WITH held AS (SELECT identity AS id, target FROM series_aliases
+    UNION SELECT target, target FROM series_aliases)
+  SELECT h.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM held h
+  WHERE h.id GLOB '[[]*' AND json_extract(h.id, '\$[0]') = 'comicinfo'
+    AND EXISTS (SELECT 1 FROM held o WHERE o.target = h.target
+      AND o.id GLOB '[[]*' AND json_extract(o.id, '\$[0]') = 'comicinfo'
+      AND json_extract(o.id, '\$[1]') = json_extract(h.id, '\$[1]')
+      AND json(json_extract(o.id, '\$[2]')) = json(json_extract(h.id, '\$[2]'))
+      AND json_extract(o.id, '\$[3]') != json_extract(h.id, '\$[3]'));
+-- Derived with series_chapters, durable so every connection reads the
+-- same inputs: the standing decisions about each shown file, each file's
+-- placement, and each file's membership.
+CREATE TABLE series_corrected (
+    edition_id TEXT NOT NULL, file_key TEXT NOT NULL,
+    series_id TEXT NOT NULL, removed INTEGER NOT NULL,
+    decided INTEGER NOT NULL, covers TEXT NOT NULL, suppressed TEXT);
+CREATE INDEX series_corrected_file ON series_corrected(edition_id, file_key);
+CREATE TABLE series_placed (
+    edition_id TEXT NOT NULL, file_key TEXT NOT NULL,
+    series_id TEXT NOT NULL, PRIMARY KEY (edition_id, file_key));
+CREATE TABLE series_file_members (
+    series_id TEXT NOT NULL, part_id TEXT NOT NULL, edition_id TEXT NOT NULL,
+    file_key TEXT NOT NULL, identity TEXT, name TEXT,
+    manga INTEGER NOT NULL, unit TEXT, unit_position TEXT, unit_key TEXT,
+    position TEXT, position_key TEXT, first_title BLOB NOT NULL,
+    last_read TEXT, finished INTEGER NOT NULL);
+CREATE INDEX series_file_members_file ON series_file_members(edition_id, file_key);
+CREATE INDEX series_file_members_series ON series_file_members(series_id);
+-- Derived from the edition rows already materialized, made again on next
+-- use (series_evidence_pending asks for that, without regrouping editions):
+-- each edition's series evidence, and each file's, with whether it says
+-- Manga yes, its identity under the earlier reading and the unit and value
+-- it takes in a manga series; series_chapters keeps the unit its shelf uses.
+DROP TRIGGER series_evidence_delete;
+DROP TABLE series_evidence;
+CREATE TABLE series_evidence (
+    edition_id TEXT NOT NULL, identity TEXT NOT NULL, name TEXT NOT NULL,
+    search_name TEXT NOT NULL, first_title BLOB NOT NULL,
+    content_key TEXT NOT NULL, last_read TEXT, finished INTEGER NOT NULL,
+    PRIMARY KEY(edition_id, identity)
+);
+CREATE INDEX series_evidence_identity ON series_evidence(identity, name);
+-- One row per file of each edition, so the reader's decisions and series
+-- membership apply file by file. hash_key is the 'hash:' key a decision
+-- about the file may use. identity is NULL where the file asserts no series;
+-- run_identity reads Volume as the run, as before; volume_identity reads it
+-- as the collected volume, both NULL where the file has no Volume.
+CREATE TABLE series_file_evidence (
+    edition_id TEXT NOT NULL, file_key TEXT NOT NULL, hash_key TEXT,
+    identity TEXT, run_identity TEXT, volume_identity TEXT, name TEXT,
+    position TEXT, position_key TEXT, manga INTEGER NOT NULL,
+    unit TEXT, unit_position TEXT, unit_key TEXT,
+    PRIMARY KEY(edition_id, file_key)
+);
+CREATE INDEX series_file_evidence_key ON series_file_evidence(file_key);
+CREATE INDEX series_file_evidence_hash ON series_file_evidence(hash_key)
+    WHERE hash_key IS NOT NULL;
+CREATE INDEX series_file_evidence_identity ON series_file_evidence(identity);
+CREATE INDEX series_file_evidence_run ON series_file_evidence(run_identity)
+    WHERE run_identity IS NOT NULL;
+CREATE TRIGGER series_evidence_delete AFTER DELETE ON edition_pages BEGIN
+    DELETE FROM series_evidence WHERE edition_id = old.id;
+    DELETE FROM series_file_evidence WHERE edition_id = old.id;
+END;
+-- Each file's Number is now in series_file_evidence.
+DROP TRIGGER edition_numbers_delete;
+DROP TABLE edition_numbers;
+DROP TABLE series_chapters;
+CREATE TABLE series_chapters (
+    series_id TEXT NOT NULL, edition_id TEXT NOT NULL, position TEXT,
+    position_key TEXT, missing_position INTEGER NOT NULL, title BLOB NOT NULL,
+    content_key TEXT NOT NULL, last_read TEXT, finished INTEGER NOT NULL,
+    unit TEXT, unit_rank INTEGER NOT NULL,
+    PRIMARY KEY(series_id, edition_id)
+);
+CREATE INDEX series_chapters_order ON series_chapters(series_id, unit_rank,
+    missing_position, position_key, title, content_key, edition_id);
+DELETE FROM series_cards;
+DELETE FROM series_standalone;
+UPDATE series_generation SET value = -1;
+CREATE TABLE series_evidence_pending (pending INTEGER NOT NULL);
+INSERT INTO series_evidence_pending VALUES (1);
+-- The reader's _Treat as one series_ (RFD 24): for a normalized ComicInfo
+-- series name and creators (the JSON array of the identity), the run is left
+-- out and Volume is read as the collected volume. accepted records that the
+-- same tap grouped the creator-less name, so undoing it ungroups it too.
+CREATE TABLE series_runs_merged (
+    name     TEXT NOT NULL,
+    creators TEXT NOT NULL,
+    accepted INTEGER NOT NULL CHECK (accepted IN (0, 1)),
+    PRIMARY KEY (name, creators)
+) STRICT;
+-- Series the reader moved back with _Use source metadata_: they gain no
+-- identity from the new reading again.
+CREATE TABLE series_moves_undone (
+    series_id TEXT PRIMARY KEY NOT NULL,
+    undone_at TEXT NOT NULL
+) STRICT;
+-- Derived with series_chapters: the identities corrected series gain under
+-- the new reading, each moved series' part and the series it shows as, and
+-- the name a moved series shows, the one its files give.
+CREATE TABLE series_gains (
+    series_id TEXT NOT NULL, identity TEXT NOT NULL,
+    PRIMARY KEY (series_id, identity)
+);
+CREATE INDEX series_gains_identity ON series_gains(identity);
+CREATE TABLE series_parts (part_id TEXT PRIMARY KEY, series_id TEXT NOT NULL);
+CREATE INDEX series_parts_series ON series_parts(series_id);
+CREATE TABLE series_moved_names (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+-- Derived with series_chapters: the creator-less ComicInfo series several
+-- books assert, which the shelf offers to group (RFD 24).
+CREATE TABLE series_group_offers (
+    identity TEXT PRIMARY KEY, name TEXT NOT NULL, run TEXT NOT NULL,
+    books INTEGER NOT NULL, adult INTEGER NOT NULL
+);
+-- Derived with series_chapters: the names and creators asserted under two or
+-- more runs that _Treat as one series_ is offered for, with whether any of
+-- their books is adult, so a shelf page only reads them.
+CREATE TABLE series_run_offers (
+    key_name TEXT NOT NULL, creators TEXT NOT NULL, name TEXT NOT NULL,
+    runs INTEGER NOT NULL, books INTEGER NOT NULL, adult INTEGER NOT NULL,
+    PRIMARY KEY (key_name, creators)
+);
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

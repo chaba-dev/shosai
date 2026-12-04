@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shosai_core/shosai_core.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'package:test/test.dart';
@@ -33,6 +35,7 @@ void main() {
     String? volume,
     String? comicSeries,
     String? comicNumber,
+    bool? manga,
     List<String> identifiers = const [],
     bool embedded = true,
     String? name,
@@ -62,6 +65,7 @@ void main() {
           volume: volume,
           comicSeries: comicSeries,
           comicNumber: comicNumber,
+          comicManga: manga,
           genres: genres == null
               ? null
               : (taxonomyVersion: 1, aliases: 'h', ids: genres),
@@ -385,17 +389,23 @@ void main() {
       expect(before.series.values.map((s) => s.memberCount), [2]);
       expect(before.editions, hasLength(6));
       // Runs of one name are told apart before the durable choice.
-      expect(before.seriesCandidates.map((c) => (c.name, c.run, c.bookCount)), [
-        ('ナルト NARUTO', null, 3),
-        ('ナルト NARUTO', '2', 2),
-      ]);
-      final candidate = before.seriesCandidates.first;
+      // Treat as one series is offered for these runs too; this test is about
+      // grouping.
+      expect(
+        before.seriesCandidates
+            .where((c) => !c.mergesRuns)
+            .map((c) => (c.name, c.run, c.bookCount)),
+        [('ナルト NARUTO', null, 3), ('ナルト NARUTO', '2', 2)],
+      );
+      final candidate = before.seriesCandidates
+          .where((c) => !c.mergesRuns)
+          .first;
       expect(
         (await shelf.page(
           sources: [],
           groupSeries: true,
           offset: 1,
-        )).seriesCandidates,
+        )).seriesCandidates.where((c) => !c.mergesRuns),
         isEmpty,
       );
 
@@ -406,7 +416,10 @@ void main() {
       // A rebuild of the derived tables keeps the decision.
       await t.execute('UPDATE edition_page_state SET dirty = 1');
       final after = await other.page(sources: [], groupSeries: true);
-      expect(after.seriesCandidates.map((c) => c.run), ['2']);
+      expect(
+        after.seriesCandidates.where((c) => !c.mergesRuns).map((c) => c.run),
+        ['2'],
+      );
       expect(
         {
           for (final s in after.series.values)
@@ -422,7 +435,7 @@ void main() {
         seriesId: candidate.id,
       );
       expect(chapters.chapterPositions.values, ['2', '10', '466.0']);
-      expect(chapters.seriesCandidates, isEmpty);
+      expect(chapters.seriesCandidates.where((c) => !c.mergesRuns), isEmpty);
       // Accepting again, or accepting a creatored series, changes nothing.
       await other.acceptSeries(candidate.id);
       await other.acceptSeries(before.series.values.single.id);
@@ -452,10 +465,15 @@ void main() {
       final ungrouped = await other.page(sources: [], groupSeries: true);
       expect(ungrouped.series.values.map((s) => s.memberCount), [2]);
       expect(ungrouped.editions, hasLength(7));
-      expect(ungrouped.seriesCandidates.map((c) => (c.id, c.bookCount)), [
-        (candidate.id, 4),
-        (before.seriesCandidates.last.id, 2),
-      ]);
+      expect(
+        ungrouped.seriesCandidates
+            .where((c) => !c.mergesRuns)
+            .map((c) => (c.id, c.bookCount)),
+        [
+          (candidate.id, 4),
+          (before.seriesCandidates.where((c) => !c.mergesRuns).last.id, 2),
+        ],
+      );
       await expectLater(
         other.ungroupSeries(before.series.values.single.id),
         throwsA(isA<CoreException>()),
@@ -469,11 +487,11 @@ void main() {
       final runs = (await other.page(
         sources: [],
         groupSeries: true,
-      )).seriesCandidates;
+      )).seriesCandidates.where((c) => !c.mergesRuns);
       expect(runs.map((c) => c.run), ['2', '3']);
       await other.aliasSeries(runs.last.id, runs.first.id);
       final aliased = await other.page(sources: [], groupSeries: true);
-      expect(aliased.seriesCandidates, isEmpty);
+      expect(aliased.seriesCandidates.where((c) => !c.mergesRuns), isEmpty);
       expect(
         aliased.series.values
             .singleWhere((s) => s.id == runs.first.id)
@@ -701,6 +719,637 @@ void main() {
       );
     },
   );
+
+  test(
+    'a manga series shelves volumes, then chapters, then the rest',
+    () async {
+      Future<Book> comic(
+        String title, {
+        String series = 'Moon',
+        String? number,
+        String? volume,
+        bool? manga = true,
+      }) => book(
+        title: title,
+        format: 'cbz',
+        edition: null,
+        comicSeries: series,
+        comicNumber: number,
+        volume: volume,
+        manga: manga,
+      );
+      // Chapters of one series, a chapter whose file does not say Manga yes,
+      // an unnumbered one, and a chapter tagged with its volume too.
+      await comic('Moon 10', number: '10', manga: null);
+      await comic('Moon 2', number: '2');
+      await comic('Moon 1.5', number: '1.5');
+      await comic('Moon extra');
+      await comic('Moon first', number: '1', volume: '1');
+      // A volume that says Manga yes, and one that does not, whose Volume
+      // stays a run and gives no position.
+      await comic('Moon volume 3', volume: '3');
+      await comic('Moon run 4', volume: '4', manga: null);
+      // An ordinary series keeps Book positions and no shelves.
+      await comic('Field 2', series: 'Field', number: '2', manga: null);
+      await comic('Field 1', series: 'Field', number: '1', manga: false);
+
+      var page = await shelf.page(sources: [], groupSeries: true);
+      final all = await shelf.page(sources: []);
+      String edition(String title) =>
+          all.editions.singleWhere((e) => e.displayFile.title == title).id;
+      final moon = page.series.values.singleWhere((s) => s.name == 'Moon').id;
+      final field = page.series.values.singleWhere((s) => s.name == 'Field').id;
+      // A Volume that does not say Manga yes stays a run; the reader places it.
+      await shelf.addToSeries(
+        moon,
+        await filesOf(shelf, [edition('Moon run 4')]),
+      );
+
+      Future<List<(String, SeriesUnit?, String?)>> shelfOf(
+        String series,
+      ) async {
+        page = await shelf.page(sources: [], seriesId: series);
+        return [
+          for (final e in page.editions)
+            (
+              e.displayFile.title,
+              page.chapterUnits[e.id],
+              page.chapterPositions[e.id],
+            ),
+        ];
+      }
+
+      expect(await shelfOf(moon), [
+        ('Moon volume 3', SeriesUnit.volume, '3'),
+        ('Moon first', SeriesUnit.chapter, '1'),
+        ('Moon 1.5', SeriesUnit.chapter, '1.5'),
+        ('Moon 2', SeriesUnit.chapter, '2'),
+        ('Moon 10', SeriesUnit.chapter, '10'),
+        ('Moon extra', SeriesUnit.other, null),
+        ('Moon run 4', SeriesUnit.other, null),
+      ]);
+      expect(await shelfOf(field), [
+        ('Field 1', null, '1'),
+        ('Field 2', null, '2'),
+      ]);
+      // The card counts each member as one book, whatever its unit.
+      page = await shelf.page(sources: [], groupSeries: true);
+      expect(
+        page.series.values.singleWhere((s) => s.name == 'Moon').memberCount,
+        7,
+      );
+    },
+  );
+
+  group('corrected series move onto the Manga reading of Volume', () {
+    // Files read before Manga was kept, each Volume a run, as the upgrade
+    // to schema 30 records them; marking them Manga yes is what the backfill
+    // or a preview does.
+    Future<Book> comic(
+      String title, {
+      String? number,
+      String? volume,
+      String author = 'Ada Lee',
+      String series = 'Star',
+      bool before = true,
+    }) async {
+      final added = await book(
+        title: title,
+        author: author.isEmpty ? 'Display only' : author,
+        embedded: author.isNotEmpty,
+        format: 'cbz',
+        edition: null,
+        comicSeries: series,
+        comicNumber: number,
+        volume: volume,
+      );
+      if (before && volume != null) {
+        await t.execute('INSERT INTO series_premove_files VALUES (?)', [
+          contentEditionKey(added.contentHash),
+        ]);
+      }
+      return added;
+    }
+
+    Future<void> sayManga(List<Book> books) => t.execute(
+      '''UPDATE books SET publication_metadata = json_set(publication_metadata,
+          '\$.comic_manga', json('true'))
+        WHERE id IN (SELECT value FROM json_each(?))''',
+      [
+        jsonEncode([for (final b in books) b.id]),
+      ],
+    );
+    Future<Map<String, (int, bool)>> cards() async => {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: (s.memberCount, s.moved),
+    };
+    Future<List<(int, bool)>> counts() async => [
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        (s.memberCount, s.moved),
+    ]..sort((a, b) => b.$1 - a.$1);
+    Future<String> seriesId(String name) async => (await shelf.page(
+      sources: [],
+      groupSeries: true,
+    )).series.values.singleWhere((s) => s.name == name).id;
+    Future<String> editionOf(Book b) async =>
+        (await shelf.find(bookId: b.id, sourceLocations: const []))!.id;
+
+    test('an uncorrected series follows the new reading', () async {
+      final volumes = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v2', volume: '2'),
+      ];
+      await comic('Star 1', number: '1');
+      await comic('Star 2', number: '2');
+      await comic('Star 3', number: '3', volume: '9');
+      expect(await cards(), {'Star': (2, false)});
+      await sayManga(volumes);
+      // Volume 9 without Manga stays a run of one book, so no card.
+      expect(await cards(), {'Star': (4, false)});
+    });
+
+    test('a merged series gains the identity and joins the chapters, and '
+        'Use source metadata moves it back', () async {
+      final volumes = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 copy', volume: '1'),
+        await comic('Star v2', volume: '2'),
+        await comic('Star v2 copy', volume: '2'),
+      ];
+      await comic('Star 1', number: '1');
+      await comic('Star 2', number: '2');
+      final run1 = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+      final run2 = (await shelf.seriesOf(await editionOf(volumes[2])))!.id;
+      await shelf.aliasSeries(run2, run1);
+      expect(await counts(), [(4, false), (2, false)]);
+      await sayManga(volumes);
+      expect(await cards(), {'Star': (6, true)});
+      final moved = await seriesId('Star');
+      expect(moved, isNot(run1));
+      expect((await shelf.seriesOf(await editionOf(volumes.first)))?.id, moved);
+      await shelf.useSourceMetadata(moved);
+      // Each book goes where its assertions name now; nothing moved.
+      expect(await cards(), {'Star': (6, false)});
+      expect(
+        () => shelf.useSourceMetadata(moved),
+        throwsA(isA<CoreException>()),
+      );
+    });
+
+    test('two accepted creator-less volumes become one series', () async {
+      final volumes = [
+        await comic('Star v1', volume: '1', author: ''),
+        await comic('Star v1 copy', volume: '1', author: ''),
+        await comic('Star v2', volume: '2', author: ''),
+        await comic('Star v2 copy', volume: '2', author: ''),
+      ];
+      final later = await comic('Star 7', number: '7', author: '');
+      final candidates = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.where((c) => !c.mergesRuns).toList();
+      expect(candidates.map((c) => c.run), ['1', '2']);
+      for (final c in candidates) {
+        await shelf.acceptSeries(c.id);
+      }
+      expect(await counts(), [(2, false), (2, false)]);
+      await sayManga(volumes);
+      // The grouping reaches the identity its books name now, so a
+      // creator-less chapter of that name joins too.
+      expect(await cards(), {'Star': (5, true)});
+      expect(
+        (await shelf.seriesOf(await editionOf(later)))?.id,
+        await seriesId('Star'),
+      );
+    });
+
+    test('a book placed in a series moves nothing; removals hold', () async {
+      final kept = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 b', volume: '1'),
+      ];
+      final removed = await comic('Star v1 c', volume: '1');
+      final epub = await book(title: 'Companion');
+      await comic('Star 1', number: '1');
+      await comic('Star 2', number: '2');
+      final run1 = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.singleWhere((s) => s.memberCount == 3).id;
+      await shelf.addToSeries(
+        run1,
+        (await shelf.seriesFiles([
+          await editionOf(epub),
+        ], sources: [])).values.single.keys,
+      );
+      await shelf.removeFromSeries(
+        run1,
+        (await shelf.seriesFiles([
+          await editionOf(removed),
+        ], sources: [])).values.single.keys,
+      );
+      await sayManga([...kept, removed]);
+      expect(await cards(), {'Star': (5, true)});
+      // The removal covered the assertion, which names another identity now.
+      expect(await shelf.seriesOf(await editionOf(removed)), isNull);
+      expect(
+        (await shelf.seriesOf(await editionOf(epub)))?.id,
+        await seriesId('Star'),
+      );
+    });
+
+    test('Treat as one series merges the runs of one name, later files join, '
+        'and Use source metadata separates them', () async {
+      await comic('Star v1', volume: '1');
+      await comic('Star v1 b', volume: '1');
+      await comic('Star v2', volume: '2');
+      await comic('Star v2 b', volume: '2');
+      await comic('Star 1', number: '1');
+      await comic('Star 2', number: '2');
+      // Another creator's namesake is a separate offer.
+      await comic('Other v1', volume: '1', author: 'Bo Tan');
+      await comic('Other v2', volume: '2', author: 'Bo Tan');
+      expect(await counts(), [(2, false), (2, false), (2, false)]);
+      final offered = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.where((c) => c.mergesRuns).toList();
+      expect(offered.map((c) => (c.name, c.runCount, c.bookCount)), [
+        ('Star', 3, 6),
+        ('Star', 2, 2),
+      ]);
+      await shelf.treatAsOneSeries(offered.first.id);
+      // Only an offer as it stands is taken.
+      await expectLater(
+        shelf.treatAsOneSeries(offered.first.id),
+        throwsA(isA<CoreException>()),
+      );
+      var page = await shelf.page(sources: [], groupSeries: true);
+      expect(
+        page.seriesCandidates.where((c) => c.mergesRuns).map((c) => c.id),
+        [offered.last.id],
+      );
+      final merged = page.series.values.single;
+      expect(
+        (merged.name, merged.memberCount, merged.runsMerged),
+        ('Star', 6, true),
+      );
+      // Volume is read as the collected volume in the merged series.
+      page = await shelf.page(sources: [], seriesId: merged.id);
+      expect(
+        [for (final e in page.editions) page.chapterUnits[e.id]],
+        [
+          SeriesUnit.volume,
+          SeriesUnit.volume,
+          SeriesUnit.volume,
+          SeriesUnit.volume,
+          SeriesUnit.chapter,
+          SeriesUnit.chapter,
+        ],
+      );
+      // A later file of another Volume joins without asking.
+      final later = await comic('Star v3', volume: '3');
+      expect(await counts(), [(7, false)]);
+      expect((await shelf.seriesOf(await editionOf(later)))?.id, merged.id);
+      await shelf.useSourceMetadata(merged.id);
+      expect(await counts(), [(2, false), (2, false), (2, false)]);
+      expect(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.where((c) => c.mergesRuns).map((c) => c.runCount),
+        [4, 2],
+      );
+    });
+
+    test('Treat as one series also groups a creator-less name', () async {
+      await comic('Star v1', volume: '1', author: '');
+      await comic('Star v2', volume: '2', author: '');
+      await comic('Star 1', number: '1', author: '');
+      final runs = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.singleWhere((c) => c.mergesRuns);
+      expect(runs.runCount, 3);
+      await shelf.treatAsOneSeries(runs.id);
+      expect(await counts(), [(3, false)]);
+      await shelf.useSourceMetadata(await seriesId('Star'));
+      // Undoing it ungroups what the same tap grouped.
+      expect(await counts(), isEmpty);
+    });
+
+    test('a file that arrives with Manga yes moves no corrected run', () async {
+      final run = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 b', volume: '1'),
+      ];
+      await comic('Star 1', number: '1');
+      await comic('Star 2', number: '2');
+      final run1 = (await shelf.seriesOf(await editionOf(run[0])))!.id;
+      final extra = await book(title: 'Companion');
+      await shelf.addToSeries(
+        run1,
+        (await shelf.seriesFiles([
+          await editionOf(extra),
+        ], sources: [])).values.single.keys,
+      );
+      // Read with Manga from the start: it was never in the run.
+      await sayManga([await comic('Star v1 new', volume: '1', before: false)]);
+      expect(await counts(), [(3, false), (3, false)]);
+    });
+
+    test('a removal outlasts Treat as one series and its undo', () async {
+      final removed = await comic('Star v1', volume: '1');
+      await comic('Star v1 b', volume: '1');
+      await comic('Star v2', volume: '2');
+      await comic('Star 1', number: '1');
+      await shelf.treatAsOneSeries(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.singleWhere((c) => c.mergesRuns).id,
+      );
+      final merged = await seriesId('Star');
+      await shelf.removeFromSeries(
+        merged,
+        (await shelf.seriesFiles([
+          await editionOf(removed),
+        ], sources: [])).values.single.keys,
+      );
+      expect(await counts(), [(3, false)]);
+      await shelf.useSourceMetadata(merged);
+      // The assertion it suppressed names run 1 now, and stays suppressed.
+      expect(await shelf.seriesOf(await editionOf(removed)), isNull);
+    });
+
+    test('Use source metadata undoes a move before a merge of runs', () async {
+      final volumes = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 b', volume: '1'),
+      ];
+      await comic('Star v2', volume: '2');
+      await comic('Star 1', number: '1');
+      final run1 = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+      final extra = await book(title: 'Companion');
+      await shelf.addToSeries(
+        run1,
+        (await shelf.seriesFiles([
+          await editionOf(extra),
+        ], sources: [])).values.single.keys,
+      );
+      await sayManga(volumes);
+      await shelf.treatAsOneSeries(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.singleWhere((c) => c.mergesRuns).id,
+      );
+      var star = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.single;
+      expect((star.memberCount, star.moved, star.runsMerged), (5, true, true));
+      await shelf.useSourceMetadata(star.id);
+      // The run merge still holds the volumes with the chapter.
+      star = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.firstWhere((s) => s.runsMerged);
+      expect(star.moved, isFalse);
+    });
+
+    test('a removal keeps out only the files it names, also on a fresh '
+        'connection', () async {
+      final a = await comic('Star 1', number: '1');
+      final b = await comic('Star 1 copy', number: '1');
+      await comic('Star 2', number: '2');
+      if (await editionOf(a) != await editionOf(b)) {
+        await shelf.group(await editionOf(b), await editionOf(a), sources: []);
+      }
+      final star = await seriesId('Star');
+      // Another connection, whose shelf is already current, removes file A.
+      final other = await Store.open(t.store.path);
+      addTearDown(other.close);
+      await LibraryEditions(
+        other,
+      ).removeFromSeries(star, [contentEditionKey(a.contentHash)]);
+      // File B still places the card in the series.
+      expect((await shelf.seriesOf(await editionOf(a)))?.id, star);
+    });
+
+    test('runs merged by hand keep their reading through a later merge, and '
+        'Use source metadata undoes only the reading', () async {
+      final first = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 b', volume: '1'),
+      ];
+      final second = [
+        await comic('Star v2', volume: '2'),
+        await comic('Star v2 b', volume: '2'),
+      ];
+      final run1 = (await shelf.seriesOf(await editionOf(first[0])))!.id;
+      final run2 = (await shelf.seriesOf(await editionOf(second[0])))!.id;
+      await shelf.aliasSeries(run2, run1);
+      final named = await shelf.createSeries('Mine', [
+        contentEditionKey((await book(title: 'Other')).contentHash),
+      ]);
+      await shelf.aliasSeries(run1, named);
+      Future<Set<SeriesUnit?>> units() async {
+        final page = await shelf.page(sources: [], seriesId: named);
+        return {for (final e in page.editions) page.chapterUnits[e.id]};
+      }
+
+      expect(await units(), containsAll([SeriesUnit.volume]));
+      final summary = (await shelf.seriesOf(await editionOf(first[0])))!;
+      expect(summary.runsMerged, isTrue);
+      await shelf.useSourceMetadata(named);
+      expect(await units(), isNot(contains(SeriesUnit.volume)));
+      // An unrelated merge into the series leaves the undone reading undone.
+      await comic('Comet 1', series: 'Comet', number: '1');
+      await comic('Comet 2', series: 'Comet', number: '2');
+      await shelf.aliasSeries(await seriesId('Comet'), named);
+      expect(await units(), isNot(contains(SeriesUnit.volume)));
+      // The merges themselves stand.
+      expect(
+        (await shelf.page(sources: [], seriesId: named)).editions,
+        hasLength(7),
+      );
+    });
+
+    test('a placed file leaves the other files of its card on offer', () async {
+      final bo = await comic('Bo v1', volume: '1', author: 'Bo Tan');
+      await comic('Bo v2', volume: '2', author: 'Bo Tan');
+      final loose = await book(title: 'Bo v1', format: 'cbz', edition: null);
+      if (await editionOf(loose) != await editionOf(bo)) {
+        await shelf.group(
+          await editionOf(loose),
+          await editionOf(bo),
+          sources: [],
+        );
+      }
+      final elsewhere = await shelf.createSeries('Elsewhere', [
+        contentEditionKey((await book(title: 'Else')).contentHash),
+      ]);
+      await shelf.addToSeries(elsewhere, [
+        contentEditionKey(loose.contentHash),
+      ]);
+      final offers = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.where((c) => c.mergesRuns);
+      expect(offers.map((c) => c.runCount), [2]);
+      // An offer whose books changed since the shelf was built waits.
+      await t.execute('UPDATE edition_page_state SET dirty = 1');
+      await expectLater(
+        shelf.treatAsOneSeries(offers.single.id),
+        throwsA(isA<CoreException>()),
+      );
+    });
+
+    test('Treat as one series merged into another stays undoable', () async {
+      await comic('Star v1', volume: '1');
+      await comic('Star v1 b', volume: '1');
+      await comic('Star v2', volume: '2');
+      await comic('Star 1', number: '1');
+      await shelf.treatAsOneSeries(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.singleWhere((c) => c.mergesRuns).id,
+      );
+      final mine = await shelf.createSeries('Mine', [
+        contentEditionKey((await book(title: 'Other')).contentHash),
+      ]);
+      await shelf.aliasSeries(await seriesId('Star'), mine);
+      final merged = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.single;
+      expect((merged.id, merged.runsMerged), (mine, true));
+      await shelf.useSourceMetadata(mine);
+      expect(await counts(), [(2, false), (2, false)]);
+    });
+
+    test('a removed file counts toward no offer', () async {
+      final sole = await comic('Star v1', volume: '1');
+      await comic('Star v2', volume: '2');
+      await comic('Star v2 b', volume: '2');
+      Future<List<int>> offers() async => [
+        for (final c in (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates)
+          if (c.mergesRuns) c.runCount,
+      ];
+      expect(await offers(), [2]);
+      await shelf.removeFromSeries(
+        (await shelf.seriesOf(await editionOf(sole)))!.id,
+        [contentEditionKey(sole.contentHash)],
+      );
+      expect(await offers(), isEmpty);
+    });
+
+    test('a moved series shows the spelling most of its files give', () async {
+      final volumes = [
+        await comic('a', volume: '1', series: 'STAR'),
+        await comic('b', volume: '1', series: 'STAR'),
+      ];
+      await comic('c', number: '1', series: 'Star');
+      await comic('d', number: '2', series: 'Star');
+      await comic('e', number: '3', series: 'Star');
+      final run1 = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.singleWhere((s) => s.name == 'STAR').id;
+      await shelf.acceptSeries(run1);
+      // Accepting a series with creators changes nothing, so place a book.
+      final extra = await book(title: 'Companion');
+      await shelf.addToSeries(
+        run1,
+        (await shelf.seriesFiles([
+          await editionOf(extra),
+        ], sources: [])).values.single.keys,
+      );
+      await sayManga(volumes);
+      expect(await cards(), {'Star': (6, true)});
+    });
+  });
+
+  test('a merge by hand of two runs reads their Volume as collected', () async {
+    Future<Book> run(String title, String volume) => book(
+      title: title,
+      format: 'cbz',
+      edition: null,
+      comicSeries: 'Field',
+      volume: volume,
+    );
+    final first = [await run('F1', '1'), await run('F1 b', '1')];
+    final second = [await run('F2', '2'), await run('F2 b', '2')];
+    Future<String> seriesFor(Book b) async => (await shelf.seriesOf(
+      (await shelf.find(bookId: b.id, sourceLocations: const []))!.id,
+    ))!.id;
+    final target = await seriesFor(first[0]);
+    await shelf.aliasSeries(await seriesFor(second[0]), target);
+    final page = await shelf.page(sources: [], seriesId: target);
+    expect(page.editions, hasLength(4));
+    expect(
+      {for (final e in page.editions) page.chapterUnits[e.id]},
+      {SeriesUnit.volume},
+    );
+  });
+
+  test('a card whose files are in different series stands with Other in '
+      'each', () async {
+    Future<Book> comic(
+      String title,
+      String? series, {
+      String? number,
+      String? volume,
+    }) => book(
+      title: title,
+      format: 'cbz',
+      comicSeries: series,
+      comicNumber: number,
+      volume: volume,
+      manga: true,
+    );
+    final volume = await comic('Moon v3', 'Moon', volume: '3');
+    await comic('Moon 1', 'Moon', number: '1');
+    final loose = await comic('Moon v3', null);
+    await comic('Sun 7', 'Sun', number: '7');
+    await comic('Sun 8', 'Sun', number: '8');
+    Future<String> editionOf(Book b) async =>
+        (await shelf.find(bookId: b.id, sourceLocations: const []))!.id;
+    if (await editionOf(loose) != await editionOf(volume)) {
+      await shelf.group(
+        await editionOf(loose),
+        await editionOf(volume),
+        sources: [],
+      );
+    }
+    final ids = {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+    };
+    // The reader places only the file without a series in another series.
+    await shelf.addToSeries(ids['Sun']!, [
+      contentEditionKey(loose.contentHash),
+    ]);
+    final card = await editionOf(volume);
+    for (final MapEntry(key: name, value: id) in ids.entries) {
+      final page = await shelf.page(sources: [], seriesId: id);
+      expect(page.chapterUnits[card], SeriesUnit.other, reason: name);
+    }
+  });
 
   test('later series decisions stand over earlier ones', () async {
     final locations = LibraryLocations(t.store);
@@ -1526,6 +2175,19 @@ void main() {
     await shelf.acceptSeries(shown[4]);
     expect(await offered(shown), contains('S21'));
     expect(await offered(shown), hasLength(seriesCandidateLimit));
+
+    // A Treat as one series offer shares the one bound with the others.
+    for (final run in ['1', '2']) {
+      await book(
+        title: 'Runs $run',
+        format: 'cbz',
+        comicSeries: 'Runs',
+        volume: run,
+      );
+    }
+    final both = await shelf.page(sources: [], groupSeries: true);
+    expect(both.seriesCandidates, hasLength(seriesCandidateLimit));
+    expect(both.seriesCandidates.first.mergesRuns, isTrue);
     expect(
       () => shelf.page(sources: [], offeredSeries: [...shown, 'extra']),
       throwsA(isA<CoreException>()),

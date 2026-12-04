@@ -317,7 +317,7 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  test('startup backfills admitted and kept offline comics with pre-series metadata', () async {
+  test('startup backfills admitted and kept offline comics with pre-series or pre-Manga metadata', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
     final sample = ZipDecoder().decodeBytes(
       File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
@@ -331,7 +331,8 @@ void main() {
           ArchiveFile.string(
             'ComicInfo.xml',
             '<ComicInfo><Series>${issue <= 2 ? 'Legacy Trails' : 'Offline Trails'}</Series>'
-                '<Number>$issue</Number><Writer>Ada Lee</Writer></ComicInfo>',
+                '<Number>$issue</Number><Writer>Ada Lee</Writer>'
+                '<Manga>${issue.isOdd ? 'YesAndRightToLeft' : 'No'}</Manga></ComicInfo>',
           ),
         );
       final file = File('${directory.path}/$issue.cbz')
@@ -353,11 +354,30 @@ void main() {
     }
     await data.store.transaction(
       (db) => db.execute(
-        '''UPDATE books SET publication_metadata =
-      json_remove(publication_metadata, '\$.comic_series', '\$.comic_number', '\$.comic_inspected')''',
+        // Legacy Trails was read before series were kept, Offline Trails
+        // before Manga was.
+        '''UPDATE books SET publication_metadata = CASE
+          WHEN publication_metadata ->> '\$.comic_series' = 'Legacy Trails'
+          THEN json_remove(publication_metadata, '\$.comic_series',
+            '\$.comic_number', '\$.comic_inspected', '\$.comic_manga')
+          ELSE json_remove(publication_metadata, '\$.comic_manga') END''',
       ),
     );
-    expect((await shelf.page(sources: [], groupSeries: true)).series, isEmpty);
+    Future<Map<String, Object?>> manga() async => {
+      for (final row in await data.store.read(
+        (db) => db.select('''SELECT file_path, publication_metadata ->> '\$.comic_manga' AS manga
+          FROM books'''),
+      ))
+        (row['file_path'] as String).split('/').last: row['manga'],
+    };
+    expect((await manga()).values.toSet(), {null});
+    expect(
+      (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.map((s) => s.name),
+      ['Offline Trails'],
+    );
     await data.close();
     dataClosed = true;
     data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
@@ -372,6 +392,7 @@ void main() {
       },
       {'Legacy Trails': 2, 'Offline Trails': 2},
     );
+    expect(await manga(), {'1.cbz': 1, '2.cbz': 0, '3.cbz': 1, '4.cbz': 0});
     bridge.dispose();
     await bridge.drain();
   });
@@ -472,11 +493,15 @@ void main() {
 
       // Before the tap the chapters are separate books.
       expect(model().series, isEmpty);
-      expect(model().seriesCandidates.map((c) => (c.run, c.bookCount)), [
-        (null, 4),
-        ('2', 2),
-      ]);
+      // The name is asserted under two runs, so Treat as one series is
+      // offered above the grouping rows (RFD 24).
+      expect(
+        model().seriesCandidates.map((c) => (c.run, c.runCount, c.bookCount)),
+        [(null, 2, 6), (null, 0, 4), ('2', 0, 2)],
+      );
       expect(find.text('Volume 2 · 2 books'), findsOneWidget);
+      expect(find.text('2 volumes · 6 books'), findsOneWidget);
+      expect(find.text('Treat as one series'), findsOneWidget);
       expect(
         find.descendant(of: find.byType(Row), matching: find.text('終末のハーレム')),
         findsWidgets,
@@ -491,7 +516,10 @@ void main() {
         await tester.pump();
       });
       await waitForModel(() => model().series.isNotEmpty && !model().busy);
-      expect(model().seriesCandidates.map((c) => c.run), ['2']);
+      expect(model().seriesCandidates.map((c) => (c.run, c.runCount)), [
+        (null, 2),
+        ('2', 0),
+      ]);
       expect(model().series.values.single.memberCount, 4);
       expect(group, findsOneWidget);
       expect(find.text('0 of 4 read'), findsOneWidget);
@@ -547,10 +575,12 @@ void main() {
             !model().busy,
       );
       expect(model().series, isEmpty);
-      expect(model().seriesCandidates.map((c) => (c.run, c.bookCount)), [
-        (null, 4),
-        ('2', 2),
-      ]);
+      // The name is asserted under two runs, so Treat as one series is
+      // offered above the grouping rows (RFD 24).
+      expect(
+        model().seriesCandidates.map((c) => (c.run, c.runCount, c.bookCount)),
+        [(null, 2, 6), (null, 0, 4), ('2', 0, 2)],
+      );
       expect(ungroup, findsNothing);
       expect(retry, findsNothing);
       expect(model().error, isNull);
@@ -652,6 +682,99 @@ void main() {
       await captureHarnessArtifact(
         tester,
         'series-chapters-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets('a manga series shelves volumes and chapters (dark=$dark)', (
+      tester,
+    ) async {
+      HarnessView(size: Size(dark ? 390 : 1024, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        // Chapters, one unnumbered extra, and a collected volume that says
+        // Manga yes and gives Volume alone.
+        for (final (name, fields) in [
+          ('3', '<Number>3</Number>'),
+          ('1', '<Number>1</Number>'),
+          ('2', '<Number>2</Number>'),
+          ('extra', '<Title>Harbor extra</Title>'),
+          ('volume', '<Title>Harbor volume 1</Title><Volume>1</Volume>'),
+        ]) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Series>Harbor Lights</Series>$fields<Writer>Ada Lee</Writer>
+              <Manga>YesAndRightToLeft</Manga></ComicInfo>'''),
+            );
+          final file = File('${directory.path}/$name.cbz')
+            ..writeAsBytesSync(ZipEncoder().encode(archive));
+          await data.library.importFile(file.path, managed: false);
+        }
+      });
+      final bridge = ApplicationBridge(data);
+      final card = find.text('0 of 5 read');
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => card.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await tester.runAsync(() async {
+        await tester.tap(card);
+        await tester.pump();
+      });
+      for (var i = 0; i < 30 && model().chapterUnits.length < 5; i++) {
+        await tester.runAsync(() async {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        });
+      }
+      expect(model().chapterUnits.values, [
+        core.SeriesUnit.volume,
+        core.SeriesUnit.chapter,
+        core.SeriesUnit.chapter,
+        core.SeriesUnit.chapter,
+        core.SeriesUnit.other,
+      ]);
+      for (final heading in ['Volumes', 'Chapters']) {
+        expect(find.text(heading), findsOneWidget);
+      }
+      expect(find.text('Volume 1 · Harbor volume 1'), findsOneWidget);
+      expect(find.text('Chapter 2 · Harbor Lights 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-manga-units-${dark ? 'dark' : 'light'}',
+      );
+      await tester.scrollUntilVisible(
+        find.text('Harbor extra'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Other'), findsOneWidget);
+      await captureHarnessArtifact(
+        tester,
+        'series-manga-other-${dark ? 'dark' : 'light'}',
       );
       await tester.runAsync(() async {
         await tester.pumpWidget(const SizedBox());

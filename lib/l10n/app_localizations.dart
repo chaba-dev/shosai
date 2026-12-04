@@ -141,11 +141,59 @@ abstract class AppLocalizations {
   /// **'Ungroup'**
   String get librarySeriesUngroupAction;
 
+  /// Merges the runs of one series name, told apart only by ComicInfo Volume, into one series.
+  ///
+  /// In en, this message translates to:
+  /// **'Treat as one series'**
+  String get librarySeriesTreatAsOneAction;
+
+  /// A series name asserted under several ComicInfo Volume values: how many, and its book count.
+  ///
+  /// In en, this message translates to:
+  /// **'{runs} volumes · {count, plural, =1{1 book} other{{count} books}}'**
+  String librarySeriesCandidateRunsBooks(int runs, int count);
+
+  /// Undoes how the library regrouped a series and groups its books by their own metadata again.
+  ///
+  /// In en, this message translates to:
+  /// **'Use source metadata'**
+  String get librarySeriesUseSourceMetadata;
+
   /// No description provided for @librarySeriesPosition.
   ///
   /// In en, this message translates to:
   /// **'Book {number}'**
   String librarySeriesPosition(String number);
+
+  /// The position of a collected volume in a manga series.
+  ///
+  /// In en, this message translates to:
+  /// **'Volume {number}'**
+  String librarySeriesVolumePosition(String number);
+
+  /// The position of a chapter in a manga series.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapter {number}'**
+  String librarySeriesChapterPosition(String number);
+
+  /// The heading over a manga series' collected volumes.
+  ///
+  /// In en, this message translates to:
+  /// **'Volumes'**
+  String get librarySeriesVolumesShelf;
+
+  /// The heading over a manga series' chapters.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapters'**
+  String get librarySeriesChaptersShelf;
+
+  /// The heading over a manga series' unnumbered books.
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get librarySeriesOtherShelf;
 
   /// No description provided for @librarySelectAction.
   ///
