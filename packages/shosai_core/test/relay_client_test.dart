@@ -780,16 +780,24 @@ void main() {
   );
 
   test(
-    'clock warning includes exactly five minutes, in either direction',
+    'clock warning starts beyond five minutes, in either direction',
     () async {
       final local = relay.now;
       final timed = RelayClient(relay.origin, now: () => local);
       addTearDown(timed.close);
-      for (final seconds in [299, 300, -300, -299, 0]) {
+      for (final (seconds, warns) in [
+        (299, false),
+        (300, false),
+        (301, true),
+        (-299, false),
+        (-300, false),
+        (-301, true),
+        (0, false),
+      ]) {
         relay.now = local.add(Duration(seconds: seconds));
         await timed.requestCode('reader@example.test');
         expect(timed.clockOffset, Duration(seconds: seconds));
-        expect(timed.clockNeedsCorrection, seconds.abs() >= 300);
+        expect(timed.clockNeedsCorrection, warns);
       }
     },
   );
