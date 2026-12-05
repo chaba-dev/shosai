@@ -1735,6 +1735,68 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   /// collection with their own recovery actions.
   Widget _libraryContent(LibraryModel model, ShellLayout layout) {
     final l10n = AppLocalizations.of(context);
+    final allBooks = ShadButton.ghost(
+      onPressed: model.busy
+          ? null
+          : () => controller.dispatch(const LibrarySeriesSelected(null)),
+      child: Text(l10n.filterAllBooks),
+    );
+    final seriesActions = <Widget>[
+      if (model.activeSeries case final series?) ...[
+        if (model.selection == null && _sessionBridge is LibraryEditionsHost)
+          ShadButton.ghost(
+            key: const ValueKey('library-series-select'),
+            onPressed: model.busy
+                ? null
+                : () => controller.dispatch(const LibrarySelectionStarted()),
+            child: Text(l10n.librarySelectAction),
+          ),
+        // Grouping made by Treat as one series is undone with it.
+        if (series.accepted && !series.runsMerged)
+          ShadButton.outline(
+            height: shosaiShadButtonHeight(context),
+            onPressed: model.busy
+                ? null
+                : () => controller.dispatch(LibrarySeriesUngrouped(series)),
+            child: Text(l10n.librarySeriesUngroupAction),
+          ),
+        PopupMenuButton<LibraryMessage>(
+          key: const ValueKey('library-series-actions'),
+          tooltip: l10n.librarySeriesActions,
+          enabled: !model.busy,
+          icon: Icon(
+            LucideIcons.ellipsis,
+            size: 18,
+            color: ShellPalette.of(context).inkMuted,
+          ),
+          onSelected: controller.dispatch,
+          itemBuilder: (_) => [
+            PopupMenuItem(
+              key: const ValueKey('library-series-rename'),
+              value: LibrarySeriesRenameRequested(series),
+              child: Text(l10n.librarySeriesRename),
+            ),
+            if (series.named)
+              PopupMenuItem(
+                key: const ValueKey('library-series-clear-name'),
+                value: LibrarySeriesNameCleared(series),
+                child: Text(l10n.librarySeriesClearName),
+              ),
+            PopupMenuItem(
+              key: const ValueKey('library-series-merge'),
+              value: LibrarySeriesMergeRequested(series),
+              child: Text(l10n.librarySeriesMerge),
+            ),
+            if (series.moved || series.runsMerged)
+              PopupMenuItem(
+                key: const ValueKey('library-series-source'),
+                value: LibrarySeriesSourceRestored(series),
+                child: Text(l10n.librarySeriesUseSourceMetadata),
+              ),
+          ],
+        ),
+      ],
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1743,78 +1805,33 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             // The back button's own inset aligns its label with the shelf;
             // Ungroup ends where the shelf does.
             padding: EdgeInsets.only(right: _collectionPadding(layout).right),
-            child: Row(
-              children: [
-                ShadButton.ghost(
-                  onPressed: model.busy
-                      ? null
-                      : () => controller.dispatch(
-                          const LibrarySeriesSelected(null),
+            // A phone's name opens the shelf's scroll view instead, and its
+            // actions wrap under the back button when they do not fit.
+            child: layout == ShellLayout.phone
+                ? Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      allBooks,
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: seriesActions,
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      allBooks,
+                      Expanded(
+                        child: Text(
+                          series.name,
+                          style: shellEditorialStyle(22, 26),
                         ),
-                  child: Text(l10n.filterAllBooks),
-                ),
-                Expanded(
-                  child: Text(series.name, style: shellEditorialStyle(22, 26)),
-                ),
-                if (model.selection == null &&
-                    _sessionBridge is LibraryEditionsHost)
-                  ShadButton.ghost(
-                    key: const ValueKey('library-series-select'),
-                    onPressed: model.busy
-                        ? null
-                        : () => controller.dispatch(
-                            const LibrarySelectionStarted(),
-                          ),
-                    child: Text(l10n.librarySelectAction),
-                  ),
-                // Grouping made by Treat as one series is undone with it.
-                if (series.accepted && !series.runsMerged)
-                  ShadButton.outline(
-                    height: shosaiShadButtonHeight(context),
-                    onPressed: model.busy
-                        ? null
-                        : () => controller.dispatch(
-                            LibrarySeriesUngrouped(series),
-                          ),
-                    child: Text(l10n.librarySeriesUngroupAction),
-                  ),
-                PopupMenuButton<LibraryMessage>(
-                  key: const ValueKey('library-series-actions'),
-                  tooltip: l10n.librarySeriesActions,
-                  enabled: !model.busy,
-                  icon: Icon(
-                    LucideIcons.ellipsis,
-                    size: 18,
-                    color: ShellPalette.of(context).inkMuted,
-                  ),
-                  onSelected: controller.dispatch,
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      key: const ValueKey('library-series-rename'),
-                      value: LibrarySeriesRenameRequested(series),
-                      child: Text(l10n.librarySeriesRename),
-                    ),
-                    if (series.named)
-                      PopupMenuItem(
-                        key: const ValueKey('library-series-clear-name'),
-                        value: LibrarySeriesNameCleared(series),
-                        child: Text(l10n.librarySeriesClearName),
                       ),
-                    PopupMenuItem(
-                      key: const ValueKey('library-series-merge'),
-                      value: LibrarySeriesMergeRequested(series),
-                      child: Text(l10n.librarySeriesMerge),
-                    ),
-                    if (series.moved || series.runsMerged)
-                      PopupMenuItem(
-                        key: const ValueKey('library-series-source'),
-                        value: LibrarySeriesSourceRestored(series),
-                        child: Text(l10n.librarySeriesUseSourceMetadata),
-                      ),
-                  ],
-                ),
-              ],
-            ),
+                      ...seriesActions,
+                    ],
+                  ),
           ),
         if (model.providerCleanupPending)
           LibraryBanner(
