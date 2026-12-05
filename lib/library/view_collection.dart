@@ -394,6 +394,33 @@ EdgeInsets _collectionPadding(ShellLayout layout) => switch (layout) {
   ShellLayout.desktop => const EdgeInsets.fromLTRB(48, 28, 48, 40),
 };
 
+/// A phone's open series name, the first thing in the shelf's scroll view: it
+/// wraps between words where a word fits and scrolls with the shelf, so a long
+/// name at a large text size never takes the shelf's height.
+List<Widget> _phoneSeriesTitle(
+  BuildContext context,
+  LibraryModel model,
+  ShellLayout layout,
+) => [
+  if (model.activeSeries case final series? when layout == ShellLayout.phone)
+    SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: _sectionSpacing(layout)),
+        child: Semantics(
+          container: true,
+          header: true,
+          child: Text(
+            series.name,
+            style: shellEditorialStyle(
+              22,
+              26,
+            ).copyWith(color: ShellPalette.of(context).ink),
+          ),
+        ),
+      ),
+    ),
+];
+
 /// The space between the hero, the section head and the shelf.
 double _sectionSpacing(ShellLayout layout) => switch (layout) {
   ShellLayout.phone => 16,
@@ -1353,6 +1380,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
               padding: padding.copyWith(bottom: 0),
               sliver: SliverMainAxisGroup(
                 slivers: [
+                  ..._phoneSeriesTitle(context, widget.model, layout),
                   if (error != null)
                     SliverToBoxAdapter(
                       child: Padding(
@@ -1682,6 +1710,7 @@ class LibrarySkeletonGrid extends StatelessWidget {
               padding: padding,
               sliver: SliverMainAxisGroup(
                 slivers: [
+                  ..._phoneSeriesTitle(context, model, layout),
                   if (model.displayError case final error?)
                     SliverToBoxAdapter(
                       child: Padding(
@@ -1803,17 +1832,25 @@ class _LibraryEmptyCollection extends StatelessWidget {
     final body =
         model.displayError ??
         (empty ? l10n.libraryEmptyBody : l10n.libraryNoMatchesBody);
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        child: ConstrainedBox(
-          // The composition is centred while it fits and scrolls once a scaled
-          // heading, body and action no longer do, instead of overflowing the
-          // collection area.
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+    final layout = _layoutOf(context);
+    final seriesTitle = _phoneSeriesTitle(context, model, layout);
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        // An open series filtered to nothing keeps its name above the notice.
+        if (seriesTitle.isNotEmpty)
+          SliverPadding(
+            padding: _collectionPadding(layout).copyWith(bottom: 0),
+            sliver: SliverMainAxisGroup(slivers: seriesTitle),
+          ),
+        // The composition is centred while it fits and scrolls once a scaled
+        // heading, body and action no longer do, instead of overflowing the
+        // collection area.
+        SliverFillRemaining(
+          hasScrollBody: false,
           child: Center(
             child: Padding(
-              padding: _collectionPadding(_layoutOf(context)),
+              padding: _collectionPadding(layout),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 spacing: ShosaiTokens.layoutLibraryEmptyStateSpacing,
@@ -1889,7 +1926,7 @@ class _LibraryEmptyCollection extends StatelessWidget {
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
