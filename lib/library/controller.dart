@@ -751,11 +751,12 @@ class LibraryController implements Listenable {
             search: search,
             books: ids.length,
           ),
-          (editions, pick, files) => switch (pick) {
+          (editions, pick, files) async => switch (pick) {
             (id: final String id, name: _, :final part) => editions.addToSeries(
               id,
               files,
               part: part,
+              sourceLocations: await _sourceLocations(),
             ),
             (id: _, name: final String name, part: _) => editions.createSeries(
               name,
@@ -2296,6 +2297,11 @@ class LibraryController implements Listenable {
       dispatch(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());
   }
+
+  /// The shelf's source locations, as its pages read them.
+  Future<List<String>> _sourceLocations() async => _bridge is LibraryFoldersHost
+      ? await (_bridge as LibraryFoldersHost).folders.sourceLocations()
+      : const [];
 
   /// Records the reader's grouping decision; the shelf then reloads.
   void _decideSeries(

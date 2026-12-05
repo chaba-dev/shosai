@@ -1654,6 +1654,24 @@ void main() {
             .evaluate()
             .isNotEmpty,
       );
+      // A search survives a visit to the parts step and Back.
+      final search = find.descendant(
+        of: find.byKey(const ValueKey('series-picker-search')),
+        matching: find.byType(EditableText),
+      );
+      await tester.runAsync(() async {
+        await tester.enterText(search, 'Alph');
+        await tester.pump(const Duration(milliseconds: 300));
+      });
+      await waitForModel(
+        () => find
+            .byKey(ValueKey('series-picker-${joined.id}'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tap(find.byKey(ValueKey('series-picker-${joined.id}')));
+      await tap(find.byKey(const ValueKey('series-picker-part-back')));
+      expect(tester.widget<EditableText>(search).controller.text, 'Alph');
       await tap(find.byKey(ValueKey('series-picker-${joined.id}')));
       final gamma = find.byWidgetPredicate(
         (w) =>

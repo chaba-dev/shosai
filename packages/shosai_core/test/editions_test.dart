@@ -1542,7 +1542,7 @@ void main() {
         await comic('Comet v1 b', volume: '1', series: 'Comet'),
       ];
       await comic('Star 1', number: '1');
-      await comic('Comet 1', number: '1', series: 'Comet');
+      final cometChapter = await comic('Comet 1', number: '1', series: 'Comet');
       final mine = await shelf.createSeries('Mine', [
         contentEditionKey((await book(title: 'Other')).contentHash),
       ]);
@@ -1563,8 +1563,24 @@ void main() {
         shelf.addToSeries(mine, files, part: mine),
         throwsCoreError(CoreErrorKind.conflict),
       );
+      final comet = (await shelf.seriesOf(await editionOf(cometChapter)))!.id;
       await sayManga(volumes);
+      // Picked before the volumes said Manga yes and written with no read
+      // since: Comet now asks which part, and Mine shows as Comet.
+      await expectLater(
+        shelf.addToSeries(comet, files),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
+      await expectLater(
+        shelf.addToSeries(mine, files),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
       final joined = (await shelf.seriesOf(await editionOf(volumes[0])))!;
+      // A name given to the joined series leaves each part its own.
+      await shelf.renameSeries(
+        await shelf.seriesNaming(joined.id),
+        'Collection',
+      );
       final choice = (await shelf.seriesChoices()).singleWhere(
         (c) => c.id == joined.id,
       );
@@ -1585,7 +1601,8 @@ void main() {
       // After the undo the placement is on the part the reader picked.
       await shelf.useSourceMetadata(joined.id);
       final undone = (await shelf.seriesOf(await editionOf(added)))!;
-      expect((undone.id, undone.name), (star, 'Star'));
+      // It carries the name given to the joined series, as every part does.
+      expect((undone.id, undone.name), (star, 'Collection'));
     });
 
     test('a move a name alone made stays when the name is cleared', () async {

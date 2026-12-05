@@ -349,23 +349,35 @@ extension SeriesCorrections on LibraryEditions {
   /// [seriesId] is a joined series whose parts share more than one
   /// identity, [part], one of its [SeriesChoice.parts], alone holds the
   /// placement (RFD 24); it is refused with a conflict when the series no
-  /// longer offers it, or offers parts and none was picked.
+  /// longer offers it, or offers parts and none was picked, and so is a
+  /// series that no longer shows as itself, being a part of a joined series
+  /// another part shows as. [sourceLocations] are the shelf's, as
+  /// [LibraryEditions.page] takes them, so files changed since it was shown
+  /// count.
   Future<void> addToSeries(
     String seriesId,
     List<String> files, {
     String? part,
-  }) => _store.transaction((db) {
-    final series = _canonicalSeries(db, seriesId);
-    if (!_seriesExists(db, series)) {
-      throw const CoreException.notFound('Series not found.');
-    }
-    _reconcileSeries(db);
-    final parts = [for (final p in _placementParts(db, series)) p.id];
-    if (parts.isEmpty ? part != null : !parts.contains(part)) {
-      throw const CoreException.conflict(seriesChangedMessage);
-    }
-    _place(db, part ?? series, files);
-  });
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _canonicalSeries(db, seriesId);
+      if (!_seriesExists(db, series)) {
+        throw const CoreException.notFound('Series not found.');
+      }
+      if (_liveSeries(db, series) != series) {
+        throw const CoreException.conflict(seriesChangedMessage);
+      }
+      final parts = [for (final p in _placementParts(db, series)) p.id];
+      if (parts.isEmpty ? part != null : !parts.contains(part)) {
+        throw const CoreException.conflict(seriesChangedMessage);
+      }
+      _place(db, part ?? series, files);
+    });
+  }
 
   /// Name a new series and place [files] in it; returns its id.
   Future<String> createSeries(String name, List<String> files) =>
@@ -887,10 +899,9 @@ List<SeriesChoice> _placementParts(Database db, String series) {
         id,
         db
                 .select(
+                  // Each by the name its own books give, not one the reader
+                  // gave the joined series, which every part carries.
                   '''SELECT coalesce(
-                    (SELECT name FROM series_given_names WHERE series_id = ?1),
-                    (SELECT name FROM series_names
-                      WHERE id = ?1 AND id GLOB 'manual:*'),
                     (SELECT min(e.name) FROM series_evidence e
                       LEFT JOIN series_aliases a USING (identity)
                       WHERE coalesce(a.target, e.identity) = ?1),

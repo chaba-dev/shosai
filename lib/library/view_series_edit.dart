@@ -275,10 +275,14 @@ class _SeriesPickerState extends State<_SeriesPicker> {
   SeriesChoice? _joined;
   final _name = TextEditingController();
 
+  /// The search, kept while the reader chooses a part and comes back.
+  final _query = TextEditingController();
+
   @override
   void dispose() {
     _debounce?.cancel();
     _name.dispose();
+    _query.dispose();
     super.dispose();
   }
 
@@ -327,42 +331,51 @@ class _SeriesPickerState extends State<_SeriesPicker> {
       // Where the parts share several identities, the one the reader picks
       // alone holds the books (RFD 24).
       body = [
-        for (final part in joined.parts)
-          _SeriesPickerRow(
-            key: ValueKey('series-picker-part-${part.id}'),
-            leading: DecoratedBox(
-              decoration: BoxDecoration(
-                color: palette.surfaceSunken,
-                borderRadius: BorderRadius.circular(3),
-              ),
-              child: Icon(
-                LucideIcons.layers,
-                size: 16,
-                color: palette.inkMuted,
-              ),
-            ),
-            title: part.name,
-            editorial: true,
-            subtitle: [
-              if (part.author case final author?
-                  when joined.parts.any(
-                    (other) => other != part && other.name == part.name,
-                  ))
-                author,
-              switch (part.run) {
-                final run? => l10n.librarySeriesCandidateRunBooks(
-                  run,
-                  part.memberCount,
+        // The parts scroll; Back stays under them.
+        Flexible(
+          child: ListView(
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            children: [
+              for (final part in joined.parts)
+                _SeriesPickerRow(
+                  key: ValueKey('series-picker-part-${part.id}'),
+                  leading: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: palette.surfaceSunken,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Icon(
+                      LucideIcons.layers,
+                      size: 16,
+                      color: palette.inkMuted,
+                    ),
+                  ),
+                  title: part.name,
+                  editorial: true,
+                  subtitle: [
+                    if (part.author case final author?
+                        when joined.parts.any(
+                          (other) => other != part && other.name == part.name,
+                        ))
+                      author,
+                    switch (part.run) {
+                      final run? => l10n.librarySeriesCandidateRunBooks(
+                        run,
+                        part.memberCount,
+                      ),
+                      null => l10n.librarySeriesBooks(part.memberCount),
+                    },
+                  ].join(' · '),
+                  onTap: () => Navigator.pop<SeriesPick>(context, (
+                    id: joined.id,
+                    name: null,
+                    part: part.id,
+                  )),
                 ),
-                null => l10n.librarySeriesBooks(part.memberCount),
-              },
-            ].join(' · '),
-            onTap: () => Navigator.pop<SeriesPick>(context, (
-              id: joined.id,
-              name: null,
-              part: part.id,
-            )),
+            ],
           ),
+        ),
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
@@ -411,6 +424,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
         ShadInput(
           key: const ValueKey('series-picker-search'),
           leading: Icon(LucideIcons.search, size: 16, color: palette.inkMuted),
+          controller: _query,
           placeholder: Text(l10n.librarySeriesPickerSearch),
           onChanged: _queryChanged,
         ),
