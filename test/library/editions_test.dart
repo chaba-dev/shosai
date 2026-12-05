@@ -1733,6 +1733,103 @@ void main() {
     });
   }
 
+  final longName = List.filled(14, 'Collected Edition').join(' ');
+  for (final (name, scale) in [('ナルト NARUTO Renamed', 1.0), (longName, 2.0)]) {
+    testWidgets('a phone keeps a series name whole above its shelf '
+        '(scale=$scale, ${name.length} characters)', (tester) async {
+      // The Pixel 5a's width, where the name once broke inside a word.
+      HarnessView(size: const Size(393, 851)).apply(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        await _importChapters(data, directory, 'Alpha', ['1', '2']);
+        final editions = core.LibraryEditions(data.store);
+        final page = await editions.page(sources: []);
+        await editions.createSeries(name, [
+          for (final f in (await editions.seriesFiles([
+            for (final e in page.editions) e.id,
+          ], sources: [])).values)
+            ...f.keys,
+        ]);
+      });
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => find.text(name).evaluate().isNotEmpty,
+      );
+      final actions = find.byKey(const ValueKey('library-series-actions'));
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      // The loading skeleton shows the actions too; measure only the
+      // series' settled collection.
+      Future<void> settle(LibraryCollectionState state) =>
+          tester.runAsync(() async {
+            for (var i = 0; i < 100; i++) {
+              if (model().activeSeries != null &&
+                  model().collectionState == state &&
+                  !model().loading) {
+                break;
+              }
+              await tester.pump(const Duration(milliseconds: 50));
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+            }
+            await tester.pump();
+          });
+      await tester.runAsync(() => tester.tap(find.text(name)));
+      await settle(LibraryCollectionState.ready);
+      expect(model().collectionState, LibraryCollectionState.ready);
+      expect(actions, findsOneWidget);
+      final title = find.text(name);
+      expect(title, findsOneWidget);
+      // The name opens the shelf's scroll view, below the back row, and
+      // the shelf keeps its height however long the name is.
+      final shelf = find.ancestor(
+        of: title,
+        matching: find.byType(CustomScrollView),
+      );
+      expect(shelf, findsOneWidget);
+      expect(
+        tester.getRect(title).top,
+        greaterThanOrEqualTo(tester.getRect(find.text('All books')).bottom),
+      );
+      expect(tester.getRect(shelf).height, greaterThan(851 / 2));
+      expect(tester.getRect(actions).right, lessThanOrEqualTo(393));
+      if (scale == 1) {
+        // Whole on one line (the style's line height is 26).
+        expect(tester.getRect(title).height, lessThan(26 * 1.5));
+        await captureHarnessArtifact(tester, 'series-header-phone-393');
+        // Filtered to a format it has none of, the series keeps its name
+        // above the notice.
+        await tester.runAsync(() => tester.tap(find.text('PDF')));
+        await settle(LibraryCollectionState.noMatches);
+        expect(model().collectionState, LibraryCollectionState.noMatches);
+        expect(actions, findsOneWidget);
+        expect(title, findsOneWidget);
+        expect(
+          tester.getRect(title).top,
+          greaterThanOrEqualTo(tester.getRect(find.text('All books')).bottom),
+        );
+        expect(
+          tester.getSemantics(title),
+          matchesSemantics(label: name, isHeader: true),
+        );
+        await captureHarnessArtifact(tester, 'series-header-phone-393-none');
+      } else {
+        await captureHarnessArtifact(tester, 'series-header-phone-393-200');
+      }
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
   test(
     'select mode groups, removes and merges books the reader chose',
     () async {
