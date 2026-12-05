@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-04
+## [0.1.0] - 2026-12-05
 
 ### 🚀 Features
 
@@ -126,6 +126,8 @@ All notable changes to this project will be documented in this file.
 - *(sync)* Add an isolated relay client and fake relay (#457)
 - *(sync)* Support encrypted device names (#458)
 - *(library)* Read comic volumes and chapters by the Manga field (#461)
+- *(library)* Name each manga shelf's gaps (#462)
+- *(library)* Name a series after it moves (#463)
 
 ### 🐛 Bug Fixes
 
