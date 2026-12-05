@@ -228,6 +228,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesPickerCreate => 'Create series';
 
   @override
+  String librarySeriesPickerPartTitle(String series) {
+    return 'Add to which part of $series?';
+  }
+
+  @override
+  String get librarySeriesPickerPartHint =>
+      'This series joins several. The one you choose keeps the books, also if the join is undone.';
+
+  @override
+  String get librarySeriesPickerBack => 'Back';
+
+  @override
   String librarySeriesBooks(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

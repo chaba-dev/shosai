@@ -65,8 +65,9 @@ typedef LibraryEditionGrouper = Future<String?> Function(
 );
 
 /// What the reader picked in the series picker: an existing series' [id], or
-/// the [name] of a new one.
-typedef SeriesPick = ({String? id, String? name});
+/// the [name] of a new one. [part] is the one of [SeriesChoice.parts] the
+/// reader picked to hold the books, where the series offers parts.
+typedef SeriesPick = ({String? id, String? name, String? part});
 
 /// The open series picker's latest search, as the controller ran it.
 final class SeriesPickerState {

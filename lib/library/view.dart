@@ -12,6 +12,7 @@ import 'package:shosai_core/shosai_core.dart'
     show
         BookLocator,
         BookEdition,
+        SeriesChoice,
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,

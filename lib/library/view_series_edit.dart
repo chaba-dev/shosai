@@ -270,12 +270,19 @@ class _SeriesPicker extends StatefulWidget {
 class _SeriesPickerState extends State<_SeriesPicker> {
   Timer? _debounce;
   bool _naming = false;
+
+  /// The joined series whose parts the reader is choosing among.
+  SeriesChoice? _joined;
   final _name = TextEditingController();
+
+  /// The search, kept while the reader chooses a part and comes back.
+  final _query = TextEditingController();
 
   @override
   void dispose() {
     _debounce?.cancel();
     _name.dispose();
+    _query.dispose();
     super.dispose();
   }
 
@@ -290,7 +297,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
   void _create() {
     final name = _name.text.trim();
     if (name.isEmpty) return;
-    Navigator.pop<SeriesPick>(context, (id: null, name: name));
+    Navigator.pop<SeriesPick>(context, (id: null, name: name, part: null));
   }
 
   // The controller runs each search; the picker shows its latest state.
@@ -305,17 +312,84 @@ class _SeriesPickerState extends State<_SeriesPicker> {
     final palette = ShellPalette.of(context);
     final request = widget.request;
     final merging = request.merging;
+    final joined = _joined;
     final title = merging != null
         ? l10n.librarySeriesPickerMergeTitle(merging)
+        : joined != null
+        ? l10n.librarySeriesPickerPartTitle(joined.name)
         : l10n.librarySeriesPickerAddTitle(request.books);
     final hint = merging != null
         ? l10n.librarySeriesPickerMergeHint
+        : joined != null
+        ? l10n.librarySeriesPickerPartHint
         : l10n.librarySeriesPickerAddHint;
     final muted = shellInterfaceStyle(13, 19).copyWith(color: palette.inkMuted);
     final state = request.current();
     final choices = state?.choices;
     final List<Widget> body;
-    if (_naming) {
+    if (joined != null) {
+      // Where the parts share several identities, the one the reader picks
+      // alone holds the books (RFD 24).
+      body = [
+        // The parts scroll; Back stays under them.
+        Flexible(
+          child: ListView(
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            children: [
+              for (final part in joined.parts)
+                _SeriesPickerRow(
+                  key: ValueKey('series-picker-part-${part.id}'),
+                  leading: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: palette.surfaceSunken,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Icon(
+                      LucideIcons.layers,
+                      size: 16,
+                      color: palette.inkMuted,
+                    ),
+                  ),
+                  title: part.name,
+                  editorial: true,
+                  subtitle: [
+                    if (part.author case final author?
+                        when joined.parts.any(
+                          (other) => other != part && other.name == part.name,
+                        ))
+                      author,
+                    switch (part.run) {
+                      final run? => l10n.librarySeriesCandidateRunBooks(
+                        run,
+                        part.memberCount,
+                      ),
+                      null => l10n.librarySeriesBooks(part.memberCount),
+                    },
+                  ].join(' · '),
+                  onTap: () => Navigator.pop<SeriesPick>(context, (
+                    id: joined.id,
+                    name: null,
+                    part: part.id,
+                  )),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            ShadButton.outline(
+              key: const ValueKey('series-picker-part-back'),
+              height: shosaiShadButtonHeight(context),
+              onPressed: () => setState(() => _joined = null),
+              child: Text(l10n.librarySeriesPickerBack),
+            ),
+          ],
+        ),
+      ];
+    } else if (_naming) {
       body = [
         ShadInput(
           key: const ValueKey('series-picker-name'),
@@ -350,6 +424,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
         ShadInput(
           key: const ValueKey('series-picker-search'),
           leading: Icon(LucideIcons.search, size: 16, color: palette.inkMuted),
+          controller: _query,
           placeholder: Text(l10n.librarySeriesPickerSearch),
           onChanged: _queryChanged,
         ),
@@ -437,10 +512,14 @@ class _SeriesPickerState extends State<_SeriesPicker> {
                           null => l10n.librarySeriesBooks(choice.memberCount),
                         },
                       ].join(' · '),
-                      onTap: () => Navigator.pop<SeriesPick>(context, (
-                        id: choice.id,
-                        name: null,
-                      )),
+                      // Adding to a series that offers parts asks which.
+                      onTap: merging == null && choice.parts.length > 1
+                          ? () => setState(() => _joined = choice)
+                          : () => Navigator.pop<SeriesPick>(context, (
+                              id: choice.id,
+                              name: null,
+                              part: null,
+                            )),
                     );
                   },
                 ),
