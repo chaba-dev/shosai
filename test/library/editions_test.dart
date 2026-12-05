@@ -323,6 +323,25 @@ final class _InterleavingBridge extends Fake
   }
 }
 
+/// Runs [onFolders] once, when [armed], as the controller next reaches for
+/// the folders, such as to read the shelf's sources.
+final class _FoldersTripBridge extends _InterleavingBridge {
+  _FoldersTripBridge(ApplicationBridge bridge) : super(bridge, () async {}) {
+    armed = false;
+  }
+  bool tripped = false;
+  void Function()? onFolders;
+
+  @override
+  LibraryFolders get folders {
+    if (onFolders case final trip? when !tripped) {
+      tripped = true;
+      trip();
+    }
+    return super.folders;
+  }
+}
+
 final class _GatedPreviewer implements core.BookPreviewer {
   final gate = Completer<void>();
   final calls = <String, int>{};
@@ -1951,6 +1970,57 @@ void main() {
     );
     expect(controller.model.series, isEmpty);
   });
+
+  test(
+    'operation cancel while the shelf\'s sources load stops an add',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importChapters(data, directory, 'Alpha', ['1']);
+      await _importChapters(data, directory, 'Beta', ['1', '2']);
+      final real = ApplicationBridge(data);
+      final editions = real.editions;
+      final beta = [
+        for (final e in (await editions.page(sources: [])).editions)
+          if (e.displayFile.name.startsWith('Beta')) e.id,
+      ];
+      await editions.createSeries('Mine', [
+        for (final f in (await editions.seriesFiles(beta, sources: [])).values)
+          ...f.keys,
+      ]);
+      final bridge = _FoldersTripBridge(real);
+      late LibraryController controller;
+      controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+        pickSeries: (_) async {
+          // The reader cancels as the sources for the write are read.
+          bridge.onFolders = () =>
+              controller.dispatch(const LibraryOperationCancelled());
+          return (
+            id: controller.model.series.values.single.id,
+            name: null,
+            part: null,
+          );
+        },
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await real.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final alpha = controller.model.editions!.singleWhere(
+        (e) => !controller.model.series.containsKey(e.id),
+      );
+      controller.dispatch(LibrarySeriesAddRequested([alpha.id]));
+      await _until(() => bridge.tripped && !controller.model.busy);
+      expect(controller.model.error, isNull);
+      expect(await real.editions.seriesOf(alpha.id), isNull);
+    },
+  );
 
   test('operation cancel stops a series removal before it writes', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
