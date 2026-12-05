@@ -785,6 +785,70 @@ void main() {
     });
   }
 
+  for (final dark in [false, true]) {
+    testWidgets('a chapter series names its gaps (dark=$dark)', (tester) async {
+      HarnessView(size: Size(dark ? 390 : 1024, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        // Chapters alone, one shelf without a heading, with two gaps.
+        for (final number in ['1', '2', '5', '9']) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Series>Harbor Lights</Series><Number>$number</Number>
+              <Writer>Ada Lee</Writer><Manga>Yes</Manga></ComicInfo>'''),
+            );
+          final file = File('${directory.path}/$number.cbz')
+            ..writeAsBytesSync(ZipEncoder().encode(archive));
+          await data.library.importFile(file.path, managed: false);
+        }
+      });
+      final bridge = ApplicationBridge(data);
+      final card = find.text('0 of 4 read');
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => card.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await tester.runAsync(() async {
+        await tester.tap(card);
+        await tester.pump();
+      });
+      for (var i = 0; i < 30 && model().chapterUnits.length < 4; i++) {
+        await tester.runAsync(() async {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        });
+      }
+      await tester.pump();
+      expect(find.text('Chapters'), findsNothing);
+      expect(find.text('Missing chapters: 3\u20134, 6\u20138'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-chapter-gaps-${dark ? 'dark' : 'light'}',
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
   test(
     'source pages retain only loaded files and preview appended pages',
     () async {

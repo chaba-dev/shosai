@@ -93,6 +93,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesOtherShelf => 'Other';
 
   @override
+  String librarySeriesMissingVolumes(String ranges) {
+    return 'Missing volumes: $ranges';
+  }
+
+  @override
+  String librarySeriesMissingChapters(String ranges) {
+    return 'Missing chapters: $ranges';
+  }
+
+  @override
+  String librarySeriesMissingMore(String ranges, String count) {
+    return '$ranges and $count more';
+  }
+
+  @override
+  String get librarySeriesMissingSeparator => ', ';
+
+  @override
   String get librarySelectAction => 'Select';
 
   @override

@@ -195,6 +195,30 @@ abstract class AppLocalizations {
   /// **'Other'**
   String get librarySeriesOtherShelf;
 
+  /// Under a manga series' Volumes shelf: the volume numbers missing between those in the library, such as 2–3, 7.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing volumes: {ranges}'**
+  String librarySeriesMissingVolumes(String ranges);
+
+  /// Under a manga series' Chapters shelf: the chapter numbers missing between those in the library, such as 4–5, 9.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing chapters: {ranges}'**
+  String librarySeriesMissingChapters(String ranges);
+
+  /// The missing numbers named, and how many more are missing beyond them.
+  ///
+  /// In en, this message translates to:
+  /// **'{ranges} and {count} more'**
+  String librarySeriesMissingMore(String ranges, String count);
+
+  /// Between two ranges of missing numbers.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get librarySeriesMissingSeparator;
+
   /// No description provided for @librarySelectAction.
   ///
   /// In en, this message translates to:

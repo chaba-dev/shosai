@@ -801,6 +801,144 @@ void main() {
     },
   );
 
+  test('each shelf of a manga series names its own gaps', () async {
+    Future<void> comic(
+      String series, {
+      String? number,
+      String? volume,
+      bool? manga = true,
+    }) => book(
+      title: '$series ${volume ?? number}',
+      format: 'cbz',
+      edition: null,
+      comicSeries: series,
+      comicNumber: number,
+      volume: volume,
+      manga: manga,
+    );
+    // Chapters alone: 7.5 neither makes nor closes a gap, and nothing is
+    // named before the first or after the last.
+    for (final n in ['2', '3', '6', '7.5', '10', '11']) {
+      await comic('Sun', number: n);
+    }
+    // Volumes and chapters: the volumes name their gaps, the chapters none.
+    for (final v in ['1', '4']) {
+      await comic('Moon', volume: v);
+    }
+    for (final n in ['1', '9']) {
+      await comic('Moon', number: n);
+    }
+    // Every other chapter missing: eight ranges named, all ten counted.
+    for (var n = 1; n <= 21; n += 2) {
+      await comic('Star', number: '$n');
+    }
+    // An ordinary series names none.
+    for (final n in ['1', '5']) {
+      await comic('Field', number: n, manga: null);
+    }
+    final ids = {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+    };
+    Future<Map<SeriesUnit, (String, int, bool)>> gaps(
+      String name, {
+      int offset = 0,
+    }) async => {
+      for (final MapEntry(:key, :value) in (await shelf.page(
+        sources: [],
+        seriesId: ids[name],
+        offset: offset,
+        limit: 3,
+      )).seriesGaps.entries)
+        key: (
+          value.ranges.map((r) => '${r.$1}-${r.$2}').join(' '),
+          value.missing.toInt(),
+          value.truncated,
+        ),
+    };
+
+    expect(await gaps('Sun'), {SeriesUnit.chapter: ('4-5 7-9', 5, false)});
+    expect(await gaps('Moon'), {SeriesUnit.volume: ('2-3', 2, false)});
+    expect(await gaps('Star'), {
+      SeriesUnit.chapter: (
+        [for (var n = 2; n <= 16; n += 2) '$n-$n'].join(' '),
+        10,
+        true,
+      ),
+    });
+    expect(await gaps('Field'), isEmpty);
+    // Named once, on the series' first page.
+    expect(await gaps('Sun', offset: 3), isEmpty);
+
+    // A volume without a whole number still keeps chapter gaps unnamed.
+    await comic('Comet', volume: 'Annual');
+    for (final n in ['1', '3']) {
+      await comic('Comet', number: n);
+    }
+    // Positions are read exactly, at any size, and never rounded.
+    for (final n in ['01', '2.0000000000000001', '3']) {
+      await comic('Exact', number: n);
+    }
+    for (final n in ['999999999', '1000000001']) {
+      await comic('Large', number: n);
+    }
+    final more = {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+    };
+    ids.addAll(more);
+    expect(await gaps('Comet'), isEmpty);
+    expect(await gaps('Exact'), {SeriesUnit.chapter: ('2-2', 1, false)});
+    expect(await gaps('Large'), {
+      SeriesUnit.chapter: ('1000000000-1000000000', 1, false),
+    });
+
+    // Every spelling of zero is the same number.
+    final zeros = ['0', '0.00', '.0', '+.00', '-0.0'];
+    for (final (i, zero) in zeros.indexed) {
+      for (final n in [zero, '2']) {
+        await comic('Zero $i', number: n);
+      }
+    }
+    // A search narrows what is shown, not what is in the library: chapters
+    // 1 and 3 match, 2 does not, and no gap is named.
+    for (final (n, word) in [('1', 'tide'), ('2', 'calm'), ('3', 'tide')]) {
+      await book(
+        title: 'Filter $word $n',
+        format: 'cbz',
+        edition: null,
+        comicSeries: 'Filter',
+        comicNumber: n,
+        manga: true,
+      );
+    }
+    ids.addAll({
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+    });
+    for (var i = 0; i < zeros.length; i++) {
+      expect(await gaps('Zero $i'), {
+        SeriesUnit.chapter: ('1-1', 1, false),
+      }, reason: zeros[i]);
+    }
+    final searched = await shelf.page(
+      sources: [],
+      seriesId: ids['Filter'],
+      query: 'tide',
+    );
+    expect(searched.editions, hasLength(2));
+    expect(searched.seriesGaps, isEmpty);
+  });
+
   group('corrected series move onto the Manga reading of Volume', () {
     // Files read before Manga was kept, each Volume a run, as the upgrade
     // to schema 30 records them; marking them Manga yes is what the backfill

@@ -75,6 +75,24 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesOtherShelf => 'その他';
 
   @override
+  String librarySeriesMissingVolumes(String ranges) {
+    return '欠けている巻：$ranges';
+  }
+
+  @override
+  String librarySeriesMissingChapters(String ranges) {
+    return '欠けている話：$ranges';
+  }
+
+  @override
+  String librarySeriesMissingMore(String ranges, String count) {
+    return '$rangesほか$count件';
+  }
+
+  @override
+  String get librarySeriesMissingSeparator => '、';
+
+  @override
   String get librarySelectAction => '選択';
 
   @override
