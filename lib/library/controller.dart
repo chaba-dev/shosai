@@ -11,7 +11,9 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,
+        SeriesGaps,
         SeriesChoice,
+        SeriesNaming,
         SeriesCorrections,
         SeriesFiles,
         seriesFilesOf,
@@ -57,6 +59,7 @@ class LibraryController implements Listenable {
     this._pickEdition,
     this._groupEdition,
     this._pickSeries,
+    this._nameSeries,
     this._manageConnections,
     this._confirmAdult = _declineAdult,
     this._retryProviderCleanup = _ignoreProviderCleanupRetry,
@@ -97,6 +100,7 @@ class LibraryController implements Listenable {
   final LibraryEditionPicker? _pickEdition;
   final LibraryEditionGrouper? _groupEdition;
   final LibrarySeriesPicker? _pickSeries;
+  final LibrarySeriesNamer? _nameSeries;
   final LibraryConnectionsManager? _manageConnections;
   final LibraryProviderCleanupRetrier _retryProviderCleanup;
   final LibraryImportAdapterCanceller _cancelImportAdapter;
@@ -350,6 +354,9 @@ class LibraryController implements Listenable {
             if (_failedSeriesDecision case final decision?) {
               dispatch(decision);
             } else {
+              // Nothing to repeat: the reader decides again on the shelf as
+              // it is now.
+              _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
               _load();
             }
         }
@@ -568,14 +575,35 @@ class LibraryController implements Listenable {
           message,
           (editions) => editions.useSourceMetadata(series.id),
         );
+      case LibrarySeriesRenameRequested(:final series):
+        _renameSeries(series);
+      case LibrarySeriesRenamed(:final series, :final name, :final naming):
+        _renameSeries(series, name: name, naming: naming);
+      case LibrarySeriesNameCleared(:final series):
+        _decideSeries(
+          message,
+          (editions) async => editions.clearSeriesName(
+            series.id,
+            series.parts,
+            sourceLocations: _bridge is LibraryFoldersHost
+                ? await (_bridge as LibraryFoldersHost).folders
+                      .sourceLocations()
+                : const [],
+          ),
+        );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
         // A superseded decision only releases its effect.
         if (!_ownsAdapter(message.revision)) {
           dispatch(const _LibraryEffectFinished());
           break;
         }
-        // The alert's Retry repeats the failed decision itself.
-        _failedSeriesDecision = error == null ? null : decision;
+        // The alert's Retry repeats the failed decision itself. A cleared
+        // name is decided again on the series as it is now, so its Retry
+        // reloads it.
+        _failedSeriesDecision =
+            error == null || decision is LibrarySeriesNameCleared
+            ? null
+            : decision;
         _emit(
           _model.copyWith(
             error: error,
@@ -873,8 +901,23 @@ class LibraryController implements Listenable {
             _stalledAppendOffset = _model.shelfLength;
           }
           _invalidateSourceCovers(message.sourceFiles);
+          // The open series' header follows the core, as another series
+          // joining it or a name given to it changes what it shows.
+          final current = message.activeSeries;
+          // An open series the shelf no longer shows, one that joined
+          // another or that Hide 18+ hides, returns to All books.
+          final gone =
+              message.editions != null &&
+              !message.cached &&
+              !message.append &&
+              _model.activeSeries != null &&
+              current?.id != _model.activeSeries?.id;
           _emit(
             _model.copyWith(
+              activeSeries:
+                  current != null && current.id == _model.activeSeries?.id
+                  ? current
+                  : _model.activeSeries,
               books: List.unmodifiable(
                 message.append
                     ? [
@@ -907,6 +950,9 @@ class LibraryController implements Listenable {
                 if (message.append) ..._model.chapterUnits,
                 ...message.chapterUnits,
               }),
+              seriesGaps: message.append
+                  ? _model.seriesGaps
+                  : message.seriesGaps,
               seriesCandidates: message.append
                   ? _model.seriesCandidates
                   : _stableCandidates(
@@ -953,7 +999,10 @@ class LibraryController implements Listenable {
           }
           // A series page a decision emptied returns to All books; its
           // count ignores the filter.
-          if (!message.cached && !message.append && _leaveEmptySeries) {
+          if (gone) {
+            _leaveEmptySeries = false;
+            _showSeries(null);
+          } else if (!message.cached && !message.append && _leaveEmptySeries) {
             _leaveEmptySeries = false;
             if (_model.activeSeries != null && message.page.bookCount == 0) {
               _showSeries(null);
@@ -1578,10 +1627,12 @@ class LibraryController implements Listenable {
           final series = <String, SeriesSummary>{};
           final chapterPositions = <String, String>{};
           final chapterUnits = <String, SeriesUnit>{};
+          var seriesGaps = const <SeriesUnit, SeriesGaps>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
           var listings = const <String, int>{};
           var appendPage = append;
+          SeriesSummary? currentSeries;
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
             late EditionPage grouped;
@@ -1621,7 +1672,9 @@ class LibraryController implements Listenable {
                 listings = attemptListings;
                 if (pageOffset + editions.length == 0) {
                   seriesCandidates = grouped.seriesCandidates;
+                  seriesGaps = grouped.seriesGaps;
                 }
+                currentSeries = grouped.activeSeries;
                 editions.addAll(grouped.editions);
                 series.addAll(grouped.series);
                 chapterPositions.addAll(grouped.chapterPositions);
@@ -1693,12 +1746,14 @@ class LibraryController implements Listenable {
               series: series,
               chapterPositions: chapterPositions,
               chapterUnits: chapterUnits,
+              seriesGaps: seriesGaps,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
               listings: listings,
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,
               sourcesRequireReconnect: sourcesRequireReconnect,
+              activeSeries: currentSeries,
             ),
           );
           // The stable merge reorders these rows without changing which are
@@ -1943,6 +1998,7 @@ class LibraryController implements Listenable {
         series: const {},
         chapterPositions: const {},
         chapterUnits: const {},
+        seriesGaps: const {},
         continueReading: null,
         bookCount: null,
         hasMore: false,
@@ -2144,9 +2200,13 @@ class LibraryController implements Listenable {
     return keys.toList();
   }
 
-  String _seriesError(Object failure) =>
+  /// A conflict about [decision]'s series itself, as a cleared name's,
+  /// says the series changed; any other says the chosen books did.
+  String _seriesError(Object failure, [LibraryMessage? decision]) =>
       failure is CoreException && failure.kind == CoreErrorKind.conflict
-      ? _localizations().librarySeriesFilesChanged
+      ? decision is LibrarySeriesNameCleared
+            ? _localizations().librarySeriesChanged
+            : _localizations().librarySeriesFilesChanged
       : safeError(failure, _localizations());
 
   /// Lists series for the open picker; only the latest search reports.
@@ -2170,6 +2230,64 @@ class LibraryController implements Listenable {
         error = safeError(failure, _localizations());
       }
       dispatch(_LibrarySeriesChoicesLoaded(revision, query, choices, error));
+    }());
+  }
+
+  /// Asks for [series]' name, offering the names its parts carry, then
+  /// records it as [LibrarySeriesRenamed], which a Retry repeats. A [name]
+  /// already given is written against [naming], the parts the reader saw;
+  /// when the series changed since, the reader is asked again with its
+  /// names as they are now.
+  void _renameSeries(
+    SeriesSummary series, {
+    String? name,
+    SeriesNaming? naming,
+  }) {
+    final host = _bridge;
+    final nameSeries = _nameSeries;
+    if (_closing ||
+        _model.busy ||
+        nameSeries == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    unawaited(() async {
+      LibraryMessage decision = LibrarySeriesRenameRequested(series);
+      String? error;
+      try {
+        var (pending, target) = (name, naming);
+        while (true) {
+          if (pending == null || target == null) {
+            target = await editions.seriesNaming(
+              series.id,
+              sourceLocations: host is LibraryFoldersHost
+                  ? await (host as LibraryFoldersHost).folders.sourceLocations()
+                  : const [],
+            );
+            pending = _ownsAdapter(revision)
+                ? await nameSeries(target.name, target.offers)
+                : null;
+            if (pending == null || !_ownsAdapter(revision)) {
+              dispatch(const _LibraryEffectFinished());
+              return;
+            }
+          }
+          decision = LibrarySeriesRenamed(series, pending, target);
+          try {
+            await editions.renameSeries(target, pending);
+            break;
+          } on CoreException catch (failure) {
+            if (failure.kind != CoreErrorKind.conflict) rethrow;
+            pending = null;
+          }
+        }
+      } catch (failure) {
+        error = _seriesError(failure);
+      }
+      dispatch(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());
   }
 
@@ -2204,7 +2322,7 @@ class LibraryController implements Listenable {
           finish(const _LibraryEffectFinished());
           return;
         }
-        error = _seriesError(failure);
+        error = _seriesError(failure, decision);
       }
       finish(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());

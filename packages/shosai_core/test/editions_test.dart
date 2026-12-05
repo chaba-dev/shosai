@@ -128,6 +128,12 @@ void main() {
     );
     expect(chapters.chapterPositions.values, ['1']);
     expect(chapters.bookCount, 1);
+    // The open series' summary is hidden with it.
+    expect(chapters.activeSeries, isNull);
+    expect(
+      (await shelf.page(sources: [], seriesId: mixed)).activeSeries?.name,
+      'Mixed',
+    );
     // A creator-less candidate with an adult chapter is not offered either.
     for (final (issue, genres) in [
       ('1', null),
@@ -801,6 +807,144 @@ void main() {
     },
   );
 
+  test('each shelf of a manga series names its own gaps', () async {
+    Future<void> comic(
+      String series, {
+      String? number,
+      String? volume,
+      bool? manga = true,
+    }) => book(
+      title: '$series ${volume ?? number}',
+      format: 'cbz',
+      edition: null,
+      comicSeries: series,
+      comicNumber: number,
+      volume: volume,
+      manga: manga,
+    );
+    // Chapters alone: 7.5 neither makes nor closes a gap, and nothing is
+    // named before the first or after the last.
+    for (final n in ['2', '3', '6', '7.5', '10', '11']) {
+      await comic('Sun', number: n);
+    }
+    // Volumes and chapters: the volumes name their gaps, the chapters none.
+    for (final v in ['1', '4']) {
+      await comic('Moon', volume: v);
+    }
+    for (final n in ['1', '9']) {
+      await comic('Moon', number: n);
+    }
+    // Every other chapter missing: eight ranges named, all ten counted.
+    for (var n = 1; n <= 21; n += 2) {
+      await comic('Star', number: '$n');
+    }
+    // An ordinary series names none.
+    for (final n in ['1', '5']) {
+      await comic('Field', number: n, manga: null);
+    }
+    final ids = {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+    };
+    Future<Map<SeriesUnit, (String, int, bool)>> gaps(
+      String name, {
+      int offset = 0,
+    }) async => {
+      for (final MapEntry(:key, :value) in (await shelf.page(
+        sources: [],
+        seriesId: ids[name],
+        offset: offset,
+        limit: 3,
+      )).seriesGaps.entries)
+        key: (
+          value.ranges.map((r) => '${r.$1}-${r.$2}').join(' '),
+          value.missing.toInt(),
+          value.truncated,
+        ),
+    };
+
+    expect(await gaps('Sun'), {SeriesUnit.chapter: ('4-5 7-9', 5, false)});
+    expect(await gaps('Moon'), {SeriesUnit.volume: ('2-3', 2, false)});
+    expect(await gaps('Star'), {
+      SeriesUnit.chapter: (
+        [for (var n = 2; n <= 16; n += 2) '$n-$n'].join(' '),
+        10,
+        true,
+      ),
+    });
+    expect(await gaps('Field'), isEmpty);
+    // Named once, on the series' first page.
+    expect(await gaps('Sun', offset: 3), isEmpty);
+
+    // A volume without a whole number still keeps chapter gaps unnamed.
+    await comic('Comet', volume: 'Annual');
+    for (final n in ['1', '3']) {
+      await comic('Comet', number: n);
+    }
+    // Positions are read exactly, at any size, and never rounded.
+    for (final n in ['01', '2.0000000000000001', '3']) {
+      await comic('Exact', number: n);
+    }
+    for (final n in ['999999999', '1000000001']) {
+      await comic('Large', number: n);
+    }
+    final more = {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+    };
+    ids.addAll(more);
+    expect(await gaps('Comet'), isEmpty);
+    expect(await gaps('Exact'), {SeriesUnit.chapter: ('2-2', 1, false)});
+    expect(await gaps('Large'), {
+      SeriesUnit.chapter: ('1000000000-1000000000', 1, false),
+    });
+
+    // Every spelling of zero is the same number.
+    final zeros = ['0', '0.00', '.0', '+.00', '-0.0'];
+    for (final (i, zero) in zeros.indexed) {
+      for (final n in [zero, '2']) {
+        await comic('Zero $i', number: n);
+      }
+    }
+    // A search narrows what is shown, not what is in the library: chapters
+    // 1 and 3 match, 2 does not, and no gap is named.
+    for (final (n, word) in [('1', 'tide'), ('2', 'calm'), ('3', 'tide')]) {
+      await book(
+        title: 'Filter $word $n',
+        format: 'cbz',
+        edition: null,
+        comicSeries: 'Filter',
+        comicNumber: n,
+        manga: true,
+      );
+    }
+    ids.addAll({
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+    });
+    for (var i = 0; i < zeros.length; i++) {
+      expect(await gaps('Zero $i'), {
+        SeriesUnit.chapter: ('1-1', 1, false),
+      }, reason: zeros[i]);
+    }
+    final searched = await shelf.page(
+      sources: [],
+      seriesId: ids['Filter'],
+      query: 'tide',
+    );
+    expect(searched.editions, hasLength(2));
+    expect(searched.seriesGaps, isEmpty);
+  });
+
   group('corrected series move onto the Manga reading of Volume', () {
     // Files read before Manga was kept, each Volume a run, as the upgrade
     // to schema 30 records them; marking them Manga yes is what the backfill
@@ -1278,6 +1422,135 @@ void main() {
       );
       await sayManga(volumes);
       expect(await cards(), {'Star': (6, true)});
+    });
+
+    group('naming', () {
+      // Volume 1 of Star, merged into the reader's series Mine, and two
+      // chapters of Star: once the volumes say Manga yes, Mine joins Star.
+      late List<Book> volumes;
+      late String mine;
+      late String other;
+      late Book chapter;
+      Future<SeriesSummary> seriesOfBook(Book b) async =>
+          (await shelf.seriesOf(await editionOf(b)))!;
+      setUp(() async {
+        volumes = [
+          await comic('Star v1', volume: '1'),
+          await comic('Star v1 b', volume: '1'),
+        ];
+        chapter = await comic('Star 1', number: '1');
+        await comic('Star 2', number: '2');
+        final kept = await book(title: 'Other');
+        other = await editionOf(kept);
+        mine = await shelf.createSeries('Mine', [
+          contentEditionKey(kept.contentHash),
+        ]);
+        await shelf.aliasSeries((await seriesOfBook(volumes[0])).id, mine);
+      });
+
+      test('a name given before the move is kept and offered, and shows '
+          'again after the undo', () async {
+        // The reader names the chapters' ComicInfo series Ours.
+        final chapters = (await seriesOfBook(chapter)).id;
+        await shelf.renameSeries(await shelf.seriesNaming(chapters), 'Ours');
+        expect((await seriesOfBook(chapter)).name, 'Ours');
+        final early = await shelf.seriesNaming(mine);
+        await sayManga(volumes);
+        final joined = await seriesOfBook(volumes[0]);
+        expect((joined.name, joined.moved), ('Star', true));
+        expect((await shelf.seriesOf(other))!.id, joined.id);
+        expect((await shelf.seriesNaming(joined.id)).offers, ['Mine', 'Ours']);
+        // Mine is now a part the joined series shows as another: a name
+        // typed for it as it was is refused, and it is named no more.
+        await expectLater(
+          shelf.renameSeries(early, 'North'),
+          throwsCoreError(CoreErrorKind.conflict),
+        );
+        await expectLater(
+          shelf.seriesNaming(mine),
+          throwsCoreError(CoreErrorKind.notFound),
+        );
+        expect((await seriesOfBook(volumes[0])).name, 'Star');
+        await shelf.useSourceMetadata(joined.id);
+        expect((await shelf.seriesOf(other))!.name, 'Mine');
+        final restored = await seriesOfBook(chapter);
+        expect((restored.name, restored.named), ('Ours', true));
+        // Clearing the name changes only the name.
+        await shelf.clearSeriesName(restored.id, restored.parts);
+        expect((await seriesOfBook(chapter)).name, 'Star');
+        expect((await shelf.seriesOf(other))!.name, 'Mine');
+        // Volume 1 is where its assertion names now, with the chapters.
+        expect(await cards(), {'Star': (4, false)});
+      });
+
+      test('a name given after the move shows until another series joins, '
+          'and stays on each part after the undo', () async {
+        final second = [
+          await comic('Star v2', volume: '2'),
+          await comic('Star v2 b', volume: '2'),
+        ];
+        final another = await book(title: 'Another');
+        final theirs = await shelf.createSeries('Theirs', [
+          contentEditionKey(another.contentHash),
+        ]);
+        await shelf.aliasSeries((await seriesOfBook(second[0])).id, theirs);
+        await sayManga(volumes);
+        final joined = (await seriesOfBook(volumes[0])).id;
+        final naming = await shelf.seriesNaming(joined);
+        // A file joining one of its parts leaves the series as named.
+        await comic('Star 3', number: '3');
+        await shelf.renameSeries(naming, ' North ');
+        final named = await seriesOfBook(volumes[0]);
+        expect((named.name, named.named), ('North', true));
+        expect((await shelf.seriesNaming(joined)).offers, isEmpty);
+        expect(
+          [for (final c in await shelf.seriesChoices(query: 'nort')) c.id],
+          [joined],
+        );
+        // Theirs joins later: North was not given to the series as it is,
+        // and a name typed for the series as it was is refused.
+        final stale = await shelf.seriesNaming(joined);
+        final before = await seriesOfBook(volumes[0]);
+        await sayManga(second);
+        // Clearing the name of the series as it was is refused, with no
+        // read between the change and the clear.
+        await expectLater(
+          shelf.clearSeriesName(before.id, before.parts),
+          throwsCoreError(CoreErrorKind.conflict),
+        );
+        await expectLater(
+          shelf.renameSeries(stale, 'South'),
+          throwsCoreError(CoreErrorKind.conflict),
+        );
+        expect((await seriesOfBook(second[0])).id, joined);
+        expect((await seriesOfBook(volumes[0])).name, 'Star');
+        expect((await shelf.seriesNaming(joined)).offers, ['North', 'Theirs']);
+        await shelf.useSourceMetadata(joined);
+        // Every part named North keeps it; Theirs was not one of them.
+        expect((await shelf.seriesOf(other))!.name, 'North');
+        expect((await seriesOfBook(volumes[0])).name, 'North');
+        expect((await seriesOfBook(another)).name, 'Theirs');
+      });
+    });
+
+    test('a move a name alone made stays when the name is cleared', () async {
+      // Volume 1 in two files, only one of them read again with Manga yes,
+      // and a chapter. Naming the run is its only correction.
+      final reread = await comic('Star v1', volume: '1');
+      final unread = await comic('Star v1 b', volume: '1');
+      final chapter = await comic('Star 1', number: '1');
+      final run = (await shelf.seriesOf(await editionOf(reread)))!.id;
+      await shelf.renameSeries(await shelf.seriesNaming(run), 'North');
+      await sayManga([reread]);
+      final joined = (await shelf.seriesOf(await editionOf(unread)))!;
+      expect((joined.memberCount, joined.moved), (3, true));
+      expect((await shelf.seriesOf(await editionOf(chapter)))!.id, joined.id);
+      await shelf.clearSeriesName(joined.id, joined.parts);
+      final cleared = (await shelf.seriesOf(await editionOf(unread)))!;
+      expect(
+        (cleared.id, cleared.memberCount, cleared.moved, cleared.named),
+        (joined.id, 3, true, false),
+      );
     });
   });
 

@@ -102,3 +102,11 @@ final class SeriesPickerRequest {
 typedef LibrarySeriesPicker = Future<SeriesPick?> Function(
   SeriesPickerRequest request,
 );
+
+/// Asks the reader for a series' name, starting from [current] and offering
+/// [offers], the names its parts carry that it does not show. Null when the
+/// reader cancels.
+typedef LibrarySeriesNamer = Future<String?> Function(
+  String current,
+  List<String> offers,
+);

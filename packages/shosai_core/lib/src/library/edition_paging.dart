@@ -79,6 +79,58 @@ void _reconcilePages(
   }
 }
 
+/// The gaps each shelf of a manga series names (RFD 24), from its volume
+/// and chapter members' unit, position and sort key: the whole numbers
+/// missing between the numbered members of each unit, none among the
+/// chapters when the series has volumes, numbered or not. A position that
+/// is not exactly a whole number, such as 1.5, is a member but neither makes
+/// nor closes a gap. Positions are read digit by digit, never rounded.
+Map<SeriesUnit, SeriesGaps> _seriesGaps(Iterable<Row> rows) {
+  final numbers = <SeriesUnit, Set<BigInt>>{};
+  final units = <SeriesUnit>{};
+  for (final row in rows) {
+    final unit = SeriesUnit.values.byName(row['unit'] as String);
+    units.add(unit);
+    if (row['position_key'] == null) continue;
+    if (_wholePosition(row['position'] as String) case final value?) {
+      (numbers[unit] ??= {}).add(value);
+    }
+  }
+  final gaps = <SeriesUnit, SeriesGaps>{};
+  for (final MapEntry(key: unit, value: present) in numbers.entries) {
+    if (unit == SeriesUnit.chapter && units.contains(SeriesUnit.volume)) {
+      continue;
+    }
+    final sorted = present.toList()..sort();
+    final ranges = <(BigInt, BigInt)>[];
+    var missing = BigInt.zero;
+    for (var i = 1; i < sorted.length; i++) {
+      final between = sorted[i] - sorted[i - 1] - BigInt.one;
+      if (between <= BigInt.zero) continue;
+      missing += between;
+      if (ranges.length < seriesGapRanges) {
+        ranges.add((sorted[i - 1] + BigInt.one, sorted[i] - BigInt.one));
+      }
+    }
+    if (missing > BigInt.zero) {
+      gaps[unit] = SeriesGaps(List.unmodifiable(ranges), missing);
+    }
+  }
+  return gaps;
+}
+
+/// The non-negative whole number [raw] is, read by the grammar of the sort
+/// key ([_decimalKey]), so every spelling of one value gives one number:
+/// `0`, `.0`, `+.00` and `-0.0` are all zero. Null for a fraction or a
+/// negative number.
+BigInt? _wholePosition(String raw) {
+  final match = _decimal.firstMatch(raw.trim());
+  if (match == null || (match[2]!.isEmpty && match[3] == null)) return null;
+  if ((match[3] ?? '').replaceAll('0', '').isNotEmpty) return null;
+  final value = BigInt.parse(match[2]!.isEmpty ? '0' : match[2]!);
+  return match[1] == '-' && value != BigInt.zero ? null : value;
+}
+
 // An edition is adult when any of its files, opened or not, maps to adult
 // through its own genre metadata (each file's publication is element 8).
 // Series tables carry no payload, so every shelf filters by edition id. A
@@ -124,8 +176,10 @@ const _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
         SELECT coalesce(a.target, e.identity) FROM series_evidence e
         LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?) > 0
         UNION SELECT id FROM series_names WHERE instr(search_name, ?) > 0
+        UNION SELECT series_id FROM series_given_names
+          WHERE instr(search_name, ?) > 0
       )))''';
-    arguments.addAll([needle, needle, needle]);
+    arguments.addAll([needle, needle, needle, needle]);
   }
   return (conditions: conditions, arguments: arguments, folds: folds);
 }
@@ -185,7 +239,8 @@ EditionPage _indexedPage(
           OR s.id GLOB 'manual:*')
           AND s.id NOT IN (SELECT target FROM series_aliases) AS accepted,
         s.id IN (SELECT series_id FROM series_parts) AS moved,
-        ${_runsMergedSql.replaceAll('n.id', 's.id')} AS runs_merged
+        ${_runsMergedSql.replaceAll('n.id', 's.id')} AS runs_merged,
+        ${_namedSql.replaceAll('n.id', 's.id')} AS named
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
       ORDER BY v.${order.replaceAll(', ', ', v.')}''',
@@ -208,6 +263,7 @@ EditionPage _indexedPage(
         accepted: row['accepted'] == 1,
         moved: row['moved'] == 1,
         runsMerged: row['runs_merged'] == 1,
+        named: row['named'] == 1,
       );
     } else {
       // A card shows its representative only; possible matches are looked up
@@ -228,6 +284,27 @@ EditionPage _indexedPage(
     series: Map.unmodifiable(summaries),
     chapterPositions: Map.unmodifiable(positions),
     chapterUnits: Map.unmodifiable(units),
+    // Gaps are numbers not in the library, so a search or format filter,
+    // which narrows what is shown, names none; only hidden adult books are
+    // left out, as their shelf is.
+    seriesGaps:
+        seriesId != null &&
+            offset == 0 &&
+            units.isNotEmpty &&
+            _normalized(query).isEmpty &&
+            format == null
+        ? Map.unmodifiable(
+            _seriesGaps(
+              db.select(
+                '''SELECT c.unit, c.position, c.position_key
+                FROM series_chapters c JOIN edition_pages p ON p.id = c.edition_id
+                WHERE c.series_id = ? AND c.unit IN ('volume', 'chapter')
+                  ${conditions.isEmpty ? '' : 'AND ${conditions.join(' AND ')}'}''',
+                [seriesId, ...arguments],
+              ),
+            ),
+          )
+        : const {},
     seriesCandidates: folds && seriesId == null && offset == 0
         ? List.unmodifiable(
             _seriesCandidates(
@@ -239,6 +316,9 @@ EditionPage _indexedPage(
         : const [],
     hasMore: rows.length > limit,
     listings: Map.unmodifiable(_seriesListings(db)),
+    activeSeries: seriesId == null
+        ? null
+        : _seriesSummary(db, 'SELECT ?1', seriesId, hideAdult: hideAdult),
     snapshot: db
         .select('SELECT generation FROM edition_page_state')
         .single

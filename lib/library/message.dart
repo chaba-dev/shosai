@@ -23,6 +23,28 @@ final class LibrarySeriesSourceRestored extends LibraryMessage {
   final SeriesSummary series;
 }
 
+/// The reader asks to name a series: one they made or named, or one that
+/// moved (RFD 24). The namer offers the names its parts carry.
+final class LibrarySeriesRenameRequested extends LibraryMessage {
+  const LibrarySeriesRenameRequested(this.series);
+  final SeriesSummary series;
+}
+
+/// The reader named [series] [name] as [naming] showed it; the decision its
+/// Retry repeats, against the same parts.
+final class LibrarySeriesRenamed extends LibraryMessage {
+  const LibrarySeriesRenamed(this.series, this.name, this.naming);
+  final SeriesSummary series;
+  final String name;
+  final SeriesNaming naming;
+}
+
+/// The reader clears the name they gave [series] (RFD 24).
+final class LibrarySeriesNameCleared extends LibraryMessage {
+  const LibrarySeriesNameCleared(this.series);
+  final SeriesSummary series;
+}
+
 /// The reader undoes an accepted series; its books return to the shelf.
 final class LibrarySeriesUngrouped extends LibraryMessage {
   const LibrarySeriesUngrouped(this.series);
@@ -330,12 +352,14 @@ final class _LibraryLoaded extends LibraryMessage {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.editionSnapshot,
     this.listings = const {},
     this.discoveryError,
     this.sourceWarning,
     this.sourcesRequireReconnect = false,
+    this.activeSeries,
   });
   final int revision;
   final FlutterLibraryPage page;
@@ -351,12 +375,18 @@ final class _LibraryLoaded extends LibraryMessage {
   final Map<String, SeriesSummary> series;
   final Map<String, String> chapterPositions;
   final Map<String, SeriesUnit> chapterUnits;
+
+  /// The gaps each shelf of the open manga series names, from its first page.
+  final Map<SeriesUnit, SeriesGaps> seriesGaps;
   final List<SeriesCandidate> seriesCandidates;
   final String? editionSnapshot;
   final Map<String, int> listings;
   final String? discoveryError;
   final String? sourceWarning;
   final bool sourcesRequireReconnect;
+
+  /// The open series as the core names it now, on its page.
+  final SeriesSummary? activeSeries;
 }
 
 final class _LibraryProvisional extends LibraryMessage {

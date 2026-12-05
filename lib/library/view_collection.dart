@@ -266,6 +266,53 @@ List<(SeriesUnit?, List<Object>)> _unitShelves(
 /// A heading over one unit's shelf in a manga series: `ed-section` at the
 /// size of a card title's group, with a `line` rule to the right edge, as
 /// the section head above the shelf.
+///
+/// The gaps a shelf of the open manga series names (RFD 24): the shelf
+/// [unit]'s, or for a series shown on one shelf without a heading, the one
+/// shelf's. Null when it names none.
+(SeriesUnit, SeriesGaps)? _shelfGaps(LibraryModel model, SeriesUnit? unit) {
+  if (model.activeSeries == null) return null;
+  if (unit != null) {
+    final gaps = model.seriesGaps[unit];
+    return gaps == null ? null : (unit, gaps);
+  }
+  // One unheaded shelf names the gaps of its own unit only.
+  if (model.seriesGaps.length != 1) return null;
+  final MapEntry(key: only, value: gaps) = model.seriesGaps.entries.single;
+  return model.chapterUnits.values.contains(only) ? (only, gaps) : null;
+}
+
+/// The muted line under a shelf naming its gaps, such as _Missing chapters:
+/// 4–5, 9 and 3 more_.
+class _ShelfGaps extends StatelessWidget {
+  const _ShelfGaps(this.unit, this.gaps);
+
+  final SeriesUnit unit;
+  final SeriesGaps gaps;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final ranges = [
+      for (final (first, last) in gaps.ranges)
+        first == last ? '$first' : '$first\u2013$last',
+    ].join(l10n.librarySeriesMissingSeparator);
+    final list = gaps.truncated
+        ? l10n.librarySeriesMissingMore(ranges, '${gaps.missing - gaps.named}')
+        : ranges;
+    return Text(
+      key: ValueKey('library-series-gaps-${unit.name}'),
+      unit == SeriesUnit.volume
+          ? l10n.librarySeriesMissingVolumes(list)
+          : l10n.librarySeriesMissingChapters(list),
+      style: shellInterfaceStyle(
+        13,
+        18,
+      ).copyWith(color: ShellPalette.of(context).inkMuted),
+    );
+  }
+}
+
 class _UnitShelfHeading extends StatelessWidget {
   const _UnitShelfHeading(this.unit);
 
@@ -1376,14 +1423,25 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     widget.model,
                     items,
                   ).indexed) ...[
-                    if (unit != null)
+                    if (unit != null || _shelfGaps(widget.model, unit) != null)
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: EdgeInsets.only(
                             top: index == 0 ? 0 : spacing,
                             bottom: spacing / 2,
                           ),
-                          child: _UnitShelfHeading(unit),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 4,
+                            children: [
+                              if (unit != null) _UnitShelfHeading(unit),
+                              if (_shelfGaps(widget.model, unit) case (
+                                final gapUnit,
+                                final gaps,
+                              ))
+                                _ShelfGaps(gapUnit, gaps),
+                            ],
+                          ),
                         ),
                       ),
                     if (widget.model.layout == FlutterLibraryLayout.list) ...[
