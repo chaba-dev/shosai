@@ -230,6 +230,7 @@ All notable changes to this project will be documented in this file.
 - *(build)* Reserve Amp workload identity for orbs (#456)
 - *(sync)* Match merged relay device contract (#459)
 - *(sync)* Warn only beyond five minutes of clock skew (#460)
+- *(library)* Keep a long series name whole on a phone (#465)
 
 ### 🚜 Refactor
 
