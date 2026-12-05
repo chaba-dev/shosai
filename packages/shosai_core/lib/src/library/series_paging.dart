@@ -475,20 +475,29 @@ extension SeriesCorrections on LibraryEditions {
   /// Refused with a conflict when the series no longer has those parts. A
   /// move, a merge and every other correction stand, and a series named
   /// before stays one the reader corrected, so it keeps what it gained.
-  Future<void> clearSeriesName(String seriesId, List<String> parts) =>
-      _store.transaction((db) {
-        _reconcileSeries(db);
-        db.execute(
-          '''UPDATE series_given_names SET name = NULL, search_name = NULL
+  /// [sourceLocations] are the shelf's, as [LibraryEditions.page] takes
+  /// them, so files changed since it was shown count.
+  Future<void> clearSeriesName(
+    String seriesId,
+    List<String> parts, {
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      db.execute(
+        '''UPDATE series_given_names SET name = NULL, search_name = NULL
           WHERE name IS NOT NULL
             AND series_id IN (SELECT value FROM json_each(?))''',
-          [jsonEncode(_shownAs(db, seriesId, parts))],
-        );
-        if (db.updatedRows == 0) {
-          throw const CoreException.notFound('Series not found.');
-        }
-        db.execute('UPDATE edition_page_state SET generation = generation + 1');
-      });
+        [jsonEncode(_shownAs(db, seriesId, parts))],
+      );
+      if (db.updatedRows == 0) {
+        throw const CoreException.notFound('Series not found.');
+      }
+      db.execute('UPDATE edition_page_state SET generation = generation + 1');
+    });
+  }
 
   /// Take [files], from [seriesFiles], out of [seriesId]. Books placed there
   /// return to the series their metadata names, if any; books whose metadata

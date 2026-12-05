@@ -1374,17 +1374,18 @@ void main() {
         final stale = await shelf.seriesNaming(joined);
         final before = await seriesOfBook(volumes[0]);
         await sayManga(second);
+        // Clearing the name of the series as it was is refused, with no
+        // read between the change and the clear.
+        await expectLater(
+          shelf.clearSeriesName(before.id, before.parts),
+          throwsCoreError(CoreErrorKind.conflict),
+        );
         await expectLater(
           shelf.renameSeries(stale, 'South'),
           throwsCoreError(CoreErrorKind.conflict),
         );
         expect((await seriesOfBook(second[0])).id, joined);
         expect((await seriesOfBook(volumes[0])).name, 'Star');
-        // Clearing the name of the series as it was is refused too.
-        await expectLater(
-          shelf.clearSeriesName(before.id, before.parts),
-          throwsCoreError(CoreErrorKind.conflict),
-        );
         expect((await shelf.seriesNaming(joined)).offers, ['North', 'Theirs']);
         await shelf.useSourceMetadata(joined);
         // Every part named North keeps it; Theirs was not one of them.

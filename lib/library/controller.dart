@@ -581,7 +581,14 @@ class LibraryController implements Listenable {
       case LibrarySeriesNameCleared(:final series):
         _decideSeries(
           message,
-          (editions) => editions.clearSeriesName(series.id, series.parts),
+          (editions) async => editions.clearSeriesName(
+            series.id,
+            series.parts,
+            sourceLocations: _bridge is LibraryFoldersHost
+                ? await (_bridge as LibraryFoldersHost).folders
+                      .sourceLocations()
+                : const [],
+          ),
         );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
         // A superseded decision only releases its effect.
