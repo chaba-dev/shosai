@@ -252,10 +252,18 @@ void main() {
           // A blank slot would preserve the partner but hide the damage.
           final rgba = pixels.buffer.asUint8List();
           final failedLeft = healthyLeft ? 300 : 0;
+          final corner = (10 * image.width + failedLeft + 10) * 4;
+          expect(rgba.sublist(corner, corner + 4), [
+            253,
+            250,
+            243,
+            255,
+          ], reason: 'The failed slot is opaque paper, not a copied partner');
           var ink = 0;
           for (var y = 0; y < image.height; y++) {
             for (var x = failedLeft; x < failedLeft + 300; x++) {
-              if (rgba[(y * image.width + x) * 4] < 100) ink++;
+              final offset = (y * image.width + x) * 4;
+              if (rgba[offset] < 100 && rgba[offset + 3] == 255) ink++;
             }
           }
           expect(ink, greaterThan(100), reason: 'The failed page has a marker');
