@@ -14,6 +14,7 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesGaps,
         SeriesChoice,
         SeriesNaming,
+        seriesChangedMessage,
         SeriesCorrections,
         SeriesFiles,
         seriesFilesOf,
@@ -751,8 +752,12 @@ class LibraryController implements Listenable {
             books: ids.length,
           ),
           (editions, pick, files) => switch (pick) {
-            (id: final String id, name: _) => editions.addToSeries(id, files),
-            (id: _, name: final String name) => editions.createSeries(
+            (id: final String id, name: _, :final part) => editions.addToSeries(
+              id,
+              files,
+              part: part,
+            ),
+            (id: _, name: final String name, part: _) => editions.createSeries(
               name,
               files,
             ),
@@ -785,7 +790,7 @@ class LibraryController implements Listenable {
             merging: series.name,
           ),
           (editions, pick, _) => switch (pick) {
-            (id: final String id, name: _) => editions.aliasSeries(
+            (id: final String id, name: _, part: _) => editions.aliasSeries(
               series.id,
               id,
             ),
@@ -2204,7 +2209,8 @@ class LibraryController implements Listenable {
   /// says the series changed; any other says the chosen books did.
   String _seriesError(Object failure, [LibraryMessage? decision]) =>
       failure is CoreException && failure.kind == CoreErrorKind.conflict
-      ? decision is LibrarySeriesNameCleared
+      ? decision is LibrarySeriesNameCleared ||
+                failure.message == seriesChangedMessage
             ? _localizations().librarySeriesChanged
             : _localizations().librarySeriesFilesChanged
       : safeError(failure, _localizations());

@@ -1533,6 +1533,61 @@ void main() {
       });
     });
 
+    test('a joined series whose parts share two identities places a book in '
+        'the part the reader picks', () async {
+      final volumes = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 b', volume: '1'),
+        await comic('Comet v1', volume: '1', series: 'Comet'),
+        await comic('Comet v1 b', volume: '1', series: 'Comet'),
+      ];
+      await comic('Star 1', number: '1');
+      await comic('Comet 1', number: '1', series: 'Comet');
+      final mine = await shelf.createSeries('Mine', [
+        contentEditionKey((await book(title: 'Other')).contentHash),
+      ]);
+      for (final volume in [volumes[0], volumes[2]]) {
+        await shelf.aliasSeries(
+          (await shelf.seriesOf(await editionOf(volume)))!.id,
+          mine,
+        );
+      }
+      final plain = (await shelf.seriesChoices()).singleWhere(
+        (c) => c.id == mine,
+      );
+      expect(plain.parts, isEmpty);
+      final added = await book(title: 'Extra');
+      final files = [contentEditionKey(added.contentHash)];
+      // A part named for a series that offers none is refused.
+      await expectLater(
+        shelf.addToSeries(mine, files, part: mine),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
+      await sayManga(volumes);
+      final joined = (await shelf.seriesOf(await editionOf(volumes[0])))!;
+      final choice = (await shelf.seriesChoices()).singleWhere(
+        (c) => c.id == joined.id,
+      );
+      // Each part: its name, and its own books in the joined series.
+      expect(
+        [for (final p in choice.parts) (p.name, p.memberCount)],
+        [('Comet', 3), ('Star', 3)],
+      );
+      await expectLater(
+        shelf.addToSeries(joined.id, files),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
+      // Star, not the part the joined series shows as.
+      final star = choice.parts.last.id;
+      expect(joined.id, isNot(star));
+      await shelf.addToSeries(joined.id, files, part: star);
+      expect((await shelf.seriesOf(await editionOf(added)))!.id, joined.id);
+      // After the undo the placement is on the part the reader picked.
+      await shelf.useSourceMetadata(joined.id);
+      final undone = (await shelf.seriesOf(await editionOf(added)))!;
+      expect((undone.id, undone.name), (star, 'Star'));
+    });
+
     test('a move a name alone made stays when the name is cleared', () async {
       // Volume 1 in two files, only one of them read again with Manga yes,
       // and a chapter. Naming the run is its only correction.

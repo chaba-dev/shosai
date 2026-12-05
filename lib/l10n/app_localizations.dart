@@ -417,6 +417,24 @@ abstract class AppLocalizations {
   /// **'Create series'**
   String get librarySeriesPickerCreate;
 
+  /// Series picker step after choosing a series that joins several series: which of them keeps the books.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to which part of {series}?'**
+  String librarySeriesPickerPartTitle(String series);
+
+  /// No description provided for @librarySeriesPickerPartHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This series joins several. The one you choose keeps the books, also if the join is undone.'**
+  String get librarySeriesPickerPartHint;
+
+  /// Returns from choosing a part to the list of series.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get librarySeriesPickerBack;
+
   /// No description provided for @librarySeriesBooks.
   ///
   /// In en, this message translates to:

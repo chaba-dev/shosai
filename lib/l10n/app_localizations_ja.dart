@@ -202,6 +202,18 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesPickerCreate => 'シリーズを作成';
 
   @override
+  String librarySeriesPickerPartTitle(String series) {
+    return '$seriesのどのシリーズに追加しますか？';
+  }
+
+  @override
+  String get librarySeriesPickerPartHint =>
+      'このシリーズは複数のシリーズをまとめています。選んだシリーズに本が入り、まとめを元に戻してもそのまま残ります。';
+
+  @override
+  String get librarySeriesPickerBack => '戻る';
+
+  @override
   String librarySeriesBooks(int count) {
     return '$count冊';
   }

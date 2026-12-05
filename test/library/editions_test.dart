@@ -69,11 +69,14 @@ Future<void> _importChapters(
 /// run, now saying Manga yes; and two chapters of Alpha. Mine has moved and
 /// joins Alpha's chapters, showing as Alpha.
 /// With [move] false the volumes do not say Manga yes yet: [_sayManga]
-/// moves Mine later.
+/// moves Mine later. With [gamma], Volume 1 of Gamma and a chapter of Gamma
+/// are imported the same way and Gamma's run is merged into Mine too, so
+/// the joined series' parts share two identities: Alpha's and Gamma's.
 Future<void> _importMovedSeries(
   ShosaiCore data,
   Directory directory, {
   bool move = true,
+  bool gamma = false,
 }) async {
   await data.store.transaction((db) => db.execute('DELETE FROM books'));
   final sample = ZipDecoder().decodeBytes(
@@ -83,11 +86,16 @@ Future<void> _importMovedSeries(
   // Two files of Volume 1 read before the Manga field was kept, each
   // Volume a run, and two chapters of the same series.
   final volumes = <core.Book>[];
-  for (final (title, field) in [
-    ('v1a', '<Volume>1</Volume>'),
-    ('v1b', '<Volume>1</Volume>'),
-    ('c1', '<Number>1</Number>'),
-    ('c2', '<Number>2</Number>'),
+  for (final (series, title, field) in [
+    ('Alpha', 'v1a', '<Volume>1</Volume>'),
+    ('Alpha', 'v1b', '<Volume>1</Volume>'),
+    ('Alpha', 'c1', '<Number>1</Number>'),
+    ('Alpha', 'c2', '<Number>2</Number>'),
+    if (gamma) ...[
+      ('Gamma', 'g1a', '<Volume>1</Volume>'),
+      ('Gamma', 'g1b', '<Volume>1</Volume>'),
+      ('Gamma', 'gc1', '<Number>1</Number>'),
+    ],
   ]) {
     final file = File('${directory.path}/$title.cbz')
       ..writeAsBytesSync(
@@ -97,7 +105,7 @@ Future<void> _importMovedSeries(
             ..addFile(
               ArchiveFile.string(
                 'ComicInfo.xml',
-                '<ComicInfo><Series>Alpha</Series><Title>$title</Title>'
+                '<ComicInfo><Series>$series</Series><Title>$title</Title>'
                     '<Writer>Ada Lee</Writer>$field</ComicInfo>',
               ),
             ),
@@ -128,10 +136,12 @@ Future<void> _importMovedSeries(
   final mine = await editions.createSeries('Mine', [
     ...(await editions.seriesFiles([beta.id], sources: [])).values.single.keys,
   ]);
-  await editions.aliasSeries(
-    (await editions.seriesOf(await editionOf(volumes.first)))!.id,
-    mine,
-  );
+  for (final volume in [volumes.first, if (gamma) volumes[2]]) {
+    await editions.aliasSeries(
+      (await editions.seriesOf(await editionOf(volume)))!.id,
+      mine,
+    );
+  }
   if (move) await _sayManga(data.store);
 }
 
@@ -1582,6 +1592,110 @@ void main() {
     expect(controller.model.error, isNull);
   });
 
+  for (final (dark, width) in [(false, 390.0), (true, 1024.0)]) {
+    testWidgets('adding to a series that joins several asks which part '
+        'keeps the book (dark=$dark, width=$width)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      if (width < 600) {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      }
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await _importMovedSeries(data, directory, gamma: true);
+        await _importChapters(data, directory, 'Delta', ['1']);
+      });
+      final bridge = ApplicationBridge(data);
+      final select = find.byKey(const ValueKey('library-select'));
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => select.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitForModel(bool Function() ready) async {
+        for (var i = 0; i < 30 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      Future<void> tap(Finder finder, {bool long = false}) async {
+        if (long) await tester.longPress(finder);
+        await tester.runAsync(() async {
+          if (!long) await tester.tap(finder);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        });
+      }
+
+      final joined = model().series.values.single;
+      final delta = model().editions!.singleWhere(
+        (e) => !model().series.containsKey(e.id),
+      );
+      final card = find.byKey(ValueKey('edition-${delta.id}'));
+      if (width < 600) {
+        await tap(card, long: true);
+      } else {
+        await tap(select);
+        await tap(card);
+      }
+      await tap(find.byKey(const ValueKey('library-selection-action')));
+      await waitForModel(
+        () => find
+            .byKey(ValueKey('series-picker-${joined.id}'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tap(find.byKey(ValueKey('series-picker-${joined.id}')));
+      final gamma = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith(
+              'series-picker-part-["comicinfo","gamma"',
+            ),
+      );
+      expect(gamma, findsOneWidget);
+      expect(find.text('Add to which part of ${joined.name}?'), findsOneWidget);
+      await tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+      final theme = dark ? 'dark' : 'light';
+      await captureHarnessArtifact(
+        tester,
+        'series-picker-part-$theme-${width.toInt()}',
+      );
+      await tap(gamma);
+      await waitForModel(() => !model().busy && model().selection == null);
+      expect(model().error, isNull);
+      // Gamma alone holds the placement: undoing the join leaves the book
+      // there, not in the part the joined series showed as.
+      final (placed, undone) = (await tester.runAsync(() async {
+        final placed = await bridge.editions.seriesOf(delta.id);
+        await bridge.editions.useSourceMetadata(joined.id);
+        return (placed, await bridge.editions.seriesOf(delta.id));
+      }))!;
+      expect(placed?.id, joined.id);
+      expect(undone?.name, 'Gamma');
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
   test(
     'select mode groups, removes and merges books the reader chose',
     () async {
@@ -1654,7 +1768,7 @@ void main() {
       expect(model().selection, hasLength(2));
 
       // New series… names a series with the chosen books and ends select mode.
-      picks.add((id: null, name: 'Mine'));
+      picks.add((id: null, name: 'Mine', part: null));
       controller.dispatch(const LibrarySeriesAddRequested());
       await _until(() => !model().busy && model().series.isNotEmpty);
       expect(model().selection, isNull);
@@ -1688,10 +1802,10 @@ void main() {
       // A one-book series has no card: Mine gains a book back, and Other
       // starts with two.
       expect(model().series, isEmpty);
-      picks.add((id: mine.id, name: null));
+      picks.add((id: mine.id, name: null, part: null));
       controller.dispatch(LibrarySeriesAddRequested([shelfIds[4]]));
       await _until(() => !model().busy && model().series.length == 1);
-      picks.add((id: null, name: 'Other'));
+      picks.add((id: null, name: 'Other', part: null));
       controller.dispatch(
         LibrarySeriesAddRequested([shelfIds[0], shelfIds[1]]),
       );
@@ -1704,7 +1818,7 @@ void main() {
       );
       await _until(() => model().activeSeries?.name == 'Mine' && !model().busy);
       query = '';
-      picks.add((id: other.id, name: null));
+      picks.add((id: other.id, name: null, part: null));
       controller.dispatch(LibrarySeriesMergeRequested(model().activeSeries!));
       await _until(
         () =>
@@ -1737,7 +1851,7 @@ void main() {
       await _until(() => !model().busy && model().editions?.length == 5);
 
       // A book alone in a series has no card; its menu opens the series.
-      picks.add((id: null, name: 'Lonely'));
+      picks.add((id: null, name: 'Lonely', part: null));
       controller.dispatch(LibrarySeriesAddRequested([shelfIds[0]]));
       await _until(() => !model().busy && model().selection == null);
       expect(model().series, isEmpty);
@@ -1791,7 +1905,7 @@ void main() {
       drainReaderSaves: (_) async {},
       pickSeries: (_) async {
         picked += 1;
-        return (id: null, name: 'Mine');
+        return (id: null, name: 'Mine', part: null);
       },
     );
     addTearDown(() async {
@@ -1830,7 +1944,7 @@ void main() {
       pickImport: () async => null,
       openBook: (_) async {},
       drainReaderSaves: (_) async {},
-      pickSeries: (_) async => (id: null, name: 'Mine'),
+      pickSeries: (_) async => (id: null, name: 'Mine', part: null),
     );
     addTearDown(() async {
       controller.dispose();
@@ -1886,7 +2000,7 @@ void main() {
         picked = true;
         return held.future;
       },
-      pickSeries: (_) async => (id: null, name: 'Mine'),
+      pickSeries: (_) async => (id: null, name: 'Mine', part: null),
     );
     addTearDown(() async {
       if (!held.isCompleted) held.complete(null);
@@ -1952,7 +2066,7 @@ void main() {
     await _until(() => controller.model.seriesPicker != null);
     // The chosen book leaves the library before the reader picks.
     await data.library.remove(edition.files.single.book!.id);
-    picker.complete((id: null, name: 'Mine'));
+    picker.complete((id: null, name: 'Mine', part: null));
     await _until(() => !controller.model.busy);
     expect(
       controller.model.error,
