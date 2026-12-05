@@ -13,7 +13,7 @@ import 'package:flutter/foundation.dart'
         listEquals;
 import 'package:shosai_epub/shosai_epub.dart';
 import 'package:shosai_flutter/app_theme.dart'
-    show shosaiJapaneseInterfaceFontFamily;
+    show shosaiJapaneseInterfaceFontFamily, shosaiInterfaceFontForText;
 import 'package:shosai_flutter/core/reader_text.dart';
 import 'package:shosai_flutter/core/document_access.dart';
 import 'package:shosai_flutter/core/records.dart';
@@ -2672,10 +2672,22 @@ final class ReaderController implements Listenable {
       pdf.bitmapSize(unit, scale),
       pdf.bitmapSize(facing, scale),
     );
-    // Both pages render at once; a failure reports the page's own error.
+    // Comic damage belongs to one page, not its healthy spread partner.
+    // PDFs keep their existing render-failure behavior.
+    Future<PdfRenderedPage> render(int page) async {
+      try {
+        return await pdf.render(page, scale);
+      } on PdfEngineException {
+        if (pdf is! CbzPageDocument) rethrow;
+      } on PdfEngineLimitException {
+        if (pdf is! CbzPageDocument) rethrow;
+      }
+      return _comicPageFailure(pdf.bitmapSize(page, scale), page);
+    }
+
     final pages = await Future.wait([
-      pdf.render(unit, scale),
-      pdf.render(facing, scale),
+      render(unit),
+      render(facing),
     ], eagerError: true);
     // A right-to-left spread shows its first page on the right.
     return (
@@ -2684,6 +2696,60 @@ final class ReaderController implements Listenable {
           : composePdfSpread(pages[0], pages[1]),
       scale,
     );
+  }
+
+  /// Keep the failed page's slot and folio, with the same quiet error copy
+  /// used by the reader. It is part of the raster so zooms and page turns
+  /// keep the marker attached to that page, in either reading direction.
+  Future<PdfRenderedPage> _comicPageFailure(
+    PdfBitmapSize size,
+    int page,
+  ) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawColor(ShosaiTokens.colorLightSurface, ui.BlendMode.src);
+    final text =
+        '${_l10n.readerPageEntry(page + 1)}\n\n${_l10n.errorRenderFailed}';
+    final margin = size.width * .08;
+    final paragraph =
+        (ui.ParagraphBuilder(
+                ui.ParagraphStyle(
+                  textAlign: ui.TextAlign.center,
+                  textDirection: ui.TextDirection.ltr,
+                  fontFamily: shosaiInterfaceFontForText(text),
+                  fontSize: ShosaiTokens.typeSize16 * size.width / 300,
+                ),
+              )
+              ..pushStyle(ui.TextStyle(color: ShosaiTokens.colorLightInk))
+              ..addText(text))
+            .build()
+          ..layout(ui.ParagraphConstraints(width: size.width - 2 * margin));
+    canvas.drawParagraph(
+      paragraph,
+      ui.Offset(margin, math.max(0, (size.height - paragraph.height) / 2)),
+    );
+    paragraph.dispose();
+    final picture = recorder.endRecording();
+    try {
+      final image = await picture.toImage(size.width, size.height);
+      try {
+        final data = (await image.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        ))!;
+        return PdfRenderedPage(
+          width: size.width,
+          height: size.height,
+          pixels: data.buffer.asUint8List(
+            data.offsetInBytes,
+            data.lengthInBytes,
+          ),
+        );
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
   }
 
   /// The page shown beside [unit] when [layout] reads in spreads: the next
