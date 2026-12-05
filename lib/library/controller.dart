@@ -14,6 +14,7 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesGaps,
         SeriesChoice,
         SeriesNaming,
+        seriesChangedMessage,
         SeriesCorrections,
         SeriesFiles,
         seriesFilesOf,
@@ -750,9 +751,14 @@ class LibraryController implements Listenable {
             search: search,
             books: ids.length,
           ),
-          (editions, pick, files) => switch (pick) {
-            (id: final String id, name: _) => editions.addToSeries(id, files),
-            (id: _, name: final String name) => editions.createSeries(
+          (editions, pick, files, locations) => switch (pick) {
+            (id: final String id, name: _, :final part) => editions.addToSeries(
+              id,
+              files,
+              part: part,
+              sourceLocations: locations,
+            ),
+            (id: _, name: final String name, part: _) => editions.createSeries(
               name,
               files,
             ),
@@ -784,8 +790,8 @@ class LibraryController implements Listenable {
             search: search,
             merging: series.name,
           ),
-          (editions, pick, _) => switch (pick) {
-            (id: final String id, name: _) => editions.aliasSeries(
+          (editions, pick, _, _) => switch (pick) {
+            (id: final String id, name: _, part: _) => editions.aliasSeries(
               series.id,
               id,
             ),
@@ -2066,6 +2072,7 @@ class LibraryController implements Listenable {
       LibraryEditions editions,
       SeriesPick pick,
       List<String> files,
+      List<String> sourceLocations,
     )
     decide, {
     String? excluding,
@@ -2116,13 +2123,18 @@ class LibraryController implements Listenable {
         } finally {
           dispatch(const _LibrarySeriesPickerClosed());
         }
+        // The shelf's sources, read before the last check so a cancel
+        // while they load still stops the decision.
+        final locations = pick == null
+            ? const <String>[]
+            : await _sourceLocations();
         if (pick == null ||
             preparation.isCancelled ||
             !_ownsAdapter(revision)) {
           finish(const _LibraryEffectFinished());
           return;
         }
-        await decide(editions, pick, files);
+        await decide(editions, pick, files, locations);
       } catch (failure) {
         // A cancelled preparation is neutral: no picker, error or change.
         if (preparation.isCancelled) {
@@ -2204,7 +2216,8 @@ class LibraryController implements Listenable {
   /// says the series changed; any other says the chosen books did.
   String _seriesError(Object failure, [LibraryMessage? decision]) =>
       failure is CoreException && failure.kind == CoreErrorKind.conflict
-      ? decision is LibrarySeriesNameCleared
+      ? decision is LibrarySeriesNameCleared ||
+                failure.message == seriesChangedMessage
             ? _localizations().librarySeriesChanged
             : _localizations().librarySeriesFilesChanged
       : safeError(failure, _localizations());
@@ -2290,6 +2303,11 @@ class LibraryController implements Listenable {
       dispatch(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());
   }
+
+  /// The shelf's source locations, as its pages read them.
+  Future<List<String>> _sourceLocations() async => _bridge is LibraryFoldersHost
+      ? await (_bridge as LibraryFoldersHost).folders.sourceLocations()
+      : const [];
 
   /// Records the reader's grouping decision; the shelf then reloads.
   void _decideSeries(

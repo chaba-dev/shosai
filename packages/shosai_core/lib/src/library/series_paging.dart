@@ -171,6 +171,7 @@ final class SeriesChoice {
     this.memberCount, {
     this.author,
     this.run,
+    this.parts = const [],
   });
 
   final String id;
@@ -180,6 +181,13 @@ final class SeriesChoice {
 
   /// The normalized ComicInfo Volume, as [SeriesCandidate.run].
   final String? run;
+
+  /// Where a joined series' parts share more than one identity, the series
+  /// of each (RFD 24): a book added to this series is placed in the one the
+  /// reader picks, passed to [SeriesCorrections.addToSeries] as its `part`.
+  /// [memberCount] of each counts its books in this series. Empty for any
+  /// other series.
+  final List<SeriesChoice> parts;
 }
 
 /// A series as _Rename series…_ showed it (RFD 24): its [id], the [parts]
@@ -204,6 +212,10 @@ final class SeriesNaming {
   final String name;
   final List<String> offers;
 }
+
+/// The message of the conflict a decision about a series meets when the
+/// series changed since the reader saw it.
+const seriesChangedMessage = 'The series changed. Look again.';
 
 /// The most series one picker lookup returns; a search narrows the rest.
 const seriesChoiceLimit = 50;
@@ -252,6 +264,7 @@ extension SeriesCorrections on LibraryEditions {
             '' => null,
             final run => run,
           },
+          parts: _placementParts(db, row['series_id'] as String),
         ),
     ];
   });
@@ -332,35 +345,39 @@ extension SeriesCorrections on LibraryEditions {
 
   /// Place the files [files] names, from [seriesFiles], in [seriesId], out
   /// of any series their metadata names; a book keeps its own ComicInfo
-  /// Number. Files that changed since are refused with a conflict.
-  Future<void> addToSeries(String seriesId, List<String> files) =>
-      _store.transaction((db) {
-        final series = _canonicalSeries(db, seriesId);
-        if (!_seriesExists(db, series)) {
-          throw const CoreException.notFound('Series not found.');
-        }
-        // A joined series whose parts share more than one identity has no
-        // one part to hold the placement until the reader can choose it
-        // (RFD 24), so none is recorded.
-        _reconcileSeries(db);
-        if (db
-                    .select(
-                      '''SELECT count(DISTINCT coalesce(a.target, g.identity))
-            FROM series_parts p JOIN series_gains g ON g.series_id = p.part_id
-            LEFT JOIN series_aliases a ON a.identity = g.identity
-            WHERE p.series_id = ?''',
-                      [series],
-                    )
-                    .single
-                    .columnAt(0)
-                as int >
-            1) {
-          throw const CoreException.invalidRequest(
-            'This series joins several; add the book to one of them.',
-          );
-        }
-        _place(db, series, files);
-      });
+  /// Number. Files that changed since are refused with a conflict. Where
+  /// [seriesId] is a joined series whose parts share more than one
+  /// identity, [part], one of its [SeriesChoice.parts], alone holds the
+  /// placement (RFD 24); it is refused with a conflict when the series no
+  /// longer offers it, or offers parts and none was picked, and so is a
+  /// series that no longer shows as itself, being a part of a joined series
+  /// another part shows as. [sourceLocations] are the shelf's, as
+  /// [LibraryEditions.page] takes them, so files changed since it was shown
+  /// count.
+  Future<void> addToSeries(
+    String seriesId,
+    List<String> files, {
+    String? part,
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _canonicalSeries(db, seriesId);
+      if (!_seriesExists(db, series)) {
+        throw const CoreException.notFound('Series not found.');
+      }
+      if (_liveSeries(db, series) != series) {
+        throw const CoreException.conflict(seriesChangedMessage);
+      }
+      final parts = [for (final p in _placementParts(db, series)) p.id];
+      if (parts.isEmpty ? part != null : !parts.contains(part)) {
+        throw const CoreException.conflict(seriesChangedMessage);
+      }
+      _place(db, part ?? series, files);
+    });
+  }
 
   /// Name a new series and place [files] in it; returns its id.
   Future<String> createSeries(String name, List<String> files) =>
@@ -856,9 +873,60 @@ List<String> _shownAs(Database db, String id, List<String> parts) {
   }
   final series = _liveSeries(db, id);
   if (series != id || !_sameList(_partsOf(db, series), parts)) {
-    throw const CoreException.conflict('The series changed. Look again.');
+    throw const CoreException.conflict(seriesChangedMessage);
   }
   return parts;
+}
+
+/// [SeriesChoice.parts] for [series]: the series of each identity the parts
+/// of joined series [series] share, by id, when there is more than one.
+/// Needs series_parts and series_file_members.
+List<SeriesChoice> _placementParts(Database db, String series) {
+  final ids = [
+    for (final row in db.select(
+      '''SELECT DISTINCT coalesce(a.target, g.identity)
+      FROM series_parts p JOIN series_gains g ON g.series_id = p.part_id
+      LEFT JOIN series_aliases a ON a.identity = g.identity
+      WHERE p.series_id = ? ORDER BY 1''',
+      [series],
+    ))
+      row.columnAt(0) as String,
+  ];
+  if (ids.length < 2) return const [];
+  return [
+    for (final id in ids)
+      SeriesChoice(
+        id,
+        db
+                .select(
+                  // Each by the name its own books give, not one the reader
+                  // gave the joined series, which every part carries.
+                  '''SELECT coalesce(
+                    (SELECT min(e.name) FROM series_evidence e
+                      LEFT JOIN series_aliases a USING (identity)
+                      WHERE coalesce(a.target, e.identity) = ?1),
+                    (SELECT name FROM series_names WHERE id = ?1), '')''',
+                  [id],
+                )
+                .single
+                .columnAt(0)
+            as String,
+        db
+                .select(
+                  '''SELECT count(DISTINCT edition_id) FROM series_file_members
+                  WHERE series_id = ? AND part_id = ?''',
+                  [series, id],
+                )
+                .single
+                .columnAt(0)
+            as int,
+        author: _seriesCreators(db, id),
+        run: switch (_seriesRun(id)) {
+          '' => null,
+          final run => run,
+        },
+      ),
+  ];
 }
 
 /// The parts of joined series [series], sorted, or only [series].
