@@ -231,6 +231,7 @@ All notable changes to this project will be documented in this file.
 - *(sync)* Match merged relay device contract (#459)
 - *(sync)* Warn only beyond five minutes of clock skew (#460)
 - *(library)* Keep a long series name whole on a phone (#465)
+- *(reader)* Keep healthy comic pages visible in damaged spreads (#466)
 
 ### 🚜 Refactor
 
