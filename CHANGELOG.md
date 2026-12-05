@@ -128,6 +128,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Read comic volumes and chapters by the Manga field (#461)
 - *(library)* Name each manga shelf's gaps (#462)
 - *(library)* Name a series after it moves (#463)
+- *(library)* Choose which part of a joined series holds a book (#464)
 
 ### 🐛 Bug Fixes
 
