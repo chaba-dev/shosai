@@ -12,6 +12,8 @@ final class SeriesSummary {
     this.accepted = false,
     this.moved = false,
     this.runsMerged = false,
+    this.named = false,
+    this.parts = const [],
   });
 
   final String id;
@@ -32,6 +34,16 @@ final class SeriesSummary {
   /// The reader treated the runs of this series' name as one series;
   /// [SeriesCorrections.useSourceMetadata] separates them again.
   final bool runsMerged;
+
+  /// The reader gave this series, or one of its parts, a name with
+  /// [SeriesCorrections.renameSeries]; [SeriesCorrections.clearSeriesName]
+  /// clears it.
+  final bool named;
+
+  /// The parts of a joined series, sorted, or only [id], as
+  /// [SeriesCorrections.seriesOf] and an open series' page read them; empty
+  /// on a shelf card. A decision about the series names them.
+  final List<String> parts;
 }
 
 String? _seriesText(String value) {
@@ -170,6 +182,29 @@ final class SeriesChoice {
   final String? run;
 }
 
+/// A series as _Rename series…_ showed it (RFD 24): its [id], the [parts]
+/// it had, sorted, or only [id] for a series that was not joined, the
+/// [name] it showed, and [offers], the names the reader gave it and its
+/// parts that it did not show. [SeriesCorrections.renameSeries] writes only
+/// while the series still has those parts.
+final class SeriesNaming {
+  const SeriesNaming._(
+    this.id,
+    this._locations,
+    this.parts,
+    this.name,
+    this.offers,
+  );
+
+  final String id;
+
+  /// The shelf's sources, which the write reads changed files from too.
+  final List<String> _locations;
+  final List<String> parts;
+  final String name;
+  final List<String> offers;
+}
+
 /// The most series one picker lookup returns; a search narrows the rest.
 const seriesChoiceLimit = 50;
 
@@ -200,7 +235,9 @@ extension SeriesCorrections on LibraryEditions {
         WHERE c.series_id IS NOT ?1 AND (?2 = '' OR c.series_id IN (
           SELECT coalesce(a.target, e.identity) FROM series_evidence e
           LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?2) > 0
-          UNION SELECT id FROM series_names WHERE instr(search_name, ?2) > 0))
+          UNION SELECT id FROM series_names WHERE instr(search_name, ?2) > 0
+          UNION SELECT series_id FROM series_given_names
+            WHERE instr(search_name, ?2) > 0))
         ${hideAdult ? 'AND c.series_id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
           GROUP BY c.series_id ORDER BY lower(n.name), c.series_id
           LIMIT $seriesChoiceLimit''',
@@ -346,6 +383,121 @@ extension SeriesCorrections on LibraryEditions {
         _place(db, id, files);
         return id;
       });
+
+  /// What _Rename series…_ shows for [seriesId] and writes against
+  /// (RFD 24): the series and the parts it has now, the name it shows, and
+  /// the names the reader gave it and its parts that it does not show.
+  /// [sourceLocations] are the shelf's, as [LibraryEditions.page] takes
+  /// them, so files changed since it was shown count.
+  Future<SeriesNaming> seriesNaming(
+    String seriesId, {
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      // Only a series the shelf shows: not one that became a part another
+      // part of its joined series shows as.
+      final series = _canonicalSeries(db, seriesId);
+      if (_liveSeries(db, series) != series) {
+        throw const CoreException.notFound('Series not found.');
+      }
+      final shown =
+          db
+                  .select('SELECT name FROM ($_seriesNames) WHERE id = ?', [
+                    series,
+                  ])
+                  .firstOrNull
+                  ?.columnAt(0)
+              as String?;
+      if (shown == null) {
+        throw const CoreException.notFound('Series not found.');
+      }
+      return SeriesNaming._(series, locations, _partsOf(db, series), shown, [
+        for (final row in db.select(
+          '''SELECT DISTINCT coalesce(g.name, k.name) AS name FROM (
+                SELECT part_id AS id FROM series_parts WHERE series_id = ?1
+                UNION SELECT ?1) p
+              LEFT JOIN series_given_names g ON g.series_id = p.id
+              LEFT JOIN series_names k ON k.id = p.id AND p.id GLOB 'manual:*'
+              WHERE coalesce(g.name, k.name) IS NOT NULL
+                AND coalesce(g.name, k.name) IS NOT ?2
+              ORDER BY 1''',
+          [series, shown],
+        ))
+          row.columnAt(0) as String,
+      ]);
+    });
+  }
+
+  /// Name the series [naming] describes (RFD 24), any series. The name is
+  /// recorded on the series and on every part it has, in place of any name
+  /// there, also one equal to the name it shows. It shows while the series
+  /// has those parts, and stays on each of them after the move is undone.
+  /// Refused with a conflict when the series no longer has the parts the
+  /// reader saw; a file joining one of them changes nothing.
+  Future<void> renameSeries(SeriesNaming naming, String name) =>
+      _store.transaction((db) {
+        final trimmed = name.trim();
+        if (trimmed.isEmpty || trimmed.length > seriesNameLimit) {
+          throw const CoreException.invalidRequest('Invalid series name.');
+        }
+        _reconcilePages(db, null, naming._locations);
+        _reconcileSeries(db);
+        final parts = _shownAs(db, naming.id, naming.parts);
+        final record = db.prepare(
+          '''INSERT INTO series_given_names VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT DO UPDATE SET name = excluded.name,
+            search_name = excluded.search_name, parts = excluded.parts,
+            given_at = excluded.given_at''',
+        );
+        try {
+          final now = DateTime.now().toUtc().toIso8601String();
+          for (final part in parts) {
+            record.execute([
+              part,
+              trimmed,
+              _normalized(trimmed),
+              jsonEncode(parts),
+              now,
+            ]);
+          }
+        } finally {
+          record.close();
+        }
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+      });
+
+  /// Clear the names the reader gave [seriesId] and its [parts], those of
+  /// the [SeriesSummary] the reader acted on, and only those (RFD 24): it
+  /// shows the name its files give again, or the one it was made with.
+  /// Refused with a conflict when the series no longer has those parts. A
+  /// move, a merge and every other correction stand, and a series named
+  /// before stays one the reader corrected, so it keeps what it gained.
+  /// [sourceLocations] are the shelf's, as [LibraryEditions.page] takes
+  /// them, so files changed since it was shown count.
+  Future<void> clearSeriesName(
+    String seriesId,
+    List<String> parts, {
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      db.execute(
+        '''UPDATE series_given_names SET name = NULL, search_name = NULL
+          WHERE name IS NOT NULL
+            AND series_id IN (SELECT value FROM json_each(?))''',
+        [jsonEncode(_shownAs(db, seriesId, parts))],
+      );
+      if (db.updatedRows == 0) {
+        throw const CoreException.notFound('Series not found.');
+      }
+      db.execute('UPDATE edition_page_state SET generation = generation + 1');
+    });
+  }
 
   /// Take [files], from [seriesFiles], out of [seriesId]. Books placed there
   /// return to the series their metadata names, if any; books whose metadata
@@ -527,33 +679,11 @@ extension SeriesCorrections on LibraryEditions {
   Future<SeriesSummary?> seriesOf(String editionId, {bool hideAdult = false}) =>
       _store.transaction((db) {
         _reconcileSeries(db);
-        final row = db
-            .select(
-              '''WITH mine AS (SELECT series_id FROM series_chapters
-            WHERE edition_id = ?1), names AS (
-            SELECT * FROM ($_seriesNames) WHERE id IN (SELECT series_id FROM mine))
-          SELECT n.id, n.name, count(*) AS members, sum(c.finished) AS finished,
-            (n.id IN (SELECT identity FROM series_accepted) OR n.id GLOB 'manual:*')
-              AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted,
-            n.id IN (SELECT series_id FROM series_parts) AS moved,
-            $_runsMergedSql AS runs_merged
-          FROM names n JOIN series_chapters c ON c.series_id = n.id
-          ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
-          GROUP BY n.id ORDER BY members DESC, n.name, n.id LIMIT 1''',
-              [editionId],
-            )
-            .firstOrNull;
-        if (row == null) return null;
-        final members = row['members'] as int;
-        return SeriesSummary(
-          row['id'] as String,
-          row['name'] as String,
-          members,
-          members,
-          row['finished'] as int,
-          accepted: row['accepted'] == 1,
-          moved: row['moved'] == 1,
-          runsMerged: row['runs_merged'] == 1,
+        return _seriesSummary(
+          db,
+          'SELECT series_id FROM series_chapters WHERE edition_id = ?1',
+          editionId,
+          hideAdult: hideAdult,
         );
       });
 
@@ -702,6 +832,50 @@ bool _seriesExists(Database db, String id) => db
     .isNotEmpty;
 
 bool _readerNamed(String series) => series.startsWith('manual:');
+
+/// The series the shelf shows [id] in: the one its joined series shows as.
+/// Needs series_parts.
+String _liveSeries(Database db, String id) {
+  final series = _canonicalSeries(db, id);
+  return db
+              .select('SELECT series_id FROM series_parts WHERE part_id = ?', [
+                series,
+              ])
+              .firstOrNull
+              ?.columnAt(0)
+          as String? ??
+      series;
+}
+
+/// [parts], when series [id] still shows on the shelf as itself with
+/// exactly those parts; a decision about the series as the reader saw it is
+/// refused with a conflict otherwise. Needs series_parts.
+List<String> _shownAs(Database db, String id, List<String> parts) {
+  if (!_seriesExists(db, _canonicalSeries(db, id))) {
+    throw const CoreException.notFound('Series not found.');
+  }
+  final series = _liveSeries(db, id);
+  if (series != id || !_sameList(_partsOf(db, series), parts)) {
+    throw const CoreException.conflict('The series changed. Look again.');
+  }
+  return parts;
+}
+
+/// The parts of joined series [series], sorted, or only [series].
+List<String> _partsOf(Database db, String series) {
+  final parts = [
+    for (final row in db.select(
+      'SELECT part_id FROM series_parts WHERE series_id = ? ORDER BY 1',
+      [series],
+    ))
+      row.columnAt(0) as String,
+  ];
+  return parts.isEmpty ? [series] : parts;
+}
+
+bool _sameList(List<String> a, List<String> b) =>
+    a.length == b.length &&
+    [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((same) => same);
 
 /// Record as merged by hand the runs that merging [source] into
 /// [destination] brings together: identities of one ComicInfo name and
@@ -1002,6 +1176,7 @@ void _forgetIfEmpty(Database db, String series) {
     db.execute('DELETE FROM series_file_corrections WHERE series_id = ?', [
       series,
     ]);
+    db.execute('DELETE FROM series_given_names WHERE series_id = ?', [series]);
   }
 }
 
@@ -1153,6 +1328,52 @@ const _runsMergedSql =
     LEFT JOIN series_aliases a ON a.identity = j.identity
     WHERE coalesce(a.target, j.identity) = n.id))""";
 
+/// The largest series [mine], a query of series ids that reads [argument]
+/// as ?1, lists, as the shelf shows it; null when it lists none with
+/// chapters, or only series [hideAdult] hides.
+SeriesSummary? _seriesSummary(
+  Database db,
+  String mine,
+  String argument, {
+  bool hideAdult = false,
+}) {
+  final row = db
+      .select(
+        '''WITH mine AS ($mine), names AS (
+      SELECT * FROM ($_seriesNames) WHERE id IN (SELECT * FROM mine))
+    SELECT n.id, n.name, count(*) AS members, sum(c.finished) AS finished,
+      (n.id IN (SELECT identity FROM series_accepted) OR n.id GLOB 'manual:*')
+        AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted,
+      n.id IN (SELECT series_id FROM series_parts) AS moved,
+      $_runsMergedSql AS runs_merged, $_namedSql AS named
+    FROM names n JOIN series_chapters c ON c.series_id = n.id
+    ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
+    GROUP BY n.id ORDER BY members DESC, n.name, n.id LIMIT 1''',
+        [argument],
+      )
+      .firstOrNull;
+  if (row == null) return null;
+  final members = row['members'] as int;
+  return SeriesSummary(
+    row['id'] as String,
+    row['name'] as String,
+    members,
+    members,
+    row['finished'] as int,
+    accepted: row['accepted'] == 1,
+    moved: row['moved'] == 1,
+    runsMerged: row['runs_merged'] == 1,
+    named: row['named'] == 1,
+    parts: _partsOf(db, row['id'] as String),
+  );
+}
+
+/// Whether the reader gave the series `n.id`, or one of its parts, a name
+/// they have not cleared.
+const _namedSql = """EXISTS (SELECT 1 FROM series_given_names g
+  WHERE g.name IS NOT NULL AND (g.series_id = n.id
+    OR g.series_id IN (SELECT part_id FROM series_parts WHERE series_id = n.id)))""";
+
 /// The runless identity of the series_runs_merged row `m`.
 const _runlessOfMerge = "json_array('comicinfo', m.name, json(m.creators), '')";
 
@@ -1233,12 +1454,24 @@ void _rederiveEditions(Database db, List<String> ids) {
   }
 }
 
-/// Each series' display name: the reader's own name for a series they named,
-/// else the first name its own books assert, else the name kept for it, else
-/// the first name a series merged into it asserts. Covers the series that
-/// have chapters.
+/// Each series' display name (RFD 24): a name the reader gave the series as
+/// it is now, else the reader's own name for a series they named that did
+/// not move, else the name the files of a series that moved give, else the
+/// first name its own books assert, else the name kept for it, else the
+/// first name a series merged into it asserts. A joined series is as it was
+/// named while it has the parts it had then. Covers the series that have
+/// chapters.
 const _seriesNames = '''SELECT s.id, coalesce(
-        CASE WHEN s.id GLOB 'manual:*' THEN k.name END,
+        (SELECT g.name FROM series_given_names g WHERE g.series_id = s.id
+          AND CASE WHEN s.id IN (SELECT series_id FROM series_parts)
+            THEN json_array_length(g.parts) = (SELECT count(*)
+                FROM series_parts p WHERE p.series_id = s.id)
+              AND NOT EXISTS (SELECT 1 FROM series_parts p
+                WHERE p.series_id = s.id AND p.part_id NOT IN (
+                  SELECT value FROM json_each(g.parts)))
+            ELSE 1 END),
+        CASE WHEN s.id GLOB 'manual:*'
+          AND s.id NOT IN (SELECT series_id FROM series_parts) THEN k.name END,
         (SELECT m.name FROM series_moved_names m WHERE m.id = s.id),
         (SELECT min(e.name) FROM series_evidence e WHERE e.identity = s.id),
         k.name,
@@ -1444,6 +1677,7 @@ const _gainsInsert = """INSERT INTO series_gains
   WITH corrected AS (
     SELECT target AS id FROM series_aliases
     UNION SELECT identity FROM series_accepted
+    UNION SELECT series_id FROM series_given_names
     UNION SELECT coalesce(a.target, p.series_id) FROM series_placed p
       LEFT JOIN series_aliases a ON a.identity = p.series_id
   ), earlier AS (

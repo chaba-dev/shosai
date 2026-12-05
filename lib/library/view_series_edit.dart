@@ -606,3 +606,117 @@ class _SeriesPickerRow extends StatelessWidget {
     );
   }
 }
+
+/// _Rename series…_ (RFD 24): the series' name to edit, and the names its
+/// parts carry that it does not show, which a tap puts in the field.
+class _SeriesNameDialog extends StatefulWidget {
+  const _SeriesNameDialog({required this.current, required this.offers});
+
+  final String current;
+  final List<String> offers;
+
+  @override
+  State<_SeriesNameDialog> createState() => _SeriesNameDialogState();
+}
+
+class _SeriesNameDialogState extends State<_SeriesNameDialog> {
+  late final _name = TextEditingController(text: widget.current);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  // The name it shows is a name too: saving it records it on every part.
+  bool get _canSave => _name.text.trim().isNotEmpty;
+
+  void _save() {
+    if (_canSave) Navigator.pop<String>(context, _name.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    return ShadDialog(
+      constraints: const BoxConstraints(maxWidth: 520),
+      title: Text(l10n.librarySeriesRenameTitle),
+      actions: [
+        ShadButton.outline(
+          height: shosaiShadButtonHeight(context),
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.locationCancel),
+        ),
+        ShadButton(
+          key: const ValueKey('series-name-save'),
+          height: shosaiShadButtonHeight(context),
+          onPressed: _canSave ? _save : null,
+          child: Text(l10n.librarySeriesRenameSave),
+        ),
+      ],
+      child: Material(
+        type: MaterialType.transparency,
+        child: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ShadInput(
+                key: const ValueKey('series-name'),
+                controller: _name,
+                autofocus: true,
+                maxLength: seriesNameLimit,
+                placeholder: Text(l10n.librarySeriesPickerName),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _save(),
+              ),
+              if (widget.offers.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
+                  child: Text(
+                    l10n.librarySeriesRenameEarlier.toUpperCase(),
+                    style: shellInterfaceStyle(
+                      11,
+                      16,
+                      weight: FontWeight.w600,
+                    ).copyWith(color: palette.inkMuted, letterSpacing: .6),
+                  ),
+                ),
+                for (final name in widget.offers)
+                  InkWell(
+                    key: ValueKey('series-name-offer-$name'),
+                    onTap: () => setState(
+                      () => _name.value = TextEditingValue(
+                        text: name,
+                        selection: TextSelection.collapsed(offset: name.length),
+                      ),
+                    ),
+                    borderRadius: BorderRadius.circular(
+                      ShosaiTokens.radiusSmall,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 10,
+                      ),
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: shellEditorialStyle(
+                          15,
+                          20,
+                        ).copyWith(color: palette.ink),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

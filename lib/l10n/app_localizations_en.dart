@@ -151,6 +151,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesMerge => 'Merge into…';
 
   @override
+  String get librarySeriesRename => 'Rename series…';
+
+  @override
+  String get librarySeriesRenameTitle => 'Rename series';
+
+  @override
+  String get librarySeriesRenameEarlier => 'Names given earlier';
+
+  @override
+  String get librarySeriesRenameSave => 'Save';
+
+  @override
+  String get librarySeriesClearName => 'Use original name';
+
+  @override
+  String get librarySeriesChanged => 'This series changed. Look at it again.';
+
+  @override
   String get librarySeriesActions => 'Series actions';
 
   @override

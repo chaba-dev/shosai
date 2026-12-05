@@ -238,6 +238,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     pickSeries: (request) => _showOwnedDialog<SeriesPick>(
       (context) => _SeriesPicker(request: request),
     ),
+    nameSeries: (current, offers) => _showOwnedDialog<String>(
+      (context) => _SeriesNameDialog(current: current, offers: offers),
+    ),
     groupEdition: (edition, choices) => _showOwnedDialog<String>(
       (context) => _GroupEditionDialog(edition: edition, choices: choices),
     ),
@@ -1785,6 +1788,17 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                   ),
                   onSelected: controller.dispatch,
                   itemBuilder: (_) => [
+                    PopupMenuItem(
+                      key: const ValueKey('library-series-rename'),
+                      value: LibrarySeriesRenameRequested(series),
+                      child: Text(l10n.librarySeriesRename),
+                    ),
+                    if (series.named)
+                      PopupMenuItem(
+                        key: const ValueKey('library-series-clear-name'),
+                        value: LibrarySeriesNameCleared(series),
+                        child: Text(l10n.librarySeriesClearName),
+                      ),
                     PopupMenuItem(
                       key: const ValueKey('library-series-merge'),
                       value: LibrarySeriesMergeRequested(series),

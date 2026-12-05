@@ -472,6 +472,7 @@ final class EditionPage {
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.listings = const {},
+    this.activeSeries,
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -502,6 +503,10 @@ final class EditionPage {
   /// [seriesFilesOf] binds the files it shows that are known only by their
   /// listing to it.
   final Map<String, int> listings;
+
+  /// The open series a page of one series lists, as the shelf names it now;
+  /// null on other pages and once it has no chapters.
+  final SeriesSummary? activeSeries;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.
@@ -662,6 +667,9 @@ final class LibraryEditions {
           ]);
         }
         db.execute('DELETE FROM series_names WHERE id = ?', [source]);
+        db.execute('DELETE FROM series_given_names WHERE series_id = ?', [
+          source,
+        ]);
         // A file's decisions about the merged series follow it to [target].
         db.execute(
           '''INSERT INTO series_file_corrections

@@ -291,6 +291,42 @@ abstract class AppLocalizations {
   /// **'Merge into…'**
   String get librarySeriesMerge;
 
+  /// Series menu item that opens a dialog to name the open series.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename series…'**
+  String get librarySeriesRename;
+
+  /// No description provided for @librarySeriesRenameTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename series'**
+  String get librarySeriesRenameTitle;
+
+  /// Heading over names the reader gave this series, or the series it joined, before it became what it is now; tapping one fills the name field.
+  ///
+  /// In en, this message translates to:
+  /// **'Names given earlier'**
+  String get librarySeriesRenameEarlier;
+
+  /// No description provided for @librarySeriesRenameSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get librarySeriesRenameSave;
+
+  /// Series menu item that removes the name the reader gave the open series; it shows the name its files give, or the one it was made with, again. Other corrections stay.
+  ///
+  /// In en, this message translates to:
+  /// **'Use original name'**
+  String get librarySeriesClearName;
+
+  /// Shown when the reader acted on a series that another series has joined, or that changed otherwise, since it was shown; nothing was changed.
+  ///
+  /// In en, this message translates to:
+  /// **'This series changed. Look at it again.'**
+  String get librarySeriesChanged;
+
   /// No description provided for @librarySeriesActions.
   ///
   /// In en, this message translates to:

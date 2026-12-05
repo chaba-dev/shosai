@@ -133,6 +133,24 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesMerge => '別のシリーズに統合…';
 
   @override
+  String get librarySeriesRename => 'シリーズ名を変更…';
+
+  @override
+  String get librarySeriesRenameTitle => 'シリーズ名を変更';
+
+  @override
+  String get librarySeriesRenameEarlier => '以前につけた名前';
+
+  @override
+  String get librarySeriesRenameSave => '保存';
+
+  @override
+  String get librarySeriesClearName => '元の名前に戻す';
+
+  @override
+  String get librarySeriesChanged => 'このシリーズは変更されました。もう一度確認してください。';
+
+  @override
   String get librarySeriesActions => 'シリーズの操作';
 
   @override

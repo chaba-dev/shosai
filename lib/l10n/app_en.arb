@@ -67,6 +67,16 @@
     }
   },
   "librarySeriesMerge": "Merge into…",
+  "librarySeriesRename": "Rename series…",
+  "@librarySeriesRename": {"description": "Series menu item that opens a dialog to name the open series."},
+  "librarySeriesRenameTitle": "Rename series",
+  "librarySeriesRenameEarlier": "Names given earlier",
+  "@librarySeriesRenameEarlier": {"description": "Heading over names the reader gave this series, or the series it joined, before it became what it is now; tapping one fills the name field."},
+  "librarySeriesRenameSave": "Save",
+  "librarySeriesClearName": "Use original name",
+  "@librarySeriesClearName": {"description": "Series menu item that removes the name the reader gave the open series; it shows the name its files give, or the one it was made with, again. Other corrections stay."},
+  "librarySeriesChanged": "This series changed. Look at it again.",
+  "@librarySeriesChanged": {"description": "Shown when the reader acted on a series that another series has joined, or that changed otherwise, since it was shown; nothing was changed."},
   "librarySeriesActions": "Series actions",
   "librarySeriesPickerAddTitle": "{count, plural, =1{Add 1 book to a series} other{Add {count} books to a series}}",
   "@librarySeriesPickerAddTitle": {
