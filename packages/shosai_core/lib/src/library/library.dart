@@ -562,11 +562,12 @@ final class Library {
     var after = 0;
     while (true) {
       cancellation.throwIfCancelled();
-      final batch = await _records.genrePending(table.hash, after);
-      if (batch.isEmpty) return;
-      for (final pending in batch) {
+      final window = await _records.genrePending(table.hash, after);
+      cancellation.throwIfCancelled();
+      if (window == null) return;
+      after = window.through;
+      for (final pending in window.candidates) {
         cancellation.throwIfCancelled();
-        after = pending.book.id;
         final comic = _isComic(pending.book.format);
         FileGenres assign(List<GenreString> kept) =>
             table.assign(kept, comic: comic);
