@@ -524,6 +524,7 @@ void main() {
         ];
         final picker = _PickerStub(tester, picked: picked);
         final support = Directory('${inbox!.path}/support');
+        final snapshots = Directory('${support.path}/import-snapshots');
         const provider = MethodChannel('plugins.flutter.io/path_provider');
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           provider,
@@ -566,6 +567,7 @@ void main() {
           await tester.pump();
         }
         expect(find.text('Review books'), findsOneWidget);
+        expect(snapshots.listSync(), isNotEmpty);
         expect(
           tester.widget<ShadSwitch>(find.byType(ShadSwitch)).onChanged,
           isNull,
@@ -581,8 +583,8 @@ void main() {
           find.widgetWithText(ShadButton, cancel ? 'Cancel' : 'Import').last,
         );
 
-        // The inbox copies are deleted on real file I/O, which the fake clock
-        // does not advance; wait for it outside the test zone.
+        // Cleanup deletes the snapshot session (including its lock). List only
+        // its stable parent: descending into the session races with deletion.
         var left = true;
         for (var attempt = 0; left && attempt < 100; attempt += 1) {
           await tester.runAsync(
@@ -591,11 +593,7 @@ void main() {
           await tester.pump();
           left =
               (!cancel && bridge.imports.isEmpty) ||
-              (support.existsSync() &&
-                  support
-                      .listSync(recursive: true)
-                      .whereType<File>()
-                      .isNotEmpty);
+              snapshots.listSync().isNotEmpty;
         }
         expect(
           left,
@@ -818,6 +816,7 @@ void main() {
         final file = File('${inbox.path}/book.epub');
         await tester.runAsync(() => file.writeAsString('book'));
         final support = Directory('${inbox.path}/support');
+        final snapshots = Directory('${support.path}/import-snapshots');
         const provider = MethodChannel('plugins.flutter.io/path_provider');
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           provider,
@@ -850,6 +849,7 @@ void main() {
           await tester.pump();
         }
         expect(find.text('追加する本を確認'), findsOneWidget);
+        expect(snapshots.listSync(), isNotEmpty);
         expect(find.text('コピーを保存'), findsOneWidget);
         expect(find.text('選択した本のコピーを新しい本の保存先に保存します。'), findsOneWidget);
         expect(find.text('Import'), findsNothing);
@@ -860,8 +860,7 @@ void main() {
         );
         for (
           var attempt = 0;
-          support.listSync(recursive: true).whereType<File>().isNotEmpty &&
-              attempt < 100;
+          snapshots.listSync().isNotEmpty && attempt < 100;
           attempt++
         ) {
           await tester.runAsync(
@@ -870,7 +869,7 @@ void main() {
           await tester.pump();
         }
         expect(file.existsSync(), isFalse);
-        expect(support.listSync(recursive: true).whereType<File>(), isEmpty);
+        expect(snapshots.listSync(), isEmpty);
         expect(bridge.imports, hasLength(outcome == 'decline' ? 0 : 1));
         for (var attempt = 0; attempt < 5; attempt++) {
           await tester.runAsync(
