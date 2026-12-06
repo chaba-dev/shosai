@@ -13,7 +13,7 @@ final class CollectionSummary {
   /// current edition groups, one card per group with a member file.
   final int bookCount;
 
-  /// The collection's first cards in the reader's order, at most
+  /// The collection's first cards in its order, at most
   /// [collectionCoverLimit], each holding only its member files.
   final List<BookEdition> covers;
 }
@@ -196,13 +196,13 @@ extension LibraryCollections on LibraryEditions {
   }
 
   /// One page of [collectionId]'s cards, as [LibraryEditions.page] pages the
-  /// shelf over [sourceLocations]: in the reader's order, or by [sort], a
-  /// temporary view that never changes that order. Each card holds only its
+  /// shelf over [sourceLocations]: in the collection's order, or by [sort],
+  /// a temporary view that never changes that order. Each card holds only its
   /// member files, and [query], [format] and [sort] read only those files.
   /// [EditionPage.bookCount] counts the collection's cards, whatever [query]
   /// and [format] show. [EditionPage.snapshot] names the shelf and the
   /// collection's membership and order as shown; a change to either changes
-  /// it, and [removeFromCollection] and [moveInCollection] take it.
+  /// it, and [removeFromCollection] takes it.
   Future<EditionPage> collectionPage(
     String collectionId, {
     required List<String> sourceLocations,
@@ -233,7 +233,7 @@ extension LibraryCollections on LibraryEditions {
   }
 
   /// Every card [collectionId]'s page lists with [query] and [format], in
-  /// the reader's order and unbounded by paging, for Select all: each with
+  /// the collection's order and unbounded by paging, for Select all: each with
   /// the content keys of its memberships, which decisions name, and the
   /// [snapshot] they were read under, as [EditionPage.snapshot] names it.
   Future<({Map<String, SeriesFiles> books, String snapshot})> collectionBooks(
@@ -317,7 +317,7 @@ extension LibraryCollections on LibraryEditions {
   }
 
   /// [columns] of [collectionId]'s cards that [query], [format] and
-  /// [hideAdult] show, in the reader's order or by [sort]: `k` is the card,
+  /// [hideAdult] show, in the collection's order or by [sort]: `k` is the card,
   /// as [_collectionCards] names it, and `p` its edition page. A null
   /// [limit] reads every one.
   ResultSet _collectionRows(
@@ -503,82 +503,6 @@ extension LibraryCollections on LibraryEditions {
           WHERE edition_id IN (SELECT value FROM json_each(?2)))''',
         [collectionId, jsonEncode(ids)],
       );
-      _changed(db, collectionId);
-    });
-  }
-
-  /// Move the card [editionId] in [collectionId]'s order to just before the
-  /// card [before], just after the card [after], or to the end when both are
-  /// null. A card stands at its earliest member, so a card holding several
-  /// members moves them as one block in their relative order: they leave the
-  /// order and go in just before or just after the target's earliest member.
-  /// Members no card shows, such as those a filter hides, keep their place. The move is refused with a conflict
-  /// unless the collection is as [snapshot], from the [collectionPage] that
-  /// showed both cards, names it.
-  Future<void> moveInCollection(
-    String collectionId,
-    String editionId, {
-    String? before,
-    String? after,
-    required String snapshot,
-    required List<String> sourceLocations,
-  }) {
-    if (before != null && after != null) {
-      throw const CoreException.invalidRequest('Invalid collection move.');
-    }
-    final locations = sourceLocations.toSet().toList()..sort();
-    return _store.transaction((db) {
-      _reconcilePages(db, null, locations);
-      _checkCollection(db, collectionId);
-      _checkSnapshot(db, collectionId, snapshot);
-      if (before == editionId || after == editionId) return;
-      Set<String> membersOf(String edition) => {
-        for (final row in db.select(
-          '''SELECT member_key FROM (${_collectionFiles('c.collection_id = ?1')})
-          WHERE edition_id = ?2''',
-          [collectionId, edition],
-        ))
-          row.columnAt(0) as String,
-      };
-      final moved = membersOf(editionId);
-      if (moved.isEmpty) {
-        throw const CoreException.conflict(collectionChangedMessage);
-      }
-      final order = [
-        for (final row in db.select(
-          '''SELECT file_key FROM collection_members WHERE collection_id = ?
-          ORDER BY position, file_key''',
-          [collectionId],
-        ))
-          row.columnAt(0) as String,
-      ];
-      final kept = [
-        for (final key in order)
-          if (!moved.contains(key)) key,
-      ];
-      var at = kept.length;
-      if (before ?? after case final edition?) {
-        final target = membersOf(edition).difference(moved);
-        if (target.isEmpty) {
-          throw const CoreException.conflict(collectionChangedMessage);
-        }
-        at = kept.indexWhere(target.contains) + (after != null ? 1 : 0);
-      }
-      final next = [
-        ...kept.take(at),
-        for (final key in order)
-          if (moved.contains(key)) key,
-        ...kept.skip(at),
-      ];
-      final update = db.prepare('''UPDATE collection_members SET position = ?
-        WHERE collection_id = ? AND file_key = ? AND position != ?1''');
-      try {
-        for (var i = 0; i < next.length; i++) {
-          update.execute([i, collectionId, next[i]]);
-        }
-      } finally {
-        update.close();
-      }
       _changed(db, collectionId);
     });
   }

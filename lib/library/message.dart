@@ -127,15 +127,6 @@ final class LibraryCollectionRemoveRequested extends LibraryMessage {
   final CollectionShown? shown;
 }
 
-/// Move the card [editionId], as [shown] showed it, to [move]: just before
-/// or just after a neighbouring card, from [LibraryModel.collectionMove].
-final class LibraryCollectionMoveRequested extends LibraryMessage {
-  const LibraryCollectionMoveRequested(this.editionId, this.shown, this.move);
-  final String editionId;
-  final CollectionShown shown;
-  final CollectionMove move;
-}
-
 /// A change to a collection or its books ended; [error] says why it
 /// failed.
 final class _LibraryCollectionDecisionFinished extends LibraryMessage {

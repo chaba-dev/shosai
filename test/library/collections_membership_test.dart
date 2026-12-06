@@ -159,8 +159,8 @@ void main() {
     expect(await titlesIn(fresh.id), ['Beta']);
   });
 
-  test('removing and moving change the open collection, and its books '
-      'stay in the library', () async {
+  test('removing changes the open collection, and its books stay in the '
+      'library', () async {
     await start();
     c.dispatch(const LibraryViewChanged(FlutterLibraryView.collections));
     await idle();
@@ -174,33 +174,6 @@ void main() {
       [for (final e in c.model.editions!) e.displayFile.title],
       ['Alpha', 'Gamma'],
     );
-    // The first card cannot move earlier, nor the last later.
-    expect(c.model.collectionMove(card('Alpha').id, later: false), isNull);
-    expect(c.model.collectionMove(card('Gamma').id, later: true), isNull);
-    await choose('Alpha', EditionAction.moveLater);
-    expect(await titlesIn(collection), ['Gamma', 'Alpha']);
-    await choose('Alpha', EditionAction.moveEarlier);
-    expect(await titlesIn(collection), ['Alpha', 'Gamma']);
-  });
-
-  test('a move against a collection changed since its page showed is '
-      'refused and moves nothing', () async {
-    await start();
-    c.dispatch(const LibraryViewChanged(FlutterLibraryView.collections));
-    await idle();
-    c.dispatch(LibraryCollectionSelected(c.model.collections!.single));
-    await idle();
-    final now = await shelf.collectionPage(collection, sourceLocations: []);
-    await shelf.moveInCollection(
-      collection,
-      now.editions.last.id,
-      before: now.editions.first.id,
-      snapshot: now.snapshot!,
-      sourceLocations: [],
-    );
-    await choose('Alpha', EditionAction.moveLater);
-    expect(c.model.error, 'The collection changed. Look again.');
-    expect(await titlesIn(collection), ['Gamma', 'Alpha', 'Beta']);
   });
 
   Future<void> openCollection() async {
@@ -261,24 +234,6 @@ void main() {
       ))?.files,
       hasLength(2),
     );
-  });
-
-  test('a filtered move passes only the card shown next, and hidden cards '
-      'keep their place', () async {
-    await shelf.addToCollection(collection, await zulu());
-    await start();
-    await openCollection();
-    c.dispatch(const LibraryFormatChanged(FlutterBookFormat.epub));
-    await idle();
-    expect(c.model.editions!.map((x) => x.displayFile.title), [
-      'Alpha',
-      'Beta',
-      'Gamma',
-    ]);
-    await choose('Beta', EditionAction.moveLater);
-    expect(await titlesIn(collection), ['Alpha', 'Gamma', 'Beta', 'Zulu']);
-    await choose('Beta', EditionAction.moveEarlier);
-    expect(await titlesIn(collection), ['Alpha', 'Beta', 'Gamma', 'Zulu']);
   });
 
   test('a removal cancelled before it is written removes nothing', () async {
@@ -687,17 +642,9 @@ void main() {
     expect(await shelf.shelfBooks(sourceLocations: []), hasLength(63));
   });
 
-  /// Moves the collection's last card first, as another change would.
-  Future<void> reorderElsewhere() async {
-    final now = await shelf.collectionPage(collection, sourceLocations: []);
-    await shelf.moveInCollection(
-      collection,
-      now.editions.last.id,
-      before: now.editions.first.id,
-      snapshot: now.snapshot!,
-      sourceLocations: [],
-    );
-  }
+  /// Adds Zulu to the end of the collection, as another change would.
+  Future<void> changeElsewhere() async =>
+      shelf.addToCollection(collection, await zulu());
 
   test('books chosen on a collection page that changed since are not '
       'removed, and the reader chooses again', () async {
@@ -705,23 +652,24 @@ void main() {
     await openCollection();
     c.dispatch(LibrarySelectionStarted(card('Alpha').id));
     c.dispatch(LibrarySelectionToggled(card('Beta').id));
-    await reorderElsewhere();
+    await changeElsewhere();
     c.dispatch(const LibraryCollectionRemoveRequested());
     await idle();
     expect(c.model.error, 'The collection changed. Look again.');
-    expect(await titlesIn(collection), ['Gamma', 'Alpha', 'Beta']);
+    expect(await titlesIn(collection), ['Alpha', 'Beta', 'Gamma', 'Zulu']);
     // Select mode stays, with nothing chosen, over the page read again.
     expect(c.model.selection, isEmpty);
     expect(c.model.editions!.map((e) => e.displayFile.title), [
-      'Gamma',
       'Alpha',
       'Beta',
+      'Gamma',
+      'Zulu',
     ]);
     c.dispatch(LibrarySelectionToggled(card('Alpha').id));
     c.dispatch(const LibraryCollectionRemoveRequested());
     await idle();
     expect(c.model.error, isNull);
-    expect(await titlesIn(collection), ['Gamma', 'Beta']);
+    expect(await titlesIn(collection), ['Beta', 'Gamma', 'Zulu']);
   });
 
   test('a collection page read again under another snapshot empties the '
@@ -730,7 +678,7 @@ void main() {
     await openCollection();
     c.dispatch(LibrarySelectionStarted(card('Alpha').id));
     c.dispatch(LibrarySelectionToggled(card('Beta').id));
-    await reorderElsewhere();
+    await changeElsewhere();
     c.dispatch(const LibraryRefreshed());
     await idle();
     expect(c.model.selection, isEmpty);
@@ -740,7 +688,7 @@ void main() {
     c.dispatch(const LibraryCollectionRemoveRequested());
     await idle();
     expect(c.model.error, isNull);
-    expect(await titlesIn(collection), ['Gamma', 'Alpha']);
+    expect(await titlesIn(collection), ['Alpha', 'Gamma', 'Zulu']);
   });
 
   test('books chosen through a range into an emptied selection are removed '
@@ -750,13 +698,14 @@ void main() {
     c.dispatch(LibrarySelectionStarted(card('Alpha').id));
     c.dispatch(LibrarySelectionToggled(card('Alpha').id));
     expect(c.model.selection, isEmpty);
-    await reorderElsewhere();
+    await changeElsewhere();
     c.dispatch(const LibraryRefreshed());
     await idle();
     expect(c.model.editions!.map((e) => e.displayFile.title), [
-      'Gamma',
       'Alpha',
       'Beta',
+      'Gamma',
+      'Zulu',
     ]);
     // Select through, then a book: chosen on the page shown now.
     c.dispatch(const LibrarySelectThroughRequested());
@@ -764,7 +713,7 @@ void main() {
     final chosen = {...c.model.selection!};
     expect(chosen, contains(card('Beta').id));
     final kept = [
-      for (final title in ['Gamma', 'Alpha', 'Beta'])
+      for (final title in ['Alpha', 'Beta', 'Gamma', 'Zulu'])
         if (!chosen.contains(card(title).id)) title,
     ];
     c.dispatch(const LibraryCollectionRemoveRequested());

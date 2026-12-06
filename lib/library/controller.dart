@@ -536,23 +536,6 @@ class LibraryController implements Listenable {
             sourceLocations: locations,
           ),
         );
-      case LibraryCollectionMoveRequested(
-        :final editionId,
-        :final shown,
-        :final move,
-      ):
-        _changeCollection(
-          message,
-          shown,
-          (editions, locations) => editions.moveInCollection(
-            shown.collection,
-            editionId,
-            before: move.before,
-            after: move.after,
-            snapshot: shown.snapshot,
-            sourceLocations: locations,
-          ),
-        );
       case _LibraryCollectionDecisionFinished(:final decision, :final error):
         if (!_ownsAdapter(message.revision)) {
           dispatch(const _LibraryEffectFinished());
@@ -2693,12 +2676,10 @@ class LibraryController implements Listenable {
     }());
   }
 
-  /// The collection page a book's menu was opened from, and where its card
-  /// can move there, as that page showed it; null outside a collection.
-  ({CollectionShown shown, CollectionMove? earlier, CollectionMove? later})?
-  get bookMenuPlace => _bookMenuPlace;
-  ({CollectionShown shown, CollectionMove? earlier, CollectionMove? later})?
-  _bookMenuPlace;
+  /// The collection page a book's menu was opened from, as that page showed
+  /// it; null outside a collection.
+  CollectionShown? get bookMenuPlace => _bookMenuPlace;
+  CollectionShown? _bookMenuPlace;
 
   /// Asks the reader to confirm, then deletes [collection].
   void _deleteCollection(CollectionSummary collection) {
@@ -3243,11 +3224,7 @@ class LibraryController implements Listenable {
         collection != null &&
             collection == _model.activeCollection?.id &&
             snapshot != null
-        ? (
-            shown: (collection: collection, snapshot: snapshot),
-            earlier: _model.collectionMove(requested.id, later: false),
-            later: _model.collectionMove(requested.id, later: true),
-          )
+        ? (collection: collection, snapshot: snapshot)
         : null;
     final visible = !_editionsStale && _model.loadError == null
         ? _model.editions
@@ -3481,20 +3458,7 @@ class LibraryController implements Listenable {
             );
           case EditionAction.removeFromCollection:
             if (place != null) {
-              next = LibraryCollectionRemoveRequested([
-                edition.id,
-              ], place.shown);
-            }
-          case EditionAction.moveEarlier || EditionAction.moveLater:
-            final move = choice.action == EditionAction.moveLater
-                ? place?.later
-                : place?.earlier;
-            if (place != null && move != null) {
-              next = LibraryCollectionMoveRequested(
-                edition.id,
-                place.shown,
-                move,
-              );
+              next = LibraryCollectionRemoveRequested([edition.id], place);
             }
         }
       } catch (failure) {
