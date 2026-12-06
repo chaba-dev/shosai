@@ -700,9 +700,10 @@ final class LibraryLocations {
     } finally {
       write.close();
     }
+    // Adopt digests for series decisions before hiding their source rows.
+    seriesListingScanned(db, id);
     // Removed content is hidden at whatever key or revision it is listed.
     known.addAll(hideRemovedSourceFiles(db, locationId: id));
-    seriesListingScanned(db, id);
     // A preview belongs to the bytes it was read from: one whose file went,
     // changed, or is now a known book is forgotten.
     db.execute(
@@ -854,8 +855,9 @@ final class LibraryLocations {
   }
 
   /// Read the files of [location] that have neither a provider digest nor a
-  /// revision, so series decisions about them name their bytes: [keys] while
-  /// the reader chooses them, else those such decisions already name, whose
+  /// revision, so series decisions and collections name their bytes: [keys]
+  /// while the reader chooses them, else those such decisions or
+  /// collections already name, whose
   /// digest each scan forgets. A file that cannot be read, or changes while
   /// read, stays unidentified. Stops with [LocationFailure.revoked] once
   /// [generation] is stale.
@@ -876,7 +878,8 @@ final class LibraryLocations {
       if (chosen == null) {
         db.execute(
           '''DELETE FROM series_read_sources WHERE location_id = ?1 AND
-          'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections)''',
+          'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections
+            ${_hasTable(db, 'collection_members') ? 'UNION ALL SELECT file_key FROM collection_members' : ''})''',
           [id],
         );
       }
@@ -1484,3 +1487,9 @@ void _checkText(String value, int maxLength) {
     throw const CoreException.invalidRequest('Invalid location identifier.');
   }
 }
+
+// A store opened at an older schema lacks later tables.
+bool _hasTable(Database db, String name) => db.select(
+  'SELECT 1 FROM sqlite_schema WHERE type = ? AND name = ?',
+  ['table', name],
+).isNotEmpty;
