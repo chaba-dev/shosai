@@ -523,6 +523,12 @@ final class Library {
   }) async {
     final inspected = await _inspectStoredBook(id, path, cancellation);
     cancellation.throwIfCancelled();
+    final publication = inspected.metadata.publication;
+    if ((_isComic(inspected.book.format) && !publication.comicInspected) ||
+        (inspected.book.format == BookFormat.epub &&
+            publication.epubSeries == null)) {
+      return;
+    }
     await _records.updateMetadata(
       id,
       inspected.book.contentHash,
@@ -574,7 +580,8 @@ final class Library {
               cancellation,
               mapGenres: false,
             );
-            strings = inspected.metadata.publication.genreStrings ?? const [];
+            strings = inspected.metadata.publication.genreStrings;
+            if (strings == null) continue;
           } on CoreException catch (error) {
             if (error.kind == CoreErrorKind.cancelled) rethrow;
             // A missing or changed file is read again on a later start.

@@ -46,6 +46,18 @@ final class SourcePreview {
   /// for this.
   final bool mangaPending;
 
+  static const _columns = '''title, author, cover IS NOT NULL AS has_cover,
+    protection, comic_preview, ($_mangaPendingOf) AS manga_pending''';
+
+  factory SourcePreview._fromRow(Row row) => SourcePreview(
+    title: row['title'] as String?,
+    author: row['author'] as String?,
+    hasCover: row['has_cover'] == 1,
+    protection: BookProtection.values.byName(row['protection'] as String),
+    comicPreview: row['comic_preview'] as int,
+    mangaPending: row['manga_pending'] == 1,
+  );
+
   bool get coverPending =>
       comicPreview == 1 && !hasCover && protection == BookProtection.none;
 }
@@ -218,8 +230,7 @@ final class LibraryLocations {
   }) => _store.read(
     (db) => {
       for (final row in db.select(
-        '''SELECT location_id, locator_key, title, author, cover IS NOT NULL, protection, comic_preview,
-             $_mangaPendingOf
+        '''SELECT location_id, locator_key, ${SourcePreview._columns}
            FROM library_source_previews p
            ${locators == null ? '' : '''WHERE (location_id, locator_key) IN (
              SELECT json_extract(value, '\$[0]'), json_extract(value, '\$[1]')
@@ -233,15 +244,10 @@ final class LibraryLocations {
               ],
       ))
         (
-          locationId: row.columnAt(0) as String,
-          key: row.columnAt(1) as String,
-        ): SourcePreview(
-          title: row.columnAt(2) as String?,
-          author: row.columnAt(3) as String?,
-          hasCover: row.columnAt(4) == 1,
-          protection: BookProtection.values.byName(row.columnAt(5) as String),
-          comicPreview: row.columnAt(6) as int,
-          mangaPending: row.columnAt(7) == 1,
+          locationId: row['location_id'] as String,
+          key: row['locator_key'] as String,
+        ): SourcePreview._fromRow(
+          row,
         ),
     },
   );
@@ -264,7 +270,8 @@ final class LibraryLocations {
   /// stored. Ignored, and reported as null, unless the connection is still in
   /// generation [generation] and the file is still listed, unopened, at the
   /// size and revision it was read at: a preview never outlives the file or
-  /// the grant it came from.
+  /// the grant it came from. A comic reread with incomplete metadata does
+  /// not replace a preview for the same listed bytes, but can fill in its cover.
   Future<SourcePreview?> savePreview(
     String id,
     int generation,
@@ -284,6 +291,10 @@ final class LibraryLocations {
     final title = text(metadata.title);
     final author = text(metadata.author);
     final publication = metadata.publication.encode();
+    final incompleteComic =
+        comicPreview != 0 &&
+        metadata.protection != BookProtection.drm &&
+        !metadata.publication.comicInspected;
     final given = metadata.cover;
     final cover = given == null || given.isEmpty || given.length > maxCoverBytes
         ? null
@@ -299,6 +310,25 @@ final class LibraryLocations {
           )
           .isEmpty) {
         return null;
+      }
+      if (incompleteComic && comicPreview == 2) {
+        // The cover is independent of ComicInfo. Keep the saved metadata.
+        db.execute(
+          '''UPDATE library_source_previews SET cover = coalesce(cover, ?), comic_preview = 2
+             WHERE location_id = ? AND locator_key = ? AND size IS ? AND revision IS ?''',
+          [cover, id, entry.key, entry.size, entry.revision],
+        );
+        if (db.updatedRows != 0) {
+          return SourcePreview._fromRow(
+            db
+                .select(
+                  '''SELECT ${SourcePreview._columns} FROM library_source_previews p
+               WHERE location_id = ? AND locator_key = ?''',
+                  [id, entry.key],
+                )
+                .single,
+          );
+        }
       }
       final saved = db
           .select(
@@ -318,6 +348,8 @@ final class LibraryLocations {
                            AND library_source_previews.revision IS excluded.revision
                           THEN max(library_source_previews.comic_preview, excluded.comic_preview)
                           ELSE excluded.comic_preview END
+           WHERE NOT ? OR library_source_previews.size IS NOT excluded.size
+                       OR library_source_previews.revision IS NOT excluded.revision
            RETURNING cover IS NOT NULL, comic_preview''',
             [
               id,
@@ -330,9 +362,11 @@ final class LibraryLocations {
               publication,
               metadata.protection.name,
               comicPreview,
+              incompleteComic ? 1 : 0,
             ],
           )
-          .single;
+          .singleOrNull;
+      if (saved == null) return null;
       return SourcePreview(
         title: title,
         author: author,

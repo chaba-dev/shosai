@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_core/shosai_core.dart' hide Row;
 import 'package:shosai_flutter/core/bridge.dart';
@@ -475,6 +476,36 @@ void main() {
     final reads = fixture.location.reads;
     await folders.previewSourceFiles(again, onPreviewed: (_) => fail('read'));
     expect(fixture.location.reads, reads);
+  });
+
+  test('an unreadable ComicInfo does not block a source cover', () async {
+    final sample = ZipDecoder().decodeBytes(
+      File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+    );
+    final page = sample.files.firstWhere((file) => file.name.endsWith('.png'));
+    final malformed = Archive()
+      ..addFile(ArchiveFile.bytes('01.png', page.content))
+      ..addFile(ArchiveFile.string('ComicInfo.xml', '<ComicInfo>'));
+    final fixture = await _Fixture.create(
+      {},
+      previewers: const {BookFormat.cbz: CbzPreviewer()},
+      bytes: {'comic.cbz': ZipEncoder().encodeBytes(malformed)},
+    );
+    final folders = fixture.folders;
+    final previewed = <LibrarySourceFile>[];
+    await folders.previewSourceFiles(
+      await folders.discover(),
+      onPreviewed: previewed.add,
+    );
+    final file = previewed.single;
+    expect(file.preview!.coverPending, isTrue);
+
+    final cover = await folders.sourceCover(file.locator, file: file);
+    expect(cover!.take(4), [0x89, 0x50, 0x4e, 0x47]);
+    final stored = (await LibraryLocations(fixture.store)
+        .previews())[file.locator]!;
+    expect(stored.hasCover, isTrue);
+    expect(stored.coverPending, isFalse);
   });
 
   test('unopened PDFs get their first page and own title', () async {
