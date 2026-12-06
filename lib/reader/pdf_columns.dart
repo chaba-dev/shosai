@@ -855,12 +855,39 @@ extension on ReaderController {
       recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder)..scale(density);
       for (final piece in screen.pieces) {
-        final raster = await pdf.render(
+        final destination = ui.Rect.fromLTWH(
+          piece.left,
+          piece.top,
+          piece.width,
+          piece.height,
+        );
+        final raster = await _renderPageRaster(
+          pdf,
           piece.page,
           piece.scale * density,
           clip: piece.source,
         );
         if (!current()) return;
+        if (raster == null) {
+          // Anchor the marker to the page, not the moving overscan crop.
+          // Paint only into this piece without allocating a full-page bitmap.
+          final origin = piece.fromPage(0, 0);
+          final page = pdf.pageSize(piece.page);
+          canvas.save();
+          canvas.clipRect(destination);
+          _paintComicPageFailure(
+            canvas,
+            ui.Rect.fromLTWH(
+              origin.x,
+              origin.y,
+              page.width * piece.scale,
+              page.height * piece.scale,
+            ),
+            piece.page,
+          );
+          canvas.restore();
+          continue;
+        }
         final image = await _decoder(
           raster.pixels,
           width: raster.width,
@@ -881,7 +908,7 @@ extension on ReaderController {
             piece.source.width * sx,
             piece.source.height * sy,
           ),
-          ui.Rect.fromLTWH(piece.left, piece.top, piece.width, piece.height),
+          destination,
           ui.Paint()..filterQuality = ui.FilterQuality.high,
         );
       }
