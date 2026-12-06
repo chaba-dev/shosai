@@ -614,7 +614,8 @@ const maxEpubSeriesPosition = 32;
 /// The package's series (RFD 24): each top-level `belongs-to-collection`
 /// refined by `collection-type` series, with its own `group-position` and
 /// Dublin Core `identifier`, then `calibre:series` with
-/// `calibre:series_index`. Only the OPF `meta` children of [metadata] count.
+/// `calibre:series_index`. Only direct `meta` children of [metadata] in the
+/// package's namespace count, including when the package has no namespace.
 /// A set, an untyped collection, a collection type in a custom scheme and a
 /// collection that refines another, a parent collection, are not series.
 /// Blank names are ignored; a blank or overlong position keeps the name.
@@ -625,10 +626,9 @@ List<EpubSeries> _series(
 ) {
   const metaVocabulary = 'http://idpf.org/epub/vocab/package/meta/#';
   const dcterms = 'http://purl.org/dc/terms/';
+  final namespace = package.name.namespaceUri;
   final metas = metadata.childElements
-      .where(
-        (e) => e.name.local == 'meta' && e.name.namespaceUri == _opfNamespace,
-      )
+      .where((e) => e.name.local == 'meta' && e.name.namespaceUri == namespace)
       .toList();
   // Property prefixes: the reserved dcterms, then the package's own.
   final prefixes = {'dcterms': dcterms};
