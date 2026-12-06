@@ -235,6 +235,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Keep a long series name whole on a phone (#465)
 - *(reader)* Keep healthy comic pages visible in damaged spreads (#466)
 - *(reader)* Isolate damaged comic pages in every layout (#470)
+- *(reader)* Fit oversized spread rasters (#472)
 
 ### 🚜 Refactor
 
