@@ -334,6 +334,20 @@ PublicationMetadata _publication(EpubInspection inspection) =>
       language: inspection.language,
       edition: inspection.edition,
       volume: inspection.volume,
+      // Null when the package document could not be read, as in a protected
+      // book: read again later, never stored as naming no series.
+      epubSeries: switch (inspection.series) {
+        final series? => [
+          for (final s in series)
+            (
+              source: s.source,
+              name: s.name,
+              position: s.position,
+              identifier: s.identifier,
+            ),
+        ],
+        null => null,
+      },
       genreStrings: genreStrings(subjects: inspection.subjects),
     );
 

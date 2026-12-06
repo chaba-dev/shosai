@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
+
 import '../annotations/quote.dart';
 import '../annotations/records.dart' show newUuid, checkAnnotationSnapshot;
 import '../errors.dart';
@@ -30,6 +32,7 @@ final class PublicationMetadata {
     this.comicNumber,
     this.comicManga,
     this.comicInspected = false,
+    this.epubSeries,
     this.genreStrings,
     this.genres,
     this.otherGenres = const [],
@@ -51,6 +54,11 @@ final class PublicationMetadata {
   final bool? comicManga;
   final bool comicInspected;
 
+  /// The series an EPUB's own metadata names (RFD 24), EPUB 3 collections
+  /// then calibre's, as written; null when the file is not an EPUB or was
+  /// read before they were kept.
+  final List<EpubSeriesAssertion>? epubSeries;
+
   PublicationMetadata withComicInfo(PublicationMetadata comic) =>
       PublicationMetadata(
         title: title,
@@ -63,6 +71,7 @@ final class PublicationMetadata {
         comicNumber: comic.comicNumber,
         comicManga: comic.comicManga,
         comicInspected: true,
+        epubSeries: epubSeries,
         genreStrings: genreStrings,
         genres: genres,
         otherGenres: otherGenres,
@@ -86,6 +95,7 @@ final class PublicationMetadata {
           comicNumber: number,
           comicManga: comicManga,
           comicInspected: comicInspected,
+          epubSeries: epubSeries,
           genreStrings: genreStrings,
           genres: genres,
           otherGenres: otherGenres,
@@ -148,12 +158,36 @@ final class PublicationMetadata {
     comicNumber: comicNumber,
     comicManga: comicManga,
     comicInspected: comicInspected,
+    epubSeries: epubSeries,
     genreStrings: genreStrings,
     genres: genres,
     otherGenres: otherGenres,
   );
 
-  bool get _fits => utf8.encode(_json()).length <= _maxEncodedBytes;
+  PublicationMetadata _withSeries(List<EpubSeriesAssertion>? series) =>
+      PublicationMetadata(
+        title: title,
+        contributors: contributors,
+        identifiers: identifiers,
+        language: language,
+        edition: edition,
+        volume: volume,
+        comicSeries: comicSeries,
+        comicNumber: comicNumber,
+        comicManga: comicManga,
+        comicInspected: comicInspected,
+        epubSeries: series,
+        genreStrings: genreStrings,
+        genres: genres,
+        otherGenres: otherGenres,
+      );
+
+  /// Whether these facts fit the stored limit, leaving out EPUB series: genre
+  /// evidence is fitted first, so a series never crowds out a string that
+  /// marks the book adult; [encode] fits series into what is left.
+  bool get _fits => _withSeries(null)._fitsWhole;
+
+  bool get _fitsWhole => utf8.encode(_json()).length <= _maxEncodedBytes;
 
   String _json() => jsonEncode({
     'title': title,
@@ -166,6 +200,16 @@ final class PublicationMetadata {
     if (comicNumber != null) 'comic_number': comicNumber,
     if (comicManga != null) 'comic_manga': comicManga,
     if (comicInspected) 'comic_inspected': true,
+    if (epubSeries case final series?)
+      'epub_series': [
+        for (final s in series)
+          {
+            'source': s.source.name,
+            'name': s.name,
+            if (s.position != null) 'position': s.position,
+            if (s.identifier != null) 'identifier': s.identifier,
+          },
+      ],
     if (genreStrings case final strings?)
       'genre_strings': [
         for (final s in strings) {'field': s.field.name, 'value': s.value},
@@ -199,6 +243,21 @@ final class PublicationMetadata {
         }
       }
     }
+    // Whole series assertions go into the room genres leave, in order. When
+    // none of a book's series fit, the key is left out, so the book reads as
+    // not yet read rather than as naming no series.
+    if (fitted.epubSeries case final series?) {
+      var kept = series.length;
+      while (kept >= 0 &&
+          !fitted._withSeries(series.sublist(0, kept))._fitsWhole) {
+        kept--;
+      }
+      fitted = fitted._withSeries(
+        kept < 0 || (kept == 0 && series.isNotEmpty)
+            ? null
+            : series.sublist(0, kept),
+      );
+    }
     final encoded = fitted._json();
     if (utf8.encode(encoded).length > _maxEncodedBytes) {
       throw const CoreException.limitExceeded(
@@ -225,6 +284,20 @@ final class PublicationMetadata {
       comicNumber: value['comic_number'] as String?,
       comicManga: value['comic_manga'] as bool?,
       comicInspected: value['comic_inspected'] == true,
+      epubSeries: switch (value['epub_series']) {
+        final List series => [
+          for (final s in series)
+            if (EpubSeriesSource.values.asNameMap()[s['source']]
+                case final source?)
+              (
+                source: source,
+                name: s['name'] as String,
+                position: s['position'] as String?,
+                identifier: s['identifier'] as String?,
+              ),
+        ],
+        _ => null,
+      },
       genreStrings: switch (value['genre_strings']) {
         final List strings => [
           for (final s in strings)
@@ -249,6 +322,15 @@ final class PublicationMetadata {
     );
   }
 }
+
+/// One series an EPUB's own metadata names (RFD 24): its source, the name,
+/// and the raw position and identifier, unparsed.
+typedef EpubSeriesAssertion = ({
+  EpubSeriesSource source,
+  String name,
+  String? position,
+  String? identifier,
+});
 
 /// A book's stored publication facts; a record from before they were kept
 /// stands for its title and author.

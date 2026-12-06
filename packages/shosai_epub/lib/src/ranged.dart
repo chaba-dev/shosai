@@ -199,6 +199,7 @@ Future<EpubInspection> inspectEpubRanges(
     language: package.language,
     edition: package.edition,
     volume: package.volume,
+    series: package.series,
     coverPath: cover == null ? null : package.coverPath,
     coverMediaType: cover == null ? null : package.coverMediaType,
     cover: cover,
