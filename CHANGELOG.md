@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-05
+## [0.1.0] - 2026-12-06
 
 ### 🚀 Features
 
@@ -129,6 +129,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Name each manga shelf's gaps (#462)
 - *(library)* Name a series after it moves (#463)
 - *(library)* Choose which part of a joined series holds a book (#464)
+- *(library)* Keep collections of books (#468)
 
 ### 🐛 Bug Fixes
 
