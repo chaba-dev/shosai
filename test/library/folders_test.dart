@@ -17,6 +17,7 @@ import 'package:shosai_flutter/library/folders_controller.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/main.dart' show ShosaiShell;
 import 'package:shosai_flutter/reader/pdf/pdfrx_engine.dart';
+import 'package:shosai_flutter/shell/view.dart' show ShellGeneratedCover;
 
 import '../support/production_shell_harness.dart';
 import '../support/settings_sources_harness.dart';
@@ -1976,15 +1977,23 @@ void main() {
     }
 
     await settle();
-    // The unopened file shows its own title once its preview is read.
+    // A preview updates the generated cover before the edition card gets its
+    // reconciled title. Wait for the card label, not the text on its cover.
+    final sourceTitle = find.byElementPredicate(
+      (element) =>
+          element.widget is Text &&
+          (element.widget as Text).data == 'Sample Book' &&
+          element.findAncestorWidgetOfExactType<ShellGeneratedCover>() == null,
+      description: 'Sample Book card title',
+    );
     for (
       var attempt = 0;
-      attempt < 20 && find.text('Sample Book').evaluate().isEmpty;
+      attempt < 20 && sourceTitle.evaluate().isEmpty;
       attempt++
     ) {
       await settle();
     }
-    expect(find.text('Sample Book').last, findsOneWidget);
+    expect(sourceTitle, findsOneWidget);
     expect(find.text('discovered'), findsNothing);
     expect((await tester.runAsync(core.library.page))!.bookCount, 0);
     expect(find.text('Connections'), findsNothing);
@@ -2094,24 +2103,38 @@ void main() {
       !before,
       reason: 'connection management preserves reader settings',
     );
-    await tester.tap(find.text('Library'));
-    await settle();
+    // Check the disconnect before navigating back. The library refresh
+    // takes the folder queue and can need more widget pumps to finish;
+    // awaiting a list behind it in runAsync would stop those pumps.
     expect(
       (await tester.runAsync(core.folders.list))!.map((grant) => grant.id),
       ['two'],
     );
-    await tester.ensureVisible(find.text('Sample Book').last);
-    await tester.pump();
-    await tester.tap(find.text('Sample Book').last);
-    for (
-      var attempt = 0;
-      attempt < 20 &&
-          find.byKey(const ValueKey('source-reader')).evaluate().isEmpty;
-      attempt++
-    ) {
+    await tester.tap(find.text('Library'));
+    await settle();
+    final sourceButton = find.ancestor(
+      of: sourceTitle,
+      matching: find.byWidgetPredicate(
+        (w) => w is ShadButton && w.enabled && w.onPressed != null,
+      ),
+    );
+    // Use the reader's existing wait budget for both the shelf refresh and
+    // opening the book. Do not interact with the loading or disabled card.
+    var remaining = 20;
+    while (remaining > 0 && sourceButton.evaluate().length != 1) {
+      remaining--;
       await settle();
     }
-    expect(find.byKey(const ValueKey('source-reader')), findsOneWidget);
+    expect(sourceButton, findsOneWidget);
+    await tester.ensureVisible(sourceTitle);
+    await tester.pump();
+    await tester.tap(sourceTitle);
+    final reader = find.byKey(const ValueKey('source-reader'));
+    while (remaining > 0 && reader.evaluate().isEmpty) {
+      remaining--;
+      await settle();
+    }
+    expect(reader, findsOneWidget);
     final book = (await tester.runAsync(core.library.page))!.books.single;
     expect(find.text('Reading ${book.title}'), findsOneWidget);
     expect(book.located, isTrue);
