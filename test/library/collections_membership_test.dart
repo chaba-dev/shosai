@@ -124,8 +124,8 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  test('the book menu adds a book at the end of the collection picked, '
-      'with those it is in checked', () async {
+  test('the book menu adds a book to the collection picked, with those it '
+      'is in checked', () async {
     final other = await shelf.createCollection(
       'Other',
       files: await keysOf('Beta', []),
@@ -321,38 +321,25 @@ void main() {
     );
   });
 
-  test(
-    'a series card adds every book on its page in that page\'s order',
-    () async {
-      final series = await shelf.createSeries('Run', [
-        for (final title in ['Gamma', 'Alpha']) ...await keysOf(title, []),
-      ]);
-      final empty = await shelf.createCollection('Empty');
-      await start();
-      final summary = c.model.series.values.singleWhere((s) => s.id == series);
-      pick = (id: empty);
-      c.dispatch(LibraryCollectSeriesRequested(summary));
-      await idle();
-      expect(c.model.error, isNull);
-      expect(picked.single.$3, 2);
-      final order = [
-        for (final e in (await shelf.page(
-          sourceLocations: [],
-          seriesId: series,
-        )).editions)
-          e.displayFile.title,
-      ];
-      // A manual series lists its books by title, not the order given.
-      expect(order, ['Alpha', 'Gamma']);
-      expect(await titlesIn(empty), order);
-    },
-  );
+  test('a series card adds every book on its page', () async {
+    final series = await shelf.createSeries('Run', [
+      for (final title in ['Gamma', 'Alpha']) ...await keysOf(title, []),
+    ]);
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    final summary = c.model.series.values.singleWhere((s) => s.id == series);
+    pick = (id: empty);
+    c.dispatch(LibraryCollectSeriesRequested(summary));
+    await idle();
+    expect(c.model.error, isNull);
+    expect(picked.single.$3, 2);
+    expect(await titlesIn(empty), ['Alpha', 'Gamma']);
+  });
 
-  test('select mode adds the chosen books in shelf order and ends', () async {
+  test('select mode adds the chosen books and ends', () async {
     final empty = await shelf.createCollection('Empty');
     await start();
     final shelfOrder = [for (final e in c.model.editions!) e.id];
-    // Chosen against shelf order: the last card first.
     c.dispatch(LibrarySelectionStarted(shelfOrder.last));
     c.dispatch(LibrarySelectionToggled(shelfOrder.first));
     pick = (id: empty);
@@ -369,8 +356,7 @@ void main() {
     );
   });
 
-  test('Select all then Collection adds every book the shelf lists, in its '
-      'order', () async {
+  test('Select all then Collection adds every book the shelf lists', () async {
     final empty = await shelf.createCollection('Empty');
     await start();
     c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
@@ -385,8 +371,8 @@ void main() {
     expect(await titlesIn(empty), ['Alpha', 'Beta', 'Gamma']);
   });
 
-  test('books chosen past the loaded pages join in shelf order, not the '
-      'order they were tapped', () async {
+  test('books chosen past the loaded pages join once the shelf reloads its '
+      'first page', () async {
     await data.store.transaction((db) {
       for (var i = 0; i < 60; i++) {
         db.execute(
@@ -412,7 +398,7 @@ void main() {
       [previous.displayFile.title, last.displayFile.title],
       ['Later 058', 'Later 059'],
     );
-    // Tapped against shelf order, then the shelf reloads its first page.
+    // Chosen, then the shelf reloads its first page.
     c.dispatch(LibrarySelectionStarted(last.id));
     c.dispatch(LibrarySelectionToggled(previous.id));
     c.dispatch(const LibraryRefreshed());
@@ -425,8 +411,7 @@ void main() {
     expect(await titlesIn(empty), ['Later 058', 'Later 059']);
   });
 
-  test('a book chosen under a filter joins in the order the shelf shows once '
-      'the filter clears', () async {
+  test('a book chosen under a filter joins once the filter clears', () async {
     final empty = await shelf.createCollection('Empty');
     await start();
     c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
