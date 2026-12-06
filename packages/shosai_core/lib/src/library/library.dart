@@ -185,7 +185,10 @@ final class Library {
               book.id,
               path,
               cancellation,
-              inspector: const CbzInspector(includeCover: false),
+              inspector: const CbzInspector(
+                includeCover: false,
+                fitPublication: false,
+              ),
             );
             return inspected.book.contentHash == book.contentHash
                 ? inspected.metadata.publication
@@ -210,7 +213,12 @@ final class Library {
             if (publication.epubSeries == null) continue;
           } else {
             if (!read.comicInspected) continue;
-            publication = existing.withComicInfo(read);
+            final candidate = existing.withComicInfo(
+              read,
+              hasStoredPublication: entry.encoded != null,
+            );
+            if (candidate == null) continue;
+            publication = candidate;
           }
           final updated = await _records.updatePublication(
             book.id,
@@ -544,8 +552,8 @@ final class Library {
   /// a book keeps when they came through another table or were never
   /// mapped, and re-read the file of a book imported before genre strings
   /// were kept, only when that file is on this device without a download.
-  /// Works through the books in id order, one batch at a time, and changes
-  /// nothing but the genre metadata; a book changed meanwhile keeps its
+  /// Works through the books in id order, one batch at a time. Does not
+  /// change stored publication facts; a book changed meanwhile keeps its
   /// newer record.
   Future<void> refreshGenres({CancellationToken? cancellation}) async {
     final table = genreAliases;
@@ -561,12 +569,12 @@ final class Library {
         final comic = _isComic(pending.book.format);
         FileGenres assign(List<GenreString> kept) =>
             table.assign(kept, comic: comic);
-        var strings = pending.publication.genreStrings;
+        var publication = pending.publication;
+        var strings = publication.genreStrings;
         if (strings == null) {
           // Stored facts with no room for even an empty assertion are not
           // read again.
-          if (pending.publication.withFileGenres(const [], assign).genres ==
-              null) {
+          if (publication.withFileGenres(const [], assign).genres == null) {
             continue;
           }
           // Read only a file that is still this book's and still on this
@@ -584,15 +592,26 @@ final class Library {
               cancellation,
               mapGenres: false,
             );
-            strings = inspected.metadata.publication.genreStrings;
+            final read = inspected.metadata.publication;
+            strings = read.genreStrings;
             if (strings == null) continue;
+            if (comic &&
+                pending.encoded == null &&
+                read.contributors.isNotEmpty) {
+              // Do not persist the joined display author as one contributor
+              // when this is the first publication record and we have writers.
+              publication = PublicationMetadata(
+                title: publication.title,
+                contributors: read.contributors,
+              );
+            }
           } on CoreException catch (error) {
             if (error.kind == CoreErrorKind.cancelled) rethrow;
             // A missing or changed file is read again on a later start.
             continue;
           }
         }
-        final mapped = pending.publication.withFileGenres(strings, assign);
+        final mapped = publication.withFileGenres(strings, assign);
         // Facts with no room for an assertion stay as they are.
         if (mapped.genres == null) continue;
         // Fitting under the limit can drop the string that marked the book
