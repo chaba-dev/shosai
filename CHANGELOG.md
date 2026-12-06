@@ -259,6 +259,7 @@ All notable changes to this project will be documented in this file.
 - *(epub)* Read series in namespace-free packages (#503)
 - *(library)* Retry partial EPUB series assertions (#505)
 - *(epub)* Import readable packages without metadata (#502)
+- *(library)* Inspect a verified copy for stored metadata (#504)
 
 ### 🚜 Refactor
 
