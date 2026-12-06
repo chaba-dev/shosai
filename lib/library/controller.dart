@@ -165,6 +165,10 @@ class LibraryController implements Listenable {
   /// decision names these, so files that changed since are refused.
   final Map<String, SeriesFiles> _chosenFiles = {};
 
+  /// In a collection, the snapshot of the page the selection was chosen
+  /// on, against which removing it is checked.
+  String? _selectionSnapshot;
+
   /// Reading the chosen books' files before a decision; cancelling the
   /// selection or closing the library stops it.
   CancellationToken? _seriesPreparation;
@@ -508,14 +512,27 @@ class LibraryController implements Listenable {
             return (ids: files.keys.toList(), files: files);
           },
         );
-      case LibraryCollectionRemoveRequested(:final editionId, :final shown):
+      case LibraryCollectionRemoveRequested(:final editionIds, :final shown):
+        // The selection as it is now, against the page it was chosen on.
+        final ids = editionIds ?? _model.selection?.toList() ?? const [];
+        final collection = _model.activeCollection?.id;
+        final against =
+            shown ??
+            switch ((collection, _selectionSnapshot)) {
+              (final String collection, final String snapshot) => (
+                collection: collection,
+                snapshot: snapshot,
+              ),
+              _ => null,
+            };
+        if (ids.isEmpty || against == null) break;
         _changeCollection(
           message,
-          shown,
+          against,
           (editions, locations) => editions.removeFromCollection(
-            shown.collection,
-            [editionId],
-            snapshot: shown.snapshot,
+            against.collection,
+            ids,
+            snapshot: against.snapshot,
             sourceLocations: locations,
           ),
         );
@@ -549,15 +566,34 @@ class LibraryController implements Listenable {
                 : LibraryFailure.collection,
           ),
         );
-        // Adding the chosen books ends select mode, as a series decision
-        // about them does.
+        // Adding or removing the chosen books ends select mode, as a series
+        // decision about them does.
+        final removedSelection =
+            decision is LibraryCollectionRemoveRequested &&
+            decision.editionIds == null;
         if (error == null &&
-            decision is LibraryCollectionAddRequested &&
+            (decision is LibraryCollectionAddRequested || removedSelection) &&
             _model.selection != null) {
           _chosenFiles.clear();
+          _selectionSnapshot = null;
           _emit(
             _model.copyWith(
               selection: null,
+              selectionAnchor: null,
+              selectingThrough: false,
+            ),
+          );
+        } else if (error != null &&
+            removedSelection &&
+            _model.selection != null) {
+          // The page changed since the books were chosen, so what they
+          // name may have too: the reader chooses again on the page the
+          // reload shows.
+          _chosenFiles.clear();
+          _selectionSnapshot = null;
+          _emit(
+            _model.copyWith(
+              selection: <String>{},
               selectionAnchor: null,
               selectingThrough: false,
             ),
@@ -818,6 +854,7 @@ class LibraryController implements Listenable {
         if (_model.selection != null || _bridge is! LibraryEditionsHost) break;
         _chosenFiles.clear();
         _choose([?editionId]);
+        _selectionSnapshot = editionId == null ? null : _editionSnapshot;
         _emit(
           _model.copyWith(
             selection: <String>{?editionId},
@@ -828,6 +865,8 @@ class LibraryController implements Listenable {
       case LibrarySelectionToggled(:final editionId):
         final selection = _model.selection;
         if (selection == null || _model.series.containsKey(editionId)) break;
+        // A selection begun again belongs to the page shown now.
+        if (selection.isEmpty) _selectionSnapshot = _editionSnapshot;
         final anchor = _model.selectionAnchor;
         final shelf = [for (final e in _model.editions ?? const []) e.id];
         final from = anchor == null ? -1 : shelf.indexOf(anchor);
@@ -871,6 +910,7 @@ class LibraryController implements Listenable {
         _emit(_model.copyWith(selectingThrough: !_model.selectingThrough));
       case LibrarySelectionCancelled():
         _chosenFiles.clear();
+        _selectionSnapshot = null;
         _seriesPreparation?.cancel();
         _emit(
           _model.copyWith(
@@ -885,21 +925,45 @@ class LibraryController implements Listenable {
         if (!_closing &&
             revision == _adapterRevision &&
             identical(_model.selection, message.selection) &&
-            message.shelf ==
-                (_model.query, _model.format, _model.activeSeries?.id)) {
-          if (error == null) {
-            _chosenFiles
-              ..clear()
-              ..addAll(books);
+            message.shelf == _selectionShelf) {
+          // A collection read under another page than the one shown would
+          // mix its cards with those the reader sees: the page reads again
+          // and the reader chooses on it.
+          final stale =
+              error == null &&
+              message.snapshot != null &&
+              message.snapshot != _editionSnapshot;
+          if (stale) {
+            _chosenFiles.clear();
+            _selectionSnapshot = null;
+            _emit(
+              _model.copyWith(
+                selection: <String>{},
+                selectionAnchor: null,
+                selectingThrough: false,
+                error: _localizations().libraryCollectionChanged,
+                failure: LibraryFailure.collection,
+              ),
+            );
+            _load(preserveVisible: true);
+          } else {
+            if (error == null) {
+              _chosenFiles
+                ..clear()
+                ..addAll(books);
+              _selectionSnapshot = message.snapshot;
+            }
+            _emit(
+              _model.copyWith(
+                selection: error == null
+                    ? books.keys.toSet()
+                    : _model.selection,
+                selectingThrough: false,
+                error: error,
+                failure: error == null ? _model.failure : LibraryFailure.load,
+              ),
+            );
           }
-          _emit(
-            _model.copyWith(
-              selection: error == null ? books.keys.toSet() : _model.selection,
-              selectingThrough: false,
-              error: error,
-              failure: error == null ? _model.failure : LibraryFailure.load,
-            ),
-          );
         }
         dispatch(const _LibraryEffectFinished());
       case LibrarySeriesAddRequested(:final editionIds, :final files):
@@ -1056,6 +1120,30 @@ class LibraryController implements Listenable {
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
           _editionSnapshot = message.editionSnapshot;
+          // Books chosen on a collection page belong to it: a page read
+          // under another snapshot may show them otherwise, so the reader
+          // chooses again on it.
+          if (!message.cached &&
+              !message.append &&
+              _model.activeCollection != null &&
+              _model.selection != null &&
+              _selectionSnapshot != null &&
+              message.editionSnapshot != _selectionSnapshot) {
+            final chosen = _model.selection!.isNotEmpty;
+            _chosenFiles.clear();
+            _selectionSnapshot = null;
+            _emit(
+              _model.copyWith(
+                selection: <String>{},
+                selectionAnchor: null,
+                selectingThrough: false,
+                error: chosen
+                    ? _localizations().libraryCollectionChanged
+                    : _model.error,
+                failure: chosen ? LibraryFailure.collection : _model.failure,
+              ),
+            );
+          }
           _listings = message.append
               ? Map.unmodifiable({...message.listings, ..._listings})
               : message.listings;
@@ -2338,8 +2426,8 @@ class LibraryController implements Listenable {
 
   /// Puts [chosen] in the order the shelf shows its books now, taken when
   /// called: as its loaded book cards list them when every one is there,
-  /// else in the whole shelf's order, read with its query, format, series
-  /// and sort. A series card is not a book, so a book standing for one is
+  /// else in the whole shelf's order, as [_shelfBooks] reads it. A series
+  /// card is not a book, so a book standing for one is
   /// not counted as shown. A chosen book the shelf does not list follows,
   /// in the order chosen.
   Future<List<String>> Function(LibraryEditions, List<String>) _shelfOrder(
@@ -2353,19 +2441,9 @@ class LibraryController implements Listenable {
           edition.id,
     ];
     if (loaded.length == wanted.length) return (_, _) async => loaded;
-    final query = _model.query;
-    final format = _model.format;
-    final series = _model.activeSeries?.id;
-    final sort = LibrarySort.values.byName(_model.sort.name);
+    final read = _shelfBooks();
     return (editions, sourceLocations) async {
-      final shelf = await editions.shelfBooks(
-        sourceLocations: sourceLocations,
-        query: query,
-        format: format == null ? null : BookFormat.values.byName(format.name),
-        seriesId: series,
-        sort: sort,
-        hideAdult: await (_bridge as LibraryEditionsHost).hideAdultBooks(),
-      );
+      final (books: shelf, snapshot: _) = await read(editions, sourceLocations);
       final listed = [
         for (final id in shelf.keys)
           if (wanted.contains(id)) id,
@@ -2376,6 +2454,47 @@ class LibraryController implements Listenable {
         for (final id in chosen)
           if (!found.contains(id)) id,
       ];
+    };
+  }
+
+  /// Reads every book the shelf lists now, loaded or not, in its order and
+  /// with its files: the open collection's cards, each with its member
+  /// files and the snapshot they were read under, else the library shelf's
+  /// books with its query, format, series and sort.
+  Future<({Map<String, SeriesFiles> books, String? snapshot})> Function(
+    LibraryEditions,
+    List<String>,
+  )
+  _shelfBooks() {
+    final query = _model.query;
+    final format = _model.format == null
+        ? null
+        : BookFormat.values.byName(_model.format!.name);
+    final collection = _model.activeCollection?.id;
+    final series = _model.activeSeries?.id;
+    final sort = LibrarySort.values.byName(_model.sort.name);
+    return (editions, sourceLocations) async {
+      final hideAdult = await (_bridge as LibraryEditionsHost).hideAdultBooks();
+      if (collection != null) {
+        return editions.collectionBooks(
+          collection,
+          sourceLocations: sourceLocations,
+          query: query,
+          format: format,
+          hideAdult: hideAdult,
+        );
+      }
+      return (
+        books: await editions.shelfBooks(
+          sourceLocations: sourceLocations,
+          query: query,
+          format: format,
+          seriesId: series,
+          sort: sort,
+          hideAdult: hideAdult,
+        ),
+        snapshot: null,
+      );
     };
   }
 
@@ -2666,25 +2785,16 @@ class LibraryController implements Listenable {
     _beginEffect();
     final revision = ++_adapterRevision;
     final selection = _model.selection!;
-    final query = _model.query;
-    final format = _model.format;
-    final series = _model.activeSeries?.id;
-    final sort = _model.sort;
+    final shelf = _selectionShelf;
+    final read = _shelfBooks();
     unawaited(() async {
       var books = const <String, SeriesFiles>{};
+      String? snapshot;
       String? error;
       try {
-        final editions = host as LibraryEditionsHost;
-        final hideAdult = await editions.hideAdultBooks();
-        books = await editions.editions.shelfBooks(
-          sourceLocations: host is LibraryFoldersHost
-              ? await (host as LibraryFoldersHost).folders.sourceLocations()
-              : <String>[],
-          query: query,
-          format: format == null ? null : BookFormat.values.byName(format.name),
-          seriesId: series,
-          sort: LibrarySort.values.byName(sort.name),
-          hideAdult: hideAdult,
+        (:books, :snapshot) = await read(
+          (host as LibraryEditionsHost).editions,
+          await _sourceLocations(),
         );
       } catch (failure) {
         error = safeError(failure, _localizations());
@@ -2693,13 +2803,22 @@ class LibraryController implements Listenable {
         _LibrarySelectAllLoaded(
           revision,
           selection,
-          (query, format, series),
+          shelf,
           books,
+          snapshot,
           error,
         ),
       );
     }());
   }
+
+  /// The shelf select mode chooses from, as Select all names it.
+  (String, FlutterBookFormat?, String?, String?) get _selectionShelf => (
+    _model.query,
+    _model.format,
+    _model.activeSeries?.id,
+    _model.activeCollection?.id,
+  );
 
   /// Asks the reader for a series with the injected picker, then records
   /// [decide]'s decision; a dismissed picker changes nothing.
@@ -3362,7 +3481,9 @@ class LibraryController implements Listenable {
             );
           case EditionAction.removeFromCollection:
             if (place != null) {
-              next = LibraryCollectionRemoveRequested(edition.id, place.shown);
+              next = LibraryCollectionRemoveRequested([
+                edition.id,
+              ], place.shown);
             }
           case EditionAction.moveEarlier || EditionAction.moveLater:
             final move = choice.action == EditionAction.moveLater

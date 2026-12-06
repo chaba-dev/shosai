@@ -42,11 +42,13 @@ const _collectionNotFound = CoreException.notFound('Collection not found.');
 /// own key or by its content's. `c` is the collection_members row; [where]
 /// is applied to both branches, so its arguments are passed twice.
 /// The cards of the memberships `files` lists: each edition with a member
-/// file, its earliest place, its member files' keys, and whether it holds
+/// file, its earliest place, its member files' keys, the memberships' own
+/// content keys, and whether it holds
 /// only some of the edition's files, which have a row each in
 /// series_file_evidence.
 const _collectionCards = '''cards AS MATERIALIZED (SELECT edition_id,
     min(position) AS position, json_group_array(DISTINCT file_key) AS keys,
+    json_group_array(DISTINCT member_key) AS members,
     count(DISTINCT file_key) < (SELECT count(*) FROM series_file_evidence e
       WHERE e.edition_id = files.edition_id) AS partial
   FROM files GROUP BY edition_id)''';
@@ -217,28 +219,138 @@ extension LibraryCollections on LibraryEditions {
     final locations = sourceLocations.toSet().toList()..sort();
     return _store.transaction((db) {
       _reconcilePages(db, null, locations);
-      _checkCollection(db, collectionId);
-      final needle = _normalized(query);
-      final needsKeys = sort != null || format != null || needle.isNotEmpty;
-      if (needsKeys) _deriveFileKeys(db, collectionId);
-      if (needle.isNotEmpty) _reconcileSeries(db);
-      final conditions = <String>[
-        if (hideAdult) 'k.edition_id NOT IN ($_adultEditionIds)',
-      ];
-      final arguments = <Object?>[];
-      // A card holding every file of its edition reads the edition's own
-      // keys; one holding only some reads those files' keys.
-      if (format != null) {
-        conditions.add(
-          '''CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
+      return _collectionPage(
+        db,
+        collectionId,
+        query: query,
+        format: format,
+        sort: sort,
+        limit: limit,
+        offset: offset,
+        hideAdult: hideAdult,
+      );
+    });
+  }
+
+  /// Every card [collectionId]'s page lists with [query] and [format], in
+  /// the reader's order and unbounded by paging, for Select all: each with
+  /// the content keys of its memberships, which decisions name, and the
+  /// [snapshot] they were read under, as [EditionPage.snapshot] names it.
+  Future<({Map<String, SeriesFiles> books, String snapshot})> collectionBooks(
+    String collectionId, {
+    required List<String> sourceLocations,
+    String query = '',
+    BookFormat? format,
+    bool hideAdult = false,
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      final rows = _collectionRows(
+        db,
+        collectionId,
+        columns: 'k.edition_id, k.members',
+        query: query,
+        format: format,
+        hideAdult: hideAdult,
+      );
+      return (
+        books: {
+          for (final row in rows)
+            row.columnAt(0) as String: (
+              keys: (jsonDecode(row.columnAt(1) as String) as List)
+                  .cast<String>(),
+              unread: const <UnreadSeriesFile>[],
+            ),
+        },
+        snapshot: _collectionSnapshot(db, collectionId),
+      );
+    });
+  }
+
+  /// [collectionPage] inside a transaction.
+  EditionPage _collectionPage(
+    Database db,
+    String collectionId, {
+    required String query,
+    required BookFormat? format,
+    LibrarySort? sort,
+    required int limit,
+    required int offset,
+    required bool hideAdult,
+  }) {
+    final rows = _collectionRows(
+      db,
+      collectionId,
+      columns: 'p.payload, k.keys',
+      query: query,
+      format: format,
+      sort: sort,
+      limit: limit + 1,
+      offset: offset,
+      hideAdult: hideAdult,
+    );
+    final editions = [
+      for (final row in rows.take(limit))
+        ?_memberEdition(
+          _decodeEdition(row['payload'] as String),
+          (jsonDecode(row['keys'] as String) as List).cast<String>().toSet(),
+        ),
+    ];
+    return EditionPage(
+      List.unmodifiable(editions),
+      hasMore: rows.length > limit,
+      listings: Map.unmodifiable(_seriesListings(db)),
+      snapshot: _collectionSnapshot(db, collectionId),
+      bookCount:
+          db
+                  .select(
+                    '''WITH files AS (${_collectionFiles('c.collection_id = ?')})
+                SELECT count(DISTINCT edition_id) FROM files
+                ${hideAdult ? 'WHERE edition_id NOT IN ($_adultEditionIds)' : ''}''',
+                    [collectionId, collectionId],
+                  )
+                  .single
+                  .columnAt(0)
+              as int,
+    );
+  }
+
+  /// [columns] of [collectionId]'s cards that [query], [format] and
+  /// [hideAdult] show, in the reader's order or by [sort]: `k` is the card,
+  /// as [_collectionCards] names it, and `p` its edition page. A null
+  /// [limit] reads every one.
+  ResultSet _collectionRows(
+    Database db,
+    String collectionId, {
+    required String columns,
+    required String query,
+    required BookFormat? format,
+    LibrarySort? sort,
+    int? limit,
+    int offset = 0,
+    required bool hideAdult,
+  }) {
+    _checkCollection(db, collectionId);
+    final needle = _normalized(query);
+    final needsKeys = sort != null || format != null || needle.isNotEmpty;
+    if (needsKeys) _deriveFileKeys(db, collectionId);
+    if (needle.isNotEmpty) _reconcileSeries(db);
+    final conditions = <String>[
+      if (hideAdult) 'k.edition_id NOT IN ($_adultEditionIds)',
+    ];
+    final arguments = <Object?>[];
+    // A card holding every file of its edition reads the edition's own
+    // keys; one holding only some reads those files' keys.
+    if (format != null) {
+      conditions.add('''CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
             WHERE m.edition_id = k.edition_id AND m.format = ?)
-          ELSE (p.formats & ?) != 0 END''',
-        );
-        arguments.addAll([format.index, 1 << format.index]);
-      }
-      if (needle.isNotEmpty) {
-        conditions.add(
-          '''(CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
+          ELSE (p.formats & ?) != 0 END''');
+      arguments.addAll([format.index, 1 << format.index]);
+    }
+    if (needle.isNotEmpty) {
+      conditions.add(
+        '''(CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
             WHERE m.edition_id = k.edition_id AND instr(m.search, ?) > 0)
           OR EXISTS (SELECT 1 FROM members m
             JOIN series_file_assertions f USING (edition_id, file_key)
@@ -249,19 +361,20 @@ extension LibraryCollections on LibraryEditions {
             WHERE m.edition_id = k.edition_id AND s.series_id IN ($_matchingSeriesIds))
           ELSE k.edition_id IN (SELECT id FROM edition_page_search
             WHERE instr(text, ?) > 0) OR ${_seriesNameMatch('k.edition_id')} END)''',
-        );
-        arguments.addAll(List.filled(10, needle));
-      }
-      final order = switch (sort) {
-        null => 'k.position, k.edition_id',
-        LibrarySort.recent => 'recent DESC, title, k.edition_id',
-        LibrarySort.author => 'missing_author, author, title, k.edition_id',
-        LibrarySort.title => 'title, k.edition_id',
-      };
-      final rows = db.select(
-        '''WITH files AS (${_collectionFiles('c.collection_id = ?')}),
+      );
+      arguments.addAll(List.filled(10, needle));
+    }
+    final order = switch (sort) {
+      null => 'k.position, k.edition_id',
+      LibrarySort.recent => 'recent DESC, title, k.edition_id',
+      LibrarySort.author => 'missing_author, author, title, k.edition_id',
+      LibrarySort.title => 'title, k.edition_id',
+    };
+    return db.select(
+      '''WITH files AS (${_collectionFiles('c.collection_id = ?')}),
         ${needsKeys ? _collectionCards : '''cards AS (SELECT edition_id,
-          min(position) AS position, json_group_array(DISTINCT file_key) AS keys
+          min(position) AS position, json_group_array(DISTINCT file_key) AS keys,
+          json_group_array(DISTINCT member_key) AS members
           FROM files GROUP BY edition_id)'''}
         ${needsKeys ? ''', members AS MATERIALIZED (SELECT x.* FROM cards k
           JOIN collection_file_keys x ON x.edition_id = k.edition_id
@@ -271,7 +384,7 @@ extension LibraryCollections on LibraryEditions {
             row_number() OVER (PARTITION BY edition_id
               ORDER BY quality DESC, ordinal) AS shown FROM members)
           WHERE shown = 1)''' : ''}
-        SELECT p.payload, k.keys
+        SELECT $columns
         ${sort != null ? ''', iif(k.partial, s.title, p.title) AS title,
           iif(k.partial, s.author, p.author) AS author,
           iif(k.partial, s.missing_author, p.missing_author) AS missing_author,
@@ -280,33 +393,15 @@ extension LibraryCollections on LibraryEditions {
         ${sort != null ? 'LEFT JOIN shows s ON s.edition_id = k.edition_id' : ''}
         ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
         ORDER BY $order LIMIT ? OFFSET ?''',
-        [collectionId, collectionId, ...arguments, limit + 1, offset],
-      );
-      final editions = [
-        for (final row in rows.take(limit))
-          ?_memberEdition(
-            _decodeEdition(row['payload'] as String),
-            (jsonDecode(row['keys'] as String) as List).cast<String>().toSet(),
-          ),
-      ];
-      return EditionPage(
-        List.unmodifiable(editions),
-        hasMore: rows.length > limit,
-        listings: Map.unmodifiable(_seriesListings(db)),
-        snapshot: _collectionSnapshot(db, collectionId),
-        bookCount:
-            db
-                    .select(
-                      '''WITH files AS (${_collectionFiles('c.collection_id = ?')})
-                SELECT count(DISTINCT edition_id) FROM files
-                ${hideAdult ? 'WHERE edition_id NOT IN ($_adultEditionIds)' : ''}''',
-                      [collectionId, collectionId],
-                    )
-                    .single
-                    .columnAt(0)
-                as int,
-      );
-    });
+      [
+        collectionId,
+        collectionId,
+        ...arguments,
+        // SQLite reads a negative limit as none.
+        limit ?? -1,
+        offset,
+      ],
+    );
   }
 
   /// The collections that already hold every one of [files], as

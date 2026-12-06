@@ -551,6 +551,48 @@ void main() {
     );
   });
 
+  test('a collection lists every card past one page, in the reader\'s '
+      'order and with only its member files, as its filter shows it', () async {
+    final pair = await book('Pair');
+    await book('Pair', format: 'pdf');
+    final many = [
+      for (var i = 0; i < 55; i++)
+        await book('Book ${i.toString().padLeft(2, '0')}'),
+    ];
+    final id = await shelf.createCollection(
+      'Many',
+      files: [for (final b in many.reversed) await keyOf(b), await keyOf(pair)],
+    );
+    final editions = (await shelf.page(
+      sourceLocations: [],
+      limit: 500,
+    )).editions;
+    String title(String id) =>
+        editions.singleWhere((e) => e.id == id).displayFile.title;
+    final listed = await shelf.collectionBooks(id, sourceLocations: []);
+    expect(
+      [for (final id in listed.books.keys) title(id)],
+      [
+        for (var i = 54; i >= 0; i--) 'Book ${i.toString().padLeft(2, '0')}',
+        'Pair',
+      ],
+    );
+    // The card stands for the EPUB and its PDF; only the EPUB is a member.
+    final pairCard = editions.singleWhere((e) => e.displayFile.title == 'Pair');
+    expect(pairCard.files, hasLength(2));
+    expect(listed.books[pairCard.id]!.keys, [await keyOf(pair)]);
+    expect(listed.snapshot, (await shown(id)).snapshot);
+    final filtered = await shelf.collectionBooks(
+      id,
+      sourceLocations: [],
+      query: 'Book 0',
+    );
+    expect(
+      [for (final id in filtered.books.keys) title(id)],
+      [for (var i = 9; i >= 0; i--) 'Book 0$i'],
+    );
+  });
+
   test('a change written against an older page is refused, and the page '
       'names each change to membership and order', () async {
     final epub = await book('Pair');

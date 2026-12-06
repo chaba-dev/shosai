@@ -1,9 +1,10 @@
 import 'dart:io';
 
-import 'dart:ui' show CheckedState, SemanticsAction;
+import 'dart:ui' show CheckedState, SemanticsAction, Tristate;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shadcn_ui/shadcn_ui.dart' show ShadButton;
 import 'package:shosai_core/shosai_core.dart' as core;
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/core_records.dart';
@@ -546,6 +547,127 @@ void main() {
     });
   }
 
+  for (final (dark, width) in [
+    (false, 390.0),
+    (true, 390.0),
+    (false, 1280.0),
+    (true, 1280.0),
+  ]) {
+    final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets('select mode in a collection removes two chosen books '
+        'together, and the library and other collections keep them '
+        '($suffix)', (tester) async {
+      apply(tester, dark, width);
+      late String holiday;
+      late String club;
+      await tester.runAsync(() async {
+        holiday = await shelf.createCollection(
+          'Holiday reading',
+          files: await files(['Middlemarch', 'Meditations', 'こころ']),
+        );
+        club = await shelf.createCollection(
+          'Book club',
+          files: await files(['こころ', 'Middlemarch']),
+        );
+      });
+      Future<List<String>> titlesIn(String id) async => [
+        for (final e in (await tester.runAsync(
+          () => shelf.collectionPage(id, sourceLocations: []),
+        ))!.editions)
+          e.displayFile.title,
+      ];
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => viewOption('Collections').evaluate().isNotEmpty,
+      );
+      LibraryModel shelfModel() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await tap(tester, viewOption('Collections'));
+      await until(
+        tester,
+        () => find.text('Holiday reading').evaluate().isNotEmpty,
+      );
+      await tap(tester, find.text('Holiday reading').first);
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            shelfModel().activeCollection?.id == holiday &&
+            !shelfModel().busy &&
+            (shelfModel().editions?.length ?? 0) == 3,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-page-select-$suffix');
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-collection-select')),
+      );
+      await until(tester, () => shelfModel().selection != null);
+      String id(String title) => shelfModel().editions!
+          .singleWhere((e) => e.displayFile.title == title)
+          .id;
+      // Chosen against the collection's order: its last book first.
+      for (final title in ['こころ', 'Middlemarch']) {
+        await tap(tester, find.byKey(ValueKey('edition-${id(title)}')));
+      }
+      await until(tester, () => shelfModel().selection?.length == 2);
+      // A screen reader hears which books are chosen and can press Remove.
+      final semantics = tester.ensureSemantics();
+      await pumpHarnessFrames(tester, frames: 2);
+      bool announcedSelected(String title) =>
+          tester
+              .getSemantics(
+                find
+                    .descendant(
+                      of: find.byKey(ValueKey('edition-${id(title)}')),
+                      matching: find.byType(ShadButton),
+                    )
+                    .first,
+              )
+              .getSemanticsData()
+              .flagsCollection
+              .isSelected ==
+          Tristate.isTrue;
+      expect(announcedSelected('Middlemarch'), isTrue);
+      expect(announcedSelected('こころ'), isTrue);
+      expect(announcedSelected('Meditations'), isFalse);
+      final remove = tester
+          .getSemantics(find.byKey(const ValueKey('library-selection-action')))
+          .getSemanticsData();
+      expect(remove.label, contains('Remove'));
+      expect(remove.hasAction(SemanticsAction.tap), isTrue);
+      semantics.dispose();
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-select-remove-$suffix');
+      await tap(tester, find.byKey(const ValueKey('library-selection-action')));
+      await until(
+        tester,
+        () =>
+            !shelfModel().busy &&
+            shelfModel().selection == null &&
+            shelfModel().editions?.length == 1,
+      );
+      expect(await titlesIn(holiday), ['Meditations']);
+      expect(await titlesIn(club), ['こころ', 'Middlemarch']);
+      expect(
+        (await tester.runAsync(() => shelf.page(sourceLocations: [])))!
+            .editions
+            .length,
+        4,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(
+        tester,
+        'collections-after-select-remove-$suffix',
+      );
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+  }
+
   for (final (dark, width) in [(false, 390.0), (true, 1280.0)]) {
     final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
     testWidgets('with no collections, New collection names the first '
@@ -593,6 +715,11 @@ void main() {
       );
       expect(find.text('No books yet'), findsOneWidget);
       expect(find.text('Add your first books'), findsNothing);
+      // With no books to choose, it offers no Select.
+      expect(
+        find.byKey(const ValueKey('library-collection-select')),
+        findsNothing,
+      );
       await captureHarnessArtifact(tester, 'collections-empty-page-$suffix');
       // Back returns to the grid.
       await tap(tester, find.byKey(const ValueKey('library-collections-back')));
@@ -632,5 +759,46 @@ void main() {
     expect(find.text('No collections yet'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('library-collections-new')));
     expect(created, 1);
+  });
+
+  testWidgets('a selection whose shelf shows no books keeps its head, so it '
+      'can be cancelled', (tester) async {
+    HarnessView(size: const Size(390, 844)).apply(tester);
+    final sent = <Object>[];
+    await tester.pumpWidget(
+      productionShell(
+        home: Scaffold(
+          body: LibraryCollection(
+            model: const LibraryModel(
+              loaded: true,
+              view: FlutterLibraryView.collections,
+              activeCollection: core.CollectionSummary(
+                'collection:a',
+                'Holiday reading',
+                2,
+                [],
+              ),
+              editions: [],
+              query: 'zzz',
+              selection: {},
+            ),
+            select: sent.add,
+            openBook: (_) {},
+            openNotes: () {},
+            removeBook: (_) {},
+            loadMore: () {},
+            retryPaging: () {},
+            loadCover: (_) => false,
+            retry: () {},
+            addFirstBooks: () {},
+            cancelImport: () {},
+          ),
+        ),
+      ),
+    );
+    await pumpHarnessFrames(tester, frames: 4);
+    expect(find.text('No matching books'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('library-select-cancel')));
+    expect(sent.single, isA<LibrarySelectionCancelled>());
   });
 }
