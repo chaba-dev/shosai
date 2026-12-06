@@ -84,12 +84,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get libraryCollectionRemoveBook => 'コレクションから外す';
 
   @override
-  String get libraryCollectionMoveEarlier => '前へ移動';
-
-  @override
-  String get libraryCollectionMoveLater => '後ろへ移動';
-
-  @override
   String get libraryCollectionUnread =>
       '本を読み取れず、識別できませんでした。接続を確認してから、もう一度お試しください。';
 
@@ -100,7 +94,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get libraryCollectionNoBooks => 'まだ本がありません';
 
   @override
-  String get libraryCollectionEmptyBody => '追加した本が、あなたの順番でここに並びます。';
+  String get libraryCollectionEmptyBody => '追加した本がここに表示されます。';
 
   @override
   String libraryCollectionBookCount(int count) {

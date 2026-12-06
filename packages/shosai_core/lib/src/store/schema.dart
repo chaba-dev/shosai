@@ -1061,7 +1061,7 @@ CREATE TABLE collections (
 -- Each member names the content of an opened book or a verified source. So
 -- membership survives regrouping editions, moved files and removing a book,
 -- and identical bytes added again are members again. position orders the
--- collection: insertion order until the reader moves a book.
+-- collection: the order members were added in.
 CREATE TABLE collection_members (
     collection_id TEXT NOT NULL,
     file_key      TEXT NOT NULL CHECK (length(file_key) = 69 AND file_key GLOB 'hash:*'

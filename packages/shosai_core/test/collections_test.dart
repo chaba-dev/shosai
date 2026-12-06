@@ -247,8 +247,8 @@ void main() {
     },
   );
 
-  test('a collapsed card takes its earliest place, moves as a block and '
-      'removes all its members', () async {
+  test('a collapsed card takes its earliest place and removes all its '
+      'members', () async {
     final x = await book('X');
     final pair = await book('Pair');
     final y = await book('Y');
@@ -274,26 +274,8 @@ void main() {
     await shelf.group(pdfCard, epubCard, sources: []);
     final grouped = await card('Pair');
     expect(await cards(id), ['X:epub', 'Pair:epub+pdf', 'Y:epub']);
-    // After a collapsed card: just after its earliest member, so the moved
-    // card does not also pass the card between its members.
-    await shelf.moveInCollection(
-      id,
-      snapshot: await snap(id),
-      await card('X'),
-      after: grouped,
-      sourceLocations: [],
-    );
-    expect(await cards(id), ['Pair:epub+pdf', 'X:epub', 'Y:epub']);
-    // Moving the card to the end moves both members, in their order.
-    await shelf.moveInCollection(
-      id,
-      snapshot: await snap(id),
-      grouped,
-      sourceLocations: [],
-    );
-    expect(await cards(id), ['X:epub', 'Y:epub', 'Pair:epub+pdf']);
     await shelf.separate(grouped, await keyOf(pdf));
-    expect(await cards(id), ['X:epub', 'Y:epub', 'Pair:epub', 'Pair:pdf']);
+    expect(await cards(id), ['X:epub', 'Pair:epub', 'Y:epub', 'Pair:pdf']);
     await shelf.group(
       (await all())
           .singleWhere((e) => e.files.single.format == BookFormat.pdf)
@@ -307,61 +289,12 @@ void main() {
           .id,
       sources: [],
     );
-    // Before another card: the block goes in before that card's first
-    // member.
-    await shelf.moveInCollection(
-      id,
-      snapshot: await snap(id),
-      await card('Pair'),
-      before: await card('X'),
-      sourceLocations: [],
-    );
-    expect(await cards(id), ['Pair:epub+pdf', 'X:epub', 'Y:epub']);
-    await shelf.moveInCollection(
-      id,
-      snapshot: await snap(id),
-      await card('Y'),
-      before: await card('X'),
-      sourceLocations: [],
-    );
-    expect(await cards(id), ['Pair:epub+pdf', 'Y:epub', 'X:epub']);
-    // After a card: the block goes in just after that card's member.
-    await shelf.moveInCollection(
-      id,
-      snapshot: await snap(id),
-      await card('Pair'),
-      after: await card('Y'),
-      sourceLocations: [],
-    );
-    expect(await cards(id), ['Y:epub', 'Pair:epub+pdf', 'X:epub']);
-    await shelf.moveInCollection(
-      id,
-      snapshot: await snap(id),
-      await card('Pair'),
-      before: await card('Y'),
-      sourceLocations: [],
-    );
     // Removing the card removes both memberships here, and none elsewhere.
     await shelf.removeFromCollection(id, snapshot: await snap(id), [
       await card('Pair'),
     ], sourceLocations: []);
-    expect(await cards(id), ['Y:epub', 'X:epub']);
+    expect(await cards(id), ['X:epub', 'Y:epub']);
     expect(await cards(other), ['Pair:pdf']);
-    await expectLater(
-      shelf.moveInCollection(
-        id,
-        snapshot: await snap(id),
-        await card('Pair'),
-        sourceLocations: [],
-      ),
-      throwsA(
-        isA<CoreException>().having(
-          (e) => e.kind,
-          'kind',
-          CoreErrorKind.conflict,
-        ),
-      ),
-    );
   });
 
   test('removing a book hides its membership until identical bytes return; '
@@ -594,7 +527,7 @@ void main() {
   });
 
   test('a change written against an older page is refused, and the page '
-      'names each change to membership and order', () async {
+      'names each change to membership', () async {
     final epub = await book('Pair');
     final pdf = await book('Pair', format: 'pdf');
     await book('Other');
@@ -640,26 +573,25 @@ void main() {
       conflict,
     );
     await expectLater(
-      shelf.moveInCollection(
+      shelf.removeFromCollection(
         id,
-        await card('Other'),
-        before: await card('Pair'),
+        [await card('Other')],
         snapshot: added,
         sourceLocations: [],
       ),
       conflict,
     );
     expect(await cards(id), ['Pair:epub+pdf', 'Other:epub']);
-    // A move and a removal each name a new state too.
+    // A removal names a new state too.
     final current = await snap(id);
-    await shelf.moveInCollection(
+    await shelf.removeFromCollection(
       id,
-      await card('Pair'),
+      [await card('Pair')],
       snapshot: current,
       sourceLocations: [],
     );
     expect(await snap(id), isNot(current));
-    expect(await cards(id), ['Other:epub', 'Pair:epub+pdf']);
+    expect(await cards(id), ['Other:epub']);
   });
 
   test('filters and sorts read a card\'s member files alone', () async {

@@ -28,7 +28,7 @@ abstract interface class LibraryEditionsHost {
     required BigInt cancellationId,
   });
 
-  /// One page of [collectionId]'s books in the reader's order (RFD 24).
+  /// One page of [collectionId]'s books in the collection's order (RFD 24).
   Future<EditionPage> collectionPage(
     String collectionId, {
     required List<String> sourceLocations,
@@ -61,12 +61,6 @@ enum EditionAction {
 
   /// Take the edition out of the open collection.
   removeFromCollection,
-
-  /// Move the edition one place earlier in the open collection.
-  moveEarlier,
-
-  /// Move the edition one place later in the open collection.
-  moveLater,
 }
 
 final class EditionChoice {

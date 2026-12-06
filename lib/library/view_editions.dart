@@ -269,8 +269,6 @@ class LibraryQuickPicker extends StatelessWidget {
     this.inSeries = false,
     this.series,
     this.inCollection = false,
-    this.canMoveEarlier = false,
-    this.canMoveLater = false,
   });
   final BookEdition edition;
   final FlutterBookFormat? format;
@@ -282,10 +280,8 @@ class LibraryQuickPicker extends StatelessWidget {
   final bool inSeries;
 
   /// The edition is a card of the open collection: it can be removed from
-  /// it, and moved where [canMoveEarlier] or [canMoveLater] allow.
+  /// it.
   final bool inCollection;
-  final bool canMoveEarlier;
-  final bool canMoveLater;
 
   @override
   Widget build(BuildContext context) {
@@ -531,27 +527,6 @@ class LibraryQuickPicker extends StatelessWidget {
                 child: Text(l10n.libraryCollectionAddEllipsis),
               ),
               if (inCollection) ...[
-                // Reordering without drag (RFD 24).
-                if (canMoveEarlier)
-                  ShadButton.ghost(
-                    key: const ValueKey('edition-move-earlier'),
-                    leading: const Icon(LucideIcons.arrowUp, size: 16),
-                    onPressed: () => Navigator.pop(
-                      context,
-                      const EditionChoice(EditionAction.moveEarlier),
-                    ),
-                    child: Text(l10n.libraryCollectionMoveEarlier),
-                  ),
-                if (canMoveLater)
-                  ShadButton.ghost(
-                    key: const ValueKey('edition-move-later'),
-                    leading: const Icon(LucideIcons.arrowDown, size: 16),
-                    onPressed: () => Navigator.pop(
-                      context,
-                      const EditionChoice(EditionAction.moveLater),
-                    ),
-                    child: Text(l10n.libraryCollectionMoveLater),
-                  ),
                 ShadButton.ghost(
                   key: const ValueKey('edition-remove-from-collection'),
                   onPressed: () => Navigator.pop(

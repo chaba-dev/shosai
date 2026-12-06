@@ -98,12 +98,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get libraryCollectionRemoveBook => 'Remove from collection';
 
   @override
-  String get libraryCollectionMoveEarlier => 'Move earlier';
-
-  @override
-  String get libraryCollectionMoveLater => 'Move later';
-
-  @override
   String get libraryCollectionUnread =>
       'Couldn’t read these books to identify them. Check the connection, then try again.';
 
@@ -114,8 +108,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get libraryCollectionNoBooks => 'No books yet';
 
   @override
-  String get libraryCollectionEmptyBody =>
-      'Books you add appear here in your order.';
+  String get libraryCollectionEmptyBody => 'Books you add appear here.';
 
   @override
   String libraryCollectionBookCount(int count) {
