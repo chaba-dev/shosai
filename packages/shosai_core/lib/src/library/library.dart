@@ -667,6 +667,9 @@ final class Library {
       throw const CoreException.notFound('The book is not in the library.');
     }
     cancellation.throwIfCancelled();
+    if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) {
+      throw CoreException.notFound('The file does not exist: $path');
+    }
     final Directory temporary;
     try {
       temporary = await Directory.systemTemp.createTemp('shosai-metadata-');
