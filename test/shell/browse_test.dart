@@ -2082,7 +2082,13 @@ void main() {
         ),
       );
       controller.dispatch(const BrowseBookRequested('0'));
-      await until(tester, () => controller.model.saveOptions != null);
+      // Save options can arrive before the details that render the controls.
+      await until(
+        tester,
+        () =>
+            controller.model.details != null &&
+            controller.model.saveOptions != null,
+      );
       final picker = find.byKey(const ValueKey('catalog-edition-picker'));
       await tester.ensureVisible(find.text('Add to library'));
       // The author shelf below lets Add scroll to the top; bring the picker

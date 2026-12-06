@@ -195,7 +195,9 @@ final class LibraryRecords {
             EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash) AS connected
           FROM books NOT INDEXED
           WHERE id IN ($placeholders) AND (
-            (format = 'epub' AND json_type(publication_metadata, '\$.epub_series') IS NOT 'array')
+            (format = 'epub' AND (
+              json_type(publication_metadata, '\$.epub_series') IS NOT 'array'
+              OR json_type(publication_metadata, '\$.epub_series_complete') IS NOT 'true'))
             OR (format IN ('cbz', 'cbr') AND (
               -- Read before ComicInfo was kept, or before its Manga field was.
               (publication_metadata ->> '\$.comic_inspected') IS NOT 1
