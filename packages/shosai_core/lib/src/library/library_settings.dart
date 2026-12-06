@@ -7,11 +7,15 @@ import 'book.dart';
 
 const _sortKey = 'library.sort';
 const _layoutKey = 'library.layout';
+const _viewKey = 'library.view';
 const _showAdultKey = 'catalog.show_adult';
 const _hideAdultKey = 'library.hide_adult';
 
 /// How the library shows its books: a shelf of covers, or rows.
 enum LibraryLayout { grid, list }
+
+/// Which view the Library shows (RFD 24): every book, or the collections.
+enum LibraryView { books, collections }
 
 /// Loads and saves the order the library lists books in and its layout.
 final class LibrarySettingsStore {
@@ -36,6 +40,15 @@ final class LibrarySettingsStore {
 
   Future<void> saveLayout(LibraryLayout layout) =>
       _preferences.set(_layoutKey, layout.name);
+
+  /// The saved view, or [LibraryView.books] when none is saved or the saved
+  /// one is unknown.
+  Future<LibraryView> loadView() async =>
+      LibraryView.values.asNameMap()[await _preferences.get(_viewKey)] ??
+      LibraryView.books;
+
+  Future<void> saveView(LibraryView view) =>
+      _preferences.set(_viewKey, view.name);
 
   /// Whether free books for adults only appear in Browse and Search (RFD
   /// 25). Off until the reader confirms they are 18 or older.

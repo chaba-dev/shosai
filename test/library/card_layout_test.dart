@@ -1545,7 +1545,10 @@ void main() {
           final heading = tester.getRect(
             find
                 .ancestor(
-                  of: find.text('All books'),
+                  of: find.descendant(
+                    of: find.byType(LibraryCollection),
+                    matching: find.text('All books'),
+                  ),
                   matching: find.byType(Row),
                 )
                 .first,

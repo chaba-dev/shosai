@@ -1,0 +1,379 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shosai_core/shosai_core.dart' as core;
+import 'package:shosai_flutter/core/bridge.dart';
+import 'package:shosai_flutter/core/core_records.dart';
+import 'package:shosai_flutter/library/view.dart';
+import 'package:shosai_flutter/reader/pdf/engine.dart';
+
+import '../support/production_shell_harness.dart';
+
+final class _UnusedPdf implements PdfEngine {
+  @override
+  Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
+}
+
+/// Collections (RFD 24) on the production shell over a real store: the view
+/// switch, the grid, a collection's page, and naming and deleting.
+void main() {
+  late Directory directory;
+  late ShosaiCore data;
+  late core.LibraryEditions shelf;
+  var closed = false;
+  setUpAll(loadHarnessFonts);
+  setUp(() async {
+    closed = false;
+    directory = Directory.systemTemp.createTempSync('collections_view_');
+    data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
+    shelf = core.LibraryEditions(data.store);
+    await data.store.transaction((db) {
+      for (final (i, (title, author)) in const [
+        ('Meditations', 'Marcus Aurelius'),
+        ('The Warden', 'Anthony Trollope'),
+        ('Middlemarch', 'George Eliot'),
+        ('こころ', '夏目漱石'),
+      ].indexed) {
+        db.execute(
+          '''INSERT INTO books(title, author, format, file_path, storage_kind,
+          original_path, content_hash, file_size, publication_metadata,
+          protection_checked)
+          VALUES (?, ?, 'epub', ?, 'referenced', ?, ?, 1024, ?, 1)''',
+          [
+            title,
+            author,
+            '/books/$i.epub',
+            '/books/$i.epub',
+            '${i + 1}'.padLeft(64, '0'),
+            core.PublicationMetadata(
+              title: title,
+              contributors: [author],
+              language: 'en',
+            ).encode(),
+          ],
+        );
+      }
+    });
+  });
+  tearDown(() async {
+    if (!closed) await data.close();
+    directory.deleteSync(recursive: true);
+  });
+
+  /// The keys of the books titled [titles], in that order.
+  Future<List<String>> files(List<String> titles) async {
+    final editions = (await shelf.page(sourceLocations: [])).editions;
+    final ids = [
+      for (final title in titles)
+        editions.singleWhere((e) => e.displayFile.title == title).id,
+    ];
+    final keys = await shelf.seriesFiles(ids, sourceLocations: []);
+    return [for (final id in ids) ...keys[id]!.keys];
+  }
+
+  Future<void> close(WidgetTester tester, ApplicationBridge bridge) =>
+      tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        closed = true;
+      });
+
+  Future<void> until(WidgetTester tester, bool Function() ready) async {
+    for (var i = 0; i < 60 && !ready(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await pumpHarnessFrames(tester, frames: 4);
+    }
+    expect(ready(), isTrue);
+  }
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.runAsync(() async {
+      await tester.tap(finder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+    await pumpHarnessFrames(tester, frames: 4);
+  }
+
+  Future<void> type(WidgetTester tester, Key field, String text) =>
+      tester.runAsync(() async {
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(field),
+            matching: find.byType(EditableText),
+          ),
+          text,
+        );
+        await tester.pump();
+      });
+
+  Finder viewOption(String label) => find.descendant(
+    of: find.byKey(const ValueKey('library-view')),
+    matching: find.text(label),
+  );
+
+  void apply(WidgetTester tester, bool dark, double width) {
+    HarnessView(size: Size(width, width < 600 ? 844 : 900)).apply(tester);
+    if (width < 600) {
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    }
+    tester.platformDispatcher.platformBrightnessTestValue = dark
+        ? Brightness.dark
+        : Brightness.light;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+  }
+
+  for (final (dark, width) in [
+    (false, 390.0),
+    (true, 390.0),
+    (false, 1280.0),
+    (true, 1280.0),
+  ]) {
+    final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets('Collections lists, opens, renames and deletes collections '
+        '($suffix)', (tester) async {
+      apply(tester, dark, width);
+      await tester.runAsync(() async {
+        await shelf.createCollection(
+          'Holiday reading',
+          files: await files(['Middlemarch', 'Meditations', 'こころ']),
+        );
+        await shelf.createCollection('Book club');
+      });
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => viewOption('Collections').evaluate().isNotEmpty,
+      );
+      await tap(tester, viewOption('Collections'));
+      LibraryModel grid() => tester
+          .widget<LibraryCollectionsGrid>(find.byType(LibraryCollectionsGrid))
+          .model;
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollectionsGrid).evaluate().isNotEmpty &&
+            grid().collections != null &&
+            !grid().busy,
+      );
+      // By name, each with its count; the empty one says so in its frame.
+      expect(grid().collections!.map((c) => c.name), [
+        'Book club',
+        'Holiday reading',
+      ]);
+      // ignore: avoid_print
+      print(
+        'COVERS ${grid().collections![1].covers.map((e) => e.coverFile.book?.id)} ${grid().collectionBooks.keys}',
+      );
+      expect(find.text('3 books'), findsOneWidget);
+      // A card is one button named by its name and count; its covers are
+      // silent.
+      final semantics = tester.ensureSemantics();
+      await pumpHarnessFrames(tester, frames: 2);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Holiday reading\n3 books')),
+        matchesSemantics(
+          label: 'Holiday reading\n3 books',
+          isButton: true,
+          hasTapAction: true,
+          isEnabled: true,
+          hasEnabledState: true,
+          isFocusable: true,
+          hasFocusAction: true,
+        ),
+      );
+      semantics.dispose();
+      expect(find.text('No books yet'), findsOneWidget);
+      expect(find.byKey(const ValueKey('library-collection-new')), findsOne);
+      // The switch is remembered on the device.
+      var saved = core.LibraryView.books;
+      for (var i = 0; i < 40 && saved != core.LibraryView.collections; i++) {
+        saved = (await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+          return core.LibrarySettingsStore(data.store).loadView();
+        }))!;
+      }
+      expect(saved, core.LibraryView.collections);
+      // The phone's switch spans the content width.
+      if (width < 600) {
+        expect(
+          tester.getSize(find.byKey(const ValueKey('library-view'))).width,
+          width - 32,
+        );
+      }
+      await captureHarnessArtifact(tester, 'collections-grid-$suffix');
+
+      await tap(tester, find.text('Holiday reading').first);
+      LibraryModel page() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            page().activeCollection?.name == 'Holiday reading' &&
+            !page().busy &&
+            (page().editions?.length ?? 0) == 3,
+      );
+      // The reader's order, not the shelf's.
+      expect(page().editions!.map((e) => e.displayFile.title), [
+        'Middlemarch',
+        'Meditations',
+        'こころ',
+      ]);
+      expect(page().continueBook, isNull);
+      expect(find.byKey(const ValueKey('library-view')), findsNothing);
+      await captureHarnessArtifact(tester, 'collections-page-$suffix');
+
+      // A name in use is asked for again, saying so.
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-collection-actions')),
+      );
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-collection-rename')),
+      );
+      await type(tester, const ValueKey('collection-name'), 'book CLUB');
+      await tap(tester, find.byKey(const ValueKey('collection-name-save')));
+      await until(
+        tester,
+        () => find
+            .text('A collection already has that name.')
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-rename-taken-$suffix');
+      await type(tester, const ValueKey('collection-name'), 'Summer reading');
+      await tap(tester, find.byKey(const ValueKey('collection-name-save')));
+      await until(
+        tester,
+        () => page().activeCollection?.name == 'Summer reading' && !page().busy,
+      );
+
+      // Deleting returns to Collections; the books stay.
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-collection-actions')),
+      );
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-collection-delete')),
+      );
+      await captureHarnessArtifact(tester, 'collections-delete-$suffix');
+      await tap(
+        tester,
+        find.byKey(const ValueKey('collection-delete-confirm')),
+      );
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollectionsGrid).evaluate().isNotEmpty &&
+            !grid().busy &&
+            grid().collections?.map((c) => c.name).join() == 'Book club',
+      );
+      expect(
+        (await tester.runAsync(() => shelf.page(sourceLocations: [])))!
+            .editions
+            .length,
+        4,
+      );
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+  }
+
+  for (final (dark, width) in [(false, 390.0), (true, 1280.0)]) {
+    final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets('with no collections, New collection names the first '
+        '($suffix)', (tester) async {
+      apply(tester, dark, width);
+      await tester.runAsync(
+        () =>
+            core.LibrarySettingsStore(data.store)
+                .saveView(core.LibraryView.collections),
+      );
+      final bridge = ApplicationBridge(data);
+      final create = find.byKey(const ValueKey('library-collections-new'));
+      // The saved view is the one the Library opens on.
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => create.evaluate().isNotEmpty,
+      );
+      expect(find.text('No collections yet'), findsOneWidget);
+      await captureHarnessArtifact(tester, 'collections-none-$suffix');
+      await tap(tester, create);
+      expect(find.text('New collection'), findsWidgets);
+      await type(tester, const ValueKey('collection-name'), '  To read  ');
+      await captureHarnessArtifact(tester, 'collections-new-$suffix');
+      await tap(tester, find.byKey(const ValueKey('collection-name-save')));
+      LibraryModel grid() => tester
+          .widget<LibraryCollectionsGrid>(find.byType(LibraryCollectionsGrid))
+          .model;
+      await until(
+        tester,
+        () =>
+            !grid().busy &&
+            grid().collections?.map((c) => c.name).join() == 'To read',
+      );
+      // Its empty page offers no import: it is not an empty library.
+      await tap(tester, find.text('To read'));
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            !tester
+                .widget<LibraryCollection>(find.byType(LibraryCollection))
+                .model
+                .busy,
+      );
+      expect(find.text('No books yet'), findsOneWidget);
+      expect(find.text('Add your first books'), findsNothing);
+      await captureHarnessArtifact(tester, 'collections-empty-page-$suffix');
+      // Back returns to the grid.
+      await tap(tester, find.byKey(const ValueKey('library-collections-back')));
+      await until(
+        tester,
+        () => find.byType(LibraryCollectionsGrid).evaluate().isNotEmpty,
+      );
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+  }
+
+  testWidgets('a warning about the books keeps New collection', (tester) async {
+    HarnessView(size: const Size(1280, 900)).apply(tester);
+    var created = 0;
+    await tester.pumpWidget(
+      productionShell(
+        home: Scaffold(
+          body: LibraryCollectionsGrid(
+            model: const LibraryModel(
+              loaded: true,
+              view: FlutterLibraryView.collections,
+              collections: [],
+              sourceWarning: 'Drive could not be read.',
+            ),
+            open: (_) {},
+            create: () => created++,
+            loadCover: (_) => false,
+            retry: () {},
+          ),
+        ),
+      ),
+    );
+    await pumpHarnessFrames(tester, frames: 4);
+    expect(find.text('Drive could not be read.'), findsOneWidget);
+    await captureHarnessArtifact(tester, 'collections-none-warning-light-1280');
+    expect(find.text('No collections yet'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('library-collections-new')));
+    expect(created, 1);
+  });
+}

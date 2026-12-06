@@ -176,6 +176,34 @@ void main() {
     },
   );
 
+  test('a card read from its collection holds only its member files, and '
+      'one collection is read by id for its page', () async {
+    final epub = await book('Pair');
+    final pdf = await book('Pair', format: 'pdf');
+    final pair = await card('Pair');
+    final id = await shelf.createCollection('Mine', files: [await keyOf(epub)]);
+    // The reader prefers the PDF on the shelf; the collection never offers it.
+    await shelf.prefer(pair, await keyOf(pdf));
+    final member = (await shelf.collectionEdition(
+      id,
+      pair,
+      sourceLocations: [],
+    ))!;
+    expect(member.files.map((f) => f.format), [BookFormat.epub]);
+    expect(member.preferred, isNull);
+    expect(member.readingFile.key, await keyOf(epub));
+    final other = await shelf.createCollection('Other');
+    expect(
+      await shelf.collectionEdition(other, pair, sourceLocations: []),
+      isNull,
+    );
+    final summary = (await shelf.collection(id, sourceLocations: []))!;
+    expect((summary.name, summary.bookCount), ('Mine', 1));
+    expect(summary.covers.single.files.map((f) => f.format), [BookFormat.epub]);
+    await shelf.deleteCollection(id);
+    expect(await shelf.collection(id, sourceLocations: []), isNull);
+  });
+
   test(
     'membership follows files through edition grouping and separation',
     () async {

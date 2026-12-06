@@ -137,6 +137,7 @@ class ShellSegmentedControl<T> extends StatelessWidget {
     required this.onSelected,
     this.touch = false,
     this.icons,
+    this.expand = false,
   });
 
   final String label;
@@ -149,6 +150,10 @@ class ShellSegmentedControl<T> extends StatelessWidget {
   /// when the icon carries the meaning; its noun becomes the option's
   /// tooltip and accessible name.
   final Map<T, IconData>? icons;
+
+  /// Fills the width it is given, the options sharing it equally, as a
+  /// phone's view switch spans the content width.
+  final bool expand;
 
   /// The width a control with [labels] takes on one line at the ambient text
   /// scale, so a parent can tell whether it fits beside something else.
@@ -188,21 +193,40 @@ class ShellSegmentedControl<T> extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(2),
           // At large text the options wrap onto another line rather than
-          // being cut.
-          child: Wrap(
-            spacing: 2,
-            runSpacing: 2,
-            children: [
-              for (final segment in segments)
-                _Segment(
-                  label: segment.label,
-                  icon: icons?[segment.value],
-                  chosen: segment.value == selected,
-                  height: segmentHeight,
-                  onPressed: () => onSelected(segment.value),
+          // being cut; options sharing the width wrap their labels instead.
+          child: expand
+              ? IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 2,
+                    children: [
+                      for (final segment in segments)
+                        Expanded(
+                          child: _Segment(
+                            label: segment.label,
+                            icon: icons?[segment.value],
+                            chosen: segment.value == selected,
+                            height: segmentHeight,
+                            onPressed: () => onSelected(segment.value),
+                          ),
+                        ),
+                    ],
+                  ),
+                )
+              : Wrap(
+                  spacing: 2,
+                  runSpacing: 2,
+                  children: [
+                    for (final segment in segments)
+                      _Segment(
+                        label: segment.label,
+                        icon: icons?[segment.value],
+                        chosen: segment.value == selected,
+                        height: segmentHeight,
+                        onPressed: () => onSelected(segment.value),
+                      ),
+                  ],
                 ),
-            ],
-          ),
         ),
       ),
     );
