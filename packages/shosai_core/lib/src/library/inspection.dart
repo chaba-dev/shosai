@@ -382,10 +382,14 @@ final class CbzInspector implements BookInspector {
   const CbzInspector({
     this.limits = const CbzLimits(),
     this.includeCover = true,
+    this.fitPublication = true,
   });
 
   final CbzLimits limits;
   final bool includeCover;
+
+  /// Backfill fits against the stored record, not against a new import.
+  final bool fitPublication;
 
   @override
   Future<BookMetadata> inspect(
@@ -408,6 +412,7 @@ final class CbzInspector implements BookInspector {
         limits,
         cancellation,
         includeCover: includeCover,
+        fitPublication: fitPublication,
       );
     } on FileSystemException catch (error) {
       throw CoreException(
@@ -526,6 +531,7 @@ Future<BookMetadata> _inspectComic(
   CbzLimits limits,
   CancellationToken? cancellation, {
   bool includeCover = true,
+  bool fitPublication = true,
 }) async {
   CbzArchive? archive;
   try {
@@ -548,26 +554,27 @@ Future<BookMetadata> _inspectComic(
         (candidate != null && utf8.encode(candidate).length <= 4096
             ? candidate
             : null);
+    final publication = PublicationMetadata(
+      title: title,
+      contributors: info.writers,
+      language: info.language,
+      volume: info.volume,
+      comicSeries: info.series,
+      comicNumber: info.number,
+      comicManga: info.unreadable ? null : info.manga.rightToLeft,
+      comicInspected: !info.unreadable,
+      genreStrings: info.unreadable
+          ? null
+          : genreStrings(
+              genre: info.genre,
+              tags: info.tags,
+              ageRating: info.ageRating,
+            ),
+    );
     return BookMetadata(
       title: title,
       author: info.writers.isEmpty ? null : info.writers.join(', '),
-      publication: PublicationMetadata(
-        title: title,
-        contributors: info.writers,
-        language: info.language,
-        volume: info.volume,
-        comicSeries: info.series,
-        comicNumber: info.number,
-        comicManga: info.unreadable ? null : info.manga.rightToLeft,
-        comicInspected: !info.unreadable,
-        genreStrings: info.unreadable
-            ? null
-            : genreStrings(
-                genre: info.genre,
-                tags: info.tags,
-                ageRating: info.ageRating,
-              ),
-      ).fitComicInfo(),
+      publication: fitPublication ? publication.fitComicInfo() : publication,
       cover: cover,
     );
   } on CbzProtectedError {
