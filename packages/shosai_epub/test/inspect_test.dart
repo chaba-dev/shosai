@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -306,6 +307,117 @@ void main() {
     expect(inspection.cover, _png);
   });
 
+  Future<List<EpubInspection>> inspectBoth(Uint8List bytes) async => [
+    inspectEpubBytes(bytes),
+    await inspectEpubRanges(
+      (start, end) async => Uint8List.sublistView(bytes, start, end),
+      bytes.length,
+    ),
+  ];
+
+  test(
+    'reads EPUB 3 series collections and calibre series, as written',
+    () async {
+      final bytes = _epub(
+        packageAttributes: ' prefix="t: http://purl.org/dc/terms/"',
+        metadata: '''
+<meta property="belongs-to-collection" id="set">Box set</meta>
+<meta refines="#set" property="collection-type">set</meta>
+<meta property="belongs-to-collection" id="untyped">Untyped</meta>
+<meta property="belongs-to-collection" id="custom">Custom</meta>
+<meta refines="#custom" property="collection-type" scheme="x:kind">series</meta>
+<meta property="belongs-to-collection" id="a">  Saga
+  of  Stars </meta>
+<meta refines="content.opf#a" property="collection-type">series</meta>
+<meta refines="#a" property="group-position">1.10</meta>
+<meta refines="other.opf#a" property="dcterms:identifier">urn:other</meta>
+<meta refines="#a" property="t:identifier">urn:series:a</meta>
+<meta refines="#a" property="belongs-to-collection" id="parent">Universe</meta>
+<meta refines="#parent" property="collection-type">series</meta>
+<meta property="belongs-to-collection" id="b%20c">Side stories</meta>
+<meta refines="#b%2520c" property="collection-type">series</meta>
+<meta refines="#b%2520c" property="group-position">   </meta>
+<meta property="belongs-to-collection" id="blank"> </meta>
+<meta refines="#blank" property="collection-type">series</meta>
+<x:meta xmlns:x="urn:foreign" property="belongs-to-collection" id="f">Foreign</x:meta>
+<x:meta xmlns:x="urn:foreign" refines="#f" property="collection-type">series</x:meta>
+<dc:subject><meta property="belongs-to-collection" id="n">Nested</meta></dc:subject>
+<meta refines="#n" property="collection-type">series</meta>
+<meta name="calibre:series" content="Saga of Stars"/>
+<meta name="calibre:series_index" content="7"/>''',
+      );
+      for (final inspection in await inspectBoth(bytes)) {
+        expect(inspection.series, const [
+          EpubSeries(
+            EpubSeriesSource.epub3,
+            'Saga of Stars',
+            position: '1.10',
+            identifier: 'urn:series:a',
+          ),
+          EpubSeries(EpubSeriesSource.epub3, 'Side stories'),
+          EpubSeries(EpubSeriesSource.calibre, 'Saga of Stars', position: '7'),
+        ]);
+      }
+    },
+  );
+
+  test('keeps a series whose position is unusable, within bounds', () async {
+    final long = 'x' * (maxEpubSeriesPosition + 1);
+    final overlong = inspectEpubBytes(
+      _epub(
+        metadata:
+            '<meta name="calibre:series" content="Saga"/>'
+            '<meta name="calibre:series_index" content="$long"/>',
+      ),
+    );
+    expect(overlong.series, const [
+      EpubSeries(EpubSeriesSource.calibre, 'Saga'),
+    ]);
+
+    // Limits count code points: 129 supplementary characters are 258 UTF-16
+    // code units but fit 256.
+    final wide = '𝔖' * 129;
+    final many = inspectEpubBytes(
+      _epub(
+        metadata: [
+          '<meta property="belongs-to-collection" id="n">'
+              '${'n' * (maxEpubSeriesText + 1)}</meta>'
+              '<meta refines="#n" property="collection-type">series</meta>',
+          '<meta property="belongs-to-collection" id="w">$wide</meta>'
+              '<meta refines="#w" property="collection-type">series</meta>',
+          for (var i = 0; i < maxEpubSeries + 2; i++)
+            '<meta property="belongs-to-collection" id="s$i">S$i</meta>'
+                '<meta refines="#s$i" property="collection-type">series</meta>',
+        ].join(),
+      ),
+    );
+    expect(many.series!.map((s) => s.name), [
+      wide,
+      for (var i = 0; i < maxEpubSeries - 1; i++) 'S$i',
+    ]);
+
+    expect(inspectEpubBytes(_epub()).series, isEmpty);
+  });
+
+  test(
+    'a protected book whose package cannot be read has unknown series',
+    () async {
+      final bytes = _epub(
+        packageXml: '<package',
+        files: {
+          'META-INF/encryption.xml': Uint8List.fromList(
+            '<encryption><EncryptedData><EncryptionMethod Algorithm="urn:synthetic:encrypted"/><CipherData><CipherReference URI="OEBPS/ch1.xhtml"/></CipherData></EncryptedData></encryption>'
+                .codeUnits,
+          ),
+        },
+      );
+      for (final inspection in await inspectBoth(bytes)) {
+        expect(inspection.isProtected, isTrue);
+        expect(inspection.series, isNull);
+      }
+    },
+  );
+
   test('falls back to the EPUB 2 cover meta', () {
     final inspection = inspectEpubBytes(
       _epub(
@@ -382,6 +494,8 @@ final _png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
 
 Uint8List _epub({
   String metadata = '',
+  String packageAttributes = '',
+  String? packageXml,
   String manifest = '',
   String spineAttributes = '',
   Map<String, Uint8List> files = const {},
@@ -399,8 +513,10 @@ Uint8List _epub({
   );
   add(
     'OEBPS/content.opf',
-    '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"><metadata>$metadata</metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>$manifest</manifest><spine$spineAttributes><itemref idref="ch1"/></spine></package>'
-        .codeUnits,
+    utf8.encode(
+      packageXml ??
+          '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"$packageAttributes><metadata>$metadata</metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>$manifest</manifest><spine$spineAttributes><itemref idref="ch1"/></spine></package>',
+    ),
   );
   add(
     'OEBPS/ch1.xhtml',
