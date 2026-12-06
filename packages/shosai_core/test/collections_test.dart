@@ -13,6 +13,23 @@ void main() {
     shelf = LibraryEditions(t.store);
   });
 
+  test('the schema keeps only content digests as members', () async {
+    final id = await shelf.createCollection('Mine');
+    Future<int> insert(String key) =>
+        t.execute('INSERT INTO collection_members VALUES (?, ?, 0)', [id, key]);
+    for (final key in [
+      'hash:',
+      'hash:${'a' * 63}',
+      'hash:${'g' * 64}',
+      'hash:${'A' * 64}',
+      'path:${'a' * 64}',
+    ]) {
+      await expectLater(insert(key), throwsA(isA<CoreException>()));
+    }
+    await insert('hash:${'a1' * 32}');
+    expect(await t.count('collection_members'), 1);
+  });
+
   /// An opened book. Books of one title and format pair into one edition
   /// when one is an EPUB and the other a PDF.
   Future<Book> book(

@@ -2160,6 +2160,51 @@ void main() {
     expect(await chapters(), ['Chapter']);
   });
 
+  test(
+    'a series decision survives hiding the source that reports its digest',
+    () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('drive', 'Drive');
+      LocationEntry entry({String? digest}) => LocationEntry(
+        key: 'chapter',
+        name: 'Chapter.epub',
+        isDirectory: false,
+        size: 30,
+        revision: 'r1',
+        sha256: digest,
+      );
+      await locations.scan('drive', generation, [entry()]);
+      final shelfPage = await shelf.page(sourceLocations: ['drive']);
+      final series = await shelf.createSeries(
+        'Mine',
+        seriesFilesOf(shelfPage.editions.single, shelfPage.listings).keys,
+      );
+      final original = await t.importBook(
+        t.copyFixture('sample.epub', 'before.epub'),
+      );
+      await t.library.remove(original.id);
+      await locations.scan('drive', generation, [
+        entry(digest: original.contentHash),
+      ]);
+      expect(
+        (await shelf.page(
+          sourceLocations: ['drive'],
+          seriesId: series,
+        )).editions,
+        isEmpty,
+      );
+      await t.importBook(t.copyFixture('sample.epub', 'after.epub'));
+      final restored = await shelf.page(
+        sourceLocations: ['drive'],
+        seriesId: series,
+      );
+      expect(
+        restored.editions.single.displayFile.book?.contentHash,
+        original.contentHash,
+      );
+    },
+  );
+
   test('a book chosen as shown is refused once its bytes change', () async {
     final locations = LibraryLocations(t.store);
     final generation = await locations.connect('drive', 'Drive');

@@ -700,9 +700,10 @@ final class LibraryLocations {
     } finally {
       write.close();
     }
+    // Adopt digests for series decisions before hiding their source rows.
+    seriesListingScanned(db, id);
     // Removed content is hidden at whatever key or revision it is listed.
     known.addAll(hideRemovedSourceFiles(db, locationId: id));
-    seriesListingScanned(db, id);
     // A preview belongs to the bytes it was read from: one whose file went,
     // changed, or is now a known book is forgotten.
     db.execute(

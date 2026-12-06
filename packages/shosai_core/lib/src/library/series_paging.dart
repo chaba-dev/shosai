@@ -1269,8 +1269,10 @@ void seriesListingScanned(Database db, String locationId) {
     [locationId],
   );
   final candidates = [
-    for (final row in db.select('''SELECT file_key FROM series_file_corrections
-      WHERE file_key GLOB 'source:*' '''))
+    for (final row in db.select(
+      '''SELECT DISTINCT file_key FROM series_file_corrections
+      WHERE file_key GLOB 'source:*' ''',
+    ))
       row.columnAt(0) as String,
   ];
   var adopted = false;

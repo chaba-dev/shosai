@@ -1064,7 +1064,8 @@ CREATE TABLE collections (
 -- collection: insertion order until the reader moves a book.
 CREATE TABLE collection_members (
     collection_id TEXT NOT NULL,
-    file_key      TEXT NOT NULL CHECK (file_key GLOB 'hash:*'),
+    file_key      TEXT NOT NULL CHECK (length(file_key) = 69 AND file_key GLOB 'hash:*'
+                       AND substr(file_key, 6) NOT GLOB '*[^0-9a-f]*'),
     position      INTEGER NOT NULL,
     PRIMARY KEY (collection_id, file_key)
 ) STRICT, WITHOUT ROWID;
