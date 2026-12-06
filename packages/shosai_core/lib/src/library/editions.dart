@@ -36,6 +36,7 @@ final class PublicationMetadata {
     this.comicManga,
     this.comicInspected = false,
     this.epubSeries,
+    this.epubSeriesComplete = true,
     this.genreStrings,
     this.genres,
     this.otherGenres = const [],
@@ -62,6 +63,10 @@ final class PublicationMetadata {
   /// read before they were kept.
   final List<EpubSeriesAssertion>? epubSeries;
 
+  /// Whether a non-null [epubSeries] holds the whole inspection result.
+  /// Older rows lack this marker and may hold only a prefix.
+  final bool epubSeriesComplete;
+
   /// Backfill ComicInfo without fitting away previously stored evidence.
   /// A result that cannot be stored whole leaves the original row pending.
   PublicationMetadata? withComicInfo(
@@ -84,6 +89,7 @@ final class PublicationMetadata {
       comicManga: comicManga ?? comic.comicManga,
       comicInspected: true,
       epubSeries: epubSeries,
+      epubSeriesComplete: epubSeriesComplete,
       genreStrings: genreStrings,
       genres: genres,
       otherGenres: otherGenres,
@@ -110,6 +116,7 @@ final class PublicationMetadata {
           comicManga: comicManga,
           comicInspected: comicInspected,
           epubSeries: epubSeries,
+          epubSeriesComplete: epubSeriesComplete,
           genreStrings: genreStrings,
           genres: genres,
           otherGenres: otherGenres,
@@ -183,28 +190,32 @@ final class PublicationMetadata {
     comicManga: comicManga,
     comicInspected: comicInspected,
     epubSeries: epubSeries,
+    epubSeriesComplete: epubSeriesComplete,
     genreStrings: genreStrings,
     genres: genres,
     otherGenres: otherGenres,
   );
 
-  PublicationMetadata _withSeries(List<EpubSeriesAssertion>? series) =>
-      PublicationMetadata(
-        title: title,
-        contributors: contributors,
-        identifiers: identifiers,
-        language: language,
-        edition: edition,
-        volume: volume,
-        comicSeries: comicSeries,
-        comicNumber: comicNumber,
-        comicManga: comicManga,
-        comicInspected: comicInspected,
-        epubSeries: series,
-        genreStrings: genreStrings,
-        genres: genres,
-        otherGenres: otherGenres,
-      );
+  PublicationMetadata _withSeries(
+    List<EpubSeriesAssertion>? series, {
+    bool complete = false,
+  }) => PublicationMetadata(
+    title: title,
+    contributors: contributors,
+    identifiers: identifiers,
+    language: language,
+    edition: edition,
+    volume: volume,
+    comicSeries: comicSeries,
+    comicNumber: comicNumber,
+    comicManga: comicManga,
+    comicInspected: comicInspected,
+    epubSeries: series,
+    epubSeriesComplete: complete,
+    genreStrings: genreStrings,
+    genres: genres,
+    otherGenres: otherGenres,
+  );
 
   /// Whether these facts fit the stored limit, leaving out EPUB series: genre
   /// evidence is fitted first, so a series never crowds out a string that
@@ -216,17 +227,22 @@ final class PublicationMetadata {
 
   /// Backfill all series assertions or leave the existing record pending.
   PublicationMetadata? withWholeEpubSeries(List<EpubSeriesAssertion> series) {
-    final candidate = _withSeries(series);
+    final candidate = _withSeries(series, complete: true);
     return candidate.fitsWhole ? candidate : null;
   }
 
   /// Add whole EPUB assertions in order without displacing existing facts.
   /// If none fit, leave the series unknown rather than recording no series.
   PublicationMetadata withEpubSeries(List<EpubSeriesAssertion> series) {
+    if (epubSeriesComplete) {
+      final complete = withWholeEpubSeries(series);
+      if (complete != null) return complete;
+    }
+    // If the marker alone exceeds the limit, keep all assertions pending.
     for (var kept = series.length; kept >= 0; kept--) {
       if (kept == 0 && series.isNotEmpty) break;
-      final candidate = withWholeEpubSeries(series.sublist(0, kept));
-      if (candidate != null) return candidate;
+      final candidate = _withSeries(series.sublist(0, kept));
+      if (candidate.fitsWhole) return candidate;
     }
     return _withSeries(null);
   }
@@ -252,6 +268,7 @@ final class PublicationMetadata {
             if (s.identifier != null) 'identifier': s.identifier,
           },
       ],
+    if (epubSeries != null && epubSeriesComplete) 'epub_series_complete': true,
     if (genreStrings case final strings?)
       'genre_strings': [
         for (final s in strings) {'field': s.field.name, 'value': s.value},
@@ -328,6 +345,7 @@ final class PublicationMetadata {
         ],
         _ => null,
       },
+      epubSeriesComplete: value['epub_series_complete'] == true,
       genreStrings: switch (value['genre_strings']) {
         final List strings => [
           for (final s in strings)

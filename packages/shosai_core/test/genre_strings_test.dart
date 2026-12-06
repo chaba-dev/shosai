@@ -374,6 +374,26 @@ void main() {
     expect(kept.genres?.ids, contains('adult'));
     expect(kept.epubSeries, [short]);
 
+    // A completion marker must never consume space needed for an assertion.
+    final unmarkedBytes = utf8
+        .encode(
+          PublicationMetadata(
+            volume: '',
+            epubSeries: [short],
+            epubSeriesComplete: false,
+          ).withFileGenres(adult, assign).encode(),
+        )
+        .length;
+    final exactBudget = PublicationMetadata(
+      volume: 'X' * (16384 - unmarkedBytes),
+      epubSeries: [short],
+    ).withFileGenres(adult, assign).encode();
+    final exact = PublicationMetadata.decode(exactBudget);
+    expect(utf8.encode(exactBudget), hasLength(16384));
+    expect(exact.genres?.ids, contains('adult'));
+    expect(exact.epubSeries, [short]);
+    expect(exact.epubSeriesComplete, isFalse);
+
     // When no series fits, the book is not read as naming none.
     final crowded = PublicationMetadata(
       title: title,
