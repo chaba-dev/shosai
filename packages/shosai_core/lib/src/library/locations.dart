@@ -700,12 +700,9 @@ final class LibraryLocations {
     } finally {
       write.close();
     }
-    // Decisions and memberships naming a source revision move to the digest
-    // the listing reports before removed content is hidden: hiding takes the
-    // row that ties the revision to its digest.
-    seriesListingScanned(db, id);
     // Removed content is hidden at whatever key or revision it is listed.
     known.addAll(hideRemovedSourceFiles(db, locationId: id));
+    seriesListingScanned(db, id);
     // A preview belongs to the bytes it was read from: one whose file went,
     // changed, or is now a known book is forgotten.
     db.execute(

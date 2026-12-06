@@ -31,6 +31,10 @@ const collectionChangedMessage = 'The collection changed. Look again.';
 /// The message of the conflict a name already in use meets.
 const collectionNameTakenMessage = 'A collection already has that name.';
 
+/// The selected source must be verified by content before it can be added.
+const collectionUnreadMessage =
+    'The books must be verified before adding them.';
+
 const _collectionNotFound = CoreException.notFound('Collection not found.');
 
 /// Each membership of the collections [where] selects, with the shown file
@@ -151,8 +155,10 @@ extension LibraryCollections on LibraryEditions {
     return _store.transaction((db) {
       _reconcilePages(db, null, locations);
       _checkCollection(db, collectionId);
-      _deriveFileKeys(db, collectionId);
       final needle = _normalized(query);
+      final needsKeys = sort != null || format != null || needle.isNotEmpty;
+      if (needsKeys) _deriveFileKeys(db, collectionId);
+      if (needle.isNotEmpty) _reconcileSeries(db);
       final conditions = <String>[
         if (hideAdult) 'k.edition_id NOT IN ($_adultEditionIds)',
       ];
@@ -168,15 +174,20 @@ extension LibraryCollections on LibraryEditions {
         arguments.addAll([format.index, 1 << format.index]);
       }
       if (needle.isNotEmpty) {
-        _reconcileSeries(db);
         conditions.add(
           '''(CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
             WHERE m.edition_id = k.edition_id AND instr(m.search, ?) > 0)
+          OR EXISTS (SELECT 1 FROM members m
+            JOIN series_file_evidence f USING (edition_id, file_key)
+            JOIN series_evidence e USING (edition_id, identity)
+            WHERE m.edition_id = k.edition_id AND instr(e.search_name, ?) > 0)
+          OR EXISTS (SELECT 1 FROM members m
+            JOIN series_file_members s USING (edition_id, file_key)
+            WHERE m.edition_id = k.edition_id AND s.series_id IN ($_matchingSeriesIds))
           ELSE k.edition_id IN (SELECT id FROM edition_page_search
-            WHERE instr(text, ?) > 0) END
-          OR ${_seriesNameMatch('k.edition_id')})''',
+            WHERE instr(text, ?) > 0) OR ${_seriesNameMatch('k.edition_id')} END)''',
         );
-        arguments.addAll(List.filled(6, needle));
+        arguments.addAll(List.filled(10, needle));
       }
       final order = switch (sort) {
         null => 'k.position, k.edition_id',
@@ -186,22 +197,24 @@ extension LibraryCollections on LibraryEditions {
       };
       final rows = db.select(
         '''WITH files AS (${_collectionFiles('c.collection_id = ?')}),
-        $_collectionCards,
-        members AS MATERIALIZED (SELECT x.* FROM cards k
+        ${needsKeys ? _collectionCards : '''cards AS (SELECT edition_id,
+          min(position) AS position, json_group_array(DISTINCT file_key) AS keys
+          FROM files GROUP BY edition_id)'''}
+        ${needsKeys ? ''', members AS MATERIALIZED (SELECT x.* FROM cards k
           JOIN collection_file_keys x ON x.edition_id = k.edition_id
-          WHERE k.partial AND x.file_key IN (SELECT value FROM json_each(k.keys))),
-        shows AS (SELECT * FROM (SELECT edition_id, title, author,
+          WHERE k.partial AND x.file_key IN (SELECT value FROM json_each(k.keys)))''' : ''}
+        ${sort != null ? ''', shows AS (SELECT * FROM (SELECT edition_id, title, author,
             missing_author, max(recent) OVER (PARTITION BY edition_id) AS recent,
             row_number() OVER (PARTITION BY edition_id
               ORDER BY quality DESC, ordinal) AS shown FROM members)
-          WHERE shown = 1)
-        SELECT p.payload, k.keys,
-          iif(k.partial, s.title, p.title) AS title,
+          WHERE shown = 1)''' : ''}
+        SELECT p.payload, k.keys
+        ${sort != null ? ''', iif(k.partial, s.title, p.title) AS title,
           iif(k.partial, s.author, p.author) AS author,
           iif(k.partial, s.missing_author, p.missing_author) AS missing_author,
-          iif(k.partial, s.recent, p.recent) AS recent
+          iif(k.partial, s.recent, p.recent) AS recent''' : ''}
         FROM cards k JOIN edition_pages p ON p.id = k.edition_id
-        LEFT JOIN shows s ON s.edition_id = k.edition_id
+        ${sort != null ? 'LEFT JOIN shows s ON s.edition_id = k.edition_id' : ''}
         ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
         ORDER BY $order LIMIT ? OFFSET ?''',
         [collectionId, collectionId, ...arguments, limit + 1, offset],
@@ -300,7 +313,8 @@ extension LibraryCollections on LibraryEditions {
 
   /// Append [files], as [seriesFiles] names them, to [collectionId] in the
   /// order given; a file already in it keeps its place. Files that changed
-  /// since they were shown are refused with a conflict.
+  /// since they were shown, or whose content is still unidentified, are
+  /// refused with a conflict.
   Future<void> addToCollection(String collectionId, List<String> files) =>
       _store.transaction((db) {
         _checkCollection(db, collectionId);
@@ -450,6 +464,9 @@ void _checkShown(Database db, List<String> ids) {
 /// Append the current keys of [files] to [collectionId], each once.
 void _addMembers(Database db, String collectionId, List<String> files) {
   final keys = _currentFiles(db, files);
+  if (keys.any((key) => !key.startsWith('hash:'))) {
+    throw const CoreException.conflict(collectionUnreadMessage);
+  }
   var next =
       db
               .select(
@@ -546,25 +563,6 @@ void _deriveFileKeys(Database db, String collectionId) {
   } finally {
     insert.close();
   }
-}
-
-/// A source revision named by [sourceKey] now has the digest [hash]: its
-/// memberships name the content from then on. Where the content is already
-/// a member of a collection, the earlier place stands.
-void _adoptSourceMemberships(Database db, String sourceKey, String hash) {
-  db.execute(
-    '''UPDATE collections SET revision = revision + 1 WHERE id IN (
-      SELECT collection_id FROM collection_members WHERE file_key = ?)''',
-    [sourceKey],
-  );
-  db.execute(
-    '''INSERT INTO collection_members
-    SELECT collection_id, ?2, position FROM collection_members
-    WHERE file_key = ?1 AND true
-    ON CONFLICT DO UPDATE SET position = min(position, excluded.position)''',
-    [sourceKey, contentEditionKey(hash)],
-  );
-  db.execute('DELETE FROM collection_members WHERE file_key = ?', [sourceKey]);
 }
 
 Map<String, BookEdition> _payloads(Database db, List<String> ids) => {

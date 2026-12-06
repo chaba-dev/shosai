@@ -330,8 +330,8 @@ void main() {
     expect(await t.count('books'), 3);
   });
 
-  test('an unopened source joins by its revision and stays a member once '
-      'its bytes are known', () async {
+  test('an unopened source joins only after verification and stays a member '
+      'when its content moves', () async {
     final locations = LibraryLocations(t.store);
     final generation = await locations.connect('dropbox', 'Dropbox');
     const entry = LocationEntry(
@@ -350,6 +350,29 @@ void main() {
     );
     final keys = files.values.single.keys;
     expect(keys.single, startsWith('source:'));
+    await expectLater(
+      shelf.createCollection('Mine', files: keys),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.conflict,
+        ),
+      ),
+    );
+    expect(await shelf.collections(sourceLocations: ['dropbox']), isEmpty);
+    const hash =
+        '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    await locations.scan('dropbox', generation, [
+      LocationEntry(
+        key: entry.key,
+        name: entry.name,
+        isDirectory: false,
+        revision: entry.revision,
+        size: entry.size,
+        sha256: hash,
+      ),
+    ]);
     final id = await shelf.createCollection('Mine', files: keys);
     Future<List<String>> titles() async => [
       for (final e in (await shelf.collectionPage(
@@ -359,13 +382,17 @@ void main() {
         e.displayFile.title,
     ];
     expect(await titles(), ['Far away']);
-    // Opening the file names it by content; the membership follows.
-    final opened = await book('Far away');
-    await locations.admit('dropbox', generation, entry, opened.contentHash);
-    expect(await titles(), ['Far away']);
-    expect(await t.select('SELECT file_key FROM collection_members'), [
-      {'file_key': 'hash:${opened.contentHash}'},
+    await locations.scan('dropbox', generation, [
+      LocationEntry(
+        key: 'id:moved',
+        name: 'Near by.epub',
+        isDirectory: false,
+        revision: 'r2',
+        size: 40,
+        sha256: hash,
+      ),
     ]);
+    expect(await titles(), ['Near by']);
   });
 
   test('a change written against an older page is refused, and the page '
@@ -439,7 +466,7 @@ void main() {
 
   test('filters and sorts read a card\'s member files alone', () async {
     final epub = await book('Zebra');
-    await book('Zebra', format: 'pdf');
+    final pdf = await book('Zebra', format: 'pdf');
     await t.execute("UPDATE books SET title = 'Aardvark' WHERE format = 'pdf'");
     final m = await book('Middle');
     final id = await shelf.createCollection(
@@ -448,6 +475,12 @@ void main() {
     );
     final pair = (await all()).singleWhere((e) => e.files.length == 2);
     expect(pair.files, hasLength(2));
+    await shelf.createSeries('PDF Only Series', [await keyOf(pdf)]);
+    await shelf.createSeries('Member Series', [await keyOf(epub)]);
+    final first = await shelf.collectionPage(id, sourceLocations: [], limit: 1);
+    expect(first.editions.single.displayFile.title, 'Middle');
+    expect(first.hasMore, isTrue);
+    expect(await t.count('collection_file_keys'), 0);
     Future<List<String>> titles({
       BookFormat? format,
       String query = '',
@@ -467,10 +500,12 @@ void main() {
     expect(await titles(format: BookFormat.pdf), isEmpty);
     expect(await titles(query: 'aardvark'), isEmpty);
     expect(await titles(query: 'zebra'), ['Zebra']);
+    expect(await titles(query: 'PDF Only Series'), isEmpty);
+    expect(await titles(query: 'Member Series'), ['Zebra']);
     expect(await titles(sort: LibrarySort.title), ['Middle', 'Zebra']);
   });
 
-  test('a removed duplicate a scan reports by digest keeps its membership '
+  test('a verified source hidden after removal keeps its membership '
       'for identical bytes added again', () async {
     final locations = LibraryLocations(t.store);
     final generation = await locations.connect('drive', 'Drive');
@@ -482,7 +517,9 @@ void main() {
       revision: 'r1',
       sha256: sha,
     );
-    await locations.scan('drive', generation, [entry()]);
+    const hash =
+        '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    await locations.scan('drive', generation, [entry(sha: hash)]);
     final source = (await shelf.page(
       sourceLocations: ['drive'],
     )).editions.single;
@@ -490,13 +527,11 @@ void main() {
       [source.id],
       sourceLocations: ['drive'],
     )).values.single.keys;
-    expect(keys.single, startsWith('source:'));
+    expect(keys.single, 'hash:$hash');
     final id = await shelf.createCollection('Mine', files: keys);
-    // Elsewhere the reader opens and then removes a book with those bytes.
-    final gone = await book('Gone');
+    final gone = await book('Gone', hash: hash);
     await t.library.remove(gone.id);
-    // The provider now reports the removed book's digest: the file is
-    // hidden, and the membership names the content.
+    // A listing of the same removed content stays hidden.
     await locations.scan('drive', generation, [entry(sha: gone.contentHash)]);
     expect(await t.select('SELECT file_key FROM collection_members'), [
       {'file_key': 'hash:${gone.contentHash}'},
@@ -521,6 +556,8 @@ void main() {
       isDirectory: false,
       size: 40,
       revision: 'r1',
+      sha256:
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     );
     await oldLocations.scan('drive', generation, [entry]);
     await oldLocations.readSeriesDigests(const _Unread('drive'), generation);

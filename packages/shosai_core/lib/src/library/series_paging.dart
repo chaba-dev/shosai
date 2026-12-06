@@ -1256,11 +1256,6 @@ bool _keepsSeriesCorrections(Database db) => db
     )
     .isNotEmpty;
 
-// Collections came later still.
-bool _keepsCollections(Database db) => db
-    .select("SELECT 1 FROM sqlite_schema WHERE name = 'collection_members'")
-    .isNotEmpty;
-
 /// A listing scan of [locationId], in its transaction: files shown with
 /// neither a digest nor a revision before it can no longer be decided about,
 /// and a digest now known for a source revision that decisions name by its
@@ -1274,11 +1269,8 @@ void seriesListingScanned(Database db, String locationId) {
     [locationId],
   );
   final candidates = [
-    for (final row in db.select(
-      '''SELECT file_key FROM series_file_corrections
-      WHERE file_key GLOB 'source:*'
-      ${_keepsCollections(db) ? "UNION SELECT file_key FROM collection_members WHERE file_key GLOB 'source:*'" : ''}''',
-    ))
+    for (final row in db.select('''SELECT file_key FROM series_file_corrections
+      WHERE file_key GLOB 'source:*' '''))
       row.columnAt(0) as String,
   ];
   var adopted = false;
@@ -1318,14 +1310,10 @@ void adoptSeriesDigest(
 ) {
   if (revision == null || !_keepsSeriesCorrections(db)) return;
   final key = sourceEditionKey(locator, size, revision);
-  if (db
-      .select(
-        '''SELECT 1 FROM series_file_corrections WHERE file_key = ?1
-    ${_keepsCollections(db) ? 'UNION ALL SELECT 1 FROM collection_members WHERE file_key = ?1' : ''}
-    LIMIT 1''',
-        [key],
-      )
-      .isEmpty) {
+  if (db.select(
+    'SELECT 1 FROM series_file_corrections WHERE file_key = ? LIMIT 1',
+    [key],
+  ).isEmpty) {
     return;
   }
   _adoptSourceCorrections(db, key, hash);
@@ -1338,7 +1326,6 @@ void adoptSeriesDigest(
 /// file keeps only its latest placement, so removing it from that series
 /// returns it to what its metadata names.
 void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
-  if (_keepsCollections(db)) _adoptSourceMemberships(db, sourceKey, hash);
   final key = contentEditionKey(hash);
   db.execute(
     '''INSERT INTO series_file_corrections

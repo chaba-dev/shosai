@@ -1058,15 +1058,13 @@ CREATE TABLE collections (
     -- is refused.
     revision    INTEGER NOT NULL DEFAULT 0
 ) STRICT;
--- Each member is a file, named by content as series decisions name it: an
--- opened book's or a verified source's 'hash:', else a source revision's
--- 'source:' key, which moves to the hash once its digest is known. So
+-- Each member names the content of an opened book or a verified source. So
 -- membership survives regrouping editions, moved files and removing a book,
 -- and identical bytes added again are members again. position orders the
 -- collection: insertion order until the reader moves a book.
 CREATE TABLE collection_members (
     collection_id TEXT NOT NULL,
-    file_key      TEXT NOT NULL,
+    file_key      TEXT NOT NULL CHECK (file_key GLOB 'hash:*'),
     position      INTEGER NOT NULL,
     PRIMARY KEY (collection_id, file_key)
 ) STRICT, WITHOUT ROWID;
