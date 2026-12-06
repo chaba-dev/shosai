@@ -258,6 +258,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Refresh collection covers only while the grid shows (#494)
 - *(epub)* Read series in namespace-free packages (#503)
 - *(library)* Retry partial EPUB series assertions (#505)
+- *(epub)* Import readable packages without metadata (#502)
 
 ### 🚜 Refactor
 
