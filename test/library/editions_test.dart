@@ -34,6 +34,30 @@ Future<void> _recordOfflineLocator(core.Store store, String hash, String key) =>
       ),
     );
 
+Future<void> _removeEpubSeries(core.Store store, int id) => store.transaction(
+  (db) => db.execute(
+    '''UPDATE books SET publication_metadata = json_remove(publication_metadata, '\$.epub_series')
+       WHERE id = ?''',
+    [id],
+  ),
+);
+
+Future<Map<String, dynamic>> _storedPublication(
+  core.Store store,
+  int id,
+) async => jsonDecode(
+  await store.read(
+    (db) =>
+        db
+                .select('SELECT publication_metadata FROM books WHERE id = ?', [
+                  id,
+                ])
+                .single
+                .columnAt(0)
+            as String,
+  ),
+) as Map<String, dynamic>;
+
 /// Imports creator-less ComicInfo chapters of [series], one CBZ per number.
 Future<void> _importChapters(
   ShosaiCore data,
@@ -507,6 +531,116 @@ void main() {
     bridge.dispose();
     await bridge.drain();
   });
+
+  test(
+    'startup fills only missing EPUB series from verified offline bytes',
+    () async {
+      final source = File('fixtures/sample.epub').readAsBytesSync();
+      await data.locations.connect('offline', 'Offline');
+      final books = <String, core.Book>{};
+      for (final name in [
+        'local',
+        'cached',
+        'remote',
+        'changed',
+        'plain',
+        'already-read',
+      ]) {
+        final series = name == 'plain'
+            ? ''
+            : '<meta name="calibre:series" content="Trail"/>'
+                  '<meta name="calibre:series_index" content="1.10"/>';
+        final archive = Archive();
+        for (final file in ZipDecoder().decodeBytes(source).files) {
+          archive.addFile(
+            file.name == 'OEBPS/content.opf'
+                ? ArchiveFile.string(
+                    file.name,
+                    utf8
+                        .decode(file.content)
+                        .replaceFirst(
+                          '<meta name="cover"',
+                          '<!-- $name -->$series<meta name="cover"',
+                        ),
+                  )
+                : file,
+          );
+        }
+        final file = File('${directory.path}/$name.epub')
+          ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+        final book = (await data.library.importFile(
+          file.path,
+          managed: false,
+        )).book!;
+        books[name] = book;
+        if (name != 'already-read') {
+          await _removeEpubSeries(data.store, book.id);
+        }
+        if (name == 'cached' || name == 'remote') {
+          await _recordOfflineLocator(
+            data.store,
+            book.contentHash,
+            '$name.epub',
+          );
+        }
+        if (name == 'cached') {
+          await data.fileCache.withFile(
+            book,
+            file.openRead,
+            (_) async {},
+            keep: true,
+          );
+          await file.delete();
+        }
+        if (name == 'changed') await file.writeAsBytes(source);
+      }
+
+      final before = {
+        for (final entry in books.entries)
+          entry.key: await _storedPublication(data.store, entry.value.id),
+      };
+      final local = books['local']!;
+      final cover = await data.library.cover(local.id);
+      expect(cover, isNotNull);
+      await data.close();
+      dataClosed = true;
+      data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
+      dataClosed = false;
+      final bridge = ApplicationBridge(data);
+      try {
+        expect(await bridge.seriesBackfill, isTrue);
+        const evidence = [
+          {'source': 'calibre', 'name': 'Trail', 'position': '1.10'},
+        ];
+        for (final entry in books.entries) {
+          final expected = {...before[entry.key]!};
+          switch (entry.key) {
+            case 'local' || 'cached':
+              expected['epub_series'] = evidence;
+            case 'plain':
+              expected['epub_series'] = [];
+          }
+          expect(
+            await _storedPublication(data.store, entry.value.id),
+            expected,
+            reason: entry.key,
+          );
+        }
+        expect(await data.library.get(local.id), local);
+        expect(await data.library.cover(local.id), cover);
+        expect(
+          await data.library.backfillSeries(
+            core.CancellationToken(),
+            fileCache: data.fileCache,
+          ),
+          isFalse,
+        );
+      } finally {
+        bridge.dispose();
+        await bridge.drain();
+      }
+    },
+  );
 
   test('oversized series evidence does not make a comic unreadable', () async {
     final sample = ZipDecoder().decodeBytes(

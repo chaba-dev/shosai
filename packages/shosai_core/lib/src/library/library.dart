@@ -13,7 +13,8 @@ import '../errors.dart';
 import '../genres/genre_aliases.dart';
 import '../store/store.dart';
 import 'book.dart';
-import 'editions.dart' show FileGenres, GenreString, publicationOf;
+import 'editions.dart'
+    show FileGenres, GenreString, PublicationMetadata, publicationOf;
 import 'file_cache.dart';
 import 'files.dart';
 import 'inspection.dart';
@@ -153,8 +154,8 @@ final class Library {
   Future<Book?> continueReading({bool hideAdult = false}) =>
       _records.continueReading(hideAdult: hideAdult);
 
-  /// Backfill admitted local comics without fetching provider files or covers.
-  Future<bool> backfillComicSeries(
+  /// Backfill admitted EPUBs and comics without fetching provider files or covers.
+  Future<bool> backfillSeries(
     CancellationToken cancellation, {
     BookFileCache? fileCache,
   }) async {
@@ -162,38 +163,58 @@ final class Library {
     var changed = false;
     while (true) {
       cancellation.throwIfCancelled();
-      final batch = await _records.comicsMissingSeries(after);
+      final batch = await _records.booksMissingSeries(after);
       if (batch.isEmpty) return changed;
       for (final entry in batch) {
         final book = entry.book;
         after = book.id;
         cancellation.throwIfCancelled();
         try {
-          Future<({Book book, BookMetadata metadata})> inspect(String path) =>
-              _inspectStoredBook(
-                book.id,
-                path,
-                cancellation,
-                inspector: const CbzInspector(includeCover: false),
-              );
-          final inspected = entry.connected
+          final epub = book.format == BookFormat.epub;
+          Future<PublicationMetadata?> inspect(String path) async {
+            if (epub) {
+              final metadata = await const EpubInspector(includeCover: false)
+                  .inspect(
+                    path,
+                    cancellation: cancellation,
+                    expectedHash: book.contentHash,
+                  );
+              return metadata.publication;
+            }
+            final inspected = await _inspectStoredBook(
+              book.id,
+              path,
+              cancellation,
+              inspector: const CbzInspector(includeCover: false),
+            );
+            return inspected.book.contentHash == book.contentHash
+                ? inspected.metadata.publication
+                : null;
+          }
+
+          final read = entry.connected
               ? await fileCache?.inspectCached(book, inspect)
               : await inspect(book.path);
           cancellation.throwIfCancelled();
-          if (inspected == null ||
-              inspected.book.contentHash != book.contentHash) {
-            continue;
-          }
-          final comic = inspected.metadata.publication;
-          if (!comic.comicInspected) continue;
+          if (read == null) continue;
           final existing = publicationOf(entry.encoded, book);
-          await _records.updateGenres(
+          final PublicationMetadata publication;
+          if (epub) {
+            final series = read.epubSeries;
+            if (series == null) continue;
+            publication = existing.withEpubSeries(series);
+            if (publication.epubSeries == null) continue;
+          } else {
+            if (!read.comicInspected) continue;
+            publication = existing.withComicInfo(read);
+          }
+          final updated = await _records.updatePublication(
             book.id,
             book.contentHash,
             entry.encoded,
-            existing.withComicInfo(comic),
+            publication,
           );
-          changed = true;
+          changed = changed || updated;
         } on CoreException catch (error) {
           if (error.kind == CoreErrorKind.cancelled) rethrow;
           // Keep the existing metadata when the archive cannot be verified.
@@ -572,7 +593,7 @@ final class Library {
             adult(assign(strings))) {
           continue;
         }
-        await _records.updateGenres(
+        await _records.updatePublication(
           pending.book.id,
           pending.book.contentHash,
           pending.encoded,
