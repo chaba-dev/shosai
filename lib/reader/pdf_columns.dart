@@ -191,6 +191,9 @@ extension on ReaderController {
           pdfY: y,
           pdfFit: _pdfFitOverride,
           zoom: _model.layout.scale,
+          manualZoom:
+              _model.document!.format.isComic &&
+              _model.installedRasterFit == ReaderRasterFit.manual,
           progress: _bookProgress(_model),
         ),
       );

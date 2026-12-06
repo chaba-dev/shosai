@@ -1095,6 +1095,10 @@ CREATE TRIGGER collection_file_keys_delete AFTER DELETE ON edition_pages BEGIN
     DELETE FROM collection_file_keys WHERE edition_id = old.id;
 END;
 '''),
+  Migration(33, 'manual comic zoom', '''
+ALTER TABLE reading_state ADD COLUMN manual_zoom INTEGER NOT NULL DEFAULT 0
+    CHECK (manual_zoom IN (0, 1));
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

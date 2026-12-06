@@ -76,15 +76,6 @@ extension on ReaderController {
         : unit;
   }
 
-  double _pdfLeafScale(
-    PdfEngineDocument pdf,
-    int unit,
-    ReaderLayout layout,
-    int? facing,
-  ) =>
-      _fittedRasterScale(pdf, unit, layout.width, facing: facing) ??
-      layout.scale;
-
   /// Renders the leaves on either side of a settled PDF page, the next one
   /// first, and drops the ones a turn can no longer reach.
   void _prefetchPdfLeaves() {
@@ -111,7 +102,7 @@ extension on ReaderController {
       linkPages.addAll([unit, ?facing]);
       final double scale;
       try {
-        scale = _pdfLeafScale(pdf, unit, layout, facing);
+        scale = _pageRasterScale(pdf, unit, layout, facing);
       } catch (_) {
         continue;
       }
@@ -228,7 +219,7 @@ extension on ReaderController {
   ) {
     final double scale;
     try {
-      scale = _pdfLeafScale(pdf, unit, layout, facing);
+      scale = _pageRasterScale(pdf, unit, layout, facing);
     } catch (_) {
       return null;
     }

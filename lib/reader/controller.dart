@@ -2111,6 +2111,8 @@ final class ReaderController implements Listenable {
         // Its paged fit is never Columns, whatever an older save holds.
         defaultPdfFit = (restored?.continuous ?? _settingsContinuous)
             ? ReaderRasterFit.columns
+            : restored?.manualZoom == true
+            ? ReaderRasterFit.manual
             : defaultPdfFit == ReaderRasterFit.fitWidth
             ? ReaderRasterFit.fitWidth
             : ReaderRasterFit.fitPage;
@@ -2333,7 +2335,11 @@ final class ReaderController implements Listenable {
     if (!_pdfChoiceExplicit) _pdfFitOverride = message.pdfFitOverride;
     if (message.defaultPdfFit case final fit? when !_pdfChoiceExplicit) {
       _rasterFit = fit;
-      _rasterZoom = fit == ReaderRasterFit.columns ? 1 : _baseScale;
+      _rasterZoom = switch (fit) {
+        ReaderRasterFit.columns => 1,
+        ReaderRasterFit.manual => message.layout.scale,
+        _ => _baseScale,
+      };
     }
     final requestedLayout = ReaderLayout(
       scale: message.restoredLayout
@@ -2639,7 +2645,15 @@ final class ReaderController implements Listenable {
     }
     final scale = fit * _devicePixelRatio;
     if (!scale.isFinite || scale <= 0) return null;
+    return _admittedRasterScale(pdf, unit, facing, scale);
+  }
 
+  double? _admittedRasterScale(
+    PdfEngineDocument pdf,
+    int unit,
+    int? facing,
+    double scale,
+  ) {
     bool admits(double candidate) {
       try {
         final first = pdf.bitmapSize(unit, candidate);
@@ -2677,9 +2691,22 @@ final class ReaderController implements Listenable {
     return lower;
   }
 
+  double _pageRasterScale(
+    PdfEngineDocument pdf,
+    int unit,
+    ReaderLayout layout,
+    int? facing,
+  ) =>
+      _fittedRasterScale(pdf, unit, layout.width, facing: facing) ??
+      (facing == null
+          ? layout.scale
+          : _admittedRasterScale(pdf, unit, facing, layout.scale) ??
+                layout.scale);
+
   /// Renders [unit] of [pdf] for [layout]: at its fitted scale in a fit mode,
   /// otherwise at the layout's. With [facing], both pages of the spread are
-  /// rendered at one scale and laid side by side in one raster. Returns the
+  /// rendered at one scale, reduced if needed to fit the combined raster
+  /// budget, and laid side by side in one raster. Returns the
   /// page with the scale it was rendered at, which its completion carries to
   /// adoption.
   Future<(PdfRenderedPage, double)> _renderPdfPage(
@@ -2688,9 +2715,7 @@ final class ReaderController implements Listenable {
     ReaderLayout layout, {
     int? facing,
   }) async {
-    final scale =
-        _fittedRasterScale(pdf, unit, layout.width, facing: facing) ??
-        layout.scale;
+    final scale = _pageRasterScale(pdf, unit, layout, facing);
     if (facing == null) {
       final raster = await _renderPageRaster(pdf, unit, scale);
       if (raster != null) return (raster, scale);
@@ -3967,6 +3992,9 @@ final class ReaderController implements Listenable {
                 ? null
                 : BigInt.from(location.offset!),
             zoom: _model.layout.scale,
+            manualZoom:
+                _rasterFit == ReaderRasterFit.manual &&
+                _model.installedRasterFit == ReaderRasterFit.manual,
             pdfY: _model.pdfY,
             pdfX: _model.pdfX,
             pdfFit: _pdfFitOverride,
@@ -5866,6 +5894,9 @@ final class ReaderController implements Listenable {
           unit: BigInt.from(unit),
           offset: offset == null ? null : BigInt.from(offset),
           zoom: message.layout.scale,
+          manualZoom:
+              _model.document!.format.isComic &&
+              installedFit == ReaderRasterFit.manual,
           pdfY: _model.pdfY,
           pdfX: _model.pdfX,
           pdfFit: _pdfFitOverride,
