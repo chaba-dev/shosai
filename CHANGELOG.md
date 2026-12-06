@@ -233,6 +233,7 @@ All notable changes to this project will be documented in this file.
 - *(sync)* Warn only beyond five minutes of clock skew (#460)
 - *(library)* Keep a long series name whole on a phone (#465)
 - *(reader)* Keep healthy comic pages visible in damaged spreads (#466)
+- *(reader)* Isolate damaged comic pages in every layout (#470)
 
 ### 🚜 Refactor
 
@@ -287,6 +288,7 @@ All notable changes to this project will be documented in this file.
 - *(rar)* Cover PPMd allocator pressure (#396)
 - *(rar)* Cover PPMd allocator policies and boundaries (#398)
 - *(library)* Wait for Settings sources to settle instead of fixed turns (#440)
+- *(core)* Cover protected comic import and open (#469)
 
 ### ⚙️ Miscellaneous Tasks
 
