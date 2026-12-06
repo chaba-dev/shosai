@@ -313,6 +313,7 @@ All notable changes to this project will be documented in this file.
 - *(core)* Cover protected comic import and open (#469)
 - *(library)* Inspect picker snapshot cleanup without traversal (#496)
 - *(reader)* Capture the settled PDF golden (#498)
+- *(library)* Wait for the reconciled source card title (#497)
 
 ### ⚙️ Miscellaneous Tasks
 
