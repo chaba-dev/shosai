@@ -372,7 +372,11 @@ PublicationMetadata _publication(EpubInspection inspection) =>
         ],
         null => null,
       },
-      genreStrings: genreStrings(subjects: inspection.subjects),
+      // The same package read supplies series and subjects. An unreadable
+      // package cannot establish that the file has no genre metadata.
+      genreStrings: inspection.series == null
+          ? null
+          : genreStrings(subjects: inspection.subjects),
     );
 
 /// A comic's ComicInfo.xml title, writers and language, and its first page
@@ -578,11 +582,8 @@ Future<BookMetadata> _inspectComic(
       cover: cover,
     );
   } on CbzProtectedError {
-    // A protected comic is still a comic.
-    return const BookMetadata(
-      protection: BookProtection.drm,
-      publication: PublicationMetadata(genreStrings: []),
-    );
+    // Protection is known even though ComicInfo could not be read.
+    return const BookMetadata(protection: BookProtection.drm);
   } on CbzLimitError catch (error) {
     throw CoreException.limitExceeded(error.message);
   } on CbzFormatError catch (error) {

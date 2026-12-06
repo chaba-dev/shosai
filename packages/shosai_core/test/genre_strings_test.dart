@@ -540,6 +540,73 @@ void main() {
     );
     expect(package.subjects, ['Fantasy']);
   });
+  for (final (name, package, expected) in <(String, String?, List<String>?)>[
+    ('locked.cbr', null, null),
+    ('unreadable.epub', '<package', null),
+    (
+      'readable.epub',
+      '<package xmlns="http://www.idpf.org/2007/opf">'
+          '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+          '<dc:subject>Fantasy</dc:subject></metadata>'
+          '<manifest/><spine/></package>',
+      ['fantasy'],
+    ),
+  ]) {
+    test('genres reflect metadata actually read from protected $name', () async {
+      final t = await TempLibrary.create();
+      final table = _table();
+      final mapping = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        genreAliases: table,
+        inspectors: const {
+          BookFormat.epub: EpubInspector(includeCover: false),
+          BookFormat.cbr: CbzInspector(includeCover: false),
+        },
+      );
+      final file = File(t.path(name));
+      if (package == null) {
+        File('../../fixtures/cbr/locked.cbr').copySync(file.path);
+      } else {
+        final archive = Archive()
+          ..addFile(ArchiveFile.string('mimetype', 'application/epub+zip'))
+          ..addFile(
+            ArchiveFile.string(
+              'META-INF/container.xml',
+              '<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>',
+            ),
+          )
+          ..addFile(
+            ArchiveFile.string(
+              'META-INF/license.lcpl',
+              '{"id":"synthetic-license","encryption":{"profile":"http://readium.org/lcp/basic-profile"}}',
+            ),
+          )
+          ..addFile(ArchiveFile.string('content.opf', package));
+        file.writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      }
+      final book = (await mapping.importFile(file.path, managed: false)).book!;
+      expect(book.protection, BookProtection.drm);
+      Future<PublicationMetadata> stored() async => PublicationMetadata.decode(
+        (await t.select(
+              'SELECT publication_metadata FROM books',
+            )).single['publication_metadata']
+            as String?,
+      );
+
+      final imported = await stored();
+      expect(imported.genres?.ids, expected);
+      if (expected == null) expect(imported.genreStrings, isNull);
+      await t.execute('''UPDATE books SET publication_metadata =
+        json_remove(publication_metadata, '\$.genres', '\$.genre_strings')''');
+      await mapping.refreshGenres();
+      final refreshed = await stored();
+      expect(refreshed.genreStrings, imported.genreStrings);
+      expect(refreshed.genres?.ids, expected);
+      expect(refreshed.genres?.aliases, expected == null ? null : table.hash);
+    });
+  }
+
   test('fits unmapped genre strings when stored', () {
     final empty = const PublicationMetadata(
       title: '',
