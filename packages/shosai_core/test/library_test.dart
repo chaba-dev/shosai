@@ -105,6 +105,66 @@ void main() {
     expect(await t.library.backfillSeries(CancellationToken()), isFalse);
   });
 
+  test(
+    'series backfill reads the verified comic after a same-stat swap',
+    () async {
+      final t = await TempLibrary.create(
+        inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},
+      );
+      Uint8List comic(String series) => ZipEncoder().encodeBytes(
+        Archive()
+          ..addFile(ArchiveFile.string('01.png', 'page'))
+          ..addFile(
+            ArchiveFile.string(
+              'ComicInfo.xml',
+              '<ComicInfo><Series>$series</Series></ComicInfo>',
+            )..compression = CompressionType.none,
+          ),
+      );
+      final path = t.path('swap.cbz');
+      final file = File(path)..writeAsBytesSync(comic('Alpha'));
+      final replacement = File(t.path('replacement.cbz'))
+        ..writeAsBytesSync(comic('Bravo'))
+        ..setLastModifiedSync(file.lastModifiedSync());
+      expect(replacement.lengthSync(), file.lengthSync());
+      expect(replacement.lastModifiedSync(), file.lastModifiedSync());
+      final book = await t.importBook(path);
+      await t.execute('UPDATE books SET publication_metadata = NULL');
+
+      final zone = Zone.current;
+      var swapped = false;
+      final changed = await IOOverrides.runZoned(
+        () => t.library.backfillSeries(CancellationToken()),
+        createFile: (name) {
+          final opened = zone.run(() => File(name));
+          if (!swapped &&
+              p.basename(name) == p.basename(path) &&
+              opened.existsSync()) {
+            zone.run(() => replacement.renameSync(path));
+            swapped = true;
+          }
+          return opened;
+        },
+      );
+      expect(swapped, isTrue);
+      expect(changed, isTrue);
+      final row = (await t.select(
+        'SELECT content_hash, publication_metadata FROM books',
+      )).single;
+      expect(row['content_hash'], book.contentHash);
+      expect(
+        sha256.convert(file.readAsBytesSync()).toString(),
+        isNot(book.contentHash),
+      );
+      expect(
+        PublicationMetadata.decode(
+          row['publication_metadata'] as String,
+        ).comicSeries,
+        'Alpha',
+      );
+    },
+  );
+
   test('series backfill leaves oversized ComicInfo pending', () async {
     final t = await TempLibrary.create(
       inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},
@@ -230,7 +290,8 @@ void main() {
             read,
             createFile: (name) {
               final file = zone.run(() => File(name));
-              return name == book.path
+              return p.basename(name) == p.basename(book.path) &&
+                      file.existsSync()
                   ? _ComicInfoReadFailingFile(file, () => failures++)
                   : file;
             },
