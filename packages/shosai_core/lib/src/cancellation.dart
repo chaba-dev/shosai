@@ -13,14 +13,27 @@ import 'errors.dart';
 /// cancelled operation either has no effect or reports what it completed.
 final class CancellationToken {
   final _cancelled = Completer<void>();
+  StreamController<void>? _events;
 
   bool get isCancelled => _cancelled.isCompleted;
 
   /// Completes when [cancel] is called.
   Future<void> get whenCancelled => _cancelled.future;
 
+  /// Emits once on cancellation. A subscription can be detached without
+  /// retaining its listener on this token until cancellation.
+  Stream<void> get cancellationEvents => isCancelled
+      ? Stream<void>.value(null)
+      : (_events ??= StreamController<void>.broadcast()).stream;
+
   void cancel() {
-    if (!_cancelled.isCompleted) _cancelled.complete();
+    if (isCancelled) return;
+    _cancelled.complete();
+    final events = _events;
+    if (events != null) {
+      events.add(null);
+      unawaited(events.close());
+    }
   }
 }
 

@@ -157,10 +157,27 @@ final class BookFileCache {
     ],
   );
 
-  Future<T> _serial<T>(Future<T> Function() effect, {bool reconcile = true}) {
-    final result = _tail.then((_) => _locked(effect, reconcile: reconcile));
+  Future<T> _serial<T>(
+    Future<T> Function() effect, {
+    bool reconcile = true,
+    CancellationToken? cancellation,
+  }) {
+    if (cancellation?.isCancelled ?? false) {
+      return Future.error(const CoreException.cancelled());
+    }
+    final cancelled = cancellation == null ? null : Completer<T>();
+    final subscription = cancellation?.cancellationEvents.listen((_) {
+      cancelled!.completeError(const CoreException.cancelled());
+    });
+    final result = _tail.then((_) {
+      // Once admitted, the caller waits for the effect and lock cleanup.
+      unawaited(subscription?.cancel());
+      cancellation.throwIfCancelled();
+      return _locked(effect, reconcile: reconcile);
+    });
+    // Keep the queue chained to the actual turn, not the caller's race.
     _tail = result.then((_) {}, onError: (Object _) {});
-    return result;
+    return cancelled == null ? result : Future.any([result, cancelled.future]);
   }
 
   Future<T> _locked<T>(
@@ -219,16 +236,20 @@ final class BookFileCache {
     Book book,
     Future<T> Function(String) inspect, {
     CancellationToken? cancellation,
-  }) => _serial(() async {
-    cancellation.throwIfCancelled();
-    final state = await _state(book.contentHash);
-    cancellation.throwIfCancelled();
-    if (state == null) return null;
-    final path = _path(book.contentHash, book.format);
-    final exists = await File(path).exists();
-    cancellation.throwIfCancelled();
-    return exists ? inspect(path) : null;
-  }, reconcile: false);
+  }) => _serial(
+    () async {
+      cancellation.throwIfCancelled();
+      final state = await _state(book.contentHash);
+      cancellation.throwIfCancelled();
+      if (state == null) return null;
+      final path = _path(book.contentHash, book.format);
+      final exists = await File(path).exists();
+      cancellation.throwIfCancelled();
+      return exists ? inspect(path) : null;
+    },
+    reconcile: false,
+    cancellation: cancellation,
+  );
 
   /// Fetch only on a miss. Oversized automatic files are transient: at most
   /// one bounded incoming file exists, and it is removed after consumption.
