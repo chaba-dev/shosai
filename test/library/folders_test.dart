@@ -2103,24 +2103,38 @@ void main() {
       !before,
       reason: 'connection management preserves reader settings',
     );
-    await tester.tap(find.text('Library'));
-    await settle();
+    // Check the disconnect before navigating back. The library refresh
+    // takes the folder queue and can need more widget pumps to finish;
+    // awaiting a list behind it in runAsync would stop those pumps.
     expect(
       (await tester.runAsync(core.folders.list))!.map((grant) => grant.id),
       ['two'],
     );
+    await tester.tap(find.text('Library'));
+    await settle();
+    final sourceButton = find.ancestor(
+      of: sourceTitle,
+      matching: find.byWidgetPredicate(
+        (w) => w is ShadButton && w.enabled && w.onPressed != null,
+      ),
+    );
+    // Use the reader's existing wait budget for both the shelf refresh and
+    // opening the book. Do not interact with the loading or disabled card.
+    var remaining = 20;
+    while (remaining > 0 && sourceButton.evaluate().length != 1) {
+      remaining--;
+      await settle();
+    }
+    expect(sourceButton, findsOneWidget);
     await tester.ensureVisible(sourceTitle);
     await tester.pump();
     await tester.tap(sourceTitle);
-    for (
-      var attempt = 0;
-      attempt < 20 &&
-          find.byKey(const ValueKey('source-reader')).evaluate().isEmpty;
-      attempt++
-    ) {
+    final reader = find.byKey(const ValueKey('source-reader'));
+    while (remaining > 0 && reader.evaluate().isEmpty) {
+      remaining--;
       await settle();
     }
-    expect(find.byKey(const ValueKey('source-reader')), findsOneWidget);
+    expect(reader, findsOneWidget);
     final book = (await tester.runAsync(core.library.page))!.books.single;
     expect(find.text('Reading ${book.title}'), findsOneWidget);
     expect(book.located, isTrue);
