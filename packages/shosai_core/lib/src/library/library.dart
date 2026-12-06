@@ -193,7 +193,11 @@ final class Library {
           }
 
           final read = entry.connected
-              ? await fileCache?.inspectCached(book, inspect)
+              ? await fileCache?.inspectCached(
+                  book,
+                  inspect,
+                  cancellation: cancellation,
+                )
               : await inspect(book.path);
           cancellation.throwIfCancelled();
           if (read == null) continue;

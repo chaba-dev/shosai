@@ -22,6 +22,69 @@ void main() {
         keep: keep,
       );
 
+  test('cached inspection leaves unrelated files to maintenance', () async {
+    final t = await TempLibrary.create();
+    final target = await book(t, 10), unrelated = await book(t, 20);
+    final cache = BookFileCache(t.store, t.path('cache'));
+    await read(cache, target, keep: true);
+    await read(cache, unrelated, keep: true);
+    final root = Directory(cache.directory).resolveSymbolicLinksSync();
+    final orphan = File('$root/${'a' * 64}.pdf')..writeAsStringSync('orphan');
+    final zone = Zone.current;
+    final visited = <String>[];
+    final bytes = await IOOverrides.runZoned(
+      () => cache.inspectCached(target, (path) => File(path).readAsBytes()),
+      createFile: (path) {
+        if (path == '$root/${unrelated.contentHash}.pdf') visited.add(path);
+        return zone.run(() => File(path));
+      },
+    );
+    expect(bytes, File(target.path).readAsBytesSync());
+    expect(visited, isEmpty);
+    expect(orphan.existsSync(), isTrue);
+
+    File('$root/${target.contentHash}.pdf').deleteSync();
+    expect(
+      await cache.inspectCached(target, (_) async => fail('missing file')),
+      isNull,
+    );
+    await cache.sweep();
+    expect(orphan.existsSync(), isFalse);
+  });
+
+  test(
+    'cancellation during the cached file check prevents inspection',
+    () async {
+      final t = await TempLibrary.create();
+      final target = await book(t, 10);
+      final cache = BookFileCache(t.store, t.path('cache'));
+      await read(cache, target, keep: true);
+      final root = Directory(cache.directory).resolveSymbolicLinksSync();
+      final zone = Zone.current;
+      final cancellation = CancellationToken();
+      await expectLater(
+        IOOverrides.runZoned(
+          () => cache.inspectCached(
+            target,
+            (_) async => fail('inspected after cancellation'),
+            cancellation: cancellation,
+          ),
+          createFile: (path) {
+            if (path == '$root/${target.contentHash}.pdf') {
+              cancellation.cancel();
+            }
+            return zone.run(() => File(path));
+          },
+        ),
+        throwsCoreError(CoreErrorKind.cancelled),
+      );
+      expect(
+        await cache.inspectCached(target, (path) => File(path).length()),
+        10,
+      );
+    },
+  );
+
   test(
     'redirected cache roots cannot delete unrelated files, even after restart',
     () async {
