@@ -511,7 +511,8 @@ extension LibraryCollections on LibraryEditions {
   /// card [before], just after the card [after], or to the end when both are
   /// null. A card stands at its earliest member, so a card holding several
   /// members moves them as one block in their relative order: they leave the
-  /// order and go in just before or just after the target's earliest member.
+  /// order and go in just before the earliest member of [before], or of the
+  /// card that follows [after], or at the end.
   /// Members no card shows, such as those a filter hides, keep their place. The move is refused with a conflict
   /// unless the collection is as [snapshot], from the [collectionPage] that
   /// showed both cards, names it.
@@ -562,7 +563,30 @@ extension LibraryCollections on LibraryEditions {
         if (target.isEmpty) {
           throw const CoreException.conflict(collectionChangedMessage);
         }
-        at = kept.indexWhere(target.contains) + (after != null ? 1 : 0);
+        at = kept.indexWhere(target.contains);
+        if (after != null) {
+          // Just after the target card is just before the card that follows
+          // it, whose earliest member comes next, or the end: a card's
+          // later members may come after other cards' members.
+          final indexOf = {for (final (i, key) in kept.indexed) key: i};
+          final firsts = <String, int>{};
+          for (final row in db.select(
+            '''SELECT member_key, edition_id
+            FROM (${_collectionFiles('c.collection_id = ?1')})''',
+            [collectionId],
+          )) {
+            final index = indexOf[row.columnAt(0) as String];
+            final card = row.columnAt(1) as String;
+            if (index == null || card == edition) continue;
+            final first = firsts[card];
+            if (first == null || index < first) firsts[card] = index;
+          }
+          final from = at;
+          at = kept.length;
+          for (final index in firsts.values) {
+            if (index > from && index < at) at = index;
+          }
+        }
       }
       final next = [
         ...kept.take(at),

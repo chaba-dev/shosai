@@ -247,6 +247,33 @@ void main() {
     },
   );
 
+  test('moving a card after a collapsed card puts it after all of that '
+      'card\'s members, as separating shows', () async {
+    final aEpub = await book('Aaa');
+    final bEpub = await book('Bbb');
+    final bPdf = await book('Bbb', format: 'pdf');
+    final aPdf = await book('Aaa', format: 'pdf');
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [
+        for (final b in [aEpub, bEpub, bPdf, aPdf]) await keyOf(b),
+      ],
+    );
+    expect(await cards(id), ['Aaa:epub+pdf', 'Bbb:epub+pdf']);
+    await shelf.moveInCollection(
+      id,
+      snapshot: await snap(id),
+      await card('Aaa'),
+      after: await card('Bbb'),
+      sourceLocations: [],
+    );
+    expect(await cards(id), ['Bbb:epub+pdf', 'Aaa:epub+pdf']);
+    // The saved order: Bbb's members, then Aaa's, each in their order.
+    await shelf.separate(await card('Aaa'), await keyOf(aPdf));
+    await shelf.separate(await card('Bbb'), await keyOf(bPdf));
+    expect(await cards(id), ['Bbb:epub', 'Bbb:pdf', 'Aaa:epub', 'Aaa:pdf']);
+  });
+
   test('a collapsed card takes its earliest place, moves as a block and '
       'removes all its members', () async {
     final x = await book('X');
