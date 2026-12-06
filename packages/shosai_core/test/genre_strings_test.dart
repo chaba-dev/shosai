@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -58,6 +59,69 @@ void main() {
       expect(facts.genres?.ids, ['scifi', 'comic']);
       expect(facts.comicNumber, '7');
       expect(facts.contributors, ['Ada', 'Bea']);
+    },
+  );
+
+  test(
+    'startup genre refresh can cancel after crossing an empty window',
+    () async {
+      final t = await TempLibrary.create();
+      final table = _table();
+      final mapping = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        genreAliases: table,
+        inspectors: const {BookFormat.epub: EpubInspector(includeCover: false)},
+      );
+      final book = await t.importBook(
+        t.copyFixture('sample.epub', 'pending.epub'),
+      );
+      await t.execute('UPDATE books SET id = 51, publication_metadata = NULL');
+      await t.execute(
+        '''WITH RECURSIVE ids(id) AS (
+      VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 101
+    ) INSERT INTO books (id, title, format, file_path, storage_kind,
+        original_path, content_hash, file_size, publication_metadata)
+      SELECT id, 'T', 'epub', '/' || id, 'referenced', '/' || id,
+        printf('%064x', id), 1,
+        CASE id WHEN 101 THEN 'not JSON' ELSE ? END
+      FROM ids WHERE id != 51''',
+        [
+          const PublicationMetadata()
+              .withFileGenres(
+                const [],
+                (strings) => table.assign(strings, comic: false),
+              )
+              .encode(),
+        ],
+      );
+
+      // The invalid row must not be evaluated before inspection in the preceding
+      // window can cancel the pass.
+      final cancellation = CancellationToken();
+      final zone = Zone.current;
+      await expectLater(
+        IOOverrides.runZoned(
+          () => mapping.refreshGenres(cancellation: cancellation),
+          createFile: (path) {
+            if (path == book.path) cancellation.cancel();
+            return zone.run(() => File(path));
+          },
+        ),
+        throwsCoreError(CoreErrorKind.cancelled),
+      );
+      Future<String?> stored() async =>
+          (await t.select(
+                'SELECT publication_metadata FROM books WHERE id = 51',
+              )).single['publication_metadata']
+              as String?;
+      expect(await stored(), isNull);
+      await t.execute('DELETE FROM books WHERE id = 101');
+      await mapping.refreshGenres();
+      expect(
+        PublicationMetadata.decode(await stored()).genres?.aliases,
+        table.hash,
+      );
     },
   );
 
