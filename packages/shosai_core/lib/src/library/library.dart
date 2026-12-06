@@ -666,25 +666,54 @@ final class Library {
     if (book == null) {
       throw const CoreException.notFound('The book is not in the library.');
     }
-    final fingerprint = await fingerprintFile(path, cancellation: cancellation);
-    if (fingerprint.hash != book.contentHash) {
-      throw const CoreException.conflict(
-        'The book changed before its metadata was read.',
+    cancellation.throwIfCancelled();
+    if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) {
+      throw CoreException.notFound('The file does not exist: $path');
+    }
+    final Directory temporary;
+    try {
+      temporary = await Directory.systemTemp.createTemp('shosai-metadata-');
+    } on FileSystemException {
+      throw const CoreException(
+        CoreErrorKind.inaccessible,
+        'Could not create a temporary copy for book metadata.',
       );
     }
-    final metadata = inspector == null
-        ? await inspectFile(
-            path,
-            book.format,
-            cancellation,
-            titlePath: book.originalPath,
-            mapGenres: mapGenres,
-          )
-        : await inspector.inspect(path, cancellation: cancellation);
-    if (!await fingerprint.unchangedSince(path)) {
-      throw const CoreException.conflict(
-        'The book changed while its metadata was read.',
+    final BookMetadata metadata;
+    try {
+      // Inspect the private copy whose bytes were hashed, not a second open
+      // of the original path (which may now hold another book).
+      final snapshot = p.join(temporary.path, p.basename(path));
+      final fingerprint = await copyAndFingerprint(
+        path,
+        snapshot,
+        cancellation: cancellation,
       );
+      if (fingerprint.hash != book.contentHash) {
+        throw const CoreException.conflict(
+          'The book changed before its metadata was read.',
+        );
+      }
+      metadata = inspector == null
+          ? await inspectFile(
+              snapshot,
+              book.format,
+              cancellation,
+              titlePath: book.originalPath,
+              mapGenres: mapGenres,
+            )
+          : await inspector.inspect(snapshot, cancellation: cancellation);
+      if (!await fingerprint.unchangedSince(path)) {
+        throw const CoreException.conflict(
+          'The book changed while its metadata was read.',
+        );
+      }
+    } finally {
+      try {
+        await temporary.delete(recursive: true);
+      } on FileSystemException {
+        // A cleanup failure does not invalidate the verified metadata.
+      }
     }
     cancellation.throwIfCancelled();
     return (book: book, metadata: metadata);

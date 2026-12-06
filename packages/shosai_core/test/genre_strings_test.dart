@@ -19,6 +19,37 @@ GenreAliasTable _table() => GenreAliasTable.parse(
 
 void main() {
   test(
+    'genre refresh does not publish after cancellation during cleanup',
+    () async {
+      final t = await TempLibrary.create();
+      final library = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        genreAliases: _table(),
+        inspectors: const {BookFormat.epub: EpubInspector(includeCover: false)},
+      );
+      await t.importBook(t.copyFixture('sample.epub', 'pending.epub'));
+      await t.execute('UPDATE books SET publication_metadata = NULL');
+      final cancellation = CancellationToken();
+      final systemTemp = Directory.systemTemp;
+      await expectLater(
+        IOOverrides.runZoned(
+          () => library.refreshGenres(cancellation: cancellation),
+          getSystemTempDirectory: () =>
+              _CancelOnCleanup(systemTemp, cancellation),
+        ),
+        throwsCoreError(CoreErrorKind.cancelled),
+      );
+      expect(
+        (await t.select(
+          'SELECT publication_metadata FROM books',
+        )).single['publication_metadata'],
+        isNull,
+      );
+    },
+  );
+
+  test(
     'startup backfill recovers separate writers through genre refresh',
     () async {
       const inspectors = {BookFormat.cbz: CbzInspector(includeCover: false)};
@@ -775,4 +806,27 @@ void main() {
       throwsA(isA<CoreException>()),
     );
   });
+}
+
+final class _CancelOnCleanup implements Directory {
+  _CancelOnCleanup(this.directory, this.cancellation);
+
+  final Directory directory;
+  final CancellationToken cancellation;
+
+  @override
+  String get path => directory.path;
+
+  @override
+  Future<Directory> createTemp([String? prefix]) async =>
+      _CancelOnCleanup(await directory.createTemp(prefix), cancellation);
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    cancellation.cancel();
+    return directory.delete(recursive: recursive);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
