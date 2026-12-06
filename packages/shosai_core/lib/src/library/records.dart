@@ -133,30 +133,48 @@ final class LibraryRecords {
   Future<Book?> continueReading({bool hideAdult = false}) =>
       _store.read((db) => _continueReading(db, hideAdult: hideAdult));
 
-  Future<List<({Book book, String? encoded, bool connected})>>
-  booksMissingSeries(int after) => _store.read(
-    (db) => [
+  /// Scan at most 50 book IDs, even when none need inspection.
+  Future<
+    ({
+      int through,
+      List<({Book book, String? encoded, bool connected})> candidates,
+    })?
+  >
+  booksMissingSeries(int after) => _store.read((db) {
+    final ids = [
       for (final row in db.select(
-        '''SELECT $bookColumns, publication_metadata,
+        'SELECT id FROM books WHERE id > ? ORDER BY id LIMIT 50',
+        [after],
+      ))
+        row.columnAt(0) as int,
+    ];
+    if (ids.isEmpty) return null;
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    return (
+      through: ids.last,
+      candidates: [
+        for (final row in db.select(
+          '''SELECT $bookColumns, publication_metadata,
             EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash) AS connected
-          FROM books
-          WHERE id > ? AND (
+          FROM books NOT INDEXED
+          WHERE id IN ($placeholders) AND (
             (format = 'epub' AND json_type(publication_metadata, '\$.epub_series') IS NOT 'array')
             OR (format IN ('cbz', 'cbr') AND (
               -- Read before ComicInfo was kept, or before its Manga field was.
               (publication_metadata ->> '\$.comic_inspected') IS NOT 1
               OR (publication_metadata ->> '\$.comic_manga') IS NULL)))
           AND (NOT connected OR EXISTS (SELECT 1 FROM book_file_cache WHERE content_hash = books.content_hash))
-          ORDER BY id LIMIT 50''',
-        [after],
-      ))
-        (
-          book: bookFromRow(row),
-          encoded: row['publication_metadata'] as String?,
-          connected: row['connected'] == 1,
-        ),
-    ],
-  );
+          ORDER BY id''',
+          ids,
+        ))
+          (
+            book: bookFromRow(row),
+            encoded: row['publication_metadata'] as String?,
+            connected: row['connected'] == 1,
+          ),
+      ],
+    );
+  });
 
   /// Record a referenced import of [path], or ask for its metadata first.
   Future<CommitOutcome> commitReferenced(

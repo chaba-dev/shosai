@@ -163,11 +163,12 @@ final class Library {
     var changed = false;
     while (true) {
       cancellation.throwIfCancelled();
-      final batch = await _records.booksMissingSeries(after);
-      if (batch.isEmpty) return changed;
-      for (final entry in batch) {
+      final window = await _records.booksMissingSeries(after);
+      cancellation.throwIfCancelled();
+      if (window == null) return changed;
+      after = window.through;
+      for (final entry in window.candidates) {
         final book = entry.book;
-        after = book.id;
         cancellation.throwIfCancelled();
         try {
           final epub = book.format == BookFormat.epub;
