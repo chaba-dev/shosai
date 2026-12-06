@@ -136,6 +136,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Show collections in the library (#475)
 - *(library)* Add books to collections and reorder them (#477)
 - *(library)* Add series and selections to collections (#478)
+- *(library)* Remove several books from a collection at once (#481)
 
 ### 🐛 Bug Fixes
 
@@ -243,6 +244,8 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Fit oversized spread rasters (#472)
 - *(reader)* Cap oversized manual-zoom spreads (#474)
 - *(library)* Preserve metadata when ComicInfo cannot be read (#480)
+- *(cache)* Bound cached series backfill inspections (#482)
+- *(library)* Preserve stored ComicInfo during backfill (#483)
 
 ### 🚜 Refactor
 
