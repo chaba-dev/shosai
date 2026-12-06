@@ -17,6 +17,7 @@ import 'package:shosai_flutter/library/folders_controller.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/main.dart' show ShosaiShell;
 import 'package:shosai_flutter/reader/pdf/pdfrx_engine.dart';
+import 'package:shosai_flutter/shell/view.dart' show ShellGeneratedCover;
 
 import '../support/production_shell_harness.dart';
 import '../support/settings_sources_harness.dart';
@@ -1976,15 +1977,23 @@ void main() {
     }
 
     await settle();
-    // The unopened file shows its own title once its preview is read.
+    // A preview updates the generated cover before the edition card gets its
+    // reconciled title. Wait for the card label, not the text on its cover.
+    final sourceTitle = find.byElementPredicate(
+      (element) =>
+          element.widget is Text &&
+          (element.widget as Text).data == 'Sample Book' &&
+          element.findAncestorWidgetOfExactType<ShellGeneratedCover>() == null,
+      description: 'Sample Book card title',
+    );
     for (
       var attempt = 0;
-      attempt < 20 && find.text('Sample Book').evaluate().isEmpty;
+      attempt < 20 && sourceTitle.evaluate().isEmpty;
       attempt++
     ) {
       await settle();
     }
-    expect(find.text('Sample Book').last, findsOneWidget);
+    expect(sourceTitle, findsOneWidget);
     expect(find.text('discovered'), findsNothing);
     expect((await tester.runAsync(core.library.page))!.bookCount, 0);
     expect(find.text('Connections'), findsNothing);
@@ -2100,9 +2109,9 @@ void main() {
       (await tester.runAsync(core.folders.list))!.map((grant) => grant.id),
       ['two'],
     );
-    await tester.ensureVisible(find.text('Sample Book').last);
+    await tester.ensureVisible(sourceTitle);
     await tester.pump();
-    await tester.tap(find.text('Sample Book').last);
+    await tester.tap(sourceTitle);
     for (
       var attempt = 0;
       attempt < 20 &&
