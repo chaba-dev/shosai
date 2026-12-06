@@ -122,6 +122,12 @@ final class LibraryCollectionAddRequested extends LibraryMessage {
   final Map<String, SeriesFiles>? files;
 }
 
+/// The open collection's _Add from library_ (RFD 24): every book shows in
+/// select mode, and the chosen ones join that collection.
+final class LibraryCollectionAddFromLibraryRequested extends LibraryMessage {
+  const LibraryCollectionAddFromLibraryRequested();
+}
+
 /// Add every book on [series]' page, in that page's order, to a collection
 /// the reader picks (RFD 24).
 final class LibraryCollectSeriesRequested extends LibraryMessage {
@@ -463,6 +469,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.collectionBooks = const {},
     this.openCollection,
     this.editionSort,
+    this.addingHeld,
   });
   final int revision;
   final FlutterLibraryPage page;
@@ -503,6 +510,10 @@ final class _LibraryLoaded extends LibraryMessage {
 
   /// The books whose covers [collections]' cards show, by book id.
   final Map<int, FlutterLibraryBook> collectionBooks;
+
+  /// The keys of the files the collection _Add from library_ adds to holds,
+  /// read with its first page; null elsewhere.
+  final Set<String>? addingHeld;
 }
 
 /// The load of the open collection found it gone.

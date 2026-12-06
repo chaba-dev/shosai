@@ -55,7 +55,7 @@ void main() {
       e.displayFile.title,
   ];
 
-  Future<void> start() async {
+  Future<void> start({bool dialogs = true}) async {
     bridge = ApplicationBridge(data);
     c = LibraryController(
       bridge: bridge,
@@ -67,11 +67,19 @@ void main() {
         showing?.complete();
         return dialog == null ? choice : await dialog!.future;
       },
-      pickCollection: (collections, {required containing, required books}) {
-        picked.add(([for (final c in collections) c.name], containing, books));
-        return Future.value(pick);
-      },
-      nameCollection: (_, {required creating, refusal}) async => name,
+      pickCollection: dialogs
+          ? (collections, {required containing, required books}) {
+              picked.add((
+                [for (final c in collections) c.name],
+                containing,
+                books,
+              ));
+              return Future.value(pick);
+            }
+          : null,
+      nameCollection: dialogs
+          ? (_, {required creating, refusal}) async => name
+          : null,
     );
     c.dispatch(const LibraryStarted());
     await idle();
@@ -369,6 +377,207 @@ void main() {
     c.dispatch(const LibraryCollectionAddRequested());
     await idle();
     expect(await titlesIn(empty), ['Alpha', 'Beta', 'Gamma']);
+  });
+
+  group('Add from library', () {
+    late String target;
+
+    Future<void> addFromLibrary() async {
+      c.dispatch(const LibraryViewChanged(FlutterLibraryView.collections));
+      await idle();
+      c.dispatch(
+        LibraryCollectionSelected(
+          c.model.collections!.singleWhere((each) => each.id == target),
+        ),
+      );
+      await idle();
+      c.dispatch(const LibraryCollectionAddFromLibraryRequested());
+      await idle();
+    }
+
+    setUp(() async {
+      // A series would fold Alpha and Gamma into one card on All books.
+      await shelf.createSeries('Aaa', [
+        ...await keysOf('Alpha', []),
+        ...await keysOf('Gamma', []),
+      ]);
+      target = await shelf.createCollection(
+        'Target',
+        files: await keysOf('Gamma', []),
+      );
+    });
+
+    test('shows every book, keeps those the collection holds unchosen, and '
+        'adds the chosen ones there without asking', () async {
+      await start();
+      await addFromLibrary();
+      expect(c.model.addingTo?.id, target);
+      expect(c.model.activeCollection, isNull);
+      expect(c.model.selection, isEmpty);
+      expect(c.model.series, isEmpty);
+      expect([for (final e in c.model.editions!) e.displayFile.title]..sort(), [
+        'Alpha',
+        'Beta',
+        'Gamma',
+      ]);
+      expect(c.model.holds(card('Gamma')), isTrue);
+      expect(c.model.holds(card('Alpha')), isFalse);
+      c.dispatch(LibrarySelectionToggled(card('Gamma').id));
+      expect(c.model.selection, isEmpty);
+      c.dispatch(const LibrarySelectAllRequested());
+      await idle();
+      expect(c.model.selection, {card('Alpha').id, card('Beta').id});
+      c.dispatch(const LibraryCollectionAddRequested());
+      await idle();
+      expect(c.model.error, isNull);
+      expect(picked, isEmpty);
+      expect(await titlesIn(target), ['Alpha', 'Beta', 'Gamma']);
+      // The add returns to the collection's page.
+      expect(c.model.activeCollection?.id, target);
+      expect(c.model.addingTo, isNull);
+      expect(c.model.selection, isNull);
+      expect(
+        [for (final e in c.model.editions!) e.displayFile.title],
+        ['Alpha', 'Beta', 'Gamma'],
+      );
+    });
+
+    test('a range leaves out the books the collection holds', () async {
+      await start();
+      c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+      await idle();
+      await addFromLibrary();
+      // Title order on the unfolded shelf: Alpha, Beta, Gamma.
+      c.dispatch(LibrarySelectionToggled(card('Alpha').id));
+      c.dispatch(const LibrarySelectThroughRequested());
+      c.dispatch(LibrarySelectionToggled(card('Gamma').id));
+      expect(c.model.selection, {card('Alpha').id, card('Beta').id});
+    });
+
+    test(
+      'a book the collection gains while chosen leaves the selection',
+      () async {
+        await start();
+        await addFromLibrary();
+        c.dispatch(LibrarySelectionToggled(card('Beta').id));
+        expect(c.model.selectionAnchor, card('Beta').id);
+        // Another writer adds it meanwhile.
+        await shelf.addToCollection(target, await keysOf('Beta', []));
+        c.dispatch(const LibraryRefreshed());
+        await idle();
+        expect(c.model.holds(card('Beta')), isTrue);
+        expect(c.model.selection, isEmpty);
+        expect(c.model.selectionAnchor, isNull);
+      },
+    );
+
+    for (final offPage in [false, true]) {
+      test(
+        'a folder book chosen by its listing leaves the selection once its '
+        'bytes join the collection (${offPage ? 'off' : 'on'} the page)',
+        () async {
+          final source = Directory('${dir.path}/source')..createSync();
+          File('packages/shosai_core/test/fixtures/sample.epub')
+              .copySync('${source.path}/listed.epub');
+          await data.folders.add(
+            LibraryConnection('listed', 'Listed', 'folder', {
+              'kind': 'path',
+              'grant': source.path,
+            }),
+          );
+          await start();
+          await addFromLibrary();
+          final listed = c.model.editions!.singleWhere(
+            (e) => e.files.single.key.startsWith('source:'),
+          );
+          final chosenBy = listed.files.single.key;
+          c.dispatch(LibrarySelectionToggled(listed.id));
+          c.dispatch(LibrarySelectionToggled(card('Beta').id));
+          if (offPage) {
+            // A filter hides the chosen book; the selection keeps it.
+            c.dispatch(const LibraryQueryChanged('Beta'));
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            await idle();
+            expect(c.model.editions!.any((e) => e.id == listed.id), isFalse);
+          }
+          // Its digest is read, and another writer adds its bytes.
+          await data.folders.readSeriesFiles([
+            (locationId: 'listed', key: 'listed.epub'),
+          ]);
+          await shelf.addToCollection(target, [chosenBy]);
+          c.dispatch(const LibraryRefreshed());
+          await idle();
+          if (!offPage) {
+            final now = c.model.editions!.singleWhere((e) => e.id == listed.id);
+            // Its card is named by its bytes now, not its listing.
+            expect(
+              core.seriesFilesOf(now, const {}).keys.single,
+              startsWith('hash:'),
+            );
+            expect(c.model.holds(now), isTrue);
+          }
+          expect(c.model.selection, {card('Beta').id});
+          // The add still names the books by the files they were chosen by.
+          c.dispatch(const LibraryCollectionAddRequested());
+          await idle();
+          expect(c.model.error, isNull);
+          expect(await titlesIn(target), contains('Beta'));
+        },
+      );
+    }
+
+    test(
+      'a folder scanned while adding shows no rows that open a reader',
+      () async {
+        await start();
+        await addFromLibrary();
+        var provisional = false;
+        void watch() {
+          if (c.model.addingTo != null && c.model.provisional.isNotEmpty) {
+            provisional = true;
+          }
+        }
+
+        c.addListener(watch);
+        addTearDown(() => c.removeListener(watch));
+        final source = Directory('${dir.path}/source')..createSync();
+        File('packages/shosai_core/test/fixtures/sample.epub')
+            .copySync('${source.path}/new.epub');
+        await data.folders.add(
+          LibraryConnection('new', 'New', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+        c.dispatch(const LibraryRefreshed());
+        await idle();
+        expect(c.model.addingTo?.id, target);
+        expect(provisional, isFalse);
+      },
+    );
+
+    test('adds without the picker and namer the add does not use', () async {
+      await start(dialogs: false);
+      await addFromLibrary();
+      c.dispatch(LibrarySelectionToggled(card('Beta').id));
+      c.dispatch(const LibraryCollectionAddRequested());
+      await idle();
+      expect(c.model.error, isNull);
+      expect(await titlesIn(target), ['Beta', 'Gamma']);
+      expect(c.model.activeCollection?.id, target);
+    });
+
+    test('Cancel returns to the collection and adds nothing', () async {
+      await start();
+      await addFromLibrary();
+      c.dispatch(LibrarySelectionToggled(card('Beta').id));
+      c.dispatch(const LibrarySelectionCancelled());
+      await idle();
+      expect(c.model.addingTo, isNull);
+      expect(c.model.activeCollection?.id, target);
+      expect(c.model.selection, isNull);
+      expect(await titlesIn(target), ['Gamma']);
+    });
   });
 
   test('books chosen past the loaded pages join once the shelf reloads its '

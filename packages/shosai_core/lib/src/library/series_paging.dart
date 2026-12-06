@@ -716,8 +716,8 @@ extension SeriesCorrections on LibraryEditions {
   /// Every edition one shelf lists, unbounded by paging, for Select all,
   /// with its files as decisions name them now, in the order the shelf
   /// shows them: by [sort], or a series' order. The arguments match
-  /// [LibraryEditions.page] with `groupSeries` set; a folded shelf lists its
-  /// books, not its series cards.
+  /// [LibraryEditions.page]; a folded shelf lists its books, not its series
+  /// cards.
   Future<Map<String, SeriesFiles>> shelfBooks({
     required List<String> sourceLocations,
     String query = '',
@@ -725,6 +725,7 @@ extension SeriesCorrections on LibraryEditions {
     String? seriesId,
     LibrarySort sort = LibrarySort.recent,
     bool hideAdult = false,
+    bool groupSeries = true,
   }) {
     final locations = sourceLocations.toSet().toList()..sort();
     return _store.transaction((db) {
@@ -734,7 +735,7 @@ extension SeriesCorrections on LibraryEditions {
         query,
         format,
         hideAdult,
-        groupSeries: true,
+        groupSeries: groupSeries,
         seriesId: seriesId,
       );
       final where = conditions.isEmpty ? '' : conditions.join(' AND ');

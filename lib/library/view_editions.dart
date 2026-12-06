@@ -18,6 +18,7 @@ class _EditionCard extends StatelessWidget {
     this.onLongPress,
     this.selected,
     this.dimmed = false,
+    this.held = false,
     this.onCollect,
   });
   final BookEdition edition;
@@ -44,6 +45,10 @@ class _EditionCard extends StatelessWidget {
   /// A series card in select mode, which cannot be chosen.
   final bool dimmed;
 
+  /// A book Add from library's collection holds already: dimmed, marked and
+  /// not chosen.
+  final bool held;
+
   /// A series card's **Add to collection…**; null leaves its menu out.
   final VoidCallback? onCollect;
 
@@ -59,6 +64,8 @@ class _EditionCard extends StatelessWidget {
     final series = this.series;
     final status = series != null
         ? l10n.librarySeriesProgress(series.finishedCount, series.assignedCount)
+        : held
+        ? l10n.libraryCollectionHeld
         : readingFile.unavailable
         ? l10n.libraryBookUnavailable
         : readingFile.protection != BookProtection.none
@@ -173,6 +180,7 @@ class _EditionCard extends StatelessWidget {
                               ],
                             ),
                           if (series == null &&
+                              !held &&
                               !readingFile.unavailable &&
                               readingFile.protection != BookProtection.none)
                             const _LockedBookStatus()
@@ -226,7 +234,9 @@ class _EditionCard extends StatelessWidget {
           Positioned(
             right: 8,
             top: shelf.columnWidth * 1.5 - 8 - _SelectionMark.size,
-            child: IgnorePointer(child: _SelectionMark(selected: selected)),
+            child: IgnorePointer(
+              child: _SelectionMark(selected: selected, held: held),
+            ),
           )
         else if (series != null && onCollect != null)
           Positioned(

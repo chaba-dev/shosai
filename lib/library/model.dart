@@ -149,6 +149,8 @@ final class LibraryModel {
     this.collections,
     this.collectionBooks = const {},
     this.activeCollection,
+    this.addingTo,
+    this.addingHeld,
     this.covers = const {},
     this.sourceCovers = const {},
     this.coverRevision = 0,
@@ -220,11 +222,35 @@ final class LibraryModel {
   /// null outside one.
   final CollectionSummary? activeCollection;
 
+  /// The collection _Add from library_ chooses books for (RFD 24): every
+  /// book shows, unfolded, in select mode, and the chosen ones join it.
+  /// Null outside it.
+  final CollectionSummary? addingTo;
+
+  /// The keys of the files [addingTo] holds, read with the shelf's first
+  /// page; null until then.
+  final Set<String>? addingHeld;
+
+  /// Whether [addingTo] already holds every one of a book's [files], so
+  /// choosing it would add nothing. A file not yet read cannot be held.
+  bool holdsFiles(SeriesFiles files) {
+    final held = addingHeld;
+    return held != null &&
+        files.unread.isEmpty &&
+        files.keys.isNotEmpty &&
+        files.keys.every(held.contains);
+  }
+
+  /// [holdsFiles] for [edition]'s files as the shelf shows them.
+  bool holds(BookEdition edition) =>
+      holdsFiles(seriesFilesOf(edition, const {}));
+
   /// Whether the Collections grid shows instead of a shelf of books.
   bool get showingCollections =>
       view == FlutterLibraryView.collections &&
       activeCollection == null &&
-      activeSeries == null;
+      activeSeries == null &&
+      addingTo == null;
 
   int get shelfLength => editions?.length ?? books.length;
   final Map<int, Uint8List> covers;
@@ -377,6 +403,8 @@ final class LibraryModel {
     Object? collections = _same,
     Map<int, FlutterLibraryBook>? collectionBooks,
     Object? activeCollection = _same,
+    Object? addingTo = _same,
+    Object? addingHeld = _same,
     Map<int, Uint8List>? covers,
     Map<BookLocator, Uint8List>? sourceCovers,
     int? coverRevision,
@@ -435,6 +463,12 @@ final class LibraryModel {
     activeCollection: identical(activeCollection, _same)
         ? this.activeCollection
         : activeCollection as CollectionSummary?,
+    addingTo: identical(addingTo, _same)
+        ? this.addingTo
+        : addingTo as CollectionSummary?,
+    addingHeld: identical(addingHeld, _same)
+        ? this.addingHeld
+        : addingHeld as Set<String>?,
     covers: covers ?? this.covers,
     sourceCovers: sourceCovers ?? this.sourceCovers,
     coverRevision: coverRevision ?? this.coverRevision,
