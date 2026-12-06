@@ -1099,6 +1099,31 @@ END;
 ALTER TABLE reading_state ADD COLUMN manual_zoom INTEGER NOT NULL DEFAULT 0
     CHECK (manual_zoom IN (0, 1));
 '''),
+  Migration(34, 'EPUB series assertions', '''
+-- series_file_evidence remains one row per file, including files with no
+-- series. Collections and correction lookup keep using its keys and indexes.
+-- A file can assert several series, and EPUB 3 and calibre can disagree.
+-- These rows are derived from stored publication facts, never personal data.
+CREATE TABLE series_file_assertions (
+    edition_id TEXT NOT NULL, file_key TEXT NOT NULL, hash_key TEXT,
+    identity TEXT NOT NULL, run_identity TEXT, volume_identity TEXT, name TEXT NOT NULL,
+    position TEXT, position_key TEXT, manga INTEGER NOT NULL,
+    unit TEXT, unit_position TEXT, unit_key TEXT,
+    source TEXT NOT NULL, ordinal INTEGER NOT NULL, position_kind TEXT,
+    PRIMARY KEY(edition_id, file_key, source, ordinal)
+);
+CREATE INDEX series_file_assertions_identity ON series_file_assertions(identity);
+CREATE TRIGGER series_file_assertions_delete AFTER DELETE ON edition_pages BEGIN
+    DELETE FROM series_file_assertions WHERE edition_id = old.id;
+END;
+ALTER TABLE series_file_members ADD COLUMN position_kind TEXT;
+ALTER TABLE series_chapters ADD COLUMN order_unresolved INTEGER NOT NULL DEFAULT 0;
+-- Keep the parsed position for gaps when incompatible conventions require
+-- clearing the sorting key and falling back to title order.
+ALTER TABLE series_chapters ADD COLUMN parsed_position_key TEXT;
+INSERT INTO series_evidence_pending VALUES (1);
+UPDATE series_generation SET value = -1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

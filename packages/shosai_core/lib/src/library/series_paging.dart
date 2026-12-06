@@ -13,6 +13,7 @@ final class SeriesSummary {
     this.moved = false,
     this.runsMerged = false,
     this.named = false,
+    this.orderUnresolved = false,
     this.parts = const [],
   });
 
@@ -40,6 +41,10 @@ final class SeriesSummary {
   /// clears it.
   final bool named;
 
+  /// Decimal fractions and EPUB component positions cannot be compared.
+  /// Numbered books use title order until the metadata is corrected.
+  final bool orderUnresolved;
+
   /// The parts of a joined series, sorted, or only [id], as
   /// [SeriesCorrections.seriesOf] and an open series' page read them; empty
   /// on a shelf card. A decision about the series names them.
@@ -58,9 +63,13 @@ String? _seriesText(String value) {
 /// The normalized series name and creators a ComicInfo assertion carries,
 /// or null when they make no identity.
 (String, List<String>)? _comicNameCreators(PublicationMetadata facts) {
-  final name = _seriesText(facts.comicSeries ?? '');
+  return _nameCreators(facts.comicSeries ?? '', facts.contributors);
+}
+
+(String, List<String>)? _nameCreators(String raw, List<String> contributors) {
+  final name = _seriesText(raw);
   if (name == null || name.isEmpty) return null;
-  final normalizedCreators = facts.contributors.map(_seriesText).toList();
+  final normalizedCreators = contributors.map(_seriesText).toList();
   if (normalizedCreators.contains(null)) return null;
   final creators =
       normalizedCreators.nonNulls.where((s) => s.isNotEmpty).toSet().toList()
@@ -1208,7 +1217,10 @@ String? _seriesCreators(Database db, String series) {
     for (final file in _decodeEdition(row.columnAt(0) as String).files) {
       if (_comicIdentity(file.publication, mergedRuns: _mergedRuns(db)) !=
               series &&
-          _comicIdentity(file.publication, asRun: true) != series) {
+          _comicIdentity(file.publication, asRun: true) != series &&
+          !(file.publication.epubSeries ?? const <EpubSeriesAssertion>[]).any(
+            (s) => _epubIdentity(s, file.publication) == series,
+          )) {
         continue;
       }
       final names = [
@@ -1413,7 +1425,8 @@ SeriesSummary? _seriesSummary(
       (n.id IN (SELECT identity FROM series_accepted) OR n.id GLOB 'manual:*')
         AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted,
       n.id IN (SELECT series_id FROM series_parts) AS moved,
-      $_runsMergedSql AS runs_merged, $_namedSql AS named
+      $_runsMergedSql AS runs_merged, $_namedSql AS named,
+      max(c.order_unresolved) AS order_unresolved
     FROM names n JOIN series_chapters c ON c.series_id = n.id
     ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
     GROUP BY n.id ORDER BY members DESC, n.name, n.id LIMIT 1''',
@@ -1432,6 +1445,7 @@ SeriesSummary? _seriesSummary(
     moved: row['moved'] == 1,
     runsMerged: row['runs_merged'] == 1,
     named: row['named'] == 1,
+    orderUnresolved: row['order_unresolved'] == 1,
     parts: _partsOf(db, row['id'] as String),
   );
 }
@@ -1501,7 +1515,11 @@ void _rederiveEditions(Database db, List<String> ids) {
     final encoded = jsonEncode(
       ids.sublist(start, (start + 500).clamp(0, ids.length)),
     );
-    for (final table in ['series_evidence', 'series_file_evidence']) {
+    for (final table in [
+      'series_evidence',
+      'series_file_evidence',
+      if (_keepsEpubAssertions(db)) 'series_file_assertions',
+    ]) {
       db.execute(
         'DELETE FROM $table WHERE edition_id IN (SELECT value FROM json_each(?))',
         [encoded],
@@ -1551,7 +1569,8 @@ const _seriesNames = '''SELECT s.id, coalesce(
 /// Evidence that may form a series card: creators known, or accepted or
 /// aliased by the reader, from either side of the alias. `e` is a
 /// series_evidence row, `a` its alias.
-const _resolvedEvidence = '''(json_array_length(e.identity, '\$[2]') > 0
+const _resolvedEvidence = '''(json_extract(e.identity, '\$[0]') = 'identifier'
+  OR json_array_length(e.identity, '\$[2]') > 0
   OR a.identity IS NOT NULL
   OR e.identity IN (SELECT target FROM series_aliases)
   OR e.identity IN (SELECT identity FROM series_accepted)
@@ -1614,6 +1633,38 @@ String? _decimalKey(String? raw) {
   return '0${String.fromCharCodes(magnitude.codeUnits.map((c) => 126 - c))}~';
 }
 
+// EPUB 3 positions are integer sequences: 1.2 precedes 1.10. Whole numbers
+// share the decimal key, so all conventions agree on integer positions.
+String? _componentKey(String? raw) {
+  if (raw == null || !RegExp(r'^[0-9]+(?:\.[0-9]+)*$').hasMatch(raw.trim())) {
+    return null;
+  }
+  return raw.trim().split('.').map((s) => _decimalKey(s)!).join(':');
+}
+
+String? _positionKind(String? raw, String? key, {bool components = false}) {
+  if (key == null || raw == null) return null;
+  if (components) return raw.trim().contains('.') ? 'component' : 'integer';
+  return (_decimal.firstMatch(raw.trim())?[3] ?? '').replaceAll('0', '').isEmpty
+      ? 'integer'
+      : 'decimal';
+}
+
+String? _epubIdentity(EpubSeriesAssertion series, PublicationMetadata facts) {
+  if (series.identifier case final identifier?
+      when identifier.trim().isNotEmpty) {
+    return jsonEncode(['identifier', identifier.trim(), <String>[], '']);
+  }
+  final key = _nameCreators(series.name, facts.contributors);
+  // Use the same name/creator identity as a runless comic assertion. The
+  // source belongs to the assertion, not to the identity of the series.
+  return key == null ? null : jsonEncode(['comicinfo', key.$1, key.$2, '']);
+}
+
+bool _keepsEpubAssertions(Database db) => db
+    .select("SELECT 1 FROM sqlite_schema WHERE name = 'series_file_assertions'")
+    .isNotEmpty;
+
 bool _differentComicIssues(PublicationMetadata a, PublicationMetadata b) {
   final leftSeries = a.comicSeries == null ? null : _seriesText(a.comicSeries!);
   final rightSeries = b.comicSeries == null
@@ -1632,9 +1683,8 @@ bool _differentComicIssues(PublicationMetadata a, PublicationMetadata b) {
 
 /// The shelf a book stands on in a manga series (RFD 24), with the label of
 /// its position; [other] holds unnumbered books. Every other series has no
-/// units and labels _Book N_. RFD 24's Books shelf holds EPUB and catalog
-/// positions, which no series has yet.
-enum SeriesUnit { volume, chapter, other }
+/// units and labels _Book N_. [book] holds EPUB positions in a manga series.
+enum SeriesUnit { volume, chapter, book, other }
 
 // The unit and value one file's ComicInfo gives it in a manga series: with
 // Number it is a chapter, also when Volume is set; with Volume alone and the
@@ -1663,13 +1713,19 @@ void _saveSeriesEvidence(
             latest == null || latest.compareTo(value) < 0 ? value : latest,
       );
   final finished = edition.files.any((f) => (f.book?.progress ?? 0) >= 1);
-  final evidence = <String, List<EditionFile>>{};
+  final evidence = <String, ({String name, List<EditionFile> files})>{};
+  final keepsAssertions = _keepsEpubAssertions(db);
   for (final file in edition.files) {
     final facts = file.publication;
     final identity = facts.comicSeries == null
         ? null
         : _comicIdentity(facts, mergedRuns: mergedRuns);
-    if (identity != null) (evidence[identity] ??= []).add(file);
+    if (identity != null) {
+      (evidence[identity] ??= (
+        name: facts.comicSeries!,
+        files: [],
+      )).files.add(file);
+    }
     // Each file's own assertion, by which membership is worked out file by
     // file (RFD 24), with the identities its Volume names under either
     // reading.
@@ -1700,15 +1756,67 @@ void _saveSeriesEvidence(
         _decimalKey(unit?.$2),
       ],
     );
+    if (!keepsAssertions) continue;
+    if (identity != null) {
+      db.execute(
+        '''INSERT INTO series_file_assertions
+        SELECT *, 'comicinfo', 0, ? FROM series_file_evidence
+        WHERE edition_id = ? AND file_key = ?''',
+        [
+          _positionKind(
+            unit?.$2 ?? facts.comicNumber,
+            _decimalKey(unit?.$2 ?? facts.comicNumber),
+          ),
+          edition.id,
+          file.key,
+        ],
+      );
+    }
+    final assertions = facts.epubSeries ?? const <EpubSeriesAssertion>[];
+    for (var ordinal = 0; ordinal < assertions.length; ordinal++) {
+      final series = assertions[ordinal];
+      final id = _epubIdentity(series, facts);
+      if (id == null) continue;
+      (evidence[id] ??= (name: series.name, files: [])).files.add(file);
+      final components = series.source == EpubSeriesSource.epub3;
+      final positionKey = components
+          ? _componentKey(series.position)
+          : _decimalKey(series.position);
+      db.execute(
+        '''INSERT INTO series_file_assertions
+        VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)''',
+        [
+          edition.id,
+          file.key,
+          file.key.startsWith('hash:')
+              ? file.key
+              : file.digest == null
+              ? null
+              : contentEditionKey(file.digest!),
+          id,
+          series.name,
+          series.position,
+          positionKey,
+          series.position == null ? null : 'book',
+          series.position,
+          positionKey,
+          series.source.name,
+          ordinal,
+          _positionKind(series.position, positionKey, components: components),
+        ],
+      );
+    }
   }
-  for (final MapEntry(key: identity, value: files) in evidence.entries) {
+  for (final MapEntry(key: identity, value: assertion) in evidence.entries) {
     db.execute('INSERT INTO series_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
       edition.id,
       identity,
-      files.first.publication.comicSeries,
-      _normalized(files.first.publication.comicSeries!),
+      assertion.name,
+      _normalized(assertion.name),
       _sortBytes(title),
-      files.map((f) => f.key).reduce((a, b) => a.compareTo(b) < 0 ? a : b),
+      assertion.files
+          .map((f) => f.key)
+          .reduce((a, b) => a.compareTo(b) < 0 ? a : b),
       lastRead,
       finished ? 1 : 0,
     ]);
@@ -1853,8 +1961,8 @@ void _reconcileSeries(Database db) {
     SELECT coalesce(j.series_id, coalesce(a.target, f.identity)),
       coalesce(a.target, f.identity), f.edition_id, f.file_key, f.identity, f.name, f.manga, f.unit, f.unit_position,
       f.unit_key, f.position, f.position_key, e.first_title, e.last_read,
-      e.finished
-    FROM series_file_evidence f
+      e.finished, f.position_kind
+    FROM series_file_assertions f
     JOIN series_evidence e ON e.edition_id = f.edition_id
       AND e.identity = f.identity
     LEFT JOIN series_aliases a ON a.identity = f.identity
@@ -1862,33 +1970,56 @@ void _reconcileSeries(Database db) {
     WHERE $_resolvedEvidence
       AND ${_assertionCounts('f')}
     UNION ALL
-    -- A placed file keeps its own Number and unit, whatever series it names.
+    -- A placed comic keeps its own Number and unit. EPUB positions belong
+    -- only to the destination series, including its aliases and joined parts.
     SELECT coalesce(j.series_id, m.series_id), m.series_id, m.edition_id,
       m.file_key, NULL,
-      NULL, f.manga, f.unit, f.unit_position, f.unit_key, f.position,
-      f.position_key, p.title,
+      NULL, f.manga, coalesce(s.unit, f.unit), coalesce(s.unit_position, f.unit_position),
+      coalesce(s.unit_key, f.unit_key), coalesce(s.position, f.position),
+      coalesce(s.position_key, f.position_key), p.title,
       (SELECT max(x.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') x),
       (SELECT coalesce(max((x.value ->> '\$[14][10]') >= 1), 0)
-        FROM json_each(p.payload, '\$[3]') x)
+        FROM json_each(p.payload, '\$[3]') x), s.position_kind
     FROM series_placed m JOIN edition_pages p ON p.id = m.edition_id
     JOIN series_file_evidence f ON f.edition_id = m.edition_id
       AND f.file_key = m.file_key
-    LEFT JOIN series_parts j ON j.part_id = m.series_id;
+    LEFT JOIN series_parts j ON j.part_id = m.series_id
+    LEFT JOIN series_file_assertions s ON s.edition_id = m.edition_id
+      AND s.file_key = m.file_key
+      AND (s.source = 'comicinfo' OR coalesce(
+        (SELECT target FROM series_aliases WHERE identity = s.identity), s.identity)
+        IN (SELECT part_id FROM series_parts
+          WHERE series_id = coalesce(j.series_id, m.series_id)
+          UNION SELECT coalesce(j.series_id, m.series_id)));
 
     INSERT INTO series_chapters
-    WITH members AS (
-      -- A card whose files are members of different series is unresolved in
-      -- each and stands with Other, showing their values (RFD 24).
-      SELECT *, min(series_id) OVER card != max(series_id) OVER card
-        AS disagree
-      FROM series_file_members WINDOW card AS (PARTITION BY edition_id)
+    WITH common_series AS (
+      -- Extra memberships on one file do not make an edition disagree: at
+      -- least one series must be shared by every file that has memberships.
+      SELECT edition_id, series_id FROM series_file_members m
+      GROUP BY edition_id, series_id HAVING count(DISTINCT file_key) = (
+        SELECT count(DISTINCT file_key) FROM series_file_members f
+        WHERE f.edition_id = m.edition_id)
+    ), members AS (
+      SELECT *, NOT EXISTS (SELECT 1 FROM common_series c
+        WHERE c.edition_id = m.edition_id) AS disagree
+      FROM series_file_members m
+    ), unit_conflicts AS (
+      -- A Book position cannot be hidden by volume/chapter precedence. Any
+      -- differing unit/value pair beside it makes this card unresolved.
+      SELECT series_id, edition_id, max(unit = 'book') AND count(DISTINCT
+        json_array(unit, coalesce(unit_key, unit_position)))
+        FILTER (WHERE unit_position IS NOT NULL) > 1 AS book_conflict
+      FROM members GROUP BY series_id, edition_id
     ), ranked_units AS (
       -- A card stands with the Volumes when any of its member files is a
       -- volume, else with the Chapters; only that unit's values place it.
-      SELECT *, CASE WHEN disagree THEN NULL
+      SELECT *, CASE WHEN disagree OR book_conflict THEN NULL
         WHEN max(unit = 'volume') OVER card THEN 'volume'
-        WHEN max(unit = 'chapter') OVER card THEN 'chapter' END AS card_unit
-      FROM members WINDOW card AS (PARTITION BY series_id, edition_id)
+        WHEN max(unit = 'chapter') OVER card THEN 'chapter'
+        WHEN max(unit = 'book') OVER card THEN 'book' END AS card_unit
+      FROM members JOIN unit_conflicts USING (series_id, edition_id)
+      WINDOW card AS (PARTITION BY series_id, edition_id)
     ), chapters AS (SELECT series_id, edition_id,
            CASE WHEN count(DISTINCT position_key) <= 1 AND
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
@@ -1899,8 +2030,10 @@ void _reconcileSeries(Database db) {
                 THEN min(position_key) END AS sort_position,
            min(first_title) AS title, min(file_key) AS content_key,
            max(last_read) AS last_read, max(finished) AS finished,
+           max(position_kind = 'component') AS components,
+           max(position_kind = 'decimal') AS decimals,
            max(manga) AS manga, min(card_unit) AS unit,
-           CASE WHEN max(disagree) THEN group_concat(DISTINCT unit_position)
+           CASE WHEN max(disagree OR book_conflict) THEN group_concat(DISTINCT unit_position)
                 WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) <= 1 AND
                      count(DISTINCT unit_position) FILTER (
                        WHERE unit = card_unit AND unit_key IS NULL) = 0
@@ -1916,14 +2049,20 @@ void _reconcileSeries(Database db) {
     -- each card stands on the shelf of its unit (RFD 24).
     SELECT series_id, edition_id,
       CASE WHEN series_manga THEN unit_position ELSE position END,
-      CASE WHEN series_manga THEN unit_key ELSE sort_position END,
+      CASE WHEN mixed_order THEN NULL
+        WHEN series_manga THEN unit_key ELSE sort_position END,
       CASE WHEN series_manga THEN unit_key ELSE sort_position END IS NULL,
       title, content_key, last_read, finished,
       CASE WHEN series_manga THEN coalesce(unit, 'other') END,
       CASE WHEN NOT series_manga THEN 0 WHEN unit = 'volume' THEN 0
-        WHEN unit = 'chapter' THEN 1 ELSE 2 END
-    FROM (SELECT *, max(manga) OVER (PARTITION BY series_id) AS series_manga
-      FROM chapters);
+        WHEN unit = 'chapter' THEN 1 WHEN unit = 'book' THEN 2 ELSE 3 END,
+      coalesce(mixed_order, 0),
+      CASE WHEN series_manga THEN unit_key ELSE sort_position END
+    FROM (SELECT *, max(components) OVER ordering AND max(decimals) OVER ordering
+        AS mixed_order FROM (
+        SELECT *, max(manga) OVER (PARTITION BY series_id) AS series_manga
+        FROM chapters)
+      WINDOW ordering AS (PARTITION BY series_id, CASE WHEN series_manga THEN unit END));
     -- A series that moved shows the spelling most of its member files give
     -- for the identities it gained, then the first in code point order. Each
     -- file counts once for each spelling its own assertion gives.
@@ -1988,7 +2127,7 @@ void _reconcileSeries(Database db) {
     INSERT INTO series_group_offers
     SELECT e.identity, min(e.name), json_extract(e.identity, '\$[3]'),
       count(DISTINCT e.edition_id), max(e.edition_id IN ($_adultEditionIds))
-    FROM series_file_evidence e LEFT JOIN series_aliases a USING (identity)
+    FROM series_file_assertions e LEFT JOIN series_aliases a USING (identity)
     WHERE e.identity IS NOT NULL AND NOT $_resolvedEvidence
       AND ${_assertionCounts('e')}
     GROUP BY e.identity HAVING count(DISTINCT e.edition_id) >= 2;

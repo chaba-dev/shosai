@@ -1,4 +1,5 @@
 import 'package:shosai_core/shosai_core.dart';
+import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:test/test.dart';
 
 import 'support/library_fixtures.dart';
@@ -606,6 +607,155 @@ void main() {
       ['Kept'],
     );
   });
+
+  test(
+    'schema 33 to 34 keeps collections, per-file evidence and manual zoom',
+    () async {
+      final directory = tempDataDirectory();
+      final path = '${directory.path}/library.sqlite3';
+      final old = await Store.open(
+        path,
+        migrations: schemaMigrations.where((m) => m.version <= 33).toList(),
+      );
+      expect(old.schemaVersion, 33);
+      final bookIds = <int>[];
+      const positions = [
+        ReadingPosition(unit: 1, offset: 82, zoom: .8),
+        ReadingPosition(
+          unit: 7,
+          zoom: 1.25,
+          manualZoom: true,
+          pdfX: 317.5,
+          pdfY: 183.25,
+          rightToLeft: true,
+          twoPages: true,
+          continuous: false,
+        ),
+      ];
+      for (var i = 1; i <= 2; i++) {
+        final hash = '$i'.padLeft(64, '0');
+        final format = i == 2 ? 'cbz' : 'epub';
+        final bookId = await executeSql(
+          old,
+          '''INSERT INTO books(title, format, file_path,
+        storage_kind, original_path, content_hash, file_size, publication_metadata)
+        VALUES (?, ?, ?, 'referenced', ?, ?, 20, ?)''',
+          [
+            [
+              'Book $i',
+              format,
+              '/$i.$format',
+              '/$i.$format',
+              hash,
+              PublicationMetadata(
+                title: 'Book $i',
+                contributors: const ['A'],
+                epubSeries: i == 2
+                    ? []
+                    : [
+                        (
+                          source: EpubSeriesSource.epub3,
+                          name: 'One',
+                          position: '1.10',
+                          identifier: null,
+                        ),
+                        (
+                          source: EpubSeriesSource.calibre,
+                          name: 'Two',
+                          position: '3',
+                          identifier: null,
+                        ),
+                      ],
+              ).encode(),
+            ],
+          ],
+        );
+        bookIds.add(bookId);
+        await ReadingState(old).save(bookId, positions[i - 1], unitCount: 12);
+      }
+      final beforeShelf = LibraryEditions(old);
+      await beforeShelf.page(sourceLocations: []);
+      final id = await beforeShelf.createCollection(
+        'Kept',
+        files: ['hash:${'2'.padLeft(64, '0')}', 'hash:${'1'.padLeft(64, '0')}'],
+      );
+      final kept = {
+        for (final table in [
+          'books',
+          'collections',
+          'collection_members',
+          'reading_state',
+        ])
+          table: await selectSql(old, 'SELECT * FROM $table', []),
+      };
+      final columns = await selectSql(
+        old,
+        'PRAGMA table_info(series_file_evidence)',
+        [],
+      );
+      const evidenceKeys = '''SELECT edition_id, file_key, hash_key
+        FROM series_file_evidence ORDER BY edition_id, file_key''';
+      final evidence = await selectSql(old, evidenceKeys, []);
+      expect(evidence, hasLength(2));
+      final indexes = await selectSql(
+        old,
+        'PRAGMA index_list(series_file_evidence)',
+        [],
+      );
+      await old.close();
+      final upgraded = await Store.open(path);
+      addTearDown(upgraded.close);
+      expect(upgraded.schemaVersion, 34);
+      final afterShelf = LibraryEditions(upgraded);
+      await afterShelf.page(sourceLocations: [], groupSeries: true);
+      expect(
+        (await afterShelf.collectionPage(
+          id,
+          sourceLocations: [],
+        )).editions.map((e) => e.displayFile.title),
+        ['Book 2', 'Book 1'],
+      );
+      for (final table in kept.keys) {
+        expect(
+          await selectSql(upgraded, 'SELECT * FROM $table', []),
+          kept[table],
+        );
+      }
+      for (var i = 0; i < bookIds.length; i++) {
+        expect(await ReadingState(upgraded).load(bookIds[i]), positions[i]);
+      }
+      expect(
+        await selectSql(
+          upgraded,
+          'PRAGMA table_info(series_file_evidence)',
+          [],
+        ),
+        columns,
+      );
+      expect(await selectSql(upgraded, evidenceKeys, []), evidence);
+      expect(
+        await selectSql(
+          upgraded,
+          'PRAGMA index_list(series_file_evidence)',
+          [],
+        ),
+        indexes,
+      );
+      expect(await countRows(upgraded, 'series_file_evidence'), 2);
+      expect((await afterShelf.seriesChoices()).map((c) => c.name).toSet(), {
+        'One',
+        'Two',
+      });
+      await afterShelf.page(sourceLocations: [], query: 'One');
+      expect(
+        (await afterShelf.collectionPage(
+          id,
+          sourceLocations: [],
+        )).editions.map((e) => e.displayFile.title),
+        ['Book 2', 'Book 1'],
+      );
+    },
+  );
 }
 
 /// A connection nothing is read from.

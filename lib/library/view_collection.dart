@@ -238,12 +238,15 @@ String? _positionLabel(AppLocalizations l10n, LibraryModel model, String id) {
   return switch (model.chapterUnits[id]) {
     SeriesUnit.volume => l10n.librarySeriesVolumePosition(position),
     SeriesUnit.chapter => l10n.librarySeriesChapterPosition(position),
+    // An unresolved card has no single unit. Keep its values without
+    // inventing a Book label for a chapter/volume conflict.
+    SeriesUnit.other => position,
     _ => l10n.librarySeriesPosition(position),
   };
 }
 
 /// The open series' shelf, split where its unit changes. A manga series
-/// lists Volumes, then Chapters, then Other (RFD 24); one unit alone, and
+/// lists Volumes, then Chapters, Books and Other (RFD 24); one unit alone, and
 /// every other series, keeps one shelf without a heading.
 List<(SeriesUnit?, List<Object>)> _unitShelves(
   LibraryModel model,
@@ -304,6 +307,8 @@ class _ShelfGaps extends StatelessWidget {
       key: ValueKey('library-series-gaps-${unit.name}'),
       unit == SeriesUnit.volume
           ? l10n.librarySeriesMissingVolumes(list)
+          : unit == SeriesUnit.book
+          ? l10n.librarySeriesMissingBooks(list)
           : l10n.librarySeriesMissingChapters(list),
       style: shellInterfaceStyle(
         13,
@@ -325,6 +330,7 @@ class _UnitShelfHeading extends StatelessWidget {
     final label = switch (unit) {
       SeriesUnit.volume => l10n.librarySeriesVolumesShelf,
       SeriesUnit.chapter => l10n.librarySeriesChaptersShelf,
+      SeriesUnit.book => l10n.librarySeriesBooksShelf,
       SeriesUnit.other => l10n.librarySeriesOtherShelf,
     };
     return Semantics(
@@ -1444,6 +1450,20 @@ class _LibraryGridState extends State<_LibraryGrid> {
                           candidates: widget.model.seriesCandidates,
                           enabled: !widget.model.busy,
                           accept: accept,
+                        ),
+                      ),
+                    ),
+                  if (widget.model.activeSeries?.orderUnresolved ?? false)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: spacing),
+                        child: Text(
+                          AppLocalizations.of(context)
+                              .librarySeriesOrderUnresolved,
+                          style: shellInterfaceStyle(
+                            13,
+                            18,
+                          ).copyWith(color: ShellPalette.of(context).inkMuted),
                         ),
                       ),
                     ),

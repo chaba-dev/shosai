@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:shosai_core/shosai_core.dart';
+import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'package:test/test.dart';
 
@@ -28,7 +29,7 @@ void main() {
 
   Future<Book> book({
     String title = 'Agent workflows',
-    String author = 'Ada Lee',
+    String? author = 'Ada Lee',
     String format = 'epub',
     String? edition = '2',
     String? language = 'en',
@@ -36,6 +37,7 @@ void main() {
     String? comicSeries,
     String? comicNumber,
     bool? manga,
+    List<EpubSeriesAssertion>? epubSeries,
     List<String> identifiers = const [],
     bool embedded = true,
     String? name,
@@ -58,7 +60,7 @@ void main() {
         hash,
         PublicationMetadata(
           title: embedded ? title : null,
-          contributors: embedded ? [author] : [],
+          contributors: embedded && author != null ? [author] : [],
           identifiers: identifiers,
           edition: edition,
           language: language,
@@ -66,6 +68,7 @@ void main() {
           comicSeries: comicSeries,
           comicNumber: comicNumber,
           comicManga: manga,
+          epubSeries: epubSeries,
           genres: genres == null
               ? null
               : (taxonomyVersion: 1, aliases: 'h', ids: genres),
@@ -755,6 +758,17 @@ void main() {
       // stays a run and gives no position.
       await comic('Moon volume 3', volume: '3');
       await comic('Moon run 4', volume: '4', manga: null);
+      await book(
+        title: 'Moon novel',
+        epubSeries: [
+          (
+            source: EpubSeriesSource.epub3,
+            name: 'Moon',
+            position: '2',
+            identifier: null,
+          ),
+        ],
+      );
       // An ordinary series keeps Book positions and no shelves.
       await comic('Field 2', series: 'Field', number: '2', manga: null);
       await comic('Field 1', series: 'Field', number: '1', manga: false);
@@ -791,6 +805,7 @@ void main() {
         ('Moon 1.5', SeriesUnit.chapter, '1.5'),
         ('Moon 2', SeriesUnit.chapter, '2'),
         ('Moon 10', SeriesUnit.chapter, '10'),
+        ('Moon novel', SeriesUnit.book, '2'),
         ('Moon extra', SeriesUnit.other, null),
         ('Moon run 4', SeriesUnit.other, null),
       ]);
@@ -802,10 +817,292 @@ void main() {
       page = await shelf.page(sources: [], groupSeries: true);
       expect(
         page.series.values.singleWhere((s) => s.name == 'Moon').memberCount,
-        7,
+        8,
       );
     },
   );
+
+  test(
+    'EPUB series keep each membership and conservative identities',
+    () async {
+      EpubSeriesAssertion series(String name, {String? id}) => (
+        source: EpubSeriesSource.epub3,
+        name: name,
+        position: '2',
+        identifier: id,
+      );
+      final a = await book(
+        title: 'A',
+        epubSeries: [
+          series('Café'),
+          series('Shared', id: 'urn:one'),
+        ],
+      );
+      await book(
+        title: 'B',
+        epubSeries: [
+          series('CAFE\u0301'),
+          series('Shared', id: 'urn:two'),
+        ],
+      );
+      await book(
+        title: 'C',
+        author: 'Another author',
+        epubSeries: [series('Other name', id: 'urn:one')],
+      );
+      await book(
+        title: 'D',
+        author: 'Another author',
+        epubSeries: [series('Café')],
+      );
+      await book(title: 'E', author: null, epubSeries: [series('Unknown')]);
+      await book(title: 'F', author: null, epubSeries: [series('Unknown')]);
+      final folded = await shelf.page(sources: [], groupSeries: true);
+      final choices = await shelf.seriesChoices();
+      expect(choices.map((c) => c.memberCount).toList()..sort(), [1, 1, 2, 2]);
+      expect(folded.seriesCandidates.single.name, 'Unknown');
+      final identified = choices.singleWhere(
+        (c) => c.memberCount == 2 && c.id.contains('urn:one'),
+      );
+      expect(
+        (await shelf.page(
+          sources: [],
+          seriesId: identified.id,
+        )).editions.map((e) => e.displayFile.title).toSet(),
+        {'A', 'C'},
+      );
+      final named = choices.singleWhere(
+        (c) => c.memberCount == 2 && !c.id.contains('urn:one'),
+      );
+      expect(
+        (await shelf.page(
+          sources: [],
+          seriesId: named.id,
+        )).editions.map((e) => e.displayFile.title).toSet(),
+        {'A', 'B'},
+      );
+      await shelf.removeFromSeries(named.id, ['hash:${a.contentHash}']);
+      expect((await shelf.page(sources: [], seriesId: named.id)).bookCount, 1);
+      expect(
+        (await shelf.page(sources: [], seriesId: identified.id)).bookCount,
+        2,
+      );
+    },
+  );
+
+  test(
+    'an edition keeps overlapping EPUB series positions per membership',
+    () async {
+      EpubSeriesAssertion series(String name, String position) => (
+        source: EpubSeriesSource.epub3,
+        name: name,
+        position: position,
+        identifier: null,
+      );
+      await book(
+        title: 'Z bundle',
+        epubSeries: [series('A', '2'), series('B', '7')],
+      );
+      await book(
+        title: 'Z bundle',
+        format: 'pdf',
+        epubSeries: [series('A', '2')],
+      );
+      await book(title: 'A next', epubSeries: [series('A', '3')]);
+      await book(title: 'B next', epubSeries: [series('B', '8')]);
+      final all = await shelf.page(sources: [], groupSeries: true);
+      final choices = await shelf.seriesChoices();
+      expect(choices.map((c) => c.memberCount), [2, 2]);
+      // Both files share A. The EPUB's additional B assertion is not a
+      // disagreement, and the PDF gives no position in B.
+      for (final (name, positions) in [
+        ('A', ['2', '3']),
+        ('B', ['7', '8']),
+      ]) {
+        final page = await shelf.page(
+          sources: [],
+          seriesId: choices.singleWhere((s) => s.name == name).id,
+        );
+        expect(page.editions.map((e) => e.displayFile.title), [
+          'Z bundle',
+          '$name next',
+        ]);
+        expect(page.editions.first.files, hasLength(2));
+        expect(page.chapterPositions.values, positions);
+      }
+      // One card per edition on All books, even when series overlap.
+      expect(all.editions, hasLength(2));
+      expect(all.series.values.single.assignedCount, 2);
+      expect((await shelf.page(sources: [])).editions, hasLength(3));
+    },
+  );
+
+  test(
+    'EPUB component and decimal positions retain their own order and conflicts',
+    () async {
+      Future<void> entry(
+        String title,
+        String name,
+        String raw,
+        EpubSeriesSource source,
+      ) => book(
+        title: title,
+        epubSeries: [
+          (source: source, name: name, position: raw, identifier: null),
+        ],
+      );
+      for (final raw in ['1.10', '2', '1', '1.2']) {
+        await entry(
+          'Components $raw',
+          'Components',
+          raw,
+          EpubSeriesSource.epub3,
+        );
+        await entry('Decimals $raw', 'Decimals', raw, EpubSeriesSource.calibre);
+      }
+      await entry('Z component', 'Mixed', '1.10', EpubSeriesSource.epub3);
+      await entry('A decimal', 'Mixed', '1.2', EpubSeriesSource.calibre);
+      await book(
+        title: 'Conflicting',
+        epubSeries: [
+          (
+            source: EpubSeriesSource.epub3,
+            name: 'Conflict',
+            position: '6',
+            identifier: null,
+          ),
+          (
+            source: EpubSeriesSource.calibre,
+            name: 'Conflict',
+            position: '7',
+            identifier: null,
+          ),
+        ],
+      );
+      await shelf.page(sources: [], groupSeries: true);
+      final choices = await shelf.seriesChoices();
+      Future<EditionPage> page(String name) => shelf.page(
+        sources: [],
+        seriesId: choices.singleWhere((c) => c.name == name).id,
+      );
+      expect((await page('Components')).chapterPositions.values, [
+        '1',
+        '1.2',
+        '1.10',
+        '2',
+      ]);
+      expect((await page('Decimals')).chapterPositions.values, [
+        '1',
+        '1.10',
+        '1.2',
+        '2',
+      ]);
+      expect((await page('Mixed')).editions.map((e) => e.displayFile.title), [
+        'A decimal',
+        'Z component',
+      ]);
+      expect((await page('Mixed')).activeSeries!.orderUnresolved, isTrue);
+      expect((await page('Components')).activeSeries!.orderUnresolved, isFalse);
+      expect(
+        (await page(
+          'Conflict',
+        )).chapterPositions.values.single.split(',').toSet(),
+        {'6', '7'},
+      );
+    },
+  );
+
+  test(
+    'manga cards with conflicting Book positions stand with Other',
+    () async {
+      EpubSeriesAssertion position(String? raw, EpubSeriesSource source) =>
+          (source: source, name: 'Moon', position: raw, identifier: null);
+      await book(
+        title: 'Z mixed',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        comicNumber: '21',
+        manga: true,
+      );
+      await book(
+        title: 'Z mixed',
+        epubSeries: [position('2', EpubSeriesSource.epub3)],
+      );
+      await book(
+        title: 'Z books',
+        epubSeries: [
+          position('2', EpubSeriesSource.epub3),
+          position('3', EpubSeriesSource.calibre),
+        ],
+      );
+      await book(
+        title: 'Agreeing',
+        epubSeries: [
+          position('4', EpubSeriesSource.epub3),
+          position('4', EpubSeriesSource.calibre),
+        ],
+      );
+      await book(
+        title: 'A extra',
+        epubSeries: [position(null, EpubSeriesSource.epub3)],
+      );
+      final id = (await shelf.seriesOf(
+        (await shelf.page(sources: [])).editions.first.id,
+      ))!.id;
+      final page = await shelf.page(sources: [], seriesId: id);
+      expect(page.editions.map((e) => e.displayFile.title), [
+        'Agreeing',
+        'A extra',
+        'Z books',
+        'Z mixed',
+      ]);
+      final cards = {for (final e in page.editions) e.displayFile.title: e.id};
+      expect(page.editions.last.files, hasLength(2));
+      expect(page.chapterUnits[cards['Agreeing']], SeriesUnit.book);
+      for (final title in ['Z mixed', 'Z books']) {
+        expect(page.chapterUnits[cards[title]], SeriesUnit.other);
+      }
+      expect(page.chapterPositions[cards['Z mixed']]!.split(',').toSet(), {
+        '21',
+        '2',
+      });
+      expect(page.chapterPositions[cards['Z books']]!.split(',').toSet(), {
+        '2',
+        '3',
+      });
+    },
+  );
+
+  test('placing an EPUB keeps only the destination series position', () async {
+    EpubSeriesAssertion position(String name, String raw) => (
+      source: EpubSeriesSource.epub3,
+      name: name,
+      position: raw,
+      identifier: null,
+    );
+    final placed = await book(
+      title: 'Z placed',
+      epubSeries: [position('A', '2'), position('B', '7')],
+    );
+    final next = await book(title: 'A next', epubSeries: [position('A', '4')]);
+    await shelf.page(sources: []);
+    final destination = (await shelf.seriesChoices())
+        .singleWhere((s) => s.name == 'A')
+        .id;
+    await shelf.addToSeries(destination, [
+      contentEditionKey(placed.contentHash),
+    ]);
+    final page = await shelf.page(sources: [], seriesId: destination);
+    expect(page.chapterPositions.values, ['2', '4']);
+    final other = await shelf.createSeries('C', [
+      contentEditionKey(next.contentHash),
+    ]);
+    await shelf.addToSeries(other, [contentEditionKey(placed.contentHash)]);
+    expect(
+      (await shelf.page(sources: [], seriesId: other)).chapterPositions,
+      isEmpty,
+    );
+  });
 
   test('each shelf of a manga series names its own gaps', () async {
     Future<void> comic(
@@ -833,6 +1130,19 @@ void main() {
     }
     for (final n in ['1', '9']) {
       await comic('Moon', number: n);
+    }
+    for (final n in ['1', '3', '2.0']) {
+      await book(
+        title: 'Moon book $n',
+        epubSeries: [
+          (
+            source: EpubSeriesSource.epub3,
+            name: 'Moon',
+            position: n,
+            identifier: null,
+          ),
+        ],
+      );
     }
     // Every other chapter missing: eight ranges named, all ten counted.
     for (var n = 1; n <= 21; n += 2) {
@@ -867,7 +1177,33 @@ void main() {
     };
 
     expect(await gaps('Sun'), {SeriesUnit.chapter: ('4-5 7-9', 5, false)});
-    expect(await gaps('Moon'), {SeriesUnit.volume: ('2-3', 2, false)});
+    expect(await gaps('Moon'), {
+      SeriesUnit.volume: ('2-3', 2, false),
+      SeriesUnit.book: ('2-2', 1, false),
+    });
+    // Mixed conventions change sorting, not the known whole positions.
+    for (final (source, raw) in [
+      (EpubSeriesSource.epub3, '1.10'),
+      (EpubSeriesSource.calibre, '1.5'),
+    ]) {
+      await book(
+        title: 'Moon $source $raw',
+        epubSeries: [
+          (source: source, name: 'Moon', position: raw, identifier: null),
+        ],
+      );
+    }
+    expect(
+      (await shelf.page(
+        sources: [],
+        seriesId: ids['Moon'],
+      )).activeSeries!.orderUnresolved,
+      isTrue,
+    );
+    expect(await gaps('Moon'), {
+      SeriesUnit.volume: ('2-3', 2, false),
+      SeriesUnit.book: ('2-2', 1, false),
+    });
     expect(await gaps('Star'), {
       SeriesUnit.chapter: (
         [for (var n = 2; n <= 16; n += 2) '$n-$n'].join(' '),
