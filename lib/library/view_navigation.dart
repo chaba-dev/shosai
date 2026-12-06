@@ -144,8 +144,11 @@ class _LibraryHeaderState extends State<LibraryHeader> {
         // The input lays its placeholder out in a single-line box, so a scaled
         // placeholder that wraps is clipped rather than shown; an ellipsized
         // single line is the visible, non-clipping form.
+        // Collections filters by collection name.
         placeholder: Text(
-          l10n.searchLibraryPlaceholder,
+          model.showingCollections
+              ? l10n.searchCollectionsPlaceholder
+              : l10n.searchLibraryPlaceholder,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -186,7 +189,9 @@ class _LibraryHeaderState extends State<LibraryHeader> {
           Expanded(child: title),
           ?cancelAction,
           Tooltip(
-            message: l10n.searchLibraryPlaceholder,
+            message: widget.model.showingCollections
+                ? l10n.searchCollectionsPlaceholder
+                : l10n.searchLibraryPlaceholder,
             child: ShadIconButton.ghost(
               width: ShosaiTokens.sizeTouchTarget,
               height: ShosaiTokens.sizeTouchTarget,

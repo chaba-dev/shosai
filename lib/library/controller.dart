@@ -18,6 +18,9 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesCorrections,
         SeriesFiles,
         seriesFilesOf,
+        CollectionSummary,
+        LibraryCollections,
+        collectionNameTakenMessage,
         seriesCandidateLimit,
         LibraryEditions,
         CoreErrorKind,
@@ -61,6 +64,8 @@ class LibraryController implements Listenable {
     this._groupEdition,
     this._pickSeries,
     this._nameSeries,
+    this._nameCollection,
+    this._confirmCollectionDeletion,
     this._manageConnections,
     this._confirmAdult = _declineAdult,
     this._retryProviderCleanup = _ignoreProviderCleanupRetry,
@@ -102,6 +107,8 @@ class LibraryController implements Listenable {
   final LibraryEditionGrouper? _groupEdition;
   final LibrarySeriesPicker? _pickSeries;
   final LibrarySeriesNamer? _nameSeries;
+  final LibraryCollectionNamer? _nameCollection;
+  final LibraryCollectionDeleteConfirmer? _confirmCollectionDeletion;
   final LibraryConnectionsManager? _manageConnections;
   final LibraryProviderCleanupRetrier _retryProviderCleanup;
   final LibraryImportAdapterCanceller _cancelImportAdapter;
@@ -193,6 +200,9 @@ class LibraryController implements Listenable {
   bool _sortChosen = false;
   bool _layoutChosen = false;
 
+  /// A view chosen before the saved settings arrived, which outranks them.
+  bool _viewChosen = false;
+
   /// Whether a settings write is running. Writes run one at a time, each
   /// with the settings as they are when it starts: a change made meanwhile
   /// sets [_settingsQueued] and is written next, and [_settingsNotify] says
@@ -242,6 +252,7 @@ class LibraryController implements Listenable {
     if (_closing &&
         message is! _LibraryLoaded &&
         message is! _LibraryFailed &&
+        message is! _LibraryCollectionMissing &&
         message is! _LibraryMutationCompleted &&
         message is! _LibraryReaderClosed &&
         message is! _LibraryEffectFinished &&
@@ -254,6 +265,7 @@ class LibraryController implements Listenable {
         message is! _LibrarySourcePreviewsFinished &&
         message is! _LibrarySettingsSaved &&
         message is! _LibrarySeriesDecisionFinished &&
+        message is! _LibraryCollectionDecisionFinished &&
         message is! _LibrarySeriesChoicesLoaded &&
         message is! _LibrarySelectAllLoaded &&
         message is! _LibraryAdultConfirmed &&
@@ -265,7 +277,14 @@ class LibraryController implements Listenable {
         (message is LibraryBookOpened ||
             message is LibraryEditionOpened && !message.choose ||
             message is LibrarySourceFileOpened)) {
-      _pendingRead = message;
+      _pendingRead = switch (message) {
+        _LibraryQueuedEditionOpened() => message,
+        LibraryEditionOpened(:final edition) => _LibraryQueuedEditionOpened(
+          edition,
+          _model.activeCollection?.id,
+        ),
+        _ => message,
+      };
       return;
     }
     switch (message) {
@@ -351,6 +370,11 @@ class LibraryController implements Listenable {
             _load();
           case LibraryFailure.settings:
             _saveSettings();
+          case LibraryFailure.collection:
+            // The reader names or confirms again on the collections as they
+            // are now.
+            _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
+            _load();
           case LibraryFailure.series:
             if (_failedSeriesDecision case final decision?) {
               dispatch(decision);
@@ -415,6 +439,61 @@ class LibraryController implements Listenable {
           ),
         );
         if (settings != null) _saveSettings();
+      case LibraryViewChanged(:final view):
+        if (_bridge is! LibraryEditionsHost) return;
+        if (view == _model.view && (_viewChosen || _model.settings != null)) {
+          return;
+        }
+        _viewChosen = true;
+        final settings = _model.settings?.copyWith(libraryView: view);
+        _emit(
+          _model.copyWith(view: view, settings: settings ?? _model.settings),
+        );
+        if (settings != null) _saveSettings();
+        // The list is read only while Collections shows it, so entering
+        // reads it again; a load in flight for All books would drop it.
+        if (view == FlutterLibraryView.collections) {
+          _load(preserveVisible: true);
+        }
+      case LibraryCollectionSelected(:final collection):
+        if (_model.busy || _model.activeCollection?.id == collection?.id) {
+          break;
+        }
+        _showCollection(collection);
+      case LibraryCollectionCreateRequested():
+        _nameThenDecide(message, '', (editions, name) async {
+          await editions.createCollection(name);
+        }, creating: true);
+      case LibraryCollectionRenameRequested(:final collection):
+        _nameThenDecide(
+          message,
+          collection.name,
+          (editions, name) => editions.renameCollection(collection.id, name),
+        );
+      case LibraryCollectionDeleteRequested(:final collection):
+        _deleteCollection(collection);
+      case _LibraryCollectionDecisionFinished(:final decision, :final error):
+        if (!_ownsAdapter(message.revision)) {
+          dispatch(const _LibraryEffectFinished());
+          break;
+        }
+        _emit(
+          _model.copyWith(
+            error: error,
+            failure: error == null
+                ? LibraryFailure.none
+                : LibraryFailure.collection,
+          ),
+        );
+        // A deleted collection's open page returns to Collections.
+        if (decision case LibraryCollectionDeleteRequested(:final collection)
+            when error == null &&
+                _model.activeCollection?.id == collection.id) {
+          _showCollection(null);
+        } else {
+          _load(preserveVisible: true);
+        }
+        dispatch(const _LibraryEffectFinished());
       case LibraryDisplayChanged():
         final settings = _model.settings;
         if (settings == null) return;
@@ -558,7 +637,13 @@ class LibraryController implements Listenable {
       case LibraryBookOpened():
         _open(message.book, place: message.place);
       case LibraryEditionOpened():
-        _openEdition(message.edition, choose: message.choose);
+        _openEdition(
+          message.edition,
+          choose: message.choose,
+          collection: message is _LibraryQueuedEditionOpened
+              ? message.collection
+              : _model.activeCollection?.id,
+        );
       case LibrarySeriesAccepted(:final candidate):
         _decideSeries(
           message,
@@ -858,11 +943,19 @@ class LibraryController implements Listenable {
             _model.settings == null) {
           // A layout chosen while the settings loaded is the one kept, and
           // saved now that there are settings to save it with.
-          final settings = _layoutChosen
-              ? message.settings.copyWith(libraryLayout: _model.layout)
-              : message.settings;
+          final settings = message.settings.copyWith(
+            libraryLayout: _layoutChosen ? _model.layout : null,
+            libraryView: _viewChosen ? _model.view : null,
+          );
           _emit(
-            _model.copyWith(settings: settings, layout: settings.libraryLayout),
+            _model.copyWith(
+              settings: settings,
+              layout: settings.libraryLayout,
+              // Only the production core keeps collections.
+              view: _bridge is LibraryEditionsHost
+                  ? settings.libraryView
+                  : FlutterLibraryView.books,
+            ),
           );
           if (settings != message.settings) _saveSettings();
         }
@@ -924,6 +1017,20 @@ class LibraryController implements Listenable {
                   current != null && current.id == _model.activeSeries?.id
                   ? current
                   : _model.activeSeries,
+              // All books leaves no list, rather than one that may have
+              // changed since; a collection's page keeps the grid's until it
+              // returns, which reads it again.
+              collections: message.append || message.openCollection != null
+                  ? _model.collections
+                  : message.collections,
+              collectionBooks: message.append || message.openCollection != null
+                  ? _model.collectionBooks
+                  : Map.unmodifiable(message.collectionBooks),
+              // The open collection's header follows its name and count.
+              activeCollection: switch (message.openCollection) {
+                final open? when open.id == _model.activeCollection?.id => open,
+                _ => _model.activeCollection,
+              },
               books: List.unmodifiable(
                 message.append
                     ? [
@@ -1014,6 +1121,13 @@ class LibraryController implements Listenable {
               _showSeries(null);
             }
           }
+        }
+      case _LibraryCollectionMissing():
+        _releaseCancellation(message.cancellation);
+        if (!_closing &&
+            message.revision == _loadRevision &&
+            _model.activeCollection != null) {
+          _showCollection(null);
         }
       case _LibraryFailed():
         _releaseCancellation(message.cancellation);
@@ -1532,6 +1646,9 @@ class LibraryController implements Listenable {
     final format = _model.format;
     final sort = _model.sort;
     final activeSeries = _model.activeSeries;
+    final activeCollection = _model.activeCollection;
+    final view = _model.view;
+    final viewChosen = _viewChosen;
     // The rows on screen stay in the core's bounded window while eligible,
     // and a series just ungrouped is offered again on the All books it
     // returns to. A cached publication of this load replaces them below.
@@ -1618,7 +1735,7 @@ class LibraryController implements Listenable {
             (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
           );
           var page = host is ApplicationBridge
-              ? activeSeries == null
+              ? activeSeries == null && activeCollection == null
                     ? await host.editionHero(cancellation)
                     : const FlutterLibraryPage(books: [], hasMore: false)
               : await _records.libraryPage(
@@ -1639,8 +1756,41 @@ class LibraryController implements Listenable {
           var listings = const <String, int>{};
           var appendPage = append;
           SeriesSummary? currentSeries;
+          List<CollectionSummary>? collections;
+          CollectionSummary? openCollection;
+          final collectionBooks = <int, FlutterLibraryBook>{};
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
+            final editionsHost = host as LibraryEditionsHost;
+            // The list is read only while Collections shows it; a
+            // collection's page reads only its own name and count. A view
+            // chosen before the settings arrived outranks the saved one.
+            final showing = settings != null && !viewChosen
+                ? settings.libraryView
+                : view;
+            if (!append && activeCollection != null) {
+              openCollection = await editionsHost.editions.collection(
+                activeCollection.id,
+                sourceLocations: sourceLocations,
+                hideAdult: await editionsHost.hideAdultBooks(),
+              );
+              if (openCollection == null) throw _collectionNotFound;
+              discovery.throwIfCancelled();
+            } else if (!append && showing == FlutterLibraryView.collections) {
+              collections = await editionsHost.editions.collections(
+                sourceLocations: sourceLocations,
+                query: query,
+                hideAdult: await editionsHost.hideAdultBooks(),
+              );
+              for (final collection in collections) {
+                for (final edition in collection.covers) {
+                  if (edition.coverFile.book case final book?) {
+                    collectionBooks[book.id] = editionsHost.editionBook(book);
+                  }
+                }
+              }
+              discovery.throwIfCancelled();
+            }
             late EditionPage grouped;
             var pageOffset = offset;
             var wanted = visibleCount;
@@ -1653,20 +1803,31 @@ class LibraryController implements Listenable {
               Map<String, int>? attemptListings;
               var changed = false;
               do {
-                grouped = await (host as LibraryEditionsHost).editionPage(
-                  sourceLocations: sourceLocations,
-                  query: query,
-                  format: format == null
-                      ? null
-                      : BookFormat.values.byName(format.name),
-                  sort: LibrarySort.values.byName(pageSort.name),
-                  groupSeries: true,
-                  seriesId: activeSeries?.id,
-                  offeredSeries: offeredSeries,
-                  limit: libraryPageSize,
-                  offset: pageOffset + editions.length,
-                  cancellationId: cancellation,
-                );
+                final pageFormat = format == null
+                    ? null
+                    : BookFormat.values.byName(format.name);
+                grouped = activeCollection != null
+                    ? await editionsHost.collectionPage(
+                        activeCollection.id,
+                        sourceLocations: sourceLocations,
+                        query: query,
+                        format: pageFormat,
+                        limit: libraryPageSize,
+                        offset: pageOffset + editions.length,
+                        cancellationId: cancellation,
+                      )
+                    : await editionsHost.editionPage(
+                        sourceLocations: sourceLocations,
+                        query: query,
+                        format: pageFormat,
+                        sort: LibrarySort.values.byName(pageSort.name),
+                        groupSeries: true,
+                        seriesId: activeSeries?.id,
+                        offeredSeries: offeredSeries,
+                        limit: libraryPageSize,
+                        offset: pageOffset + editions.length,
+                        cancellationId: cancellation,
+                      );
                 discovery.throwIfCancelled();
                 changed =
                     (appendPage && grouped.snapshot != _editionSnapshot) ||
@@ -1729,10 +1890,11 @@ class LibraryController implements Listenable {
               ],
               hasMore: grouped.hasMore,
               bookCount: grouped.bookCount,
-              continueReading: activeSeries == null
+              continueReading: activeSeries == null && activeCollection == null
                   ? page.continueReading
                   : null,
-              continueReadingNotes: activeSeries == null
+              continueReadingNotes:
+                  activeSeries == null && activeCollection == null
                   ? page.continueReadingNotes
                   : null,
             );
@@ -1760,6 +1922,9 @@ class LibraryController implements Listenable {
               sourceWarning: sourceWarning,
               sourcesRequireReconnect: sourcesRequireReconnect,
               activeSeries: currentSeries,
+              collections: collections,
+              collectionBooks: collectionBooks,
+              openCollection: openCollection,
             ),
           );
           // The stable merge reorders these rows without changing which are
@@ -1810,7 +1975,7 @@ class LibraryController implements Listenable {
                         sourceLocations = locations;
                         await publishPage(const [], cached: true);
                       },
-                onBatch: append ? null : batch,
+                onBatch: append || activeCollection != null ? null : batch,
                 onProgress: progress,
               );
             } else {
@@ -1823,7 +1988,7 @@ class LibraryController implements Listenable {
                         sourceFiles = files;
                         await publishPage(files, cached: true);
                       },
-                onBatch: append ? null : batch,
+                onBatch: append || activeCollection != null ? null : batch,
                 onProgress: progress,
               );
             }
@@ -1848,6 +2013,15 @@ class LibraryController implements Listenable {
         discovery.throwIfCancelled();
         await publishPage(sourceFiles);
       } catch (error) {
+        // The open collection went away: its page returns to Collections.
+        if (activeCollection != null &&
+            !discovery.isCancelled &&
+            (error is CoreException && error.kind == CoreErrorKind.notFound ||
+                error is FlutterBridgeError &&
+                    error.kind == FlutterBridgeErrorKind.notFound)) {
+          dispatch(_LibraryCollectionMissing(revision, cancellation));
+          return;
+        }
         dispatch(
           _LibraryFailed(
             revision,
@@ -1985,6 +2159,128 @@ class LibraryController implements Listenable {
     }());
   }
 
+  /// Opens [collection]'s page, or returns to Collections when null.
+  void _showCollection(CollectionSummary? collection) {
+    final collectionFailure = _model.failure == LibraryFailure.collection;
+    _emit(
+      _model.copyWith(
+        error: collectionFailure ? null : _model.error,
+        failure: collectionFailure ? LibraryFailure.none : _model.failure,
+        activeCollection: collection,
+        activeSeries: null,
+        selection: null,
+        selectionAnchor: null,
+        selectingThrough: false,
+        editions: const <BookEdition>[],
+        books: const [],
+        sourceFiles: const [],
+        series: const {},
+        chapterPositions: const {},
+        chapterUnits: const {},
+        seriesGaps: const {},
+        continueReading: null,
+        bookCount: null,
+        hasMore: false,
+      ),
+    );
+    _load();
+  }
+
+  /// Asks the reader for a collection's name with the injected namer, starting
+  /// from [current], then records [decide] with it. A name in use is asked
+  /// for again, saying so; a dismissed dialog changes nothing.
+  void _nameThenDecide(
+    LibraryMessage decision,
+    String current,
+    Future<void> Function(LibraryEditions editions, String name) decide, {
+    bool creating = false,
+  }) {
+    final host = _bridge;
+    final nameCollection = _nameCollection;
+    if (_closing ||
+        _model.busy ||
+        nameCollection == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    unawaited(() async {
+      String? error;
+      try {
+        var name = current;
+        String? refusal;
+        while (true) {
+          final named = _ownsAdapter(revision)
+              ? await nameCollection(name, creating: creating, refusal: refusal)
+              : null;
+          if (named == null || !_ownsAdapter(revision)) {
+            dispatch(const _LibraryEffectFinished());
+            return;
+          }
+          name = named;
+          try {
+            await decide(editions, named);
+            break;
+          } on CoreException catch (failure) {
+            if (failure.kind != CoreErrorKind.conflict ||
+                failure.message != collectionNameTakenMessage) {
+              rethrow;
+            }
+            refusal = _localizations().libraryCollectionNameTaken;
+          }
+        }
+      } catch (failure) {
+        error = _collectionError(failure);
+      }
+      dispatch(_LibraryCollectionDecisionFinished(revision, decision, error));
+    }());
+  }
+
+  /// Asks the reader to confirm, then deletes [collection].
+  void _deleteCollection(CollectionSummary collection) {
+    final host = _bridge;
+    final confirm = _confirmCollectionDeletion;
+    if (_closing ||
+        _model.busy ||
+        confirm == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    unawaited(() async {
+      String? error;
+      try {
+        if (!await confirm(collection.name) || !_ownsAdapter(revision)) {
+          dispatch(const _LibraryEffectFinished());
+          return;
+        }
+        await editions.deleteCollection(collection.id);
+      } catch (failure) {
+        error = _collectionError(failure);
+      }
+      dispatch(
+        _LibraryCollectionDecisionFinished(
+          revision,
+          LibraryCollectionDeleteRequested(collection),
+          error,
+        ),
+      );
+    }());
+  }
+
+  /// A change refused because the collection changed or went away asks the
+  /// reader to look again.
+  String _collectionError(Object failure) =>
+      failure is CoreException &&
+          (failure.kind == CoreErrorKind.conflict ||
+              failure.kind == CoreErrorKind.notFound)
+      ? _localizations().libraryCollectionChanged
+      : safeError(failure, _localizations());
+
   void _showSeries(SeriesSummary? series) {
     _leaveEmptySeries = false;
     // A failed group or ungroup belongs to the shelf it was tried on.
@@ -1995,6 +2291,8 @@ class LibraryController implements Listenable {
         error: seriesFailure ? null : _model.error,
         failure: seriesFailure ? LibraryFailure.none : _model.failure,
         activeSeries: series,
+        // A series opened from a collection's book leaves the collection.
+        activeCollection: series == null ? _model.activeCollection : null,
         selection: null,
         selectionAnchor: null,
         selectingThrough: false,
@@ -2449,7 +2747,13 @@ class LibraryController implements Listenable {
     _openReader(book, place: place);
   }
 
-  void _openEdition(BookEdition requested, {required bool choose}) {
+  /// Opens [requested] as the shelf it was chosen on shows it: within
+  /// [collection], only its member files.
+  void _openEdition(
+    BookEdition requested, {
+    required bool choose,
+    String? collection,
+  }) {
     final host = _bridge;
     if (_closing ||
         (_model.busy && !_model.scanReadEnabled) ||
@@ -2485,10 +2789,16 @@ class LibraryController implements Listenable {
         // Read before the lookup, so a rescan after it refuses a series
         // decision about the files it shows.
         final listings = await editions.seriesListings();
-        final edition = await editions.find(
-          id: requested.id,
-          sourceLocations: sourceLocations,
-        );
+        final edition = collection != null
+            ? await editions.collectionEdition(
+                collection,
+                requested.id,
+                sourceLocations: sourceLocations,
+              )
+            : await editions.find(
+                id: requested.id,
+                sourceLocations: sourceLocations,
+              );
         cancellation.throwIfCancelled();
         if (!_ownsAdapter(revision)) return;
         if (edition == null) {
@@ -2496,10 +2806,18 @@ class LibraryController implements Listenable {
           // Resolve its admitted file again rather than reopening stale state.
           if (_admittedEdition case (final id, final book)
               when !choose && id == requested.id) {
-            final resolved = await editions.find(
+            var resolved = await editions.find(
               bookId: book.bookId,
               sourceLocations: sourceLocations,
             );
+            // From a collection, the admitted file must still be a member.
+            if (collection != null && resolved != null) {
+              resolved = await editions.collectionEdition(
+                collection,
+                resolved.id,
+                sourceLocations: sourceLocations,
+              );
+            }
             cancellation.throwIfCancelled();
             if (!_ownsAdapter(revision)) return;
             final admitted = resolved?.files
@@ -3014,3 +3332,6 @@ List<SeriesCandidate> _stableCandidates(
     ...byId.values,
   ]);
 }
+
+/// The open collection is gone: its load reports it as missing.
+const _collectionNotFound = CoreException.notFound('Collection not found.');
