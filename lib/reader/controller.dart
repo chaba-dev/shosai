@@ -2639,17 +2639,42 @@ final class ReaderController implements Listenable {
     }
     final scale = fit * _devicePixelRatio;
     if (!scale.isFinite || scale <= 0) return null;
-    try {
-      final first = pdf.bitmapSize(unit, scale);
-      if (facing != null) {
-        pdfSpreadBitmapSize(first, pdf.bitmapSize(facing, scale));
+
+    bool admits(double candidate) {
+      try {
+        final first = pdf.bitmapSize(unit, candidate);
+        if (facing != null) {
+          pdfSpreadBitmapSize(first, pdf.bitmapSize(facing, candidate));
+        }
+        return true;
+      } on PdfEngineLimitException {
+        return false;
       }
-    } on PdfEngineLimitException {
-      // A page too large to render at its fitted size keeps the zoom and is
-      // scaled to fit instead.
-      return null;
     }
-    return scale;
+
+    if (admits(scale)) return scale;
+    // A single page keeps the existing fallback to the layout's zoom.
+    if (facing == null) return null;
+
+    // Work with actual bitmap sizes: each page rounds separately, and a
+    // comic may cap either page at its source size. Keep the largest tested
+    // admissible scale without changing the spread's display fit or zoom.
+    var upper = scale;
+    var lower = upper / 2;
+    while (lower > 0 && !admits(lower)) {
+      upper = lower;
+      lower /= 2;
+    }
+    if (lower == 0) return null;
+    for (var i = 0; i < 12; i++) {
+      final candidate = lower + (upper - lower) / 2;
+      if (admits(candidate)) {
+        lower = candidate;
+      } else {
+        upper = candidate;
+      }
+    }
+    return lower;
   }
 
   /// Renders [unit] of [pdf] for [layout]: at its fitted scale in a fit mode,
