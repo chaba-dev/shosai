@@ -14,6 +14,43 @@ import 'package:test/test.dart';
 import 'support/library_fixtures.dart';
 
 void main() {
+  test('imports EPUB without OPF metadata and leaves it pending', () async {
+    final t = await TempLibrary.create();
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('mimetype', 'application/epub+zip'))
+      ..addFile(
+        ArchiveFile.string(
+          'META-INF/container.xml',
+          '<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>',
+        ),
+      )
+      ..addFile(
+        ArchiveFile.string(
+          'content.opf',
+          '<package xmlns="http://www.idpf.org/2007/opf">'
+              '<manifest><item id="ch" href="ch.xhtml" media-type="application/xhtml+xml"/></manifest>'
+              '<spine><itemref idref="ch"/></spine></package>',
+        ),
+      )
+      ..addFile(
+        ArchiveFile.string('ch.xhtml', '<html><body>Text</body></html>'),
+      );
+    final file = File(t.path('No metadata.epub'))
+      ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+
+    final book = await t.importBook(file.path);
+    expect(book.title, 'No metadata');
+    expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+    final row = (await t.select(
+      'SELECT publication_metadata FROM books',
+    )).single;
+    final publication = PublicationMetadata.decode(
+      row['publication_metadata'] as String?,
+    );
+    expect(publication.epubSeries, isNull);
+    expect(publication.genreStrings, isNull);
+  });
+
   test(
     'series backfill advances past empty windows and can cancel before the next',
     () async {

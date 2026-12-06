@@ -285,8 +285,7 @@ class EpubInspection {
 
   /// The series the package says the book belongs to (RFD 24): each EPUB 3
   /// collection of type series, then calibre's series, in document order;
-  /// null when the package document could not be read, as in a protected
-  /// book.
+  /// null when OPF metadata is missing or could not be read.
   final List<EpubSeries>? series;
 
   /// `dc:title`, or null when the package has none.
@@ -431,8 +430,9 @@ class EpubPackageInspection {
   final String? volume;
 
   /// The series the package says the book belongs to (RFD 24): each EPUB 3
-  /// collection of type series, then calibre's series, in document order.
-  final List<EpubSeries> series;
+  /// collection of type series, then calibre's series, in document order;
+  /// null when the package has no OPF metadata element.
+  final List<EpubSeries>? series;
 
   /// `dc:title`, or null when the package has none.
   final String? title;
@@ -470,8 +470,8 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
   final document = _parseXml(opf, opfPath);
   final package = document.children.whereType<XmlElement>().firstOrNull;
   final namespace = package?.name.namespaceUri;
-  // Older books sometimes omit the OPF namespace. Still require a package
-  // root and its own metadata, not similarly named elements in unrelated XML.
+  // Older books sometimes omit the OPF namespace or metadata. Still require
+  // a package root, not similarly named elements in unrelated XML.
   if (package == null ||
       package.name.local != 'package' ||
       (namespace != null && namespace != _opfNamespace)) {
@@ -481,20 +481,17 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
       .where((e) => e.name.local == local && e.name.namespaceUri == namespace)
       .firstOrNull;
   final metadata = packageChild('metadata');
-  if (metadata == null) {
-    throw EpubFormatError('EPUB package at $opfPath has no metadata');
-  }
   final manifest = packageChild('manifest');
-  if (namespace == null &&
+  if ((namespace == null || metadata == null) &&
       (manifest == null || packageChild('spine') == null)) {
     throw EpubFormatError('EPUB XML at $opfPath is not an OPF package');
   }
-  XmlElement? child(XmlNode parent, String local) => parent.descendants
-      .whereType<XmlElement>()
-      .where((element) => element.name.local == local)
-      .firstOrNull;
+  final fields = metadata?.descendants.whereType<XmlElement>() ?? const [];
   String? metadataValue(String local) {
-    final value = child(metadata, local)?.innerText;
+    final value = fields
+        .where((e) => e.name.local == local)
+        .firstOrNull
+        ?.innerText;
     final trimmed = value?.trim();
     return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
@@ -505,8 +502,7 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
             .whereType<XmlElement>()
             .where((element) => element.name.local == 'item')
             .toList();
-  final legacyCoverId = metadata.descendants
-      .whereType<XmlElement>()
+  final legacyCoverId = fields
       .where(
         (element) =>
             element.name.local == 'meta' &&
@@ -534,22 +530,19 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
     title: metadataValue('title'),
     author: metadataValue('creator'),
     contributors: List.unmodifiable(
-      metadata.descendants
-          .whereType<XmlElement>()
+      fields
           .where((e) => e.name.local == 'creator')
           .map((e) => e.innerText.trim())
           .where((e) => e.isNotEmpty),
     ),
     identifiers: List.unmodifiable(
-      metadata.descendants
-          .whereType<XmlElement>()
+      fields
           .where((e) => e.name.local == 'identifier')
           .map((e) => e.innerText.trim())
           .where((e) => e.isNotEmpty),
     ),
     subjects: List.unmodifiable(
-      metadata.descendants
-          .whereType<XmlElement>()
+      fields
           .where(
             (e) =>
                 e.name.local == 'subject' &&
@@ -561,7 +554,7 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
     language: metadataValue('language'),
     edition: _publicationMeta(metadata, {'schema:bookEdition', 'edition'}),
     volume: _publicationMeta(metadata, {'volume'}),
-    series: _series(package, metadata, opfPath),
+    series: metadata == null ? null : _series(package, metadata, opfPath),
     coverPath: coverPath,
     coverMediaType: coverPath == null ? null : mediaType,
   );
