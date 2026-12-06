@@ -192,6 +192,17 @@ final class PublicationMetadata {
 
   bool get _fitsWhole => utf8.encode(_json()).length <= _maxEncodedBytes;
 
+  /// Add whole EPUB assertions in order without displacing existing facts.
+  /// If none fit, leave the series unknown rather than recording no series.
+  PublicationMetadata withEpubSeries(List<EpubSeriesAssertion> series) {
+    for (var kept = series.length; kept >= 0; kept--) {
+      if (kept == 0 && series.isNotEmpty) break;
+      final candidate = _withSeries(series.sublist(0, kept));
+      if (candidate._fitsWhole) return candidate;
+    }
+    return _withSeries(null);
+  }
+
   String _json() => jsonEncode({
     'title': title,
     'contributors': contributors,
@@ -246,20 +257,8 @@ final class PublicationMetadata {
         }
       }
     }
-    // Whole series assertions go into the room genres leave, in order. When
-    // none of a book's series fit, the key is left out, so the book reads as
-    // not yet read rather than as naming no series.
     if (fitted.epubSeries case final series?) {
-      var kept = series.length;
-      while (kept >= 0 &&
-          !fitted._withSeries(series.sublist(0, kept))._fitsWhole) {
-        kept--;
-      }
-      fitted = fitted._withSeries(
-        kept < 0 || (kept == 0 && series.isNotEmpty)
-            ? null
-            : series.sublist(0, kept),
-      );
+      fitted = fitted.withEpubSeries(series);
     }
     final encoded = fitted._json();
     if (utf8.encode(encoded).length > _maxEncodedBytes) {

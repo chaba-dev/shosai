@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 import 'package:shosai_cbz/shosai_cbz.dart';
 import 'package:shosai_epub/shosai_epub.dart';
@@ -58,25 +59,48 @@ abstract interface class BookInspector {
 /// EPUB metadata and cover through the Dart EPUB engine, off the calling
 /// isolate.
 final class EpubInspector implements BookInspector {
-  const EpubInspector({this.limits = const EpubLimits()});
+  const EpubInspector({
+    this.limits = const EpubLimits(),
+    this.includeCover = true,
+  });
 
   final EpubLimits limits;
+  final bool includeCover;
 
+  /// With [expectedHash], inspect only bytes already admitted to the library.
   @override
   Future<BookMetadata> inspect(
     String path, {
     CancellationToken? cancellation,
+    String? expectedHash,
   }) async {
     final bytes = await readBookBytes(path, cancellation: cancellation);
     final limits = this.limits;
-    return Isolate.run(() => _inspectEpub(bytes, limits));
+    final includeCover = this.includeCover;
+    return Isolate.run(() {
+      if (expectedHash != null &&
+          sha256.convert(bytes).toString() != expectedHash) {
+        throw const CoreException.conflict(
+          'The book changed before its metadata was read.',
+        );
+      }
+      return _inspectEpub(bytes, limits, includeCover);
+    });
   }
 }
 
-BookMetadata _inspectEpub(Uint8List bytes, EpubLimits limits) {
+BookMetadata _inspectEpub(
+  Uint8List bytes,
+  EpubLimits limits,
+  bool includeCover,
+) {
   final EpubInspection inspection;
   try {
-    inspection = inspectEpubBytes(bytes, limits: limits);
+    inspection = inspectEpubBytes(
+      bytes,
+      limits: limits,
+      includeCover: includeCover,
+    );
   } on EpubLimitError catch (error) {
     throw CoreException.limitExceeded('The EPUB exceeds a limit: $error');
   } on EpubFormatError catch (error) {

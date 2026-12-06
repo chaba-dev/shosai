@@ -89,10 +89,7 @@ final class ShosaiCore {
         .catchError((Object _) {});
     core._seriesBackfill = core._genreRefresh.then(
       (_) => library
-          .backfillComicSeries(
-            core._genreCancellation,
-            fileCache: core.fileCache,
-          )
+          .backfillSeries(core._genreCancellation, fileCache: core.fileCache)
           .catchError((Object _) => true),
     );
     return core;
