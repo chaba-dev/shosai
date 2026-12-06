@@ -553,6 +553,118 @@ class _CollectionsNotice extends StatelessWidget {
   }
 }
 
+/// **Add to collection** (RFD 24): the collections by name under a
+/// COLLECTIONS head, each the book is already in checked and not offered,
+/// and **New collection…** at the foot, which asks for a name. A sheet on
+/// phones and a dialog elsewhere, as the series picker.
+class _CollectionPicker extends StatelessWidget {
+  const _CollectionPicker({
+    required this.collections,
+    required this.containing,
+    required this.books,
+  });
+
+  final List<CollectionSummary> collections;
+  final Set<String> containing;
+  final int books;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final muted = shellInterfaceStyle(13, 19).copyWith(color: palette.inkMuted);
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.libraryCollectionPickerHint, style: muted),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
+          child: Text(
+            l10n.libraryCollections.toUpperCase(),
+            style: shellInterfaceStyle(
+              11,
+              16,
+              weight: FontWeight.w600,
+            ).copyWith(color: palette.inkMuted, letterSpacing: .6),
+          ),
+        ),
+        if (collections.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(l10n.libraryCollectionsEmpty, style: muted),
+          )
+        else
+          Flexible(
+            child: ListView.builder(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              itemCount: collections.length,
+              itemBuilder: (context, index) {
+                final collection = collections[index];
+                final contains = containing.contains(collection.id);
+                return Semantics(
+                  checked: contains,
+                  child: _SeriesPickerRow(
+                    key: ValueKey('collection-picker-${collection.id}'),
+                    leading: contains
+                        ? Icon(
+                            LucideIcons.check,
+                            size: 18,
+                            color: palette.accent,
+                          )
+                        : DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: palette.surfaceSunken,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Icon(
+                              LucideIcons.libraryBig,
+                              size: 16,
+                              color: palette.inkMuted,
+                            ),
+                          ),
+                    title: collection.name,
+                    editorial: true,
+                    subtitle: [
+                      if (contains) l10n.libraryCollectionPickerIn,
+                      l10n.libraryCollectionBookCount(collection.bookCount),
+                    ].join(' · '),
+                    onTap: contains
+                        ? null
+                        : () => Navigator.pop<CollectionPick>(context, (
+                            id: collection.id,
+                          )),
+                  ),
+                );
+              },
+            ),
+          ),
+        Divider(height: 17, color: palette.line),
+        _SeriesPickerRow(
+          key: const ValueKey('collection-picker-new'),
+          leading: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border.all(color: palette.lineStrong),
+              borderRadius: BorderRadius.circular(ShosaiTokens.radiusSmall),
+            ),
+            child: Icon(LucideIcons.plus, size: 18, color: palette.accent),
+          ),
+          title: l10n.libraryCollectionPickerNew,
+          titleColor: palette.accent,
+          subtitle: l10n.libraryCollectionEmptyBody,
+          onTap: () => Navigator.pop<CollectionPick>(context, (id: null)),
+        ),
+      ],
+    );
+    return _pickerSurface(
+      context,
+      l10n.libraryCollectionPickerTitle(books),
+      content,
+    );
+  }
+}
+
 /// **New collection** and **Rename collection**: the name field, and why
 /// the last name was refused, if it was.
 class _CollectionNameDialog extends StatefulWidget {

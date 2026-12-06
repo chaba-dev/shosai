@@ -55,6 +55,18 @@ enum EditionAction {
 
   /// Open the series the edition belongs to.
   openSeries,
+
+  /// Add the edition to a collection the reader picks.
+  addToCollection,
+
+  /// Take the edition out of the open collection.
+  removeFromCollection,
+
+  /// Move the edition one place earlier in the open collection.
+  moveEarlier,
+
+  /// Move the edition one place later in the open collection.
+  moveLater,
 }
 
 final class EditionChoice {

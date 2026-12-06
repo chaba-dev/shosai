@@ -535,82 +535,89 @@ class _SeriesPickerState extends State<_SeriesPicker> {
         ...body,
       ],
     );
-    final phone =
-        ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
-        ShellLayout.phone;
-    if (!phone) {
-      return ShadDialog(
-        constraints: BoxConstraints(
-          maxWidth: 520,
-          maxHeight: MediaQuery.sizeOf(context).height * .8,
+    return _pickerSurface(context, title, content);
+  }
+}
+
+/// A picker's surface, the same shape as Add books: a bottom sheet headed
+/// [title] on phones and a dialog elsewhere.
+Widget _pickerSurface(BuildContext context, String title, Widget content) {
+  final palette = ShellPalette.of(context);
+  final phone =
+      ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+      ShellLayout.phone;
+  if (!phone) {
+    return ShadDialog(
+      constraints: BoxConstraints(
+        maxWidth: 520,
+        maxHeight: MediaQuery.sizeOf(context).height * .8,
+      ),
+      title: Text(title),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SizedBox(width: 480, child: content),
+      ),
+    );
+  }
+  return Align(
+    alignment: Alignment.bottomCenter,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .88,
+      ),
+      child: Material(
+        color: palette.chrome,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(ShosaiTokens.radiusLg),
         ),
-        title: Text(title),
-        child: Material(
-          type: MaterialType.transparency,
-          child: SizedBox(width: 480, child: content),
-        ),
-      );
-    }
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .88,
-        ),
-        child: Material(
-          color: palette.chrome,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(ShosaiTokens.radiusLg),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          // The keyboard lifts the sheet with the name field.
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            // The keyboard lifts the sheet with the name field.
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: SafeArea(
-              top: false,
-              minimum: const EdgeInsets.only(bottom: 16),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: palette.line,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+          child: SafeArea(
+            top: false,
+            minimum: const EdgeInsets.only(bottom: 16),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: palette.line,
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                    Semantics(
-                      header: true,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(
-                          title,
-                          style: shellEditorialStyle(
-                            20,
-                            24,
-                          ).copyWith(color: palette.ink),
-                        ),
+                  ),
+                  Semantics(
+                    header: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        title,
+                        style: shellEditorialStyle(
+                          20,
+                          24,
+                        ).copyWith(color: palette.ink),
                       ),
                     ),
-                    Flexible(child: content),
-                  ],
-                ),
+                  ),
+                  Flexible(child: content),
+                ],
               ),
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _SeriesPickerRow extends StatelessWidget {
@@ -627,7 +634,9 @@ class _SeriesPickerRow extends StatelessWidget {
   final Widget leading;
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
+
+  /// Null for a row that cannot be picked.
+  final VoidCallback? onTap;
   final Color? titleColor;
 
   /// A series name, which names books, is set in the editorial face.
