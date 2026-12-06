@@ -289,10 +289,10 @@ void main() {
       sourceLocations: [],
     )).snapshot!;
     c.dispatch(
-      LibraryCollectionRemoveRequested(card('Alpha').id, (
-        collection: collection,
-        snapshot: snapshot,
-      )),
+      LibraryCollectionRemoveRequested(
+        [card('Alpha').id],
+        (collection: collection, snapshot: snapshot),
+      ),
     );
     c.dispatch(const LibraryOperationCancelled());
     await idle();
@@ -594,5 +594,209 @@ void main() {
     final titles = await titlesIn(collection);
     expect(titles, hasLength(4));
     expect(titles.take(3), ['Alpha', 'Beta', 'Gamma']);
+  });
+
+  int revisionOf(String? snapshot) => int.parse(snapshot!.split('.').last);
+
+  test('select mode in a collection removes the chosen books together, '
+      'leaves them in the library and ends', () async {
+    final other = await shelf.createCollection(
+      'Other',
+      files: [...await keysOf('Alpha', []), ...await keysOf('Gamma', [])],
+    );
+    await start();
+    await openCollection();
+    final before = (await shelf.collectionPage(
+      collection,
+      sourceLocations: [],
+    )).snapshot;
+    // Chosen against the collection's order.
+    c.dispatch(LibrarySelectionStarted(card('Gamma').id));
+    c.dispatch(LibrarySelectionToggled(card('Alpha').id));
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    expect(c.model.selection, isNull);
+    expect(await titlesIn(collection), ['Beta']);
+    expect(c.model.editions!.map((e) => e.displayFile.title), ['Beta']);
+    expect((await shelf.page(sourceLocations: [])).editions, hasLength(3));
+    expect(await titlesIn(other), ['Alpha', 'Gamma']);
+    // One change, not one per book.
+    final after = (await shelf.collectionPage(
+      collection,
+      sourceLocations: [],
+    )).snapshot;
+    expect(revisionOf(after), revisionOf(before) + 1);
+  });
+
+  test('Select all in a collection chooses every card it lists past the '
+      'loaded page, and only those its filter shows', () async {
+    await data.store.transaction((db) {
+      for (var i = 0; i < 60; i++) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind, original_path, content_hash, file_size, protection_checked) VALUES (?,'epub',?,'referenced',?,?,1024,1)''',
+          [
+            'Later ${i.toString().padLeft(3, '0')}',
+            '/bulk/$i.epub',
+            '/bulk/$i.epub',
+            (i + 100).toRadixString(16).padLeft(64, '0'),
+          ],
+        );
+      }
+    });
+    final all = await shelf.shelfBooks(sourceLocations: []);
+    final everything = await shelf.createCollection(
+      'Everything',
+      files: [for (final f in all.values) ...f.keys],
+    );
+    collection = everything;
+    await start();
+    await openCollection();
+    expect(c.model.editions, hasLength(50));
+    c.dispatch(const LibraryQueryChanged('Later 00'));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await idle();
+    c.dispatch(const LibrarySelectionStarted());
+    c.dispatch(const LibrarySelectAllRequested());
+    await idle();
+    expect(c.model.selection, hasLength(10));
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    final left = [
+      for (final e in (await shelf.collectionPage(
+        everything,
+        sourceLocations: [],
+        limit: 500,
+      )).editions)
+        e.displayFile.title,
+    ];
+    expect(left, hasLength(53));
+    expect(left.where((t) => t.startsWith('Later 00')), isEmpty);
+    c.dispatch(const LibraryQueryChanged(''));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await idle();
+    c.dispatch(const LibrarySelectionStarted());
+    c.dispatch(const LibrarySelectAllRequested());
+    await idle();
+    expect(c.model.selection, hasLength(53));
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    expect(await titlesIn(everything), isEmpty);
+    expect(await shelf.shelfBooks(sourceLocations: []), hasLength(63));
+  });
+
+  /// Moves the collection's last card first, as another change would.
+  Future<void> reorderElsewhere() async {
+    final now = await shelf.collectionPage(collection, sourceLocations: []);
+    await shelf.moveInCollection(
+      collection,
+      now.editions.last.id,
+      before: now.editions.first.id,
+      snapshot: now.snapshot!,
+      sourceLocations: [],
+    );
+  }
+
+  test('books chosen on a collection page that changed since are not '
+      'removed, and the reader chooses again', () async {
+    await start();
+    await openCollection();
+    c.dispatch(LibrarySelectionStarted(card('Alpha').id));
+    c.dispatch(LibrarySelectionToggled(card('Beta').id));
+    await reorderElsewhere();
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, 'The collection changed. Look again.');
+    expect(await titlesIn(collection), ['Gamma', 'Alpha', 'Beta']);
+    // Select mode stays, with nothing chosen, over the page read again.
+    expect(c.model.selection, isEmpty);
+    expect(c.model.editions!.map((e) => e.displayFile.title), [
+      'Gamma',
+      'Alpha',
+      'Beta',
+    ]);
+    c.dispatch(LibrarySelectionToggled(card('Alpha').id));
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    expect(await titlesIn(collection), ['Gamma', 'Beta']);
+  });
+
+  test('a collection page read again under another snapshot empties the '
+      'selection made on the page before', () async {
+    await start();
+    await openCollection();
+    c.dispatch(LibrarySelectionStarted(card('Alpha').id));
+    c.dispatch(LibrarySelectionToggled(card('Beta').id));
+    await reorderElsewhere();
+    c.dispatch(const LibraryRefreshed());
+    await idle();
+    expect(c.model.selection, isEmpty);
+    expect(c.model.error, 'The collection changed. Look again.');
+    // Choices made on the page shown now are removed against it.
+    c.dispatch(LibrarySelectionToggled(card('Beta').id));
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    expect(await titlesIn(collection), ['Gamma', 'Alpha']);
+  });
+
+  test('books chosen through a range into an emptied selection are removed '
+      'against the page shown when they were chosen', () async {
+    await start();
+    await openCollection();
+    c.dispatch(LibrarySelectionStarted(card('Alpha').id));
+    c.dispatch(LibrarySelectionToggled(card('Alpha').id));
+    expect(c.model.selection, isEmpty);
+    await reorderElsewhere();
+    c.dispatch(const LibraryRefreshed());
+    await idle();
+    expect(c.model.editions!.map((e) => e.displayFile.title), [
+      'Gamma',
+      'Alpha',
+      'Beta',
+    ]);
+    // Select through, then a book: chosen on the page shown now.
+    c.dispatch(const LibrarySelectThroughRequested());
+    c.dispatch(LibrarySelectionToggled(card('Beta').id));
+    final chosen = {...c.model.selection!};
+    expect(chosen, contains(card('Beta').id));
+    final kept = [
+      for (final title in ['Gamma', 'Alpha', 'Beta'])
+        if (!chosen.contains(card(title).id)) title,
+    ];
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    expect(await titlesIn(collection), kept);
+  });
+
+  test('Select all read under another page than the one shown is refused, '
+      'and the page reads again before it is chosen', () async {
+    final pdf = await zulu();
+    await groupZuluWithAlpha();
+    await start();
+    await openCollection();
+    // Alpha's card shows its EPUB alone; then its grouped PDF joins.
+    expect(card('Alpha').files, hasLength(1));
+    await shelf.addToCollection(collection, pdf);
+    c.dispatch(const LibrarySelectionStarted());
+    c.dispatch(const LibrarySelectAllRequested());
+    await idle();
+    expect(c.model.selection, isEmpty);
+    expect(c.model.error, 'The collection changed. Look again.');
+    expect(card('Alpha').files, hasLength(2));
+    // Chosen on the page shown now, Select all removes what it listed.
+    c.dispatch(const LibrarySelectAllRequested());
+    await idle();
+    expect(c.model.selection, hasLength(3));
+    c.dispatch(LibrarySelectionToggled(card('Alpha').id));
+    c.dispatch(LibrarySelectionToggled(card('Alpha').id));
+    c.dispatch(const LibraryCollectionRemoveRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    expect(await titlesIn(collection), isEmpty);
   });
 }

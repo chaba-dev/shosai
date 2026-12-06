@@ -530,6 +530,7 @@ class LibraryCollection extends StatelessWidget {
     LibraryCollectionState.empty ||
     LibraryCollectionState.noMatches => _LibraryEmptyCollection(
       model: model,
+      select: select,
       retry: retry,
       addFirstBooks: addFirstBooks,
       cancelImport: cancelImport,
@@ -1131,6 +1132,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
       return _LibraryListRow(
         key: ValueKey('edition-${item.id}'),
         dimmed: selecting && series != null,
+        selected: selecting && series == null
+            ? model.selection!.contains(item.id)
+            : null,
         onLongPress: select == null || selecting || series != null || model.busy
             ? null
             : () => select(LibrarySelectionStarted(item.id)),
@@ -1849,12 +1853,17 @@ class LibrarySkeletonCard extends StatelessWidget {
 class _LibraryEmptyCollection extends StatelessWidget {
   const _LibraryEmptyCollection({
     required this.model,
+    this.select,
     required this.retry,
     required this.addFirstBooks,
     required this.cancelImport,
   });
 
   final LibraryModel model;
+
+  /// Select mode's messages: a selection the shelf no longer shows keeps
+  /// its head above the notice, so it can still be cancelled.
+  final ValueChanged<LibraryMessage>? select;
 
   /// The failure's retained recovery action: an empty composition is still a
   /// failure surface, so it keeps the same retry the alert offers.
@@ -1894,6 +1903,13 @@ class _LibraryEmptyCollection extends StatelessWidget {
           SliverPadding(
             padding: _collectionPadding(layout).copyWith(bottom: 0),
             sliver: SliverMainAxisGroup(slivers: seriesTitle),
+          ),
+        if (select case final select? when model.selection != null)
+          SliverPadding(
+            padding: _collectionPadding(layout).copyWith(bottom: 0),
+            sliver: SliverToBoxAdapter(
+              child: _SelectionHeader(model: model, select: select),
+            ),
           ),
         // The composition is centred while it fits and scrolls once a scaled
         // heading, body and action no longer do, instead of overflowing the

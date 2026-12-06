@@ -118,12 +118,13 @@ final class LibraryCollectSeriesRequested extends LibraryMessage {
 /// card is checked, so a change made since is refused.
 typedef CollectionShown = ({String collection, String snapshot});
 
-/// Take the card [editionId], as [shown] showed it, out of its collection;
-/// the book stays in the library.
+/// Take the cards [editionIds], as [shown] showed them, out of their
+/// collection together; the books stay in the library. Null takes the
+/// selection out, as the page it was chosen on showed it.
 final class LibraryCollectionRemoveRequested extends LibraryMessage {
-  const LibraryCollectionRemoveRequested(this.editionId, this.shown);
-  final String editionId;
-  final CollectionShown shown;
+  const LibraryCollectionRemoveRequested([this.editionIds, this.shown]);
+  final List<String>? editionIds;
+  final CollectionShown? shown;
 }
 
 /// Move the card [editionId], as [shown] showed it, to [move]: just before
@@ -178,14 +179,18 @@ final class _LibrarySelectAllLoaded extends LibraryMessage {
     this.selection,
     this.shelf,
     this.books,
+    this.snapshot,
     this.error,
   );
   final int revision;
   final Set<String> selection;
-  final (String, FlutterBookFormat?, String?) shelf;
+  final (String, FlutterBookFormat?, String?, String?) shelf;
 
   /// Every book the shelf lists, with its files as decisions name them.
   final Map<String, SeriesFiles> books;
+
+  /// In a collection, the snapshot [books] were read under.
+  final String? snapshot;
   final String? error;
 }
 
