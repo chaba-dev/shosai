@@ -52,7 +52,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String librarySeriesPosition(String number) {
-    return '第$number巻';
+    return '$number冊目';
   }
 
   @override
@@ -70,6 +70,18 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get librarySeriesChaptersShelf => '各話';
+
+  @override
+  String get librarySeriesBooksShelf => '書籍';
+
+  @override
+  String get librarySeriesOrderUnresolved =>
+      '番号の付け方が異なるため、番号のある書籍はタイトル順で表示しています。';
+
+  @override
+  String librarySeriesMissingBooks(String list) {
+    return '未所蔵の書籍：$list';
+  }
 
   @override
   String get librarySeriesOtherShelf => 'その他';

@@ -189,6 +189,24 @@ abstract class AppLocalizations {
   /// **'Chapters'**
   String get librarySeriesChaptersShelf;
 
+  /// The heading over a manga series' numbered EPUBs.
+  ///
+  /// In en, this message translates to:
+  /// **'Books'**
+  String get librarySeriesBooksShelf;
+
+  /// Shown when EPUB component positions and decimal fractions cannot be compared.
+  ///
+  /// In en, this message translates to:
+  /// **'These books use different numbering systems. Numbered books are shown by title.'**
+  String get librarySeriesOrderUnresolved;
+
+  /// Missing whole-number positions on the Books shelf.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing books: {list}'**
+  String librarySeriesMissingBooks(String list);
+
   /// The heading over a manga series' unnumbered books.
   ///
   /// In en, this message translates to:

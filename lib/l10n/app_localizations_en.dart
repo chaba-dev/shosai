@@ -90,6 +90,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesChaptersShelf => 'Chapters';
 
   @override
+  String get librarySeriesBooksShelf => 'Books';
+
+  @override
+  String get librarySeriesOrderUnresolved =>
+      'These books use different numbering systems. Numbered books are shown by title.';
+
+  @override
+  String librarySeriesMissingBooks(String list) {
+    return 'Missing books: $list';
+  }
+
+  @override
   String get librarySeriesOtherShelf => 'Other';
 
   @override

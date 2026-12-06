@@ -178,7 +178,7 @@ extension LibraryCollections on LibraryEditions {
           '''(CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
             WHERE m.edition_id = k.edition_id AND instr(m.search, ?) > 0)
           OR EXISTS (SELECT 1 FROM members m
-            JOIN series_file_evidence f USING (edition_id, file_key)
+            JOIN series_file_assertions f USING (edition_id, file_key)
             JOIN series_evidence e USING (edition_id, identity)
             WHERE m.edition_id = k.edition_id AND instr(e.search_name, ?) > 0)
           OR EXISTS (SELECT 1 FROM members m
