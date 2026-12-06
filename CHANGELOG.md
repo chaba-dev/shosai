@@ -137,6 +137,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Add books to collections and reorder them (#477)
 - *(library)* Add series and selections to collections (#478)
 - *(library)* Remove several books from a collection at once (#481)
+- *(library)* Drop Move earlier and Move later from collections (#488)
+- *(library)* Sort a collection's books (#492)
 
 ### 🐛 Bug Fixes
 
@@ -249,6 +251,11 @@ All notable changes to this project will be documented in this file.
 - *(library)* Bound series backfill candidate scans (#487)
 - *(cache)* Cancel queued backfill inspections promptly (#486)
 - *(library)* Preserve stored series during genre refresh (#484)
+- *(library)* Bound startup genre scans by book ID (#490)
+- *(library)* Keep unreadable protected genres unknown (#489)
+- *(library)* Keep incomplete metadata backfills pending (#491)
+- *(library)* Clear a collection's sort failure once a later sort saves (#493)
+- *(library)* Refresh collection covers only while the grid shows (#494)
 
 ### 🚜 Refactor
 
@@ -304,6 +311,8 @@ All notable changes to this project will be documented in this file.
 - *(rar)* Cover PPMd allocator policies and boundaries (#398)
 - *(library)* Wait for Settings sources to settle instead of fixed turns (#440)
 - *(core)* Cover protected comic import and open (#469)
+- *(library)* Inspect picker snapshot cleanup without traversal (#496)
+- *(reader)* Capture the settled PDF golden (#498)
 
 ### ⚙️ Miscellaneous Tasks
 
