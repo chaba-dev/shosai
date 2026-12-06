@@ -452,6 +452,26 @@ void main() {
     );
   });
 
+  test('reads direct series metadata in a namespace-free package', () async {
+    final bytes = _epub(
+      packageXml: '''<package xmlns:x="urn:foreign"><metadata>
+<x:meta name="calibre:series" content="Foreign"/>
+<x:wrapper><meta name="calibre:series" content="Nested"/></x:wrapper>
+<meta name="calibre:series" content="Legacy series"/>
+<meta name="calibre:series_index" content="12.5"/>
+</metadata><manifest/><spine/></package>''',
+    );
+    for (final inspection in await inspectBoth(bytes)) {
+      expect(inspection.series, [
+        const EpubSeries(
+          EpubSeriesSource.calibre,
+          'Legacy series',
+          position: '12.5',
+        ),
+      ]);
+    }
+  });
+
   test('falls back to the EPUB 2 cover meta', () {
     final inspection = inspectEpubBytes(
       _epub(
