@@ -170,19 +170,26 @@ const _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
   final folds = groupSeries && needle.isEmpty && format == null;
   if (folds || seriesId != null || needle.isNotEmpty) _reconcileSeries(db);
   if (needle.isNotEmpty) {
-    conditions[conditions.length - 1] = '''(${conditions.last} OR
-      id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
-      id IN (SELECT edition_id FROM series_chapters WHERE series_id IN (
-        SELECT coalesce(a.target, e.identity) FROM series_evidence e
-        LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?) > 0
-        UNION SELECT id FROM series_names WHERE instr(search_name, ?) > 0
-        UNION SELECT series_id FROM series_given_names
-          WHERE instr(search_name, ?) > 0
-      )))''';
+    conditions[conditions.length - 1] =
+        '(${conditions.last} OR ${_seriesNameMatch('id')})';
     arguments.addAll([needle, needle, needle, needle]);
   }
   return (conditions: conditions, arguments: arguments, folds: folds);
 }
+
+/// Series named by the normalized filter, bound three times.
+const _matchingSeriesIds =
+    '''SELECT coalesce(a.target, e.identity) FROM series_evidence e
+        LEFT JOIN series_aliases a USING (identity) WHERE instr(e.search_name, ?) > 0
+        UNION SELECT id FROM series_names WHERE instr(search_name, ?) > 0
+        UNION SELECT series_id FROM series_given_names
+          WHERE instr(search_name, ?) > 0''';
+
+/// Whether the edition [id] asserts or is in a series whose name holds the
+/// filter; takes the normalized filter four times. Needs series_chapters.
+String _seriesNameMatch(String id) =>
+    '''($id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
+      $id IN (SELECT edition_id FROM series_chapters WHERE series_id IN ($_matchingSeriesIds)))''';
 
 EditionPage _indexedPage(
   Database db,
