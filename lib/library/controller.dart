@@ -557,15 +557,14 @@ class LibraryController implements Listenable {
       case LibraryCollectionAddRequested():
         // The selection as it is now, naming the files each book showed when
         // it was chosen; choosing again while the add prepares changes
-        // nothing about it. Only its order is read, as the shelf shows it.
+        // nothing about it. A collection sorts its books, so the order they
+        // were chosen in is no matter.
         final selection = _model.selection?.toList() ?? const <String>[];
         if (selection.isEmpty) break;
         final files = _shownFiles(selection);
-        final order = _shelfOrder(selection);
         _addToCollection(
           message,
-          books: (editions, locations) async =>
-              (ids: await order(editions, locations), files: files),
+          books: (_, _) async => (ids: selection, files: files),
         );
       case LibraryCollectSeriesRequested(:final series):
         _addToCollection(
@@ -2498,39 +2497,6 @@ class LibraryController implements Listenable {
     }
   }
 
-  /// Puts [chosen] in the order the shelf shows its books now, taken when
-  /// called: as its loaded book cards list them when every one is there,
-  /// else in the whole shelf's order, as [_shelfBooks] reads it. A series
-  /// card is not a book, so a book standing for one is
-  /// not counted as shown. A chosen book the shelf does not list follows,
-  /// in the order chosen.
-  Future<List<String>> Function(LibraryEditions, List<String>) _shelfOrder(
-    List<String> chosen,
-  ) {
-    final wanted = chosen.toSet();
-    final loaded = [
-      for (final edition in _model.editions ?? const <BookEdition>[])
-        if (wanted.contains(edition.id) &&
-            !_model.series.containsKey(edition.id))
-          edition.id,
-    ];
-    if (loaded.length == wanted.length) return (_, _) async => loaded;
-    final read = _shelfBooks();
-    return (editions, sourceLocations) async {
-      final (books: shelf, snapshot: _) = await read(editions, sourceLocations);
-      final listed = [
-        for (final id in shelf.keys)
-          if (wanted.contains(id)) id,
-      ];
-      final found = listed.toSet();
-      return [
-        ...listed,
-        for (final id in chosen)
-          if (!found.contains(id)) id,
-      ];
-    };
-  }
-
   /// Reads every book the shelf lists now, loaded or not, in its order and
   /// with its files: the open collection's cards, each with its member
   /// files and the snapshot they were read under, else the library shelf's
@@ -3024,7 +2990,7 @@ class LibraryController implements Listenable {
         ),
     };
     cancellation.throwIfCancelled();
-    // In the order of [editionIds], which a collection keeps.
+    // In the order of [editionIds].
     final chosen = [for (final id in editionIds) ?files[id]];
     final unread = [for (final f in chosen) ...f.unread];
     var read = const <String>[];
