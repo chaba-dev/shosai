@@ -57,7 +57,7 @@ void main() {
             read,
             createFile: (name) {
               final file = zone.run(() => File(name));
-              return name == path
+              return name == book.path
                   ? _ComicInfoReadFailingFile(file, () => failures++)
                   : file;
             },
@@ -76,7 +76,9 @@ void main() {
       expect(await stored(book), {...before, 'comic_manga': true});
       expect(await t.library.backfillSeries(CancellationToken()), isFalse);
 
-      await failComicInfoRead(() => t.library.refreshMetadata(book.id, path));
+      await failComicInfoRead(
+        () => t.library.refreshMetadata(book.id, book.path),
+      );
       expect(failures, 2);
       expect(await stored(book), {...before, 'comic_manga': true});
       expect(await t.library.get(book.id), book);
