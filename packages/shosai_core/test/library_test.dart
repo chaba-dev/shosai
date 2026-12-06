@@ -28,7 +28,8 @@ void main() {
           original_path, content_hash, file_size, publication_metadata)
         SELECT id, 'T', 'epub', '/' || id, 'referenced', '/' || id,
           printf('%064x', id), 1,
-          CASE id WHEN 101 THEN 'not JSON' ELSE '{"epub_series":[]}' END
+          CASE id WHEN 101 THEN 'not JSON'
+            ELSE '{"epub_series":[],"epub_series_complete":true}' END
         FROM ids WHERE id != 51''');
 
       // The invalid row is a tripwire: SQLite must not evaluate its metadata
@@ -91,11 +92,33 @@ void main() {
             )).single['publication_metadata']
             as String;
 
+    final imported = PublicationMetadata.decode(await stored());
+    expect(await t.library.backfillSeries(CancellationToken()), isFalse);
     await store(crowded);
     expect(await t.library.backfillSeries(CancellationToken()), isFalse);
     expect(await stored(), crowded);
 
-    await store(legacy(''));
+    String legacyPrefix(String padding) => jsonEncode({
+      ...jsonDecode(legacy(padding)) as Map<String, dynamic>,
+      'epub_series': [
+        {'source': 'epub3', 'name': 'One'},
+      ],
+    });
+    final padding = 'x' * (16284 - legacy('').length);
+    final partial = legacyPrefix(padding);
+    expect(utf8.encode(partial).length, lessThanOrEqualTo(16384));
+    expect(
+      PublicationMetadata(
+        volume: padding,
+        epubSeries: imported.epubSeries,
+      ).encode(),
+      partial,
+    );
+    await store(partial);
+    expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+    expect(await stored(), partial);
+
+    await store(legacyPrefix(''));
     expect(await t.library.backfillSeries(CancellationToken()), isTrue);
     final series = PublicationMetadata.decode(await stored()).epubSeries!;
     expect(series.map((s) => (s.source, s.name)), [
