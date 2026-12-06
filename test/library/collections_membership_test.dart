@@ -749,6 +749,95 @@ void main() {
       expect(c.model.activeCollection!.sort, core.CollectionSort.initial);
     });
 
+    Future<void> failRecent() async {
+      c.dispatch(
+        const LibraryCollectionSortChanged(
+          core.CollectionSort(core.LibrarySort.recent, descending: true),
+        ),
+      );
+      for (var i = 0; i < 200 && c.model.error == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await idle();
+      expect(c.model.error, isNotNull);
+    }
+
+    Future<void> sortByAuthor() async {
+      const author = core.CollectionSort(core.LibrarySort.author);
+      c.dispatch(const LibraryCollectionSortChanged(author));
+      for (var i = 0; i < 200 && await saved() != author; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await idle();
+      expect(c.model.activeCollection!.sort, author);
+    }
+
+    test('is ended by the next sort saved there', () async {
+      await start();
+      await openCollection();
+      await failRecent();
+      await sortByAuthor();
+      expect(c.model.error, isNull);
+    });
+
+    test('leaves a later failure of another kind showing', () async {
+      await start();
+      await openCollection();
+      await failRecent();
+      final sortFailure = c.model.error;
+      // A removal checked against a page that is gone fails on its own.
+      c.dispatch(
+        LibraryCollectionRemoveRequested(
+          [card('Alpha').id],
+          (collection: collection, snapshot: 'gone'),
+        ),
+      );
+      await idle();
+      final removal = c.model.error;
+      expect(removal, allOf(isNotNull, isNot(sortFailure)));
+      await sortByAuthor();
+      expect(c.model.error, removal);
+    });
+
+    test('leaves a reader failure after it showing', () async {
+      await start();
+      await openCollection();
+      await failRecent();
+      final sortFailure = c.model.error;
+      // Another writer takes the shown book out before the reader opens it.
+      final alpha = card('Alpha');
+      await shelf.removeFromCollection(
+        collection,
+        [alpha.id],
+        snapshot: (await shelf.collectionPage(
+          collection,
+          sourceLocations: [],
+        )).snapshot!,
+        sourceLocations: [],
+      );
+      c.dispatch(LibraryEditionOpened(alpha));
+      for (var i = 0; i < 200 && c.model.error == sortFailure; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await idle();
+      final reader = c.model.error;
+      expect(reader, allOf(isNotNull, isNot(sortFailure)));
+      await sortByAuthor();
+      expect(c.model.error, reader);
+    });
+
+    test('ends when a series is opened from the collection', () async {
+      await shelf.createSeries('Run', await keysOf('Alpha', []));
+      await start();
+      await openCollection();
+      await failRecent();
+      await choose('Alpha', EditionAction.openSeries);
+      expect(c.model.activeSeries?.name, 'Run');
+      expect(c.model.activeCollection, isNull);
+      expect(c.model.error, isNull);
+    });
+
     test('is silent when a later choice follows it', () async {
       await start();
       await openCollection();

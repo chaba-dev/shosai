@@ -506,6 +506,10 @@ enum LibraryFailure {
   settings,
   series,
   collection,
+
+  /// The open collection's sort could not be saved; the reader's next sort
+  /// saved there ends it.
+  collectionSort,
 }
 
 const _same = Object();

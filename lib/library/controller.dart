@@ -391,7 +391,7 @@ class LibraryController implements Listenable {
             _load();
           case LibraryFailure.settings:
             _saveSettings();
-          case LibraryFailure.collection:
+          case LibraryFailure.collection || LibraryFailure.collectionSort:
             // The reader names or confirms again on the collections as they
             // are now.
             _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
@@ -515,8 +515,9 @@ class LibraryController implements Listenable {
         _collectionSortsSaving -= 1;
         // Only the latest choice speaks: an earlier one, failed or not, is
         // followed by it. On its collection's page it reloads in the sort
-        // saved, which a failure leaves as it was, and says why; on the
-        // Collections grid it reloads the covers silently.
+        // saved, which a failure leaves as it was, and says why, or ends an
+        // earlier sort's failure there; on the Collections grid it reloads
+        // the covers silently.
         if (!_closing && revision == _collectionSortRevision) {
           final open = _model.activeCollection?.id;
           if (open == collection) {
@@ -524,9 +525,11 @@ class LibraryController implements Listenable {
               _emit(
                 _model.copyWith(
                   error: error,
-                  failure: LibraryFailure.collection,
+                  failure: LibraryFailure.collectionSort,
                 ),
               );
+            } else if (_model.failure == LibraryFailure.collectionSort) {
+              _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
             }
             _loadRevision += 1;
             _load();
@@ -1452,7 +1455,8 @@ class LibraryController implements Listenable {
         // screen. It must not restore preferences changed by the reader.
         _editionsStale = true;
         if (message.error case final error?) {
-          _emit(_model.copyWith(error: error));
+          // The reader's failure is its own; the refresh after it retries.
+          _emit(_model.copyWith(error: error, failure: LibraryFailure.load));
         }
         if (message.next case final next?) {
           dispatch(next);
@@ -2397,7 +2401,9 @@ class LibraryController implements Listenable {
 
   /// Opens [collection]'s page, or returns to Collections when null.
   void _showCollection(CollectionSummary? collection) {
-    final collectionFailure = _model.failure == LibraryFailure.collection;
+    final collectionFailure =
+        _model.failure == LibraryFailure.collection ||
+        _model.failure == LibraryFailure.collectionSort;
     _emit(
       _model.copyWith(
         error: collectionFailure ? null : _model.error,
@@ -2812,8 +2818,11 @@ class LibraryController implements Listenable {
 
   void _showSeries(SeriesSummary? series) {
     _leaveEmptySeries = false;
-    // A failed group or ungroup belongs to the shelf it was tried on.
-    final seriesFailure = _model.failure == LibraryFailure.series;
+    // A failed group or ungroup belongs to the shelf it was tried on, as a
+    // failed sort does to the collection a series is opened from.
+    final seriesFailure =
+        _model.failure == LibraryFailure.series ||
+        _model.failure == LibraryFailure.collectionSort;
     if (seriesFailure) _failedSeriesDecision = null;
     _emit(
       _model.copyWith(
