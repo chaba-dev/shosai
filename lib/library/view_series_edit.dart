@@ -120,9 +120,9 @@ class _SelectionHeader extends StatelessWidget {
 }
 
 /// The select-mode capsule (`inverse`, `shadow-menu`): the count, **Select
-/// through…**, **Collection**, the series action, and a close button. In an
-/// open series the series action is **Remove from series**; elsewhere it is
-/// **Add to series**.
+/// through…**, **Collection**, the action, and a close button. In an open
+/// series or collection the action is **Remove**, which takes the books out
+/// of it; elsewhere it is **Add to series**.
 class _SelectionCapsule extends StatelessWidget {
   const _SelectionCapsule({required this.model, required this.select});
 
@@ -147,6 +147,7 @@ class _SelectionCapsule extends StatelessWidget {
       weight: FontWeight.w500,
     ).copyWith(color: foreground);
     final inSeries = model.activeSeries != null;
+    final inCollection = model.activeCollection != null;
     // A phone's capsule has no room for a third action: Collection sits in
     // the select-mode head there instead.
     final compact =
@@ -240,8 +241,8 @@ class _SelectionCapsule extends StatelessWidget {
                         : () => select(const LibrarySelectThroughRequested()),
                   ),
                 ),
-                // Chosen books join a collection from anywhere but a
-                // collection's own page, which has no select mode.
+                // Chosen books join a collection from any shelf, also
+                // another collection's.
                 if (!compact)
                   Flexible(
                     child: pill(
@@ -256,20 +257,23 @@ class _SelectionCapsule extends StatelessWidget {
                 Flexible(
                   child: pill(
                     key: const ValueKey('library-selection-action'),
-                    // The series page names the series, so a phone fits
-                    // the short label.
-                    label: inSeries
+                    // The page names its series or collection, so a phone
+                    // fits the short label.
+                    label: inSeries || inCollection
                         ? l10n.librarySelectionRemove
                         : l10n.librarySeriesAdd,
-                    icon: inSeries ? LucideIcons.listMinus : LucideIcons.layers,
+                    icon: inSeries || inCollection
+                        ? LucideIcons.listMinus
+                        : LucideIcons.layers,
                     filled: true,
                     onTap: count == 0 || !idle
                         ? null
-                        : () => select(
-                            inSeries
-                                ? const LibrarySeriesRemoveRequested()
-                                : const LibrarySeriesAddRequested(),
-                          ),
+                        : () => select(switch ((inSeries, inCollection)) {
+                            (true, _) => const LibrarySeriesRemoveRequested(),
+                            (_, true) =>
+                              const LibraryCollectionRemoveRequested(),
+                            _ => const LibrarySeriesAddRequested(),
+                          }),
                   ),
                 ),
                 Tooltip(

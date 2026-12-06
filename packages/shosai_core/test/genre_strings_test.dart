@@ -17,6 +17,50 @@ GenreAliasTable _table() => GenreAliasTable.parse(
 );
 
 void main() {
+  test(
+    'startup backfill recovers separate writers through genre refresh',
+    () async {
+      const inspectors = {BookFormat.cbz: CbzInspector(includeCover: false)};
+      final t = await TempLibrary.create(inspectors: inspectors);
+      final library = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        inspectors: inspectors,
+        genreAliases: _table(),
+      );
+      final archive = Archive()
+        ..addFile(ArchiveFile.string('01.png', 'page'))
+        ..addFile(
+          ArchiveFile.string(
+            'ComicInfo.xml',
+            '<ComicInfo><Genre>Sci-Fi</Genre><Writer>Ada, Bea</Writer>'
+                '<Series>Trail</Series><Number>7</Number></ComicInfo>',
+          ),
+        );
+      final file = File(t.path('startup.cbz'))
+        ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      final book = await t.importBook(file.path);
+      expect(book.author, 'Ada, Bea');
+      await t.execute(
+        'UPDATE books SET publication_metadata = NULL WHERE id = ?',
+        [book.id],
+      );
+
+      await library.refreshGenres();
+      expect(await library.backfillSeries(CancellationToken()), isTrue);
+      final rows = await t.select(
+        'SELECT publication_metadata FROM books WHERE id = ?',
+        [book.id],
+      );
+      final facts = PublicationMetadata.decode(
+        rows.single['publication_metadata'] as String,
+      );
+      expect(facts.genres?.ids, ['scifi', 'comic']);
+      expect(facts.comicNumber, '7');
+      expect(facts.contributors, ['Ada', 'Bea']);
+    },
+  );
+
   test('reads ComicInfo genre fields in RFD 25 order', () {
     final info = parseComicInfo(
       Uint8List.fromList(

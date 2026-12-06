@@ -107,6 +107,7 @@ class _LibraryListRow extends StatelessWidget {
     this.action,
     this.onLongPress,
     this.dimmed = false,
+    this.selected,
   });
 
   final bool wide;
@@ -131,6 +132,10 @@ class _LibraryListRow extends StatelessWidget {
 
   /// A series row in select mode, which cannot be chosen.
   final bool dimmed;
+
+  /// In select mode, whether the row is chosen, as a screen reader hears
+  /// it; null outside it.
+  final bool? selected;
 
   @override
   Widget build(BuildContext context) {
@@ -274,27 +279,30 @@ class _LibraryListRow extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          ShadButton.raw(
-            variant: ShadButtonVariant.ghost,
-            width: double.infinity,
-            height: 0,
-            padding: EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: wide ? 6 : 10,
-            ),
-            backgroundColor: _triggerNoFill,
-            hoverBackgroundColor: palette.hover,
-            pressedBackgroundColor: palette.hover,
-            foregroundColor: palette.ink,
-            mainAxisAlignment: MainAxisAlignment.start,
-            onPressed: onPressed,
-            onLongPress: onLongPress,
-            enabled: onPressed != null,
-            // The button centres its label; a row reads from the start.
-            child: Expanded(
-              child: DefaultTextStyle.merge(
-                textAlign: TextAlign.start,
-                child: content,
+          Semantics(
+            selected: selected,
+            child: ShadButton.raw(
+              variant: ShadButtonVariant.ghost,
+              width: double.infinity,
+              height: 0,
+              padding: EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: wide ? 6 : 10,
+              ),
+              backgroundColor: _triggerNoFill,
+              hoverBackgroundColor: palette.hover,
+              pressedBackgroundColor: palette.hover,
+              foregroundColor: palette.ink,
+              mainAxisAlignment: MainAxisAlignment.start,
+              onPressed: onPressed,
+              onLongPress: onLongPress,
+              enabled: onPressed != null,
+              // The button centres its label; a row reads from the start.
+              child: Expanded(
+                child: DefaultTextStyle.merge(
+                  textAlign: TextAlign.start,
+                  child: content,
+                ),
               ),
             ),
           ),

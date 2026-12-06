@@ -1850,7 +1850,17 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       child: Text(l10n.libraryCollections),
     );
     final collectionActions = <Widget>[
-      if (model.activeCollection case final collection?)
+      if (model.activeCollection case final collection?) ...[
+        // Only a shelf with books to choose offers Select.
+        if (model.selection == null &&
+            model.collectionState == LibraryCollectionState.ready)
+          ShadButton.ghost(
+            key: const ValueKey('library-collection-select'),
+            onPressed: model.busy
+                ? null
+                : () => controller.dispatch(const LibrarySelectionStarted()),
+            child: Text(l10n.librarySelectAction),
+          ),
         PopupMenuButton<LibraryMessage>(
           key: const ValueKey('library-collection-actions'),
           tooltip: l10n.libraryCollectionActions,
@@ -1874,6 +1884,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             ),
           ],
         ),
+      ],
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1884,8 +1895,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             // A phone's name opens the shelf's scroll view instead.
             child: layout == ShellLayout.phone
                 ? Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [collectionsBack, ...collectionActions],
+                    children: [
+                      collectionsBack,
+                      const Spacer(),
+                      ...collectionActions,
+                    ],
                   )
                 : Row(
                     children: [
@@ -1992,10 +2006,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                           ? LibrarySeriesRunsMerged(candidate)
                           : LibrarySeriesAccepted(candidate),
                     ),
-                    // Choosing books in a collection comes with removing them.
-                    select:
-                        _sessionBridge is LibraryEditionsHost &&
-                            model.activeCollection == null
+                    select: _sessionBridge is LibraryEditionsHost
                         ? controller.dispatch
                         : null,
                     openNotes: () => _shell.dispatch(
