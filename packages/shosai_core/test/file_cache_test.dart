@@ -52,6 +52,42 @@ void main() {
     expect(orphan.existsSync(), isFalse);
   });
 
+  test('queued inspection cancels without waiting for a fetch', () async {
+    final t = await TempLibrary.create();
+    final target = await book(t, 10), blocker = await book(t, 20);
+    final cache = BookFileCache(t.store, t.path('cache'));
+    await read(cache, target, keep: true);
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final fetching = cache.withFile(blocker, () async* {
+      started.complete();
+      await release.future;
+      yield File(blocker.path).readAsBytesSync();
+    }, (path) => File(path).length());
+    await started.future;
+    final cancellation = CancellationToken();
+    final cancelled = expectLater(
+      cache.inspectCached(
+        target,
+        (_) async => fail('cancelled inspection ran'),
+        cancellation: cancellation,
+      ),
+      throwsCoreError(CoreErrorKind.cancelled),
+    );
+    cancellation.cancel();
+    try {
+      await cancelled.timeout(const Duration(seconds: 2));
+      expect(release.isCompleted, isFalse);
+    } finally {
+      release.complete();
+      expect(await fetching, 20);
+    }
+    expect(
+      await cache.inspectCached(target, (path) => File(path).length()),
+      10,
+    );
+  });
+
   test(
     'cancellation during the cached file check prevents inspection',
     () async {
