@@ -254,6 +254,13 @@ void main() {
       tester,
     ) async {
       final bridge = HarnessBridge(books: harnessLibraryBooks());
+      // Opening the document hides the chrome. Capture the settled state,
+      // independent of which frame the asynchronous PDF open completes on.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
       await check(
         tester,
         'reader-pdf-1280',
