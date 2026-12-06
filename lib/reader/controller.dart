@@ -2666,25 +2666,31 @@ final class ReaderController implements Listenable {
     final scale =
         _fittedRasterScale(pdf, unit, layout.width, facing: facing) ??
         layout.scale;
-    if (facing == null) return (await pdf.render(unit, scale), scale);
+    if (facing == null) {
+      final raster = await _renderPageRaster(pdf, unit, scale);
+      if (raster != null) return (raster, scale);
+      // A standalone marker can be scaled to the page's box. Bound its
+      // raster independently, even if the source exceeded bitmap admission.
+      final page = pdf.pageSize(unit);
+      final markerScale = math.min(
+        math.min(scale, 1.0),
+        1024 / math.max(page.width, page.height),
+      );
+      return (
+        await _comicPageFailure(pdfBitmapSizeFor(page, markerScale), unit),
+        scale,
+      );
+    }
+
+    Future<PdfRenderedPage> render(int page) async =>
+        await _renderPageRaster(pdf, page, scale) ??
+        await _comicPageFailure(pdf.bitmapSize(page, scale), page);
+
     // A spread too large to compose fails before either page renders.
     pdfSpreadBitmapSize(
       pdf.bitmapSize(unit, scale),
       pdf.bitmapSize(facing, scale),
     );
-    // Comic damage belongs to one page, not its healthy spread partner.
-    // PDFs keep their existing render-failure behavior.
-    Future<PdfRenderedPage> render(int page) async {
-      try {
-        return await pdf.render(page, scale);
-      } on PdfEngineException {
-        if (pdf is! CbzPageDocument) rethrow;
-      } on PdfEngineLimitException {
-        if (pdf is! CbzPageDocument) rethrow;
-      }
-      return _comicPageFailure(pdf.bitmapSize(page, scale), page);
-    }
-
     final pages = await Future.wait([
       render(unit),
       render(facing),
@@ -2698,6 +2704,24 @@ final class ReaderController implements Listenable {
     );
   }
 
+  /// A failed comic page leaves a slot for its marker. PDFs keep their
+  /// existing render-failure behavior.
+  Future<PdfRenderedPage?> _renderPageRaster(
+    PdfEngineDocument pdf,
+    int page,
+    double scale, {
+    PdfRect? clip,
+  }) async {
+    try {
+      return await pdf.render(page, scale, clip: clip);
+    } on PdfEngineException {
+      if (pdf is! CbzPageDocument) rethrow;
+    } on PdfEngineLimitException {
+      if (pdf is! CbzPageDocument) rethrow;
+    }
+    return null;
+  }
+
   /// Keep the failed page's slot and folio, with the same quiet error copy
   /// used by the reader. It is part of the raster so zooms and page turns
   /// keep the marker attached to that page, in either reading direction.
@@ -2706,29 +2730,11 @@ final class ReaderController implements Listenable {
     int page,
   ) async {
     final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder);
-    canvas.drawColor(ShosaiTokens.colorLightSurface, ui.BlendMode.src);
-    final text =
-        '${_l10n.readerPageEntry(page + 1)}\n\n${_l10n.errorRenderFailed}';
-    final margin = size.width * .08;
-    final paragraph =
-        (ui.ParagraphBuilder(
-                ui.ParagraphStyle(
-                  textAlign: ui.TextAlign.center,
-                  textDirection: ui.TextDirection.ltr,
-                  fontFamily: shosaiInterfaceFontForText(text),
-                  fontSize: ShosaiTokens.typeSize16 * size.width / 300,
-                ),
-              )
-              ..pushStyle(ui.TextStyle(color: ShosaiTokens.colorLightInk))
-              ..addText(text))
-            .build()
-          ..layout(ui.ParagraphConstraints(width: size.width - 2 * margin));
-    canvas.drawParagraph(
-      paragraph,
-      ui.Offset(margin, math.max(0, (size.height - paragraph.height) / 2)),
+    _paintComicPageFailure(
+      ui.Canvas(recorder),
+      ui.Rect.fromLTWH(0, 0, size.width.toDouble(), size.height.toDouble()),
+      page,
     );
-    paragraph.dispose();
     final picture = recorder.endRecording();
     try {
       final image = await picture.toImage(size.width, size.height);
@@ -2750,6 +2756,34 @@ final class ReaderController implements Listenable {
     } finally {
       picture.dispose();
     }
+  }
+
+  void _paintComicPageFailure(ui.Canvas canvas, ui.Rect bounds, int page) {
+    canvas.drawRect(bounds, ui.Paint()..color = ShosaiTokens.colorLightSurface);
+    final text =
+        '${_l10n.readerPageEntry(page + 1)}\n\n${_l10n.errorRenderFailed}';
+    final margin = bounds.width * .08;
+    final paragraph =
+        (ui.ParagraphBuilder(
+                ui.ParagraphStyle(
+                  textAlign: ui.TextAlign.center,
+                  textDirection: ui.TextDirection.ltr,
+                  fontFamily: shosaiInterfaceFontForText(text),
+                  fontSize: ShosaiTokens.typeSize16 * bounds.width / 300,
+                ),
+              )
+              ..pushStyle(ui.TextStyle(color: ShosaiTokens.colorLightInk))
+              ..addText(text))
+            .build()
+          ..layout(ui.ParagraphConstraints(width: bounds.width - 2 * margin));
+    canvas.drawParagraph(
+      paragraph,
+      ui.Offset(
+        bounds.left + margin,
+        bounds.top + math.max(0, (bounds.height - paragraph.height) / 2),
+      ),
+    );
+    paragraph.dispose();
   }
 
   /// The page shown beside [unit] when [layout] reads in spreads: the next

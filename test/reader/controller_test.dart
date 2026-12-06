@@ -78,6 +78,22 @@ Future<ui.Image> _unusedDecoder(
   required int height,
 }) => throw UnimplementedError();
 
+Future<ui.Image> _decodeRgba(
+  Uint8List pixels, {
+  required int width,
+  required int height,
+}) {
+  final result = Completer<ui.Image>();
+  ui.decodeImageFromPixels(
+    pixels,
+    width,
+    height,
+    ui.PixelFormat.rgba8888,
+    result.complete,
+  );
+  return result.future;
+}
+
 ReaderController _controller({FlutterBridge? bridge}) => ReaderController(
   bridge: bridge ?? _ReaderBridge(),
   decoder: _unusedDecoder,
@@ -141,7 +157,44 @@ Uint8List _storedRar(Map<String, List<int>> files) {
   return result.takeBytes();
 }
 
+String _damagedComic(
+  Directory directory,
+  FlutterBookFormat format,
+  int damaged, {
+  bool oversized = false,
+}) {
+  final source = ZipDecoder().decodeBytes(
+    File('fixtures/cbz/sample-manga.cbz').readAsBytesSync(),
+  );
+  final image = source.findFile('page2.png')!.content;
+  // Keep the header intact so the regular failure is in the image codec.
+  final truncated = Uint8List.fromList(image.sublist(0, 33));
+  if (oversized) {
+    // At zoom 1 the engine's rounded bitmap would exceed its pixel budget.
+    ByteData.sublistView(truncated)
+      ..setUint32(16, 6000)
+      ..setUint32(20, 8000);
+  }
+  final files = <String, List<int>>{
+    for (var page = 0; page < 5; page++)
+      '${page + 1}.png': page == damaged ? truncated : image,
+  };
+  final archive = Archive();
+  for (final entry in files.entries) {
+    archive.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
+  }
+  final path = '${directory.path}/damaged.${format.name}';
+  File(path).writeAsBytesSync(
+    format == FlutterBookFormat.cbz
+        ? ZipEncoder().encode(archive)
+        : _storedRar(files),
+  );
+  return path;
+}
+
 void main() {
+  setUpAll(loadHarnessFonts);
+
   for (final format in [FlutterBookFormat.cbz, FlutterBookFormat.cbr]) {
     for (final rtl in [false, true]) {
       for (final damaged in [1, 2]) {
@@ -151,29 +204,7 @@ void main() {
             () => Directory.systemTemp.createTemp('comic-spread-'),
           );
           addTearDown(() => directory!.deleteSync(recursive: true));
-          final source = ZipDecoder().decodeBytes(
-            File('fixtures/cbz/sample-manga.cbz').readAsBytesSync(),
-          );
-          final files = <String, List<int>>{
-            for (var page = 0; page < 5; page++)
-              '${page + 1}.png': page == damaged
-                  // A valid header with damaged image data exercises the codec,
-                  // rather than merely the missing-header path.
-                  ? source.findFile('page2.png')!.content.sublist(0, 33)
-                  : source.findFile('page2.png')!.content,
-          };
-          final archive = Archive();
-          for (final entry in files.entries) {
-            archive.addFile(
-              ArchiveFile(entry.key, entry.value.length, entry.value),
-            );
-          }
-          final path = '${directory!.path}/damaged.${format.name}';
-          File(path).writeAsBytesSync(
-            format == FlutterBookFormat.cbz
-                ? ZipEncoder().encode(archive)
-                : _storedRar(files),
-          );
+          final path = _damagedComic(directory!, format, damaged);
           await tester.runAsync(() async {
             final document = await CbzPageDocument.open(path);
             try {
@@ -187,21 +218,10 @@ void main() {
               await document.dispose();
             }
           });
-          await loadHarnessFonts();
           final controller = ReaderController(
             bridge: _ComicBridge(path, format),
             renderPdfAhead: false,
-            decoder: (pixels, {required width, required height}) {
-              final result = Completer<ui.Image>();
-              ui.decodeImageFromPixels(
-                pixels,
-                width,
-                height,
-                ui.PixelFormat.rgba8888,
-                result.complete,
-              );
-              return result.future;
-            },
+            decoder: _decodeRgba,
           );
           addTearDown(() => tester.runAsync(() async => controller.dispose()));
           Future<void> ready() async {
@@ -281,6 +301,146 @@ void main() {
           await ready();
           expect(controller.model.unit, 3);
           expect(controller.model.relayoutError, isNull);
+        });
+      }
+
+      for (final (mode, damaged, oversized) in [
+        ('single', 0, false),
+        ('single', 2, false),
+        ('spread', 0, false),
+        ('scroll', 0, false),
+        ('scroll', 2, false),
+        if (format == FlutterBookFormat.cbz && !rtl) ('scroll', 0, true),
+      ]) {
+        testWidgets('${format.name} $mode isolates page ${damaged + 1} '
+            '(rtl=$rtl${oversized ? ', oversized' : ''})', (tester) async {
+          final directory = Directory.systemTemp.createTempSync('comic-slot-');
+          addTearDown(() => directory.deleteSync(recursive: true));
+          final path = _damagedComic(
+            directory,
+            format,
+            damaged,
+            oversized: oversized,
+          );
+          final bridge = _ComicBridge(path, format)
+            ..positions[7001] = FlutterReadingState(
+              unit: BigInt.zero,
+              zoom: 1,
+              rightToLeft: rtl,
+              twoPages: mode == 'spread',
+              continuous: mode == 'scroll',
+            );
+          final controller = ReaderController(
+            bridge: bridge,
+            renderPdfAhead: false,
+            decoder: _decodeRgba,
+          );
+          addTearDown(() => tester.runAsync(() async => controller.dispose()));
+
+          Future<void> ready(int unit) async {
+            for (var i = 0; i < 200; i++) {
+              await tester.runAsync(
+                () => Future<void>.delayed(const Duration(milliseconds: 10)),
+              );
+              await tester.pump();
+              final model = controller.model;
+              if (!model.busy && !model.relayoutBusy) break;
+            }
+            final model = controller.model;
+            expect(model.error, isNull);
+            expect(model.relayoutError, isNull);
+            expect(model.document?.format, format);
+            expect(model.unit, unit);
+            expect(model.rightToLeft, rtl);
+            expect(model.pageImage, isNotNull);
+            expect(model.pdfColumns?.continuous ?? false, mode == 'scroll');
+          }
+
+          controller.dispatch(
+            ReaderViewportChanged(
+              ReaderLayout(width: 360, spread: mode == 'spread'),
+              height: 480,
+              devicePixelRatio: 1,
+            ),
+          );
+          controller.dispatch(ReaderOpenRequested(path, bookId: 7001));
+          await ready(0);
+          if (damaged != 0) {
+            controller.dispatch(const ReaderUnitRequested(1));
+            await ready(1);
+            controller.dispatch(
+              mode == 'scroll'
+                  ? const ReaderUnitRequested(2)
+                  : const ReaderPageStepRequested(1),
+            );
+            await ready(2);
+          }
+          final image = controller.model.pageImage!;
+          final screen = controller.model.pdfColumns;
+          final piece = screen?.pieces.firstWhere((p) => p.page == damaged);
+          expect(controller.model.pdfSpread, isNull);
+          final bytes = (await tester.runAsync(() => image.toByteData()))!
+              .buffer
+              .asUint8List();
+          final left = piece?.left.ceil() ?? 0;
+          final top = piece?.top.ceil() ?? 0;
+          final right = piece == null
+              ? image.width
+              : (piece.left + piece.width).floor();
+          final bottom = piece == null
+              ? image.height
+              : (piece.top + piece.height).floor();
+          final corner = ((top + 2) * image.width + left + 2) * 4;
+          expect(bytes.sublist(corner, corner + 4), [253, 250, 243, 255]);
+          var ink = 0;
+          for (var y = top; y < bottom; y++) {
+            for (var x = left; x < right; x++) {
+              final offset = (y * image.width + x) * 4;
+              if (bytes[offset] < 100 && bytes[offset + 3] == 255) ink++;
+            }
+          }
+          expect(ink, greaterThan(100), reason: 'The failed page has a marker');
+          if (Platform.environment.containsKey(harnessArtifactDirVariable)) {
+            final png = await tester.runAsync(
+              () => image.toByteData(format: ui.ImageByteFormat.png),
+            );
+            writeHarnessArtifact(
+              'damaged-$mode-${format.name}-${rtl ? 'rtl' : 'ltr'}-$damaged'
+              '${oversized ? '-oversized' : ''}',
+              png!.buffer.asUint8List(),
+            );
+          }
+          final next = damaged + 1;
+          controller.dispatch(
+            mode == 'scroll'
+                ? ReaderUnitRequested(next)
+                : const ReaderPageStepRequested(1),
+          );
+          await ready(next);
+          final nextScreen = controller.model.pdfColumns;
+          if (nextScreen != null) {
+            expect(
+              nextScreen.pieces.any((p) => p.page == damaged),
+              isTrue,
+              reason: 'The healthy destination still shares the strip window',
+            );
+          }
+          final nextImage = controller.model.pageImage!;
+          final nextPiece = nextScreen?.pieces.firstWhere(
+            (p) => p.page == next,
+          );
+          final x = (nextPiece?.left.ceil() ?? 0) + 10;
+          final y = (nextPiece?.top.ceil() ?? 0) + 10;
+          final nextBytes = (await tester.runAsync(
+            () => nextImage.toByteData(),
+          ))!.buffer.asUint8List();
+          final offset = (y * nextImage.width + x) * 4;
+          expect(nextBytes.sublist(offset, offset + 4), [
+            0xf2,
+            0xb1,
+            0x4c,
+            255,
+          ]);
         });
       }
     }
