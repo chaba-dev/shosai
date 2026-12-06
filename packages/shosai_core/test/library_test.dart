@@ -14,6 +14,49 @@ import 'package:test/test.dart';
 import 'support/library_fixtures.dart';
 
 void main() {
+  test(
+    'series backfill advances past empty windows and can cancel before the next',
+    () async {
+      final t = await TempLibrary.create();
+      final book = await t.importBook(
+        t.copyFixture('sample.epub', 'candidate.epub'),
+      );
+      await t.execute('UPDATE books SET id = 51, publication_metadata = NULL');
+      await t.execute('''WITH RECURSIVE ids(id) AS (
+        VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 101
+      ) INSERT INTO books (id, title, format, file_path, storage_kind,
+          original_path, content_hash, file_size, publication_metadata)
+        SELECT id, 'T', 'epub', '/' || id, 'referenced', '/' || id,
+          printf('%064x', id), 1,
+          CASE id WHEN 101 THEN 'not JSON' ELSE '{"epub_series":[]}' END
+        FROM ids WHERE id != 51''');
+
+      // The invalid row is a tripwire: SQLite must not evaluate its metadata
+      // before the candidate in the preceding window can cancel the backfill.
+      final cancellation = CancellationToken();
+      final zone = Zone.current;
+      await expectLater(
+        IOOverrides.runZoned(
+          () => t.library.backfillSeries(cancellation),
+          createFile: (path) {
+            if (path == book.path) cancellation.cancel();
+            return zone.run(() => File(path));
+          },
+        ),
+        throwsCoreError(CoreErrorKind.cancelled),
+      );
+      expect(
+        (await t.select(
+          'SELECT publication_metadata FROM books WHERE id = 51',
+        )).single['publication_metadata'],
+        isNull,
+      );
+      await t.execute('DELETE FROM books WHERE id = 101');
+      expect(await t.library.backfillSeries(CancellationToken()), isTrue);
+      expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+    },
+  );
+
   test('series backfill leaves oversized ComicInfo pending', () async {
     final t = await TempLibrary.create(
       inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},

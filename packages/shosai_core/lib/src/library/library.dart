@@ -163,11 +163,12 @@ final class Library {
     var changed = false;
     while (true) {
       cancellation.throwIfCancelled();
-      final batch = await _records.booksMissingSeries(after);
-      if (batch.isEmpty) return changed;
-      for (final entry in batch) {
+      final window = await _records.booksMissingSeries(after);
+      cancellation.throwIfCancelled();
+      if (window == null) return changed;
+      after = window.through;
+      for (final entry in window.candidates) {
         final book = entry.book;
-        after = book.id;
         cancellation.throwIfCancelled();
         try {
           final epub = book.format == BookFormat.epub;
@@ -612,8 +613,8 @@ final class Library {
           }
         }
         final mapped = publication.withFileGenres(strings, assign);
-        // Facts with no room for an assertion stay as they are.
-        if (mapped.genres == null) continue;
+        // Keep the row pending if encoding the remap would drop stored series.
+        if (mapped.genres == null || !mapped.fitsWhole) continue;
         // Fitting under the limit can drop the string that marked the book
         // adult; keep the stored record rather than show a hidden book.
         bool adult(FileGenres? genres) =>

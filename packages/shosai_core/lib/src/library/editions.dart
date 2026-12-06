@@ -88,7 +88,7 @@ final class PublicationMetadata {
       genres: genres,
       otherGenres: otherGenres,
     );
-    return candidate._fitsWhole ? candidate : null;
+    return candidate.fitsWhole ? candidate : null;
   }
 
   /// Optional ComicInfo evidence must not crowd out existing facts. Omit
@@ -199,9 +199,10 @@ final class PublicationMetadata {
   /// Whether these facts fit the stored limit, leaving out EPUB series: genre
   /// evidence is fitted first, so a series never crowds out a string that
   /// marks the book adult; [encode] fits series into what is left.
-  bool get _fits => _withSeries(null)._fitsWhole;
+  bool get _fits => _withSeries(null).fitsWhole;
 
-  bool get _fitsWhole => utf8.encode(_json()).length <= _maxEncodedBytes;
+  /// Whether the library can store these facts without dropping any of them.
+  bool get fitsWhole => utf8.encode(_json()).length <= _maxEncodedBytes;
 
   /// Add whole EPUB assertions in order without displacing existing facts.
   /// If none fit, leave the series unknown rather than recording no series.
@@ -209,7 +210,7 @@ final class PublicationMetadata {
     for (var kept = series.length; kept >= 0; kept--) {
       if (kept == 0 && series.isNotEmpty) break;
       final candidate = _withSeries(series.sublist(0, kept));
-      if (candidate._fitsWhole) return candidate;
+      if (candidate.fitsWhole) return candidate;
     }
     return _withSeries(null);
   }
