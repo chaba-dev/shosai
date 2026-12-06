@@ -1124,6 +1124,16 @@ ALTER TABLE series_chapters ADD COLUMN parsed_position_key TEXT;
 INSERT INTO series_evidence_pending VALUES (1);
 UPDATE series_generation SET value = -1;
 '''),
+  Migration(35, 'collection sort', '''
+-- A collection's page sorts its books (RFD 24, amended 2026-12-06); the
+-- reader arranges none. Each collection keeps the last sort chosen for it,
+-- by title ascending until one is. Members' position is only the order
+-- they were added in.
+ALTER TABLE collections ADD COLUMN sort TEXT NOT NULL DEFAULT 'title'
+    CHECK (sort IN ('recent', 'title', 'author'));
+ALTER TABLE collections ADD COLUMN sort_descending INTEGER NOT NULL DEFAULT 0
+    CHECK (sort_descending IN (0, 1));
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

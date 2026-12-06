@@ -578,6 +578,7 @@ final class EditionPage {
     this.seriesCandidates = const [],
     this.listings = const {},
     this.activeSeries,
+    this.collectionSort,
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -612,6 +613,10 @@ final class EditionPage {
   /// The open series a page of one series lists, as the shelf names it now;
   /// null on other pages and once it has no chapters.
   final SeriesSummary? activeSeries;
+
+  /// The sort a collection's page was read in, read with it; null on other
+  /// pages. Paging on under another sort would repeat and skip books.
+  final CollectionSort? collectionSort;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.

@@ -15,7 +15,7 @@ final class _Pdf implements PdfEngine {
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
 
-/// Adding books to collections, taking them out and moving them (RFD 24),
+/// Adding books to collections and taking them out (RFD 24),
 /// through the library controller over a real store.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -360,10 +360,13 @@ void main() {
     await idle();
     expect(c.model.error, isNull);
     expect(c.model.selection, isNull);
-    expect(await titlesIn(empty), [
-      for (final id in [shelfOrder.first, shelfOrder.last])
-        c.model.editions!.singleWhere((e) => e.id == id).displayFile.title,
-    ]);
+    expect(
+      await titlesIn(empty),
+      [
+        for (final id in [shelfOrder.first, shelfOrder.last])
+          c.model.editions!.singleWhere((e) => e.id == id).displayFile.title,
+      ]..sort(),
+    );
   });
 
   test('Select all then Collection adds every book the shelf lists, in its '
@@ -500,7 +503,7 @@ void main() {
     pick = (id: empty);
     c.dispatch(const LibraryCollectionAddRequested());
     await idle();
-    expect(await titlesIn(empty), ['Beta', title]);
+    expect(await titlesIn(empty), ['Beta', title]..sort());
   });
 
   test(
@@ -548,7 +551,7 @@ void main() {
     expect(c.model.error, isNull);
     final titles = await titlesIn(collection);
     expect(titles, hasLength(4));
-    expect(titles.take(3), ['Alpha', 'Beta', 'Gamma']);
+    expect(titles, containsAll(['Alpha', 'Beta', 'Gamma']));
   });
 
   int revisionOf(String? snapshot) => int.parse(snapshot!.split('.').last);
@@ -645,6 +648,144 @@ void main() {
   /// Adds Zulu to the end of the collection, as another change would.
   Future<void> changeElsewhere() async =>
       shelf.addToCollection(collection, await zulu());
+
+  test('a collection sorted elsewhere since its first page is read again '
+      'from the start in that sort, not appended to', () async {
+    await data.store.transaction((db) {
+      for (var i = 0; i < 60; i++) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind, original_path, content_hash, file_size, protection_checked) VALUES (?,'epub',?,'referenced',?,?,1024,1)''',
+          [
+            'Later ${i.toString().padLeft(3, '0')}',
+            '/bulk/$i.epub',
+            '/bulk/$i.epub',
+            (i + 100).toRadixString(16).padLeft(64, '0'),
+          ],
+        );
+      }
+    });
+    final all = await shelf.shelfBooks(sourceLocations: []);
+    collection = await shelf.createCollection(
+      'Everything',
+      files: [for (final f in all.values) ...f.keys],
+    );
+    await start();
+    await openCollection();
+    expect(c.model.editions, hasLength(50));
+    expect(c.model.editions!.first.displayFile.title, 'Alpha');
+    // Another writer sorts it Z to A; membership is unchanged.
+    const descending = core.CollectionSort(
+      core.LibrarySort.title,
+      descending: true,
+    );
+    await shelf.sortCollection(collection, descending);
+    c.dispatch(const LibraryMoreRequested());
+    await idle();
+    final titles = [for (final e in c.model.editions!) e.displayFile.title];
+    expect(titles, hasLength(63));
+    expect(titles.toSet(), hasLength(63));
+    expect(titles.take(2), ['Later 059', 'Later 058']);
+    expect(c.model.activeCollection!.sort, descending);
+  });
+
+  test('sort choices made while one is saved keep the last', () async {
+    await start();
+    await openCollection();
+    c.dispatch(
+      const LibraryCollectionSortChanged(
+        core.CollectionSort(core.LibrarySort.recent, descending: true),
+      ),
+    );
+    c.dispatch(
+      const LibraryCollectionSortChanged(
+        core.CollectionSort(core.LibrarySort.recent),
+      ),
+    );
+    c.dispatch(
+      const LibraryCollectionSortChanged(
+        core.CollectionSort(core.LibrarySort.author, descending: true),
+      ),
+    );
+    const last = core.CollectionSort(core.LibrarySort.author, descending: true);
+    expect(c.model.activeCollection!.sort, last);
+    Future<core.CollectionSort> saved() async =>
+        (await shelf.collection(collection, sourceLocations: []))!.sort;
+    for (var i = 0; i < 200 && await saved() != last; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await idle();
+    expect(await saved(), last);
+    expect(c.model.activeCollection!.sort, last);
+    expect(c.model.error, isNull);
+  });
+
+  group('a sort choice whose save fails', () {
+    // The store refuses to save Recent.
+    setUp(
+      () => data.store.transaction(
+        (db) => db.execute('''CREATE TRIGGER no_recent
+          BEFORE UPDATE OF sort ON collections WHEN NEW.sort = 'recent'
+          BEGIN SELECT RAISE(ABORT, 'refused'); END'''),
+      ),
+    );
+    Future<core.CollectionSort> saved() async =>
+        (await shelf.collection(collection, sourceLocations: []))!.sort;
+
+    test('says so and shows the sort saved when it is the latest', () async {
+      await start();
+      await openCollection();
+      c.dispatch(
+        const LibraryCollectionSortChanged(
+          core.CollectionSort(core.LibrarySort.recent, descending: true),
+        ),
+      );
+      for (var i = 0; i < 200 && c.model.error == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await idle();
+      expect(c.model.error, isNotNull);
+      expect(await saved(), core.CollectionSort.initial);
+      expect(c.model.activeCollection!.sort, core.CollectionSort.initial);
+    });
+
+    test('is silent when a later choice follows it', () async {
+      await start();
+      await openCollection();
+      c.dispatch(
+        const LibraryCollectionSortChanged(
+          core.CollectionSort(core.LibrarySort.recent, descending: true),
+        ),
+      );
+      const author = core.CollectionSort(core.LibrarySort.author);
+      c.dispatch(const LibraryCollectionSortChanged(author));
+      for (var i = 0; i < 200 && await saved() != author; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await idle();
+      expect(await saved(), author);
+      expect(c.model.activeCollection!.sort, author);
+      expect(c.model.error, isNull);
+    });
+  });
+
+  test('closed while a sort is saved, the controller still lets its bridge '
+      'go', () async {
+    await start();
+    await openCollection();
+    const author = core.CollectionSort(core.LibrarySort.author);
+    c.dispatch(const LibraryCollectionSortChanged(author));
+    c.dispose();
+    for (var i = 0; i < 200 && !bridge.isDisposed; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      (await shelf.collection(collection, sourceLocations: []))!.sort,
+      author,
+    );
+    expect(bridge.isDisposed, isTrue);
+  });
 
   test('books chosen on a collection page that changed since are not '
       'removed, and the reader chooses again', () async {

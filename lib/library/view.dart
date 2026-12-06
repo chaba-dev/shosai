@@ -13,6 +13,8 @@ import 'package:shosai_core/shosai_core.dart'
         BookLocator,
         BookEdition,
         CollectionSummary,
+        CollectionSort,
+        LibrarySort,
         collectionNameLimit,
         SeriesChoice,
         SeriesSummary,
@@ -1983,6 +1985,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                     },
                     sortBooks: (sort) =>
                         controller.dispatch(LibrarySortChanged(sort)),
+                    sortCollection: (sort) =>
+                        controller.dispatch(LibraryCollectionSortChanged(sort)),
                     layoutBooks: (layout) =>
                         controller.dispatch(LibraryLayoutChanged(layout)),
                     openBook: (book) =>
