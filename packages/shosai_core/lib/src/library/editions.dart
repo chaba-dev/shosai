@@ -62,23 +62,34 @@ final class PublicationMetadata {
   /// read before they were kept.
   final List<EpubSeriesAssertion>? epubSeries;
 
-  PublicationMetadata withComicInfo(PublicationMetadata comic) =>
-      PublicationMetadata(
-        title: title,
-        contributors: comic.contributors,
-        identifiers: identifiers,
-        language: language,
-        edition: edition,
-        volume: comic.volume,
-        comicSeries: comic.comicSeries,
-        comicNumber: comic.comicNumber,
-        comicManga: comic.comicManga,
-        comicInspected: true,
-        epubSeries: epubSeries,
-        genreStrings: genreStrings,
-        genres: genres,
-        otherGenres: otherGenres,
-      ).fitComicInfo();
+  /// Backfill ComicInfo without fitting away previously stored evidence.
+  /// A result that cannot be stored whole leaves the original row pending.
+  PublicationMetadata? withComicInfo(
+    PublicationMetadata comic, {
+    required bool hasStoredPublication,
+  }) {
+    final candidate = PublicationMetadata(
+      title: title,
+      contributors:
+          (hasStoredPublication && contributors.isNotEmpty) ||
+              comic.contributors.isEmpty
+          ? contributors
+          : comic.contributors,
+      identifiers: identifiers,
+      language: language,
+      edition: edition,
+      volume: volume ?? comic.volume,
+      comicSeries: comicSeries ?? comic.comicSeries,
+      comicNumber: comicNumber ?? comic.comicNumber,
+      comicManga: comicManga ?? comic.comicManga,
+      comicInspected: true,
+      epubSeries: epubSeries,
+      genreStrings: genreStrings,
+      genres: genres,
+      otherGenres: otherGenres,
+    );
+    return candidate._fitsWhole ? candidate : null;
+  }
 
   /// Optional ComicInfo evidence must not crowd out existing facts. Omit
   /// whole fields rather than inventing a truncated identity or position.

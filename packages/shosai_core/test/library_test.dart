@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -13,6 +14,87 @@ import 'package:test/test.dart';
 import 'support/library_fixtures.dart';
 
 void main() {
+  test('series backfill leaves oversized ComicInfo pending', () async {
+    final t = await TempLibrary.create(
+      inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},
+    );
+    final legacy = <String, Object?>{
+      'title': 'T',
+      'contributors': ['Ada'],
+      'identifiers': ['urn:uuid:01234567-89ab-cdef-0123-456789abcdef'],
+      'language': null,
+      'edition': null,
+      'volume': '',
+      'comic_series': 'Trail',
+      'comic_number': '7',
+      'comic_inspected': true,
+    };
+    final random = Random(7);
+    final volume = String.fromCharCodes(
+      List.generate(
+        16383 - utf8.encode(jsonEncode(legacy)).length,
+        (_) => 65 + random.nextInt(26),
+      ),
+    );
+    legacy['volume'] = volume;
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('01.png', 'page'))
+      ..addFile(
+        ArchiveFile.string(
+          'ComicInfo.xml',
+          '<ComicInfo><Title>T</Title><Writer>Ada, Bea</Writer><Volume>$volume</Volume>'
+              '<Series>Trail</Series><Number>7</Number><Manga>Yes</Manga></ComicInfo>',
+        ),
+      );
+    final file = File(t.path('limit.cbz'))
+      ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    final book = await t.importBook(file.path);
+    Future<String> stored() async =>
+        (await t.select('SELECT publication_metadata FROM books WHERE id = ?', [
+              book.id,
+            ])).single['publication_metadata']
+            as String;
+    expect(jsonDecode(await stored()), containsPair('comic_manga', true));
+
+    Future<void> storeLegacy() => t.execute(
+      'UPDATE books SET publication_metadata = ? WHERE id = ?',
+      [jsonEncode(legacy), book.id],
+    );
+    await storeLegacy();
+    expect(utf8.encode(await stored()), hasLength(16383));
+    final changed = await t.library.backfillSeries(CancellationToken());
+    expect(await stored(), jsonEncode(legacy));
+    expect(changed, isFalse);
+
+    // With space for Manga the same file is still eligible for backfill.
+    legacy['identifiers'] = <String>[];
+    // A pre-series record can have explicit contributors before ComicInfo
+    // inspection was tracked. They take precedence over the file's writers.
+    legacy.remove('comic_inspected');
+    legacy['contributors'] = ['Ada', 'Cam'];
+    await storeLegacy();
+    expect(await t.library.backfillSeries(CancellationToken()), isTrue);
+    expect(jsonDecode(await stored()), {
+      ...legacy,
+      'comic_inspected': true,
+      'comic_manga': true,
+    });
+    expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+
+    // A row with no stored publication instead recovers separate writers
+    // from the file rather than keeping the synthesized joined author.
+    await t.execute(
+      'UPDATE books SET publication_metadata = NULL WHERE id = ?',
+      [book.id],
+    );
+    expect(book.author, 'Ada, Bea');
+    expect(await t.library.backfillSeries(CancellationToken()), isTrue);
+    expect(
+      jsonDecode(await stored()),
+      containsPair('contributors', ['Ada', 'Bea']),
+    );
+  });
+
   test(
     'series backfill keeps ComicInfo on a read failure and retries',
     () async {
