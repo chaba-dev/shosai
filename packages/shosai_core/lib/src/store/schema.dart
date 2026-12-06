@@ -1042,6 +1042,33 @@ CREATE TABLE series_given_names (
 -- reader named it before the move; its card is derived again on next use.
 UPDATE series_generation SET value = -1;
 '''),
+  Migration(32, 'collections', '''
+-- The reader's collections (RFD 24): flat labels kept in Shōsai, never
+-- written into files or storage. name keeps the reader's spelling;
+-- name_key is it under Unicode canonical caseless matching, so no two
+-- collections share a name; search_name is what the filter matches.
+CREATE TABLE collections (
+    id          TEXT PRIMARY KEY NOT NULL,
+    name        TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 256),
+    name_key    TEXT NOT NULL UNIQUE,
+    search_name TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+) STRICT;
+-- Each member is a file, named by content as series decisions name it: an
+-- opened book's or a verified source's 'hash:', else a source revision's
+-- 'source:' key, which moves to the hash once its digest is known. So
+-- membership survives regrouping editions, moved files and removing a book,
+-- and identical bytes added again are members again. position orders the
+-- collection: insertion order until the reader moves a book.
+CREATE TABLE collection_members (
+    collection_id TEXT NOT NULL,
+    file_key      TEXT NOT NULL,
+    position      INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, file_key)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX collection_members_order ON collection_members(collection_id, position);
+CREATE INDEX collection_members_file ON collection_members(file_key);
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

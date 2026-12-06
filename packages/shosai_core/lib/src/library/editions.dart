@@ -10,10 +10,12 @@ import '../errors.dart';
 import '../search/case_fold.dart';
 import '../store/store.dart';
 import 'book.dart';
+import 'book_names.dart' show bookNameKey;
 import 'location.dart';
 import 'locations.dart';
 import 'records.dart' show bookColumns, bookFromRow;
 
+part 'collections.dart';
 part 'edition_paging.dart';
 part 'series_paging.dart';
 

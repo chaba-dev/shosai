@@ -854,8 +854,9 @@ final class LibraryLocations {
   }
 
   /// Read the files of [location] that have neither a provider digest nor a
-  /// revision, so series decisions about them name their bytes: [keys] while
-  /// the reader chooses them, else those such decisions already name, whose
+  /// revision, so series decisions and collections name their bytes: [keys]
+  /// while the reader chooses them, else those such decisions or
+  /// collections already name, whose
   /// digest each scan forgets. A file that cannot be read, or changes while
   /// read, stays unidentified. Stops with [LocationFailure.revoked] once
   /// [generation] is stale.
@@ -876,7 +877,8 @@ final class LibraryLocations {
       if (chosen == null) {
         db.execute(
           '''DELETE FROM series_read_sources WHERE location_id = ?1 AND
-          'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections)''',
+          'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections
+            UNION ALL SELECT file_key FROM collection_members)''',
           [id],
         );
       }
