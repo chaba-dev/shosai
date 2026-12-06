@@ -434,6 +434,118 @@ void main() {
     });
   }
 
+  for (final (dark, width) in [
+    (false, 390.0),
+    (true, 390.0),
+    (false, 1280.0),
+    (true, 1280.0),
+  ]) {
+    final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets('a series card and select mode add books to a collection '
+        '($suffix)', (tester) async {
+      apply(tester, dark, width);
+      late String club;
+      await tester.runAsync(() async {
+        await shelf.createSeries(
+          'Barsetshire',
+          await files(['The Warden', 'Middlemarch']),
+        );
+        club = await shelf.createCollection('Book club');
+      });
+      Future<List<String>> titlesIn(String id) async => [
+        for (final e in (await tester.runAsync(
+          () => shelf.collectionPage(id, sourceLocations: []),
+        ))!.editions)
+          e.displayFile.title,
+      ];
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => viewOption('Collections').evaluate().isNotEmpty,
+      );
+      LibraryModel shelfModel() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            !shelfModel().busy &&
+            shelfModel().series.isNotEmpty,
+      );
+      final series = shelfModel().series.values.single;
+      await tap(tester, find.byKey(ValueKey('series-actions-${series.id}')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-series-menu-$suffix');
+      await tap(tester, find.byKey(const ValueKey('card-add-to-collection')));
+      await until(
+        tester,
+        () => find
+            .byKey(ValueKey('collection-picker-$club'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.text('Add 2 books to a collection'), findsOneWidget);
+      await tap(tester, find.byKey(ValueKey('collection-picker-$club')));
+      for (var i = 0; i < 40; i++) {
+        if ((await titlesIn(club)).length == 2) break;
+        await pumpHarnessFrames(tester, frames: 2);
+      }
+      // The series page's order: a manual series by title.
+      expect(await titlesIn(club), ['Middlemarch', 'The Warden']);
+      await until(tester, () => !shelfModel().busy);
+
+      // Select mode: choose two books, then Collection.
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            !shelfModel().busy,
+      );
+      final books = [
+        for (final e in shelfModel().editions!)
+          if (!shelfModel().series.containsKey(e.id)) e,
+      ];
+      expect(books, hasLength(2));
+      await tap(tester, find.text('Select').first);
+      await until(tester, () => shelfModel().selection != null);
+      for (final book in books) {
+        await tap(tester, find.byKey(ValueKey('edition-${book.id}')));
+      }
+      await until(tester, () => shelfModel().selection?.length == 2);
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(
+        tester,
+        'collections-select-capsule-$suffix',
+      );
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-selection-collect')),
+      );
+      await until(
+        tester,
+        () => find
+            .byKey(ValueKey('collection-picker-$club'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tap(tester, find.byKey(ValueKey('collection-picker-$club')));
+      await until(
+        tester,
+        () => !shelfModel().busy && shelfModel().selection == null,
+      );
+      expect(await titlesIn(club), [
+        'Middlemarch',
+        'The Warden',
+        books.first.displayFile.title,
+        books.last.displayFile.title,
+      ]);
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+  }
+
   for (final (dark, width) in [(false, 390.0), (true, 1280.0)]) {
     final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
     testWidgets('with no collections, New collection names the first '

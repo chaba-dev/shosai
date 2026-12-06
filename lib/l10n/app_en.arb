@@ -100,6 +100,8 @@
   },
   "librarySelectAll": "Select all",
   "librarySelectThrough": "Select through…",
+  "librarySelectionCollect": "Collection",
+  "@librarySelectionCollect": {"description": "Select mode: adds the chosen books to a collection the reader picks."},
   "librarySelectionRemove": "Remove",
   "librarySelectThroughHint": "Choose the last book",
   "librarySelectionEnd": "End selection",

@@ -1980,6 +1980,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                     openEdition: (edition, choose) => controller.dispatch(
                       LibraryEditionOpened(edition, choose: choose),
                     ),
+                    collectSeries: _sessionBridge is LibraryEditionsHost
+                        ? (series) => controller.dispatch(
+                            LibraryCollectSeriesRequested(series),
+                          )
+                        : null,
                     openSeries: (series) =>
                         controller.dispatch(LibrarySeriesSelected(series)),
                     acceptSeries: (candidate) => controller.dispatch(

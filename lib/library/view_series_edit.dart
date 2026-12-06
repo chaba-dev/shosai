@@ -42,7 +42,8 @@ class _SelectionMark extends StatelessWidget {
 }
 
 /// The section head in select mode: **Cancel**, the count (or, after Select
-/// through…, what to tap next) and **Select all**.
+/// through…, what to tap next) and **Select all**. On a phone, whose capsule
+/// has no room for it, the head also adds the chosen books to a collection.
 class _SelectionHeader extends StatelessWidget {
   const _SelectionHeader({required this.model, required this.select});
 
@@ -95,14 +96,33 @@ class _SelectionHeader extends StatelessWidget {
               : () => select(const LibrarySelectAllRequested()),
           child: Text(l10n.librarySelectAll, style: action),
         ),
+        if (ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+            ShellLayout.phone)
+          Tooltip(
+            message: l10n.libraryCollectionAddEllipsis,
+            child: ShadIconButton.ghost(
+              key: const ValueKey('library-selection-collect'),
+              width: height,
+              height: height,
+              icon: Icon(
+                LucideIcons.libraryBig,
+                size: 18,
+                semanticLabel: l10n.libraryCollectionAddEllipsis,
+              ),
+              onPressed: model.busy || (model.selection?.isEmpty ?? true)
+                  ? null
+                  : () => select(const LibraryCollectionAddRequested()),
+            ),
+          ),
       ],
     );
   }
 }
 
 /// The select-mode capsule (`inverse`, `shadow-menu`): the count, **Select
-/// through…**, the action, and a close button. In an open series the action
-/// is **Remove from series**; elsewhere it is **Add to series**.
+/// through…**, **Collection**, the series action, and a close button. In an
+/// open series the series action is **Remove from series**; elsewhere it is
+/// **Add to series**.
 class _SelectionCapsule extends StatelessWidget {
   const _SelectionCapsule({required this.model, required this.select});
 
@@ -127,6 +147,11 @@ class _SelectionCapsule extends StatelessWidget {
       weight: FontWeight.w500,
     ).copyWith(color: foreground);
     final inSeries = model.activeSeries != null;
+    // A phone's capsule has no room for a third action: Collection sits in
+    // the select-mode head there instead.
+    final compact =
+        ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+        ShellLayout.phone;
     Widget pill({
       required Key key,
       required String label,
@@ -215,6 +240,19 @@ class _SelectionCapsule extends StatelessWidget {
                         : () => select(const LibrarySelectThroughRequested()),
                   ),
                 ),
+                // Chosen books join a collection from anywhere but a
+                // collection's own page, which has no select mode.
+                if (!compact)
+                  Flexible(
+                    child: pill(
+                      key: const ValueKey('library-selection-collect'),
+                      label: l10n.librarySelectionCollect,
+                      icon: LucideIcons.libraryBig,
+                      onTap: count == 0 || !idle
+                          ? null
+                          : () => select(const LibraryCollectionAddRequested()),
+                    ),
+                  ),
                 Flexible(
                   child: pill(
                     key: const ValueKey('library-selection-action'),

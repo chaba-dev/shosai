@@ -97,12 +97,20 @@ final class LibraryCollectionDeleteRequested extends LibraryMessage {
   final CollectionSummary collection;
 }
 
-/// Add the books [editionIds] to a collection the reader picks, or to a new
-/// one they name, naming the files [files] showed for them when chosen.
+/// Add the books [editionIds], in that order, to a collection the reader
+/// picks, or to a new one they name, naming the files [files] showed for
+/// them when chosen. Null adds the selection, in shelf order.
 final class LibraryCollectionAddRequested extends LibraryMessage {
-  const LibraryCollectionAddRequested(this.editionIds, this.files);
-  final List<String> editionIds;
-  final Map<String, SeriesFiles> files;
+  const LibraryCollectionAddRequested([this.editionIds, this.files]);
+  final List<String>? editionIds;
+  final Map<String, SeriesFiles>? files;
+}
+
+/// Add every book on [series]' page, in that page's order, to a collection
+/// the reader picks (RFD 24).
+final class LibraryCollectSeriesRequested extends LibraryMessage {
+  const LibraryCollectSeriesRequested(this.series);
+  final SeriesSummary series;
 }
 
 /// The collection page a card was shown on: its [collection] and the

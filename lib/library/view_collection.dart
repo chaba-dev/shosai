@@ -451,6 +451,7 @@ class LibraryCollection extends StatelessWidget {
     this.openSourceFile,
     this.openEdition,
     this.openSeries,
+    this.collectSeries,
     this.acceptSeries,
     this.select,
     required this.openNotes,
@@ -479,6 +480,9 @@ class LibraryCollection extends StatelessWidget {
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
   final ValueChanged<SeriesSummary>? openSeries;
+
+  /// A series card's **Add to collection…**; null leaves it out.
+  final ValueChanged<SeriesSummary>? collectSeries;
 
   /// Groups a creator-less ComicInfo series; null hides the offer.
   final ValueChanged<SeriesCandidate>? acceptSeries;
@@ -546,6 +550,7 @@ class LibraryCollection extends StatelessWidget {
       openSourceFile: openSourceFile,
       openEdition: openEdition,
       openSeries: openSeries,
+      collectSeries: collectSeries,
       acceptSeries: acceptSeries,
       select: select,
       openNotes: openNotes,
@@ -942,6 +947,7 @@ class _LibraryGrid extends StatefulWidget {
     required this.openSourceFile,
     required this.openEdition,
     required this.openSeries,
+    required this.collectSeries,
     required this.acceptSeries,
     required this.select,
     required this.openNotes,
@@ -962,6 +968,7 @@ class _LibraryGrid extends StatefulWidget {
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
   final ValueChanged<SeriesSummary>? openSeries;
+  final ValueChanged<SeriesSummary>? collectSeries;
 
   /// Groups a creator-less ComicInfo series; null hides the offer.
   final ValueChanged<SeriesCandidate>? acceptSeries;
@@ -1204,7 +1211,13 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     )
                   : null
             : series != null
-            ? null
+            ? widget.collectSeries == null || model.busy
+                  ? null
+                  : _BookActionsMenu(
+                      key: ValueKey('series-actions-${series.id}'),
+                      flat: true,
+                      onAddToCollection: () => widget.collectSeries!(series),
+                    )
             : ShadTooltip(
                 builder: (_) => Text(l10n.editionReadAs),
                 // The tooltip's popup is not the button's accessible name.
@@ -1569,6 +1582,13 @@ class _LibraryGridState extends State<_LibraryGrid> {
                                       selecting
                                   ? null
                                   : () => widget.openEdition?.call(item, true),
+                              onCollect:
+                                  series == null ||
+                                      selecting ||
+                                      widget.model.busy ||
+                                      widget.collectSeries == null
+                                  ? null
+                                  : () => widget.collectSeries!(series),
                             );
                           }
                           if (item is LibrarySourceFile) {
@@ -2749,17 +2769,29 @@ class _LibraryBookCoverState extends State<LibraryBookCover> {
 /// itself is dispatched through [onRemove], never awaited here.
 class _BookActionsMenu extends StatefulWidget {
   const _BookActionsMenu({
-    required this.managed,
-    required this.onRemove,
+    super.key,
+    this.managed = false,
+    this.onRemove,
     this.onKeep,
     this.kept = false,
     this.flat = false,
+    this.onAddToCollection,
+    this.centred = false,
   });
 
   final bool managed;
-  final VoidCallback onRemove;
+
+  /// Null leaves removal out, as on a series card.
+  final VoidCallback? onRemove;
   final VoidCallback? onKeep;
   final bool kept;
+
+  /// **Add to collection…**; null leaves it out.
+  final VoidCallback? onAddToCollection;
+
+  /// The trigger's paint is centred in its target, as the edition card's
+  /// **Read as…** is, rather than in the cover's corner.
+  final bool centred;
 
   /// The trigger sits on the page, in a list row, rather than on a cover.
   final bool flat;
@@ -2820,7 +2852,9 @@ class _BookActionsMenuState extends State<_BookActionsMenu> {
           width: target.width,
           height: target.height,
           child: Align(
-            alignment: widget.flat ? Alignment.center : Alignment.topRight,
+            alignment: widget.flat || widget.centred
+                ? Alignment.center
+                : Alignment.topRight,
             child: ListenableBuilder(
               listenable: Listenable.merge(<Listenable>[
                 _triggerStates,
@@ -2861,6 +2895,29 @@ class _BookActionsMenuState extends State<_BookActionsMenu> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (widget.onAddToCollection case final add?)
+                ShadButton.ghost(
+                  key: const ValueKey('card-add-to-collection'),
+                  height: 0,
+                  padding: const EdgeInsets.symmetric(
+                    vertical:
+                        ShosaiTokens.layoutLibraryCardMenuActionPaddingVertical,
+                    horizontal: ShosaiTokens
+                        .layoutLibraryCardMenuActionPaddingHorizontal,
+                  ),
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  onPressed: () {
+                    _controller.hide();
+                    add();
+                  },
+                  child: Text(
+                    l10n.libraryCollectionAddEllipsis,
+                    style: shosaiInterfaceStyleForText(
+                      shellInterfaceStyle(12, 16),
+                      l10n.libraryCollectionAddEllipsis,
+                    ),
+                  ),
+                ),
               if (widget.onKeep != null)
                 ShadButton.ghost(
                   height: 0,
@@ -2885,47 +2942,48 @@ class _BookActionsMenuState extends State<_BookActionsMenu> {
                     ),
                   ),
                 ),
-              ShadButton.raw(
-                variant: ShadButtonVariant.ghost,
-                // `height: 0` is the package's content-sized mode: without it the
-                // button pins its label inside the theme's single-line control
-                // height, which a scaled label overflows. The reference's 164 px is
-                // the menu's minimum (below), so a scaled label grows the menu
-                // instead of being cut.
-                height: 0,
-                padding: const EdgeInsets.symmetric(
-                  vertical:
-                      ShosaiTokens.layoutLibraryCardMenuActionPaddingVertical,
-                  horizontal:
-                      ShosaiTokens.layoutLibraryCardMenuActionPaddingHorizontal,
-                ),
-                mainAxisAlignment: MainAxisAlignment.start,
-                foregroundColor: danger,
-                hoverForegroundColor: danger,
-                hoverBackgroundColor: danger.withValues(
-                  alpha: ShosaiTokens.layoutLibraryCardMenuActionHoverAlpha,
-                ),
-                pressedBackgroundColor: danger.withValues(
-                  alpha: ShosaiTokens.layoutLibraryCardMenuActionHoverAlpha,
-                ),
-                onPressed: () {
-                  _controller.hide();
-                  widget.onRemove();
-                },
-                child: Flexible(
-                  child: Text(
-                    widget.managed
-                        ? l10n.cardRemoveManagedCopy
-                        : l10n.cardRemoveFromLibrary,
-                    style: shosaiInterfaceStyleForText(
-                      shellInterfaceStyle(12, 16).copyWith(color: danger),
+              if (widget.onRemove case final remove?)
+                ShadButton.raw(
+                  variant: ShadButtonVariant.ghost,
+                  // `height: 0` is the package's content-sized mode: without it the
+                  // button pins its label inside the theme's single-line control
+                  // height, which a scaled label overflows. The reference's 164 px is
+                  // the menu's minimum (below), so a scaled label grows the menu
+                  // instead of being cut.
+                  height: 0,
+                  padding: const EdgeInsets.symmetric(
+                    vertical:
+                        ShosaiTokens.layoutLibraryCardMenuActionPaddingVertical,
+                    horizontal: ShosaiTokens
+                        .layoutLibraryCardMenuActionPaddingHorizontal,
+                  ),
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  foregroundColor: danger,
+                  hoverForegroundColor: danger,
+                  hoverBackgroundColor: danger.withValues(
+                    alpha: ShosaiTokens.layoutLibraryCardMenuActionHoverAlpha,
+                  ),
+                  pressedBackgroundColor: danger.withValues(
+                    alpha: ShosaiTokens.layoutLibraryCardMenuActionHoverAlpha,
+                  ),
+                  onPressed: () {
+                    _controller.hide();
+                    remove();
+                  },
+                  child: Flexible(
+                    child: Text(
                       widget.managed
                           ? l10n.cardRemoveManagedCopy
                           : l10n.cardRemoveFromLibrary,
+                      style: shosaiInterfaceStyleForText(
+                        shellInterfaceStyle(12, 16).copyWith(color: danger),
+                        widget.managed
+                            ? l10n.cardRemoveManagedCopy
+                            : l10n.cardRemoveFromLibrary,
+                      ),
                     ),
                   ),
                 ),
-              ),
             ],
           ),
         ),

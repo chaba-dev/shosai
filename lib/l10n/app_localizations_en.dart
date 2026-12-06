@@ -254,6 +254,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySelectThrough => 'Select through…';
 
   @override
+  String get librarySelectionCollect => 'Collection';
+
+  @override
   String get librarySelectionRemove => 'Remove';
 
   @override

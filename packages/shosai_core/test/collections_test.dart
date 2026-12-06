@@ -519,6 +519,38 @@ void main() {
     expect(await titles(), ['Far away']);
   });
 
+  test('Select all and a series card list books in the order their shelf '
+      'shows', () async {
+    for (final title in ['Bravo', 'Charlie', 'Alpha']) {
+      await book(title);
+    }
+    Future<List<String>> titles(Map<String, SeriesFiles> books) async {
+      final editions = await all();
+      return [
+        for (final id in books.keys)
+          editions.singleWhere((e) => e.id == id).displayFile.title,
+      ];
+    }
+
+    expect(
+      await titles(
+        await shelf.shelfBooks(sourceLocations: [], sort: LibrarySort.title),
+      ),
+      ['Alpha', 'Bravo', 'Charlie'],
+    );
+    // A manual series lists its books by title, not the order they joined.
+    final series = await shelf.createSeries(
+      'Run',
+      await filesOf([await card('Charlie'), await card('Alpha')]),
+    );
+    expect(
+      await titles(
+        await shelf.shelfBooks(sourceLocations: [], seriesId: series),
+      ),
+      ['Alpha', 'Charlie'],
+    );
+  });
+
   test('a change written against an older page is refused, and the page '
       'names each change to membership and order', () async {
     final epub = await book('Pair');

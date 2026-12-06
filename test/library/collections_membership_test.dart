@@ -366,6 +366,205 @@ void main() {
     );
   });
 
+  test(
+    'a series card adds every book on its page in that page\'s order',
+    () async {
+      final series = await shelf.createSeries('Run', [
+        for (final title in ['Gamma', 'Alpha']) ...await keysOf(title, []),
+      ]);
+      final empty = await shelf.createCollection('Empty');
+      await start();
+      final summary = c.model.series.values.singleWhere((s) => s.id == series);
+      pick = (id: empty);
+      c.dispatch(LibraryCollectSeriesRequested(summary));
+      await idle();
+      expect(c.model.error, isNull);
+      expect(picked.single.$3, 2);
+      final order = [
+        for (final e in (await shelf.page(
+          sourceLocations: [],
+          seriesId: series,
+        )).editions)
+          e.displayFile.title,
+      ];
+      // A manual series lists its books by title, not the order given.
+      expect(order, ['Alpha', 'Gamma']);
+      expect(await titlesIn(empty), order);
+    },
+  );
+
+  test('select mode adds the chosen books in shelf order and ends', () async {
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    final shelfOrder = [for (final e in c.model.editions!) e.id];
+    // Chosen against shelf order: the last card first.
+    c.dispatch(LibrarySelectionStarted(shelfOrder.last));
+    c.dispatch(LibrarySelectionToggled(shelfOrder.first));
+    pick = (id: empty);
+    c.dispatch(const LibraryCollectionAddRequested());
+    await idle();
+    expect(c.model.error, isNull);
+    expect(c.model.selection, isNull);
+    expect(await titlesIn(empty), [
+      for (final id in [shelfOrder.first, shelfOrder.last])
+        c.model.editions!.singleWhere((e) => e.id == id).displayFile.title,
+    ]);
+  });
+
+  test('Select all then Collection adds every book the shelf lists, in its '
+      'order', () async {
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+    await idle();
+    c.dispatch(const LibrarySelectionStarted());
+    c.dispatch(const LibrarySelectAllRequested());
+    await idle();
+    expect(c.model.selection, hasLength(3));
+    pick = (id: empty);
+    c.dispatch(const LibraryCollectionAddRequested());
+    await idle();
+    expect(await titlesIn(empty), ['Alpha', 'Beta', 'Gamma']);
+  });
+
+  test('books chosen past the loaded pages join in shelf order, not the '
+      'order they were tapped', () async {
+    await data.store.transaction((db) {
+      for (var i = 0; i < 60; i++) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind, original_path, content_hash, file_size, protection_checked) VALUES (?,'epub',?,'referenced',?,?,1024,1)''',
+          [
+            'Later ${i.toString().padLeft(3, '0')}',
+            '/bulk/$i.epub',
+            '/bulk/$i.epub',
+            (i + 100).toRadixString(16).padLeft(64, '0'),
+          ],
+        );
+      }
+    });
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+    await idle();
+    c.dispatch(const LibraryMoreRequested());
+    await idle();
+    final last = c.model.editions!.last;
+    final previous = c.model.editions![c.model.editions!.length - 2];
+    expect(
+      [previous.displayFile.title, last.displayFile.title],
+      ['Later 058', 'Later 059'],
+    );
+    // Tapped against shelf order, then the shelf reloads its first page.
+    c.dispatch(LibrarySelectionStarted(last.id));
+    c.dispatch(LibrarySelectionToggled(previous.id));
+    c.dispatch(const LibraryRefreshed());
+    await idle();
+    expect(c.model.editions, hasLength(50));
+    expect(c.model.selection, {last.id, previous.id});
+    pick = (id: empty);
+    c.dispatch(const LibraryCollectionAddRequested());
+    await idle();
+    expect(await titlesIn(empty), ['Later 058', 'Later 059']);
+  });
+
+  test('a book chosen under a filter joins in the order the shelf shows once '
+      'the filter clears', () async {
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+    await idle();
+    c.dispatch(const LibraryQueryChanged('Gamma'));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await idle();
+    expect(c.model.editions!.single.displayFile.title, 'Gamma');
+    c.dispatch(LibrarySelectionStarted(card('Gamma').id));
+    c.dispatch(const LibraryQueryChanged(''));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await idle();
+    expect(c.model.editions!.map((e) => e.displayFile.title), [
+      'Alpha',
+      'Beta',
+      'Gamma',
+    ]);
+    c.dispatch(LibrarySelectionToggled(card('Beta').id));
+    expect(c.model.selection, {card('Beta').id, card('Gamma').id});
+    pick = (id: empty);
+    c.dispatch(const LibraryCollectionAddRequested());
+    await idle();
+    expect(await titlesIn(empty), ['Beta', 'Gamma']);
+  });
+
+  test('a book chosen again after Select all on a folded shelf keeps its '
+      'place on the shelf', () async {
+    await zulu();
+    await shelf.createSeries('Aaa', [
+      ...await keysOf('Alpha', []),
+      ...await keysOf('Zulu', []),
+    ]);
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+    await idle();
+    // The series card leads the shelf.
+    expect(c.model.series.containsKey(c.model.editions!.first.id), isTrue);
+    c.dispatch(const LibrarySelectionStarted());
+    c.dispatch(const LibrarySelectAllRequested());
+    await idle();
+    final beta = card('Beta').id;
+    c.dispatch(LibrarySelectionToggled(beta));
+    c.dispatch(LibrarySelectionToggled(beta));
+    expect(c.model.selection, {beta, card('Gamma').id});
+    pick = (id: empty);
+    c.dispatch(const LibraryCollectionAddRequested());
+    await idle();
+    expect(await titlesIn(empty), ['Beta', 'Gamma']);
+  });
+
+  test('a book standing for a series card is not counted as shown', () async {
+    await shelf.createSeries('Aaa', [
+      ...await keysOf('Alpha', []),
+      ...await keysOf('Gamma', []),
+    ]);
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    c.dispatch(const LibrarySortChanged(FlutterLibrarySort.title));
+    await idle();
+    final representative = c.model.series.keys.single;
+    c.dispatch(const LibraryFormatChanged(FlutterBookFormat.epub));
+    await idle();
+    final title = c.model.editions!
+        .singleWhere((e) => e.id == representative)
+        .displayFile
+        .title;
+    c.dispatch(LibrarySelectionStarted(representative));
+    c.dispatch(LibrarySelectionToggled(card('Beta').id));
+    // Folded again, the book stands for the series card.
+    c.dispatch(const LibraryFormatChanged(null));
+    await idle();
+    expect(c.model.series.containsKey(c.model.editions!.first.id), isTrue);
+    pick = (id: empty);
+    c.dispatch(const LibraryCollectionAddRequested());
+    await idle();
+    expect(await titlesIn(empty), ['Beta', title]);
+  });
+
+  test(
+    'the books chosen when Collection is pressed are the ones added',
+    () async {
+      final empty = await shelf.createCollection('Empty');
+      await start();
+      c.dispatch(LibrarySelectionStarted(card('Alpha').id));
+      pick = (id: empty);
+      c.dispatch(const LibraryCollectionAddRequested());
+      // Chosen otherwise while the add prepares.
+      c.dispatch(LibrarySelectionToggled(card('Alpha').id));
+      c.dispatch(LibrarySelectionToggled(card('Beta').id));
+      await idle();
+      expect(picked.single.$3, 1);
+      expect(await titlesIn(empty), ['Alpha']);
+    },
+  );
+
   test('an unopened book from a folder, listed by its revision, is read '
       'and added', () async {
     final source = Directory('${dir.path}/source')..createSync();

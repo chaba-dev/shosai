@@ -225,6 +225,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySelectThrough => 'ここまで選択…';
 
   @override
+  String get librarySelectionCollect => 'コレクション';
+
+  @override
   String get librarySelectionRemove => '外す';
 
   @override
