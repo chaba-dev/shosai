@@ -519,8 +519,7 @@ class LibraryController implements Listenable {
         // earlier sort's failure there; on the Collections grid it reloads
         // the covers silently.
         if (!_closing && revision == _collectionSortRevision) {
-          final open = _model.activeCollection?.id;
-          if (open == collection) {
+          if (_model.activeCollection?.id == collection) {
             if (error != null) {
               _emit(
                 _model.copyWith(
@@ -533,8 +532,7 @@ class LibraryController implements Listenable {
             }
             _loadRevision += 1;
             _load();
-          } else if (open == null &&
-              _model.view == FlutterLibraryView.collections) {
+          } else if (_model.showingCollections) {
             _load(preserveVisible: true);
           }
         }
