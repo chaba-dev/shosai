@@ -256,11 +256,14 @@ All notable changes to this project will be documented in this file.
 - *(library)* Keep incomplete metadata backfills pending (#491)
 - *(library)* Clear a collection's sort failure once a later sort saves (#493)
 - *(library)* Refresh collection covers only while the grid shows (#494)
+- *(epub)* Read series in namespace-free packages (#503)
+- *(library)* Retry partial EPUB series assertions (#505)
 
 ### 🚜 Refactor
 
 - Make the repository root a Flutter project (#228)
 - *(connections)* Separate configuration from provider access (#245)
+- *(library)* Add a selection to a collection without ordering it (#495)
 
 ### 📚 Documentation
 
@@ -314,6 +317,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Inspect picker snapshot cleanup without traversal (#496)
 - *(reader)* Capture the settled PDF golden (#498)
 - *(library)* Wait for the reconciled source card title (#497)
+- *(browse)* Wait for edition picker details (#500)
 
 ### ⚙️ Miscellaneous Tasks
 
