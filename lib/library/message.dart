@@ -97,7 +97,37 @@ final class LibraryCollectionDeleteRequested extends LibraryMessage {
   final CollectionSummary collection;
 }
 
-/// A create, rename or delete of a collection ended; [error] says why it
+/// Add the books [editionIds] to a collection the reader picks, or to a new
+/// one they name, naming the files [files] showed for them when chosen.
+final class LibraryCollectionAddRequested extends LibraryMessage {
+  const LibraryCollectionAddRequested(this.editionIds, this.files);
+  final List<String> editionIds;
+  final Map<String, SeriesFiles> files;
+}
+
+/// The collection page a card was shown on: its [collection] and the
+/// [snapshot] of its membership and order, against which a change to the
+/// card is checked, so a change made since is refused.
+typedef CollectionShown = ({String collection, String snapshot});
+
+/// Take the card [editionId], as [shown] showed it, out of its collection;
+/// the book stays in the library.
+final class LibraryCollectionRemoveRequested extends LibraryMessage {
+  const LibraryCollectionRemoveRequested(this.editionId, this.shown);
+  final String editionId;
+  final CollectionShown shown;
+}
+
+/// Move the card [editionId], as [shown] showed it, to [move]: just before
+/// or just after a neighbouring card, from [LibraryModel.collectionMove].
+final class LibraryCollectionMoveRequested extends LibraryMessage {
+  const LibraryCollectionMoveRequested(this.editionId, this.shown, this.move);
+  final String editionId;
+  final CollectionShown shown;
+  final CollectionMove move;
+}
+
+/// A change to a collection or its books ended; [error] says why it
 /// failed.
 final class _LibraryCollectionDecisionFinished extends LibraryMessage {
   const _LibraryCollectionDecisionFinished(

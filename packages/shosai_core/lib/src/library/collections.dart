@@ -309,24 +309,24 @@ extension LibraryCollections on LibraryEditions {
     });
   }
 
-  /// The collections that hold a member file of [editionId]'s card, for the
-  /// checks beside _Add to collection_.
-  Future<Set<String>> collectionsOf(
-    String editionId, {
-    required List<String> sourceLocations,
-  }) {
-    final locations = sourceLocations.toSet().toList()..sort();
-    return _store.transaction((db) {
-      _reconcilePages(db, null, locations);
-      return {
+  /// The collections that already hold every one of [files], as
+  /// [seriesFiles] names them, for the checks beside _Add to collection_:
+  /// adding them there would change nothing. A collection holding only some
+  /// of them, or another file of their edition, is not one.
+  Future<Set<String>> collectionsOf(List<String> files) {
+    final keys = files.toSet().toList();
+    if (keys.isEmpty) return Future.value(const {});
+    return _store.read(
+      (db) => {
         for (final row in db.select(
-          '''SELECT DISTINCT collection_id FROM (${_collectionFiles('1')})
-          WHERE edition_id = ?''',
-          [editionId],
+          '''SELECT collection_id FROM collection_members
+          WHERE file_key IN (SELECT value FROM json_each(?))
+          GROUP BY collection_id HAVING count(*) = ?''',
+          [jsonEncode(keys), keys.length],
         ))
           row.columnAt(0) as String,
-      };
-    });
+      },
+    );
   }
 
   /// Name a new collection and add [files], as [seriesFiles] names them, in
@@ -413,25 +413,30 @@ extension LibraryCollections on LibraryEditions {
   }
 
   /// Move the card [editionId] in [collectionId]'s order to just before the
-  /// card [before], or to the end when [before] is null. A card holding
-  /// several members moves them as one block in their relative order:
-  /// they leave the order and go in before [before]'s first member. Members
-  /// no card shows keep their place. The move is refused with a conflict
+  /// card [before], just after the card [after], or to the end when both are
+  /// null. A card stands at its earliest member, so a card holding several
+  /// members moves them as one block in their relative order: they leave the
+  /// order and go in just before or just after the target's earliest member.
+  /// Members no card shows, such as those a filter hides, keep their place. The move is refused with a conflict
   /// unless the collection is as [snapshot], from the [collectionPage] that
   /// showed both cards, names it.
   Future<void> moveInCollection(
     String collectionId,
     String editionId, {
     String? before,
+    String? after,
     required String snapshot,
     required List<String> sourceLocations,
   }) {
+    if (before != null && after != null) {
+      throw const CoreException.invalidRequest('Invalid collection move.');
+    }
     final locations = sourceLocations.toSet().toList()..sort();
     return _store.transaction((db) {
       _reconcilePages(db, null, locations);
       _checkCollection(db, collectionId);
       _checkSnapshot(db, collectionId, snapshot);
-      if (before == editionId) return;
+      if (before == editionId || after == editionId) return;
       Set<String> membersOf(String edition) => {
         for (final row in db.select(
           '''SELECT member_key FROM (${_collectionFiles('c.collection_id = ?1')})
@@ -457,12 +462,12 @@ extension LibraryCollections on LibraryEditions {
           if (!moved.contains(key)) key,
       ];
       var at = kept.length;
-      if (before != null) {
-        final target = membersOf(before).difference(moved);
+      if (before ?? after case final edition?) {
+        final target = membersOf(edition).difference(moved);
         if (target.isEmpty) {
           throw const CoreException.conflict(collectionChangedMessage);
         }
-        at = kept.indexWhere(target.contains);
+        at = kept.indexWhere(target.contains) + (after != null ? 1 : 0);
       }
       final next = [
         ...kept.take(at),

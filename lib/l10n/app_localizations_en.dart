@@ -71,6 +71,43 @@ class AppLocalizationsEn extends AppLocalizations {
       'No collection names match your search.';
 
   @override
+  String get libraryCollectionAddEllipsis => 'Add to collection…';
+
+  @override
+  String libraryCollectionPickerTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Add $count books to a collection',
+      one: 'Add to collection',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get libraryCollectionPickerHint =>
+      'Books go at the end. A book already in a collection keeps its place.';
+
+  @override
+  String get libraryCollectionPickerNew => 'New collection…';
+
+  @override
+  String get libraryCollectionPickerIn => 'Already in this collection';
+
+  @override
+  String get libraryCollectionRemoveBook => 'Remove from collection';
+
+  @override
+  String get libraryCollectionMoveEarlier => 'Move earlier';
+
+  @override
+  String get libraryCollectionMoveLater => 'Move later';
+
+  @override
+  String get libraryCollectionUnread =>
+      'Couldn’t read these books to identify them. Check the connection, then try again.';
+
+  @override
   String get libraryCollectionNew => 'New collection';
 
   @override
