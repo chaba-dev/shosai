@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StackedCover · Shōsai design system</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<style>
+body { margin: 0; background: var(--canvas); }
+.demo { padding: var(--space-5); }
+.demo .sh-shelf { grid-template-columns: repeat(auto-fill, minmax(118px, 156px)); }
+.demo h2 { margin: var(--space-5) 0 var(--space-3); }
+.stack { display: block; position: relative; isolation: isolate; width: 100%; }
+.stack .back { position: absolute; inset: 0; z-index: -1; transform: translateX(var(--space-1)); }
+.stack .back.far { transform: translateX(var(--space-2)); }
+.navy { background: var(--brand-navy); }
+.charcoal { background: var(--brand-charcoal); }
+.green { background: #4e755d; }
+.empty-frame { display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; padding: var(--space-2); border: 1px dashed var(--line-strong); border-radius: var(--radius-xs); color: var(--ink-muted); text-align: center; }
+@media (max-width: 520px) {
+  .demo .sh-shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+}
+</style>
+</head>
+<body>
+<main class="sh demo">
+  <span class="sh-book__meta">Proposed · RFD 24</span>
+  <h2>Stack sizes</h2>
+  <div class="sh-shelf">
+    <div class="sh-book">
+      <span class="sh-cover navy" aria-hidden="true"><span>Walden</span><small>Henry David Thoreau</small></span>
+      <span class="sh-book__title">Walden</span><span class="sh-book__meta">Single book · reference</span>
+    </div>
+    <div class="sh-book">
+      <span class="stack" aria-hidden="true">
+        <span class="sh-cover back far charcoal"></span>
+        <span class="sh-cover back green"></span>
+        <span class="sh-cover navy"><span>Walden</span><small>Henry David Thoreau</small></span>
+      </span>
+      <span class="sh-book__title">Nature writing</span><span class="sh-book__meta">12 books</span>
+    </div>
+    <div class="sh-book">
+      <span class="stack" aria-hidden="true">
+        <span class="sh-cover back green"></span>
+        <span class="sh-cover charcoal"><span>The Warden</span><small>Anthony Trollope</small></span>
+      </span>
+      <span class="sh-book__title">Chronicles of Barsetshire</span><span class="sh-book__meta"><span class="sh-badge">Series</span>1 of 2 read</span>
+    </div>
+    <div class="sh-book">
+      <span class="empty-frame" aria-hidden="true">No books yet</span>
+      <span class="sh-book__title">To read on the train</span><span class="sh-book__meta">No books yet</span>
+    </div>
+  </div>
+</main>
+</body>
+</html>

@@ -199,6 +199,40 @@ class ShellBookCoverFace extends StatelessWidget {
   }
 }
 
+/// The decorative covers on a collection or series card (RFD 24).
+/// The first cover fills the same 2:3 box as a single cover; up to two more
+/// peek into the trailing grid gap without affecting the cell's size.
+class ShellStackedCover extends StatelessWidget {
+  const ShellStackedCover({super.key, required this.covers})
+    : assert(covers.length > 0 && covers.length <= 3);
+
+  final List<Widget> covers;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: AspectRatio(
+      aspectRatio: 2 / 3,
+      child: Stack(
+        clipBehavior: Clip.none,
+        fit: StackFit.expand,
+        children: [
+          for (var i = covers.length - 1; i > 0; i--)
+            Transform.translate(
+              offset: Offset(
+                i *
+                    ShosaiTokens.space1 *
+                    (Directionality.of(context) == TextDirection.ltr ? 1 : -1),
+                0,
+              ),
+              child: covers[i],
+            ),
+          covers.first,
+        ],
+      ),
+    ),
+  );
+}
+
 /// A format badge: `EPUB` or `PDF` in 10 px small capitals on
 /// `surface-sunken`.
 class ShellFormatBadge extends StatelessWidget {

@@ -94,6 +94,69 @@ Future<void> _pumpFrame(
 void main() {
   setUpAll(loadHarnessFonts);
 
+  for (final dark in [false, true]) {
+    testWidgets('stacked covers keep the shelf footprint (dark=$dark)', (
+      tester,
+    ) async {
+      const HarnessView(
+        size: Size(820, 500),
+        devicePixelRatio: 2,
+      ).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      Widget cover(String title, String? author) => ShellGeneratedCover(
+        key: ValueKey(title),
+        title: title,
+        author: author,
+        type: ShellCoverType.shelf,
+      );
+      await tester.pumpWidget(
+        productionShell(
+          home: Scaffold(
+            body: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 130,
+                    child: AspectRatio(
+                      aspectRatio: 2 / 3,
+                      child: cover('Walden', 'Henry David Thoreau'),
+                    ),
+                  ),
+                  const SizedBox(width: 28),
+                  SizedBox(
+                    width: 130,
+                    child: ShellStackedCover(
+                      covers: [
+                        cover('Nature writing', null),
+                        cover('Meditations', 'Marcus Aurelius'),
+                        cover('The Warden', 'Anthony Trollope'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Rect box(String title) => tester.getRect(find.byKey(ValueKey(title)));
+      final front = box('Nature writing');
+      expect(front.size, box('Walden').size);
+      expect(front.top, box('Walden').top);
+      expect(box('Meditations').topLeft - front.topLeft, const Offset(4, 0));
+      expect(box('The Warden').topLeft - front.topLeft, const Offset(8, 0));
+      await captureHarnessArtifact(
+        tester,
+        'native-stack-${dark ? 'dark' : 'light'}',
+      );
+    });
+  }
+
   for (final (width, reading) in [
     (390.0, false),
     (900.0, false),
