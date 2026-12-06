@@ -246,6 +246,9 @@ All notable changes to this project will be documented in this file.
 - *(library)* Preserve metadata when ComicInfo cannot be read (#480)
 - *(cache)* Bound cached series backfill inspections (#482)
 - *(library)* Preserve stored ComicInfo during backfill (#483)
+- *(library)* Bound series backfill candidate scans (#487)
+- *(cache)* Cancel queued backfill inspections promptly (#486)
+- *(library)* Preserve stored series during genre refresh (#484)
 
 ### 🚜 Refactor
 
