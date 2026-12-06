@@ -1067,6 +1067,9 @@ class FlutterReadingState {
   final BigInt? offset;
   final double zoom;
 
+  /// Restore [zoom] in manual mode instead of applying the comic's fit.
+  final bool manualZoom;
+
   /// Height from the rotated PDF page's top in page points.
   final double? pdfY;
 
@@ -1094,6 +1097,7 @@ class FlutterReadingState {
     required this.unit,
     this.offset,
     required this.zoom,
+    this.manualZoom = false,
     this.pdfY,
     this.pdfX,
     this.pdfFit,
@@ -1113,6 +1117,7 @@ class FlutterReadingState {
     unit: unit,
     offset: offset,
     zoom: zoom,
+    manualZoom: manualZoom,
     pdfY: pdfY,
     pdfX: pdfX,
     pdfFit: pdfFit,
@@ -1128,6 +1133,7 @@ class FlutterReadingState {
     unit,
     offset,
     zoom,
+    manualZoom,
     pdfY,
     pdfX,
     pdfFit,
@@ -1146,6 +1152,7 @@ class FlutterReadingState {
           unit == other.unit &&
           offset == other.offset &&
           zoom == other.zoom &&
+          manualZoom == other.manualZoom &&
           pdfY == other.pdfY &&
           pdfX == other.pdfX &&
           pdfFit == other.pdfFit &&

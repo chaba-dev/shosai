@@ -900,6 +900,7 @@ final class CoreRecords implements ShosaiRecords {
                 ? null
                 : BigInt.from(position.offset!),
             zoom: position.zoom,
+            manualZoom: position.manualZoom,
             pdfY: position.pdfY,
             pdfX: position.pdfX,
             pdfFit: position.pdfFit == null
@@ -923,6 +924,7 @@ final class CoreRecords implements ShosaiRecords {
         unit: value.unit.toInt(),
         offset: value.offset?.toInt(),
         zoom: value.zoom,
+        manualZoom: value.manualZoom,
         pdfY: value.pdfY,
         pdfX: value.pdfX,
         pdfFit: value.pdfFit == null

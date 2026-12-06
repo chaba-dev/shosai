@@ -288,8 +288,26 @@ final class _PdfrxDocument implements PdfEngineDocument {
     int page,
     double scale,
   ) async {
-    _page(page);
-    final size = bitmapSize(page, scale);
+    final points = pageSize(page);
+    if (!scale.isFinite || scale <= 0) {
+      throw const PdfEngineException('page scale must be finite and positive');
+    }
+    // Selection follows the display zoom even when the raster is smaller.
+    // PDFium's page-to-device transform takes signed integers but allocates
+    // no bitmap here, so the decoded-image limit does not apply.
+    final width = (points.width * scale).ceilToDouble();
+    final height = (points.height * scale).ceilToDouble();
+    if (!width.isFinite ||
+        !height.isFinite ||
+        width < 1 ||
+        height < 1 ||
+        width > 0x7fffffff ||
+        height > 0x7fffffff) {
+      throw const PdfEngineLimitException(
+        'PDF selection exceeds native limits',
+      );
+    }
+    final size = PdfBitmapSize(width.toInt(), height.toInt());
     final samples = await _sample(page, size, geometry: true);
     return buildPdfPageSelection(
       bitmapWidth: size.width,

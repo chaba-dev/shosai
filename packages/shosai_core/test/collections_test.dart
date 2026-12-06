@@ -582,7 +582,7 @@ void main() {
     await old.close();
     final upgraded = await Store.open(path);
     addTearDown(upgraded.close);
-    expect(upgraded.schemaVersion, 32);
+    expect(upgraded.schemaVersion, schemaMigrations.last.version);
     final editions = LibraryEditions(upgraded);
     final source = (await editions.page(
       sourceLocations: ['drive'],

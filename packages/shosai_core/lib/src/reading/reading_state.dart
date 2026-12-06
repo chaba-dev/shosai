@@ -13,6 +13,7 @@ final class ReadingPosition {
     required this.unit,
     this.offset,
     this.zoom = 1,
+    this.manualZoom = false,
     this.pdfY,
     this.pdfX,
     this.pdfFit,
@@ -24,6 +25,9 @@ final class ReadingPosition {
   final int unit;
   final int? offset;
   final double zoom;
+
+  /// Restore [zoom] in manual mode instead of applying the comic's fit.
+  final bool manualZoom;
 
   /// Height from the rotated PDF page's top, in original points, not pixels.
   final double? pdfY;
@@ -46,6 +50,7 @@ final class ReadingPosition {
       other.unit == unit &&
       other.offset == offset &&
       other.zoom == zoom &&
+      other.manualZoom == manualZoom &&
       other.pdfY == pdfY &&
       other.pdfX == pdfX &&
       other.pdfFit == pdfFit &&
@@ -58,6 +63,7 @@ final class ReadingPosition {
     unit,
     offset,
     zoom,
+    manualZoom,
     pdfY,
     pdfX,
     pdfFit,
@@ -157,7 +163,7 @@ ReadingPosition? _load(Database db, int bookId) {
   final row = db
       .select(
         '''SELECT unit, location_offset, zoom, pdf_y, pdf_x, pdf_fit,
-            right_to_left, two_pages, continuous FROM reading_state
+            right_to_left, two_pages, continuous, manual_zoom FROM reading_state
        WHERE content_hash = ?''',
         [hash],
       )
@@ -173,6 +179,7 @@ ReadingPosition? _load(Database db, int bookId) {
     rightToLeft: _flag(row.columnAt(6)),
     twoPages: _flag(row.columnAt(7)),
     continuous: _flag(row.columnAt(8)),
+    manualZoom: row.columnAt(9) == 1,
   );
 }
 
@@ -188,8 +195,8 @@ void _save(Database db, int bookId, ReadingPosition position, double progress) {
   final hash = bookContentHash(db, bookId);
   db.execute(
     '''INSERT INTO reading_state (content_hash, unit, location_offset, zoom,
-         pdf_y, pdf_x, pdf_fit, right_to_left, two_pages, continuous)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         pdf_y, pdf_x, pdf_fit, right_to_left, two_pages, continuous, manual_zoom)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(content_hash) DO UPDATE SET
          unit = excluded.unit,
          location_offset = excluded.location_offset,
@@ -200,6 +207,7 @@ void _save(Database db, int bookId, ReadingPosition position, double progress) {
          right_to_left = excluded.right_to_left,
          two_pages = excluded.two_pages,
          continuous = excluded.continuous,
+         manual_zoom = excluded.manual_zoom,
          updated_at = excluded.updated_at''',
     [
       hash,
@@ -212,6 +220,7 @@ void _save(Database db, int bookId, ReadingPosition position, double progress) {
       _bit(position.rightToLeft),
       _bit(position.twoPages),
       _bit(position.continuous),
+      _bit(position.manualZoom),
     ],
   );
   db.execute(

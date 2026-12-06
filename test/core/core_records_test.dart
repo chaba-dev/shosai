@@ -255,6 +255,7 @@ void main() {
           value: FlutterReadingState(
             unit: BigInt.from(4),
             zoom: 1.5,
+            manualZoom: true,
             rightToLeft: true,
             twoPages: true,
             continuous: false,
@@ -283,6 +284,8 @@ void main() {
           cancellationId: bridge.createCancellation(),
         );
         expect(state?.unit, BigInt.from(4));
+        expect(state?.zoom, 1.5);
+        expect(state?.manualZoom, isTrue);
         expect(state?.rightToLeft, isTrue);
         expect(state?.twoPages, isTrue);
         expect(state?.continuous, isFalse);
