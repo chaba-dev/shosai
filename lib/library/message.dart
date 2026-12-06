@@ -80,6 +80,22 @@ final class LibraryCollectionSelected extends LibraryMessage {
   final CollectionSummary? collection;
 }
 
+/// The open collection's page sorts by [sort] from now on; the collection
+/// keeps it, and page one reloads in it.
+final class LibraryCollectionSortChanged extends LibraryMessage {
+  const LibraryCollectionSortChanged(this.sort);
+  final CollectionSort sort;
+}
+
+/// The reader's sort choice [revision] for [collection] was saved, or
+/// failed with [error].
+final class _LibraryCollectionSortSaved extends LibraryMessage {
+  const _LibraryCollectionSortSaved(this.revision, this.collection, this.error);
+  final int revision;
+  final String collection;
+  final String? error;
+}
+
 /// Asks for a name, then creates an empty collection with it.
 final class LibraryCollectionCreateRequested extends LibraryMessage {
   const LibraryCollectionCreateRequested();
@@ -114,7 +130,7 @@ final class LibraryCollectSeriesRequested extends LibraryMessage {
 }
 
 /// The collection page a card was shown on: its [collection] and the
-/// [snapshot] of its membership and order, against which a change to the
+/// [snapshot] of its membership, against which a change to the
 /// card is checked, so a change made since is refused.
 typedef CollectionShown = ({String collection, String snapshot});
 
@@ -446,6 +462,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.collections,
     this.collectionBooks = const {},
     this.openCollection,
+    this.editionSort,
   });
   final int revision;
   final FlutterLibraryPage page;
@@ -480,6 +497,9 @@ final class _LibraryLoaded extends LibraryMessage {
 
   /// The open collection's name and count, read with its first page.
   final CollectionSummary? openCollection;
+
+  /// The sort the collection's pages were read in; null outside one.
+  final CollectionSort? editionSort;
 
   /// The books whose covers [collections]' cards show, by book id.
   final Map<int, FlutterLibraryBook> collectionBooks;

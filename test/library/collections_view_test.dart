@@ -223,15 +223,47 @@ void main() {
             !page().busy &&
             (page().editions?.length ?? 0) == 3,
       );
-      // The reader's order, not the shelf's.
-      expect(page().editions!.map((e) => e.displayFile.title), [
-        'Middlemarch',
-        'Meditations',
-        'こころ',
-      ]);
+      // By title until the reader picks another sort.
+      List<String> titles() => [
+        for (final e in page().editions!) e.displayFile.title,
+      ];
+      expect(titles(), ['Meditations', 'Middlemarch', 'こころ']);
       expect(page().continueBook, isNull);
       expect(find.byKey(const ValueKey('library-view')), findsNothing);
       await captureHarnessArtifact(tester, 'collections-page-$suffix');
+      // The direction flips the page, and the collection keeps it.
+      Future<core.CollectionSort> savedSort() async => (await tester.runAsync(
+        () =>
+            shelf.collection(page().activeCollection!.id, sourceLocations: []),
+      ))!.sort;
+      await tap(tester, find.byTooltip('Z to A'));
+      await until(tester, () => !page().busy && titles().first == 'こころ');
+      expect(titles(), ['こころ', 'Middlemarch', 'Meditations']);
+      expect(
+        await savedSort(),
+        const core.CollectionSort(core.LibrarySort.title, descending: true),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-page-z-to-a-$suffix');
+      // Another target starts in its own direction: Recent, newest first.
+      await tap(tester, find.text('Recent'));
+      await until(
+        tester,
+        () =>
+            !page().busy &&
+            page().activeCollection?.sort.by == core.LibrarySort.recent,
+      );
+      expect(
+        await savedSort(),
+        const core.CollectionSort(core.LibrarySort.recent, descending: true),
+      );
+      expect(find.byTooltip('Newest first'), findsOneWidget);
+      await tap(tester, find.text('Title'));
+      await until(
+        tester,
+        () => !page().busy && titles().first == 'Meditations',
+      );
+      expect(await savedSort(), core.CollectionSort.initial);
 
       // A name in use is asked for again, saying so.
       await tap(
@@ -531,12 +563,15 @@ void main() {
         tester,
         () => !shelfModel().busy && shelfModel().selection == null,
       );
-      expect(await titlesIn(club), [
-        'Middlemarch',
-        'The Warden',
-        books.first.displayFile.title,
-        books.last.displayFile.title,
-      ]);
+      expect(
+        await titlesIn(club),
+        [
+          'Middlemarch',
+          'The Warden',
+          books.first.displayFile.title,
+          books.last.displayFile.title,
+        ]..sort(),
+      );
       expect(tester.takeException(), isNull);
       await close(tester, bridge);
     });
@@ -646,7 +681,7 @@ void main() {
             shelfModel().editions?.length == 1,
       );
       expect(await titlesIn(holiday), ['Meditations']);
-      expect(await titlesIn(club), ['こころ', 'Middlemarch']);
+      expect(await titlesIn(club), ['Middlemarch', 'こころ']);
       expect(
         (await tester.runAsync(() => shelf.page(sourceLocations: [])))!
             .editions

@@ -28,7 +28,7 @@ abstract interface class LibraryEditionsHost {
     required BigInt cancellationId,
   });
 
-  /// One page of [collectionId]'s books in the collection's order (RFD 24).
+  /// One page of [collectionId]'s books in the collection's sort (RFD 24).
   Future<EditionPage> collectionPage(
     String collectionId, {
     required List<String> sourceLocations,

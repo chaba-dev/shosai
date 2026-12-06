@@ -122,6 +122,21 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get libraryCollectionSortDirection => 'Direction';
+
+  @override
+  String get libraryCollectionSortAToZ => 'A to Z';
+
+  @override
+  String get libraryCollectionSortZToA => 'Z to A';
+
+  @override
+  String get libraryCollectionSortOldestFirst => 'Oldest first';
+
+  @override
+  String get libraryCollectionSortNewestFirst => 'Newest first';
+
+  @override
   String get libraryCollectionActions => 'Collection actions';
 
   @override

@@ -446,6 +446,7 @@ class LibraryCollection extends StatelessWidget {
     required this.model,
     this.openBookIds = const {},
     this.sortBooks,
+    this.sortCollection,
     this.layoutBooks,
     required this.openBook,
     this.openSourceFile,
@@ -473,6 +474,9 @@ class LibraryCollection extends StatelessWidget {
 
   /// The section head's sort control; null leaves it out.
   final ValueChanged<FlutterLibrarySort>? sortBooks;
+
+  /// An open collection's sort controls; null leaves them out.
+  final ValueChanged<CollectionSort>? sortCollection;
 
   /// The section head's Grid / List control; null leaves it out.
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
@@ -524,6 +528,7 @@ class LibraryCollection extends StatelessWidget {
     LibraryCollectionState.loading => LibrarySkeletonGrid(
       model: model,
       sortBooks: sortBooks,
+      sortCollection: sortCollection,
       layoutBooks: layoutBooks,
       retry: retry,
     ),
@@ -542,10 +547,12 @@ class LibraryCollection extends StatelessWidget {
         model.sort,
         model.activeSeries?.id,
         model.activeCollection?.id,
+        model.activeCollection?.sort,
       )),
       model: model,
       openBookIds: openBookIds,
       sortBooks: sortBooks,
+      sortCollection: sortCollection,
       layoutBooks: layoutBooks,
       openBook: openBook,
       openSourceFile: openSourceFile,
@@ -582,6 +589,7 @@ class _CollectionSectionTitle extends StatelessWidget {
     required this.model,
     required this.layout,
     required this.sortBooks,
+    this.sortCollection,
     this.layoutBooks,
     this.select,
   });
@@ -589,6 +597,10 @@ class _CollectionSectionTitle extends StatelessWidget {
   final LibraryModel model;
   final ShellLayout layout;
   final ValueChanged<FlutterLibrarySort>? sortBooks;
+
+  /// An open collection's sort: its head counts its books and ends in the
+  /// sort and its direction instead of the shelf's sort and Grid / List.
+  final ValueChanged<CollectionSort>? sortCollection;
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
 
   /// Starts select mode from the head's **Select**; null leaves it out.
@@ -601,11 +613,32 @@ class _CollectionSectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final palette = ShellPalette.of(context);
-    final label = model.query.isEmpty
-        ? l10n.filterAllBooks
-        : l10n.librarySearchResults;
-    final style = shellEditorialStyle(22, 26).copyWith(color: palette.ink);
-    final sortBooks = this.sortBooks;
+    final collection = model.activeCollection;
+    final label = model.query.isNotEmpty
+        ? l10n.librarySearchResults
+        : collection != null
+        ? l10n.libraryCollectionBookCount(collection.bookCount)
+        : l10n.filterAllBooks;
+    // A collection's name heads its page, so its shelf's head is quiet.
+    final style = collection == null
+        ? shellEditorialStyle(22, 26).copyWith(color: palette.ink)
+        : shellInterfaceStyle(13, 18).copyWith(color: palette.inkMuted);
+    final sortCollection = this.sortCollection;
+    // Choosing a target starts it in its natural direction: newest first
+    // for Recent, A to Z otherwise.
+    final sortBooks = collection == null
+        ? this.sortBooks
+        : sortCollection == null
+        ? null
+        : (FlutterLibrarySort by) {
+            if (by.name == collection.sort.by.name) return;
+            sortCollection(
+              CollectionSort(
+                LibrarySort.values.byName(by.name),
+                descending: by == FlutterLibrarySort.recent,
+              ),
+            );
+          };
     final select = this.select;
     // **Select** ends the head's rule, before the sort control.
     final selectStyle = shellInterfaceStyle(13, 18, weight: FontWeight.w500);
@@ -663,10 +696,43 @@ class _CollectionSectionTitle extends StatelessWidget {
           label: l10n.librarySortLabel,
           touch: layout.touch,
           segments: segments,
-          selected: model.sort,
+          selected: collection == null
+              ? model.sort
+              : FlutterLibrarySort.values.byName(collection.sort.by.name),
           onSelected: sortBooks,
         );
-        final layoutControl = layoutBooks == null
+        final recent = collection?.sort.by == LibrarySort.recent;
+        // The control after the sort: a collection's direction, or the
+        // shelf's Grid / List.
+        final layoutControl = collection != null
+            ? ShellSegmentedControl<bool>(
+                key: const ValueKey('library-collection-sort-direction'),
+                label: l10n.libraryCollectionSortDirection,
+                touch: layout.touch,
+                segments: [
+                  (
+                    value: false,
+                    label: recent
+                        ? l10n.libraryCollectionSortOldestFirst
+                        : l10n.libraryCollectionSortAToZ,
+                  ),
+                  (
+                    value: true,
+                    label: recent
+                        ? l10n.libraryCollectionSortNewestFirst
+                        : l10n.libraryCollectionSortZToA,
+                  ),
+                ],
+                selected: collection.sort.descending,
+                onSelected: (descending) => sortCollection!(
+                  CollectionSort(collection.sort.by, descending: descending),
+                ),
+                icons: const {
+                  false: LucideIcons.arrowUpNarrowWide,
+                  true: LucideIcons.arrowDownWideNarrow,
+                },
+              )
+            : layoutBooks == null
             ? null
             : ShellSegmentedControl<FlutterLibraryLayout>(
                 label: l10n.libraryLayout,
@@ -943,6 +1009,7 @@ class _LibraryGrid extends StatefulWidget {
     required this.model,
     required this.openBookIds,
     required this.sortBooks,
+    required this.sortCollection,
     required this.layoutBooks,
     required this.openBook,
     required this.openSourceFile,
@@ -964,6 +1031,7 @@ class _LibraryGrid extends StatefulWidget {
   final LibraryModel model;
   final Set<int> openBookIds;
   final ValueChanged<FlutterLibrarySort>? sortBooks;
+  final ValueChanged<CollectionSort>? sortCollection;
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
   final ValueChanged<FlutterLibraryBook> openBook;
   final ValueChanged<LibrarySourceFile>? openSourceFile;
@@ -1437,8 +1505,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     ),
                   // A series page names its series above the shelf, where
                   // Select starts; its selection header shows here.
-                  if ((widget.model.activeSeries == null &&
-                          widget.model.activeCollection == null) ||
+                  if (widget.model.activeSeries == null ||
                       (selecting && widget.select != null))
                     SliverToBoxAdapter(
                       child: Padding(
@@ -1448,12 +1515,16 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             model: widget.model,
                             select: select,
                           ),
+                          // A collection's page starts Select in its header.
                           final select => _CollectionSectionTitle(
                             model: widget.model,
                             layout: layout,
                             sortBooks: widget.sortBooks,
+                            sortCollection: widget.sortCollection,
                             layoutBooks: widget.layoutBooks,
-                            select: select,
+                            select: widget.model.activeCollection == null
+                                ? select
+                                : null,
                           ),
                         },
                       ),
@@ -1719,6 +1790,7 @@ class LibrarySkeletonGrid extends StatelessWidget {
     super.key,
     required this.model,
     this.sortBooks,
+    this.sortCollection,
     this.layoutBooks,
     required this.retry,
   });
@@ -1727,6 +1799,9 @@ class LibrarySkeletonGrid extends StatelessWidget {
 
   /// The section head's sort control; null leaves it out.
   final ValueChanged<FlutterLibrarySort>? sortBooks;
+
+  /// An open collection's sort controls; null leaves them out.
+  final ValueChanged<CollectionSort>? sortCollection;
 
   /// The section head's Grid / List control; null leaves it out.
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
@@ -1777,6 +1852,7 @@ class LibrarySkeletonGrid extends StatelessWidget {
                         model: model,
                         layout: layout,
                         sortBooks: sortBooks,
+                        sortCollection: sortCollection,
                         layoutBooks: layoutBooks,
                       ),
                     ),

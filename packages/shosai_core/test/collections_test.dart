@@ -37,22 +37,24 @@ void main() {
     String title, {
     String format = 'epub',
     String? hash,
+    String? author = 'Ada Lee',
   }) async {
     hash ??= (++sequence).toRadixString(16).padLeft(64, '0');
     final path = '/books/$hash.$format';
     final id = await t.execute(
       '''INSERT INTO books(title, author, format, file_path, storage_kind,
       original_path, content_hash, file_size, publication_metadata)
-      VALUES (?, 'Ada Lee', ?, ?, 'referenced', ?, ?, 20, ?)''',
+      VALUES (?, ?, ?, ?, 'referenced', ?, ?, 20, ?)''',
       [
         title,
+        author,
         format,
         path,
         path,
         hash,
         PublicationMetadata(
           title: title,
-          contributors: const ['Ada Lee'],
+          contributors: [?author],
           edition: '2',
           language: 'en',
         ).encode(),
@@ -74,15 +76,15 @@ void main() {
 
   Future<String> keyOf(Book book) async => 'hash:${book.contentHash}';
 
-  Future<EditionPage> shown(String collection, {LibrarySort? sort}) =>
-      shelf.collectionPage(collection, sourceLocations: [], sort: sort);
+  Future<EditionPage> shown(String collection) =>
+      shelf.collectionPage(collection, sourceLocations: []);
 
   Future<String> snap(String collection) async =>
       (await shown(collection)).snapshot!;
 
   /// Each card of [collection] as its title and member formats.
-  Future<List<String>> cards(String collection, {LibrarySort? sort}) async => [
-    for (final e in (await shown(collection, sort: sort)).editions)
+  Future<List<String>> cards(String collection) async => [
+    for (final e in (await shown(collection)).editions)
       '${e.displayFile.title}:${e.files.map((f) => f.format.name).join('+')}',
   ];
 
@@ -143,39 +145,130 @@ void main() {
     );
   });
 
-  test(
-    'adding appends in the given order, and a member keeps its place',
-    () async {
-      for (final title in ['A', 'B', 'C', 'D']) {
-        await book(title);
-      }
-      final id = await shelf.createCollection(
-        'Mine',
-        files: await filesOf([await card('B'), await card('A')]),
+  test('adding a member again changes nothing, and a collection counts '
+      'its cards', () async {
+    for (final title in ['A', 'B', 'C', 'D']) {
+      await book(title);
+    }
+    final id = await shelf.createCollection(
+      'Mine',
+      files: await filesOf([await card('B'), await card('A')]),
+    );
+    final before = await snap(id);
+    await shelf.addToCollection(id, await filesOf([await card('B')]));
+    expect(await snap(id), before);
+    await shelf.addToCollection(
+      id,
+      await filesOf([await card('C'), await card('B'), await card('D')]),
+    );
+    expect(await cards(id), ['A:epub', 'B:epub', 'C:epub', 'D:epub']);
+    expect((await shown(id)).bookCount, 4);
+    final summary = (await shelf.collections(sourceLocations: [])).single;
+    expect(summary.bookCount, 4);
+    expect(summary.sort, CollectionSort.initial);
+  });
+
+  test('a collection sorts by title until the reader picks another sort, '
+      'which it keeps, and its covers follow it', () async {
+    // Added out of every order a sort could give.
+    final zoe = await book('Zoe', author: 'Bryn');
+    final anna = await book('anna', author: 'Cy');
+    final mid = await book('Mid', author: null);
+    final echo = await book('Echo', author: 'Bryn');
+    final read = {
+      zoe: '2026-03-01T00:00:00Z',
+      anna: null,
+      mid: '2026-01-01T00:00:00Z',
+      echo: '2026-03-01T00:00:00Z',
+    };
+    for (final MapEntry(key: book, value: lastRead) in read.entries) {
+      await t.execute(
+        "UPDATE books SET date_added = '2026-02-01T00:00:00Z', last_read = ? "
+        'WHERE id = ?',
+        [lastRead, book.id],
       );
-      await shelf.addToCollection(
-        id,
-        await filesOf([await card('C'), await card('B'), await card('D')]),
-      );
-      expect(await cards(id), ['B:epub', 'A:epub', 'C:epub', 'D:epub']);
-      // A sort is a view; the saved order stays.
-      expect(await cards(id, sort: LibrarySort.title), [
-        'A:epub',
-        'B:epub',
-        'C:epub',
-        'D:epub',
-      ]);
-      expect(await cards(id), ['B:epub', 'A:epub', 'C:epub', 'D:epub']);
-      final page = await shown(id);
-      expect(page.bookCount, 4);
-      final summary = (await shelf.collections(sourceLocations: [])).single;
-      expect(summary.bookCount, 4);
-      expect(
-        [for (final e in summary.covers) e.displayFile.title],
-        ['B', 'A', 'C'],
-      );
-    },
-  );
+    }
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [
+        for (final b in [mid, zoe, echo, anna]) await keyOf(b),
+      ],
+    );
+    final other = await shelf.createCollection(
+      'Other',
+      files: [await keyOf(zoe), await keyOf(anna)],
+    );
+    final snapshot = await snap(id);
+    Future<List<String>> titles([CollectionSort? sort]) async {
+      if (sort != null) await shelf.sortCollection(id, sort);
+      return [for (final e in (await shown(id)).editions) e.displayFile.title];
+    }
+
+    // Title ignores case.
+    expect(await titles(), ['anna', 'Echo', 'Mid', 'Zoe']);
+    expect(
+      await titles(const CollectionSort(LibrarySort.title, descending: true)),
+      ['Zoe', 'Mid', 'Echo', 'anna'],
+    );
+    // Ties on author go by title, ascending either way; no author is last
+    // either way.
+    expect(await titles(const CollectionSort(LibrarySort.author)), [
+      'Echo',
+      'Zoe',
+      'anna',
+      'Mid',
+    ]);
+    expect(
+      await titles(const CollectionSort(LibrarySort.author, descending: true)),
+      ['anna', 'Echo', 'Zoe', 'Mid'],
+    );
+    // Recent is when a book was last read, or added where it never was;
+    // ties go by title, ascending either way.
+    expect(
+      await titles(const CollectionSort(LibrarySort.recent, descending: true)),
+      ['Echo', 'Zoe', 'anna', 'Mid'],
+    );
+    expect(await titles(const CollectionSort(LibrarySort.recent)), [
+      'Mid',
+      'anna',
+      'Echo',
+      'Zoe',
+    ]);
+    // The sort is the collection's own: kept, named by its page and shown
+    // by its summary and its covers, and no change to its membership.
+    expect(await snap(id), snapshot);
+    expect(
+      (await shown(id)).collectionSort,
+      const CollectionSort(LibrarySort.recent),
+    );
+    final summaries = {
+      for (final c in await shelf.collections(sourceLocations: [])) c.id: c,
+    };
+    expect(summaries[id]!.sort, const CollectionSort(LibrarySort.recent));
+    expect(
+      [for (final e in summaries[id]!.covers) e.displayFile.title],
+      ['Mid', 'anna', 'Echo'],
+    );
+    expect(summaries[other]!.sort, CollectionSort.initial);
+    expect(
+      [for (final e in summaries[other]!.covers) e.displayFile.title],
+      ['anna', 'Zoe'],
+    );
+    expect(
+      (await shelf.collection(id, sourceLocations: []))!.sort,
+      const CollectionSort(LibrarySort.recent),
+    );
+    await expectLater(
+      shelf.sortCollection('collection:gone', CollectionSort.initial),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.notFound,
+        ),
+      ),
+    );
+  });
 
   test('a card read from its collection holds only its member files, and '
       'one collection is read by id for its page', () async {
@@ -247,8 +340,8 @@ void main() {
     },
   );
 
-  test('a collapsed card takes its earliest place and removes all its '
-      'members', () async {
+  test('a collapsed card shows its members as one and removes all of '
+      'them', () async {
     final x = await book('X');
     final pair = await book('Pair');
     final y = await book('Y');
@@ -265,17 +358,26 @@ void main() {
       'Other',
       files: [await keyOf(pdf)],
     );
-    expect(await cards(id), ['X:epub', 'Pair:epub', 'Y:epub', 'Pair:pdf']);
-    // Collapsing alone changes no order: the card stands at its earliest
-    // member, and separating gives each file its own place back.
+    // The two Pair cards tie on title.
+    expect((await cards(id))..sort(), [
+      'Pair:epub',
+      'Pair:pdf',
+      'X:epub',
+      'Y:epub',
+    ]);
     final pdfCard = (await all())
         .singleWhere((e) => e.files.single.format == BookFormat.pdf)
         .id;
     await shelf.group(pdfCard, epubCard, sources: []);
     final grouped = await card('Pair');
-    expect(await cards(id), ['X:epub', 'Pair:epub+pdf', 'Y:epub']);
+    expect(await cards(id), ['Pair:epub+pdf', 'X:epub', 'Y:epub']);
     await shelf.separate(grouped, await keyOf(pdf));
-    expect(await cards(id), ['X:epub', 'Pair:epub', 'Y:epub', 'Pair:pdf']);
+    expect((await cards(id))..sort(), [
+      'Pair:epub',
+      'Pair:pdf',
+      'X:epub',
+      'Y:epub',
+    ]);
     await shelf.group(
       (await all())
           .singleWhere((e) => e.files.single.format == BookFormat.pdf)
@@ -311,7 +413,7 @@ void main() {
     );
     await t.library.remove(gone.id);
     expect(await cards(id), ['Kept:epub']);
-    // The same bytes come back under another path: the place is kept.
+    // The same bytes come back under another path: a member again.
     await book('Gone again', hash: gone.contentHash);
     expect(await cards(id), ['Gone again:epub', 'Kept:epub']);
     // Changed bytes with the same title are a new book.
@@ -484,8 +586,8 @@ void main() {
     );
   });
 
-  test('a collection lists every card past one page, in the reader\'s '
-      'order and with only its member files, as its filter shows it', () async {
+  test('a collection lists every card past one page, in its sort and with '
+      'only its member files, as its filter shows it', () async {
     final pair = await book('Pair');
     await book('Pair', format: 'pdf');
     final many = [
@@ -494,7 +596,11 @@ void main() {
     ];
     final id = await shelf.createCollection(
       'Many',
-      files: [for (final b in many.reversed) await keyOf(b), await keyOf(pair)],
+      files: [await keyOf(pair), for (final b in many) await keyOf(b)],
+    );
+    await shelf.sortCollection(
+      id,
+      const CollectionSort(LibrarySort.title, descending: true),
     );
     final editions = (await shelf.page(
       sourceLocations: [],
@@ -506,8 +612,8 @@ void main() {
     expect(
       [for (final id in listed.books.keys) title(id)],
       [
-        for (var i = 54; i >= 0; i--) 'Book ${i.toString().padLeft(2, '0')}',
         'Pair',
+        for (var i = 54; i >= 0; i--) 'Book ${i.toString().padLeft(2, '0')}',
       ],
     );
     // The card stands for the EPUB and its PDF; only the EPUB is a member.
@@ -581,7 +687,7 @@ void main() {
       ),
       conflict,
     );
-    expect(await cards(id), ['Pair:epub+pdf', 'Other:epub']);
+    expect(await cards(id), ['Other:epub', 'Pair:epub+pdf']);
     // A removal names a new state too.
     final current = await snap(id);
     await shelf.removeFromCollection(
@@ -610,18 +716,15 @@ void main() {
     final first = await shelf.collectionPage(id, sourceLocations: [], limit: 1);
     expect(first.editions.single.displayFile.title, 'Middle');
     expect(first.hasMore, isTrue);
-    expect(await t.count('collection_file_keys'), 0);
     Future<List<String>> titles({
       BookFormat? format,
       String query = '',
-      LibrarySort? sort,
     }) async => [
       for (final e in (await shelf.collectionPage(
         id,
         sourceLocations: [],
         format: format,
         query: query,
-        sort: sort,
       )).editions)
         e.displayFile.title,
     ];
@@ -632,7 +735,25 @@ void main() {
     expect(await titles(query: 'zebra'), ['Zebra']);
     expect(await titles(query: 'PDF Only Series'), isEmpty);
     expect(await titles(query: 'Member Series'), ['Zebra']);
-    expect(await titles(sort: LibrarySort.title), ['Middle', 'Zebra']);
+    await shelf.sortCollection(
+      id,
+      const CollectionSort(LibrarySort.title, descending: true),
+    );
+    expect(await titles(), ['Zebra', 'Middle']);
+    // The Collections list reads every collection's covers at once, each by
+    // its own member files and in its own sort.
+    final other = await shelf.createCollection(
+      'Other',
+      files: [await keyOf(pdf), await keyOf(m)],
+    );
+    final covers = {
+      for (final c in await shelf.collections(sourceLocations: []))
+        c.id: [for (final e in c.covers) e.displayFile.title],
+    };
+    expect(covers, {
+      id: ['Zebra', 'Middle'],
+      other: ['Aardvark', 'Middle'],
+    });
   });
 
   test('a verified source hidden after removal keeps its membership '
@@ -712,7 +833,6 @@ void main() {
         for (final e in (await editions.collectionPage(
           id,
           sourceLocations: ['drive'],
-          sort: LibrarySort.title,
         )).editions)
           e.displayFile.title,
       ],
@@ -721,7 +841,7 @@ void main() {
   });
 
   test(
-    'schema 33 to 34 keeps collections, per-file evidence and manual zoom',
+    'schema 33 upgrades keep collections, per-file evidence and zoom',
     () async {
       final directory = tempDataDirectory();
       final path = '${directory.path}/library.sqlite3';
@@ -791,14 +911,17 @@ void main() {
         'Kept',
         files: ['hash:${'2'.padLeft(64, '0')}', 'hash:${'1'.padLeft(64, '0')}'],
       );
+      // Schema 35 adds each collection's sort beside what it had.
+      const keptRows = {
+        'books': 'SELECT * FROM books',
+        'collections': '''SELECT id, name, name_key, search_name, created_at,
+          revision FROM collections''',
+        'collection_members': 'SELECT * FROM collection_members',
+        'reading_state': 'SELECT * FROM reading_state',
+      };
       final kept = {
-        for (final table in [
-          'books',
-          'collections',
-          'collection_members',
-          'reading_state',
-        ])
-          table: await selectSql(old, 'SELECT * FROM $table', []),
+        for (final MapEntry(key: table, value: sql) in keptRows.entries)
+          table: await selectSql(old, sql, []),
       };
       final columns = await selectSql(
         old,
@@ -817,7 +940,7 @@ void main() {
       await old.close();
       final upgraded = await Store.open(path);
       addTearDown(upgraded.close);
-      expect(upgraded.schemaVersion, 34);
+      expect(upgraded.schemaVersion, schemaMigrations.last.version);
       final afterShelf = LibraryEditions(upgraded);
       await afterShelf.page(sourceLocations: [], groupSeries: true);
       expect(
@@ -825,13 +948,14 @@ void main() {
           id,
           sourceLocations: [],
         )).editions.map((e) => e.displayFile.title),
-        ['Book 2', 'Book 1'],
+        ['Book 1', 'Book 2'],
       );
-      for (final table in kept.keys) {
-        expect(
-          await selectSql(upgraded, 'SELECT * FROM $table', []),
-          kept[table],
-        );
+      expect(
+        (await afterShelf.collection(id, sourceLocations: []))!.sort,
+        CollectionSort.initial,
+      );
+      for (final MapEntry(key: table, value: sql) in keptRows.entries) {
+        expect(await selectSql(upgraded, sql, []), kept[table]);
       }
       for (var i = 0; i < bookIds.length; i++) {
         expect(await ReadingState(upgraded).load(bookIds[i]), positions[i]);
@@ -864,7 +988,7 @@ void main() {
           id,
           sourceLocations: [],
         )).editions.map((e) => e.displayFile.title),
-        ['Book 2', 'Book 1'],
+        ['Book 1', 'Book 2'],
       );
     },
   );

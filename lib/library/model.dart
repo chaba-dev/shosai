@@ -216,7 +216,7 @@ final class LibraryModel {
   /// The books whose covers [collections]' cards show, by book id.
   final Map<int, FlutterLibraryBook> collectionBooks;
 
-  /// The open collection, whose books the shelf lists in its order;
+  /// The open collection, whose books the shelf lists in its sort;
   /// null outside one.
   final CollectionSummary? activeCollection;
 

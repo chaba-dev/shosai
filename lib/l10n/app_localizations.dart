@@ -243,6 +243,36 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 book} other{{count} books}}'**
   String libraryCollectionBookCount(int count);
 
+  /// Names the control beside a collection's sort that sorts ascending or descending.
+  ///
+  /// In en, this message translates to:
+  /// **'Direction'**
+  String get libraryCollectionSortDirection;
+
+  /// A collection sorted by title or author, ascending.
+  ///
+  /// In en, this message translates to:
+  /// **'A to Z'**
+  String get libraryCollectionSortAToZ;
+
+  /// A collection sorted by title or author, descending.
+  ///
+  /// In en, this message translates to:
+  /// **'Z to A'**
+  String get libraryCollectionSortZToA;
+
+  /// A collection sorted by Recent, ascending: the book read or added longest ago first.
+  ///
+  /// In en, this message translates to:
+  /// **'Oldest first'**
+  String get libraryCollectionSortOldestFirst;
+
+  /// A collection sorted by Recent, descending: the book read or added most recently first.
+  ///
+  /// In en, this message translates to:
+  /// **'Newest first'**
+  String get libraryCollectionSortNewestFirst;
+
   /// No description provided for @libraryCollectionActions.
   ///
   /// In en, this message translates to:

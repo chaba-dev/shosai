@@ -102,6 +102,21 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get libraryCollectionSortDirection => '並び順';
+
+  @override
+  String get libraryCollectionSortAToZ => '昇順';
+
+  @override
+  String get libraryCollectionSortZToA => '降順';
+
+  @override
+  String get libraryCollectionSortOldestFirst => '古い順';
+
+  @override
+  String get libraryCollectionSortNewestFirst => '新しい順';
+
+  @override
   String get libraryCollectionActions => 'コレクションの操作';
 
   @override
