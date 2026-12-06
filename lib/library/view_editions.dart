@@ -18,6 +18,7 @@ class _EditionCard extends StatelessWidget {
     this.onLongPress,
     this.selected,
     this.dimmed = false,
+    this.onCollect,
   });
   final BookEdition edition;
   final FlutterLibraryBook? book;
@@ -42,6 +43,9 @@ class _EditionCard extends StatelessWidget {
 
   /// A series card in select mode, which cannot be chosen.
   final bool dimmed;
+
+  /// A series card's **Add to collection…**; null leaves its menu out.
+  final VoidCallback? onCollect;
 
   @override
   Widget build(BuildContext context) {
@@ -219,6 +223,16 @@ class _EditionCard extends StatelessWidget {
             top: shelf.columnWidth * 1.5 - 8 - _SelectionMark.size,
             child: IgnorePointer(child: _SelectionMark(selected: selected)),
           )
+        else if (series != null && onCollect != null)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: _BookActionsMenu(
+              key: ValueKey('series-actions-${series.id}'),
+              onAddToCollection: onCollect,
+              centred: true,
+            ),
+          )
         else if (series == null)
           Positioned(
             top: 0,
@@ -249,6 +263,9 @@ class LibraryQuickPicker extends StatelessWidget {
     this.format,
     this.inSeries = false,
     this.series,
+    this.inCollection = false,
+    this.canMoveEarlier = false,
+    this.canMoveLater = false,
   });
   final BookEdition edition;
   final FlutterBookFormat? format;
@@ -258,6 +275,12 @@ class LibraryQuickPicker extends StatelessWidget {
 
   /// The edition is a chapter of the open series: it can be removed from it.
   final bool inSeries;
+
+  /// The edition is a card of the open collection: it can be removed from
+  /// it, and moved where [canMoveEarlier] or [canMoveLater] allow.
+  final bool inCollection;
+  final bool canMoveEarlier;
+  final bool canMoveLater;
 
   @override
   Widget build(BuildContext context) {
@@ -494,6 +517,45 @@ class LibraryQuickPicker extends StatelessWidget {
                   ),
                   child: Text(l10n.librarySeriesRemove),
                 ),
+              ShadButton.ghost(
+                key: const ValueKey('edition-add-to-collection'),
+                onPressed: () => Navigator.pop(
+                  context,
+                  const EditionChoice(EditionAction.addToCollection),
+                ),
+                child: Text(l10n.libraryCollectionAddEllipsis),
+              ),
+              if (inCollection) ...[
+                // Reordering without drag (RFD 24).
+                if (canMoveEarlier)
+                  ShadButton.ghost(
+                    key: const ValueKey('edition-move-earlier'),
+                    leading: const Icon(LucideIcons.arrowUp, size: 16),
+                    onPressed: () => Navigator.pop(
+                      context,
+                      const EditionChoice(EditionAction.moveEarlier),
+                    ),
+                    child: Text(l10n.libraryCollectionMoveEarlier),
+                  ),
+                if (canMoveLater)
+                  ShadButton.ghost(
+                    key: const ValueKey('edition-move-later'),
+                    leading: const Icon(LucideIcons.arrowDown, size: 16),
+                    onPressed: () => Navigator.pop(
+                      context,
+                      const EditionChoice(EditionAction.moveLater),
+                    ),
+                    child: Text(l10n.libraryCollectionMoveLater),
+                  ),
+                ShadButton.ghost(
+                  key: const ValueKey('edition-remove-from-collection'),
+                  onPressed: () => Navigator.pop(
+                    context,
+                    const EditionChoice(EditionAction.removeFromCollection),
+                  ),
+                  child: Text(l10n.libraryCollectionRemoveBook),
+                ),
+              ],
             ],
           ),
         ),

@@ -854,12 +854,14 @@ final class LibraryLocations {
     return withheld;
   }
 
-  /// Read the files of [location] that have neither a provider digest nor a
-  /// revision, so series decisions and collections name their bytes: [keys]
-  /// while the reader chooses them, else those such decisions or
-  /// collections already name, whose
-  /// digest each scan forgets. A file that cannot be read, or changes while
-  /// read, stays unidentified. Stops with [LocationFailure.revoked] once
+  /// Read the files of [location] whose content is still unidentified, so
+  /// series decisions and collections name their bytes: [keys] while the
+  /// reader chooses them, those with a revision too, since a collection
+  /// holds only content; else those with neither a provider digest nor a
+  /// revision that such decisions or collections already name, whose digest
+  /// each scan forgets. A file read at a revision keeps its digest while the
+  /// revision stands. A file that cannot be read, or changes while read,
+  /// stays unidentified. Stops with [LocationFailure.revoked] once
   /// [generation] is stale.
   Future<void> readSeriesDigests(
     LibraryLocation location,
@@ -887,13 +889,17 @@ final class LibraryLocations {
         seriesListingScans(db, id),
         [
           for (final row in db.select(
-            '''SELECT locator_key, size FROM library_source_files
-          WHERE location_id = ?1 AND revision IS NULL AND content_hash IS NULL
-            AND locator_key IN (${chosen == null ? 'SELECT locator_key FROM series_read_sources WHERE location_id = ?1' : 'SELECT value FROM json_each(?2)'})
+            '''SELECT locator_key, size, revision FROM library_source_files
+          WHERE location_id = ?1 AND content_hash IS NULL
+            AND ${chosen == null ? 'revision IS NULL AND locator_key IN (SELECT locator_key FROM series_read_sources WHERE location_id = ?1)' : 'locator_key IN (SELECT value FROM json_each(?2))'}
           ORDER BY locator_key''',
             [id, ?chosen],
           ))
-            (key: row.columnAt(0) as String, size: row.columnAt(1) as int?),
+            (
+              key: row.columnAt(0) as String,
+              size: row.columnAt(1) as int?,
+              revision: row.columnAt(2) as String?,
+            ),
         ],
       );
     });
@@ -906,7 +912,7 @@ final class LibraryLocations {
           file.key,
           cancellation: cancellation,
         )).withKnownSize();
-        if (current.revision != null ||
+        if (current.revision != file.revision ||
             (file.size != null && current.size != file.size)) {
           hash = null;
         }
@@ -928,10 +934,19 @@ final class LibraryLocations {
         db.execute(
           '''UPDATE library_source_files SET content_hash = ?
           WHERE location_id = ? AND locator_key = ? AND size IS ?
-            AND revision IS NULL AND content_hash IS NULL''',
-          [digest, id, file.key, file.size],
+            AND revision IS ? AND content_hash IS NULL''',
+          [digest, id, file.key, file.size, file.revision],
         );
         if (db.updatedRows > 0) {
+          // Decisions that named the file by its revision now name it by
+          // its content.
+          adoptSeriesDigest(
+            db,
+            (locationId: id, key: file.key),
+            file.size,
+            file.revision,
+            digest,
+          );
           db.execute(
             'UPDATE edition_page_state SET generation = generation + 1',
           );

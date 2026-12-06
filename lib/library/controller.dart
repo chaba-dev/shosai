@@ -21,6 +21,9 @@ import 'package:shosai_core/shosai_core.dart'
         CollectionSummary,
         LibraryCollections,
         collectionNameTakenMessage,
+        collectionChangedMessage,
+        collectionUnreadMessage,
+        sourceEditionLocator,
         seriesCandidateLimit,
         LibraryEditions,
         CoreErrorKind,
@@ -66,6 +69,7 @@ class LibraryController implements Listenable {
     this._nameSeries,
     this._nameCollection,
     this._confirmCollectionDeletion,
+    this._pickCollection,
     this._manageConnections,
     this._confirmAdult = _declineAdult,
     this._retryProviderCleanup = _ignoreProviderCleanupRetry,
@@ -109,6 +113,7 @@ class LibraryController implements Listenable {
   final LibrarySeriesNamer? _nameSeries;
   final LibraryCollectionNamer? _nameCollection;
   final LibraryCollectionDeleteConfirmer? _confirmCollectionDeletion;
+  final LibraryCollectionPicker? _pickCollection;
   final LibraryConnectionsManager? _manageConnections;
   final LibraryProviderCleanupRetrier _retryProviderCleanup;
   final LibraryImportAdapterCanceller _cancelImportAdapter;
@@ -472,6 +477,65 @@ class LibraryController implements Listenable {
         );
       case LibraryCollectionDeleteRequested(:final collection):
         _deleteCollection(collection);
+      case LibraryCollectionAddRequested(:final editionIds, :final files)
+          when editionIds != null:
+        _addToCollection(
+          LibraryCollectionAddRequested(editionIds, files ?? const {}),
+        );
+      case LibraryCollectionAddRequested():
+        // The selection as it is now, naming the files each book showed when
+        // it was chosen; choosing again while the add prepares changes
+        // nothing about it. Only its order is read, as the shelf shows it.
+        final selection = _model.selection?.toList() ?? const <String>[];
+        if (selection.isEmpty) break;
+        final files = _shownFiles(selection);
+        final order = _shelfOrder(selection);
+        _addToCollection(
+          message,
+          books: (editions, locations) async =>
+              (ids: await order(editions, locations), files: files),
+        );
+      case LibraryCollectSeriesRequested(:final series):
+        _addToCollection(
+          message,
+          books: (editions, locations) async {
+            final files = await editions.shelfBooks(
+              sourceLocations: locations,
+              seriesId: series.id,
+              hideAdult: await (_bridge as LibraryEditionsHost)
+                  .hideAdultBooks(),
+            );
+            return (ids: files.keys.toList(), files: files);
+          },
+        );
+      case LibraryCollectionRemoveRequested(:final editionId, :final shown):
+        _changeCollection(
+          message,
+          shown,
+          (editions, locations) => editions.removeFromCollection(
+            shown.collection,
+            [editionId],
+            snapshot: shown.snapshot,
+            sourceLocations: locations,
+          ),
+        );
+      case LibraryCollectionMoveRequested(
+        :final editionId,
+        :final shown,
+        :final move,
+      ):
+        _changeCollection(
+          message,
+          shown,
+          (editions, locations) => editions.moveInCollection(
+            shown.collection,
+            editionId,
+            before: move.before,
+            after: move.after,
+            snapshot: shown.snapshot,
+            sourceLocations: locations,
+          ),
+        );
       case _LibraryCollectionDecisionFinished(:final decision, :final error):
         if (!_ownsAdapter(message.revision)) {
           dispatch(const _LibraryEffectFinished());
@@ -485,6 +549,20 @@ class LibraryController implements Listenable {
                 : LibraryFailure.collection,
           ),
         );
+        // Adding the chosen books ends select mode, as a series decision
+        // about them does.
+        if (error == null &&
+            decision is LibraryCollectionAddRequested &&
+            _model.selection != null) {
+          _chosenFiles.clear();
+          _emit(
+            _model.copyWith(
+              selection: null,
+              selectionAnchor: null,
+              selectingThrough: false,
+            ),
+          );
+        }
         // A deleted collection's open page returns to Collections.
         if (decision case LibraryCollectionDeleteRequested(:final collection)
             when error == null &&
@@ -2209,27 +2287,16 @@ class LibraryController implements Listenable {
     unawaited(() async {
       String? error;
       try {
-        var name = current;
-        String? refusal;
-        while (true) {
-          final named = _ownsAdapter(revision)
-              ? await nameCollection(name, creating: creating, refusal: refusal)
-              : null;
-          if (named == null || !_ownsAdapter(revision)) {
-            dispatch(const _LibraryEffectFinished());
-            return;
-          }
-          name = named;
-          try {
-            await decide(editions, named);
-            break;
-          } on CoreException catch (failure) {
-            if (failure.kind != CoreErrorKind.conflict ||
-                failure.message != collectionNameTakenMessage) {
-              rethrow;
-            }
-            refusal = _localizations().libraryCollectionNameTaken;
-          }
+        final named = await _nameUntilFree(
+          nameCollection,
+          revision,
+          current,
+          creating: creating,
+          (name) => decide(editions, name),
+        );
+        if (!named) {
+          dispatch(const _LibraryEffectFinished());
+          return;
         }
       } catch (failure) {
         error = _collectionError(failure);
@@ -2237,6 +2304,282 @@ class LibraryController implements Listenable {
       dispatch(_LibraryCollectionDecisionFinished(revision, decision, error));
     }());
   }
+
+  /// Asks for a name with [nameCollection], starting from [current], until
+  /// [decide] takes it; a name in use is asked for again, saying so. False
+  /// when the reader dismisses the dialog or a newer adapter owns the shelf.
+  Future<bool> _nameUntilFree(
+    LibraryCollectionNamer nameCollection,
+    int revision,
+    String current,
+    Future<void> Function(String name) decide, {
+    required bool creating,
+  }) async {
+    var name = current;
+    String? refusal;
+    while (true) {
+      final named = _ownsAdapter(revision)
+          ? await nameCollection(name, creating: creating, refusal: refusal)
+          : null;
+      if (named == null || !_ownsAdapter(revision)) return false;
+      name = named;
+      try {
+        await decide(named);
+        return true;
+      } on CoreException catch (failure) {
+        if (failure.kind != CoreErrorKind.conflict ||
+            failure.message != collectionNameTakenMessage) {
+          rethrow;
+        }
+        refusal = _localizations().libraryCollectionNameTaken;
+      }
+    }
+  }
+
+  /// Puts [chosen] in the order the shelf shows its books now, taken when
+  /// called: as its loaded book cards list them when every one is there,
+  /// else in the whole shelf's order, read with its query, format, series
+  /// and sort. A series card is not a book, so a book standing for one is
+  /// not counted as shown. A chosen book the shelf does not list follows,
+  /// in the order chosen.
+  Future<List<String>> Function(LibraryEditions, List<String>) _shelfOrder(
+    List<String> chosen,
+  ) {
+    final wanted = chosen.toSet();
+    final loaded = [
+      for (final edition in _model.editions ?? const <BookEdition>[])
+        if (wanted.contains(edition.id) &&
+            !_model.series.containsKey(edition.id))
+          edition.id,
+    ];
+    if (loaded.length == wanted.length) return (_, _) async => loaded;
+    final query = _model.query;
+    final format = _model.format;
+    final series = _model.activeSeries?.id;
+    final sort = LibrarySort.values.byName(_model.sort.name);
+    return (editions, sourceLocations) async {
+      final shelf = await editions.shelfBooks(
+        sourceLocations: sourceLocations,
+        query: query,
+        format: format == null ? null : BookFormat.values.byName(format.name),
+        seriesId: series,
+        sort: sort,
+        hideAdult: await (_bridge as LibraryEditionsHost).hideAdultBooks(),
+      );
+      final listed = [
+        for (final id in shelf.keys)
+          if (wanted.contains(id)) id,
+      ];
+      final found = listed.toSet();
+      return [
+        ...listed,
+        for (final id in chosen)
+          if (!found.contains(id)) id,
+      ];
+    };
+  }
+
+  /// Asks which collection to add [decision]'s books to, or for a new one's
+  /// name, then adds their files in the order given. A series card's add,
+  /// or the selection's, reads its books in order with [books] first, with
+  /// the files known for them; others are read as they are now. Files not
+  /// yet known by their content are read first, since a collection holds
+  /// only content (RFD 24); the read can be cancelled, through [canCancel],
+  /// until the books are added.
+  void _addToCollection(
+    LibraryMessage decision, {
+    Future<({List<String> ids, Map<String, SeriesFiles> files})> Function(
+      LibraryEditions editions,
+      List<String> sourceLocations,
+    )?
+    books,
+  }) {
+    final host = _bridge;
+    final pickCollection = _pickCollection;
+    final nameCollection = _nameCollection;
+    final chosen = decision is LibraryCollectionAddRequested && books == null
+        ? decision.editionIds!
+        : null;
+    // A shelf load alone does not hold the action back: the reader chose it
+    // from a menu while the shelf read again, and the reload after it reads
+    // the change.
+    if (_closing ||
+        _activeBusyEffects > _activeLoadEffects ||
+        (chosen != null && chosen.isEmpty) ||
+        pickCollection == null ||
+        nameCollection == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    final preparation = _seriesPreparation = CancellationToken();
+    void finish(LibraryMessage outcome) {
+      if (identical(_seriesPreparation, preparation)) _seriesPreparation = null;
+      dispatch(outcome);
+    }
+
+    unawaited(() async {
+      String? error;
+      try {
+        final locations = await _sourceLocations();
+        final (:ids, files: listed) = books == null
+            ? (
+                ids: chosen!,
+                files: (decision as LibraryCollectionAddRequested).files!,
+              )
+            : await books(editions, locations);
+        if (ids.isEmpty) {
+          throw const CoreException.notFound(
+            'The books are no longer in the library.',
+          );
+        }
+        final collections = await editions.collections(
+          sourceLocations: locations,
+          hideAdult: await (host as LibraryEditionsHost).hideAdultBooks(),
+        );
+        // Checked where every file the add names is already a member; a
+        // file still to read cannot be one yet, nor can a book not shown.
+        final shown = listed.values;
+        final containing =
+            listed.length < ids.length ||
+                shown.any((files) => files.unread.isNotEmpty)
+            ? const <String>{}
+            : await editions.collectionsOf([
+                for (final files in shown) ...files.keys,
+              ]);
+        final pick = !preparation.isCancelled && _ownsAdapter(revision)
+            ? await pickCollection(
+                collections,
+                containing: containing,
+                books: ids.length,
+              )
+            : null;
+        if (pick == null ||
+            preparation.isCancelled ||
+            !_ownsAdapter(revision)) {
+          finish(const _LibraryEffectFinished());
+          return;
+        }
+        // Read once, after the reader commits, whatever name they settle on.
+        List<String>? files;
+        Future<List<String>> filesNow() async => files ??=
+            await _collectionFileKeys(editions, ids, listed, preparation);
+        if (pick.id case final id?) {
+          final keys = await filesNow();
+          preparation.throwIfCancelled();
+          if (!_ownsAdapter(revision)) {
+            finish(const _LibraryEffectFinished());
+            return;
+          }
+          await editions.addToCollection(id, keys);
+        } else if (!await _nameUntilFree(
+          nameCollection,
+          revision,
+          '',
+          creating: true,
+          (name) async {
+            final keys = await filesNow();
+            preparation.throwIfCancelled();
+            if (!_ownsAdapter(revision)) throw const _Superseded();
+            await editions.createCollection(name, files: keys);
+          },
+        )) {
+          finish(const _LibraryEffectFinished());
+          return;
+        }
+      } catch (failure) {
+        // A cancelled read is neutral: no change and no error.
+        if (preparation.isCancelled || failure is _Superseded) {
+          finish(const _LibraryEffectFinished());
+          return;
+        }
+        error = switch (failure) {
+          CoreException(kind: CoreErrorKind.conflict, :final message)
+              when message == collectionUnreadMessage =>
+            _localizations().libraryCollectionUnread,
+          CoreException(kind: CoreErrorKind.conflict, :final message)
+              when message != collectionChangedMessage =>
+            _localizations().librarySeriesFilesChanged,
+          _ => _collectionError(failure),
+        };
+      }
+      finish(_LibraryCollectionDecisionFinished(revision, decision, error));
+    }());
+  }
+
+  /// The keys an add to a collection names for [editionIds], as for a series
+  /// decision; files known only by their listed revision are read through
+  /// their connection too.
+  Future<List<String>> _collectionFileKeys(
+    LibraryEditions editions,
+    List<String> editionIds,
+    Map<String, SeriesFiles> shown,
+    CancellationToken cancellation,
+  ) async {
+    final keys = await _seriesFileKeys(
+      editions,
+      editionIds,
+      shown,
+      cancellation,
+    );
+    final listed = [for (final key in keys) ?sourceEditionLocator(key)];
+    final host = _bridge;
+    if (listed.isNotEmpty && host is LibraryFoldersHost) {
+      await (host as LibraryFoldersHost).folders.readSeriesFiles(
+        listed,
+        cancellation: cancellation,
+      );
+      cancellation.throwIfCancelled();
+    }
+    return keys;
+  }
+
+  /// Records [change] to the collection [shown] names, checked against the
+  /// page that showed its cards; the collection then reloads. A change asked
+  /// for once that page is gone, or cancelled before it is written, writes
+  /// nothing.
+  void _changeCollection(
+    LibraryMessage decision,
+    CollectionShown shown,
+    Future<void> Function(LibraryEditions editions, List<String> locations)
+    change,
+  ) {
+    final host = _bridge;
+    // As for an add, a shelf load alone does not hold it back; the page it
+    // was chosen on is checked by its snapshot.
+    if (_closing ||
+        _activeBusyEffects > _activeLoadEffects ||
+        _model.activeCollection?.id != shown.collection ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    unawaited(() async {
+      String? error;
+      try {
+        final locations = await _sourceLocations();
+        if (!_ownsAdapter(revision)) {
+          dispatch(const _LibraryEffectFinished());
+          return;
+        }
+        await change(editions, locations);
+      } catch (failure) {
+        error = _collectionError(failure);
+      }
+      dispatch(_LibraryCollectionDecisionFinished(revision, decision, error));
+    }());
+  }
+
+  /// The collection page a book's menu was opened from, and where its card
+  /// can move there, as that page showed it; null outside a collection.
+  ({CollectionShown shown, CollectionMove? earlier, CollectionMove? later})?
+  get bookMenuPlace => _bookMenuPlace;
+  ({CollectionShown shown, CollectionMove? earlier, CollectionMove? later})?
+  _bookMenuPlace;
 
   /// Asks the reader to confirm, then deletes [collection].
   void _deleteCollection(CollectionSummary collection) {
@@ -2326,6 +2669,7 @@ class LibraryController implements Listenable {
     final query = _model.query;
     final format = _model.format;
     final series = _model.activeSeries?.id;
+    final sort = _model.sort;
     unawaited(() async {
       var books = const <String, SeriesFiles>{};
       String? error;
@@ -2339,6 +2683,7 @@ class LibraryController implements Listenable {
           query: query,
           format: format == null ? null : BookFormat.values.byName(format.name),
           seriesId: series,
+          sort: LibrarySort.values.byName(sort.name),
           hideAdult: hideAdult,
         );
       } catch (failure) {
@@ -2447,8 +2792,9 @@ class LibraryController implements Listenable {
 
   /// Records the files the shelf shows for [ids], as the reader chooses them.
   void _choose(List<String> ids) {
+    final chosen = ids.toSet();
     for (final edition in _model.editions ?? const <BookEdition>[]) {
-      if (ids.contains(edition.id)) {
+      if (chosen.contains(edition.id)) {
         _chosenFiles[edition.id] = seriesFilesOf(edition, _listings);
       }
     }
@@ -2485,23 +2831,33 @@ class LibraryController implements Listenable {
         ),
     };
     cancellation.throwIfCancelled();
-    final keys = <String>{for (final f in files.values) ...f.keys};
-    final unread = [for (final f in files.values) ...f.unread];
+    // In the order of [editionIds], which a collection keeps.
+    final chosen = [for (final id in editionIds) ?files[id]];
+    final unread = [for (final f in chosen) ...f.unread];
+    var read = const <String>[];
     if (unread.isNotEmpty) {
       final host = _bridge;
       if (host is LibraryFoldersHost) {
-        await (host as LibraryFoldersHost).folders.readSeriesFiles(
-          unread,
-          cancellation: cancellation,
-        );
+        await (host as LibraryFoldersHost).folders.readSeriesFiles([
+          for (final file in unread)
+            (locationId: file.locationId, key: file.key),
+        ], cancellation: cancellation);
       }
       cancellation.throwIfCancelled();
-      final read = await editions.resolveUnread(unread);
-      if (read.unread case [final first, ...]) {
+      final resolved = await editions.resolveUnread(unread);
+      if (resolved.unread case [final first, ...]) {
         throw SeriesFileUnreadable(first.name);
       }
-      keys.addAll(read.keys);
+      // Each file read, in the order asked for.
+      read = resolved.keys;
     }
+    var next = 0;
+    final keys = <String>{
+      for (final f in chosen) ...[
+        ...f.keys,
+        for (final _ in f.unread) read[next++],
+      ],
+    };
     if (keys.isEmpty) {
       throw const CoreException.notFound(
         'The books are no longer in the library.',
@@ -2761,6 +3117,19 @@ class LibraryController implements Listenable {
       return;
     }
     if (_model.scanReadEnabled) _discoveryCancellation?.cancel();
+    // Changes to the card from its menu are checked against the page that
+    // opened it, not one loaded while the menu is open.
+    final snapshot = _editionSnapshot;
+    final place = _bookMenuPlace =
+        collection != null &&
+            collection == _model.activeCollection?.id &&
+            snapshot != null
+        ? (
+            shown: (collection: collection, snapshot: snapshot),
+            earlier: _model.collectionMove(requested.id, later: false),
+            later: _model.collectionMove(requested.id, later: true),
+          )
+        : null;
     final visible = !_editionsStale && _model.loadError == null
         ? _model.editions
               ?.where((edition) => edition.id == requested.id)
@@ -2986,6 +3355,26 @@ class LibraryController implements Listenable {
             );
           case EditionAction.openSeries:
             if (series != null) next = LibrarySeriesSelected(series);
+          case EditionAction.addToCollection:
+            next = LibraryCollectionAddRequested(
+              [edition.id],
+              {edition.id: seriesFilesOf(edition, listings)},
+            );
+          case EditionAction.removeFromCollection:
+            if (place != null) {
+              next = LibraryCollectionRemoveRequested(edition.id, place.shown);
+            }
+          case EditionAction.moveEarlier || EditionAction.moveLater:
+            final move = choice.action == EditionAction.moveLater
+                ? place?.later
+                : place?.earlier;
+            if (place != null && move != null) {
+              next = LibraryCollectionMoveRequested(
+                edition.id,
+                place.shown,
+                move,
+              );
+            }
         }
       } catch (failure) {
         if (_ownsAdapter(revision) && !cancellation.isCancelled) {
@@ -3335,3 +3724,8 @@ List<SeriesCandidate> _stableCandidates(
 
 /// The open collection is gone: its load reports it as missing.
 const _collectionNotFound = CoreException.notFound('Collection not found.');
+
+/// A collection change whose adapter a newer one replaced: it writes nothing.
+final class _Superseded implements Exception {
+  const _Superseded();
+}

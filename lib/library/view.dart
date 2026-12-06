@@ -237,6 +237,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         format: format,
         inSeries: controller.model.activeSeries != null,
         series: series,
+        inCollection: controller.bookMenuPlace != null,
+        canMoveEarlier: controller.bookMenuPlace?.earlier != null,
+        canMoveLater: controller.bookMenuPlace?.later != null,
       ),
     ),
     pickSeries: (request) => _showOwnedDialog<SeriesPick>(
@@ -251,6 +254,14 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             current: current,
             creating: creating,
             refusal: refusal,
+          ),
+        ),
+    pickCollection: (collections, {required containing, required books}) =>
+        _showOwnedDialog<CollectionPick>(
+          (context) => _CollectionPicker(
+            collections: collections,
+            containing: containing,
+            books: books,
           ),
         ),
     confirmCollectionDeletion: (name) async =>
@@ -1969,6 +1980,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                     openEdition: (edition, choose) => controller.dispatch(
                       LibraryEditionOpened(edition, choose: choose),
                     ),
+                    collectSeries: _sessionBridge is LibraryEditionsHost
+                        ? (series) => controller.dispatch(
+                            LibraryCollectSeriesRequested(series),
+                          )
+                        : null,
                     openSeries: (series) =>
                         controller.dispatch(LibrarySeriesSelected(series)),
                     acceptSeries: (candidate) => controller.dispatch(

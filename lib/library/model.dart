@@ -18,6 +18,22 @@ typedef LibraryCollectionNamer = Future<String?> Function(
   String? refusal,
 });
 
+/// Where a card moves in its collection: just [before] one card or just
+/// [after] another; exactly one is set.
+typedef CollectionMove = ({String? before, String? after});
+
+/// What the reader picked in the collection picker: a collection's [id], or
+/// null for a new one they will name.
+typedef CollectionPick = ({String? id});
+
+/// Asks which collection to add [books] books to, from [collections] by
+/// name, with those in [containing] checked; null when the reader cancels.
+typedef LibraryCollectionPicker = Future<CollectionPick?> Function(
+  List<CollectionSummary> collections, {
+  required Set<String> containing,
+  required int books,
+});
+
 /// Asks the reader to confirm deleting the collection named [name].
 typedef LibraryCollectionDeleteConfirmer = Future<bool> Function(String name);
 
@@ -213,6 +229,22 @@ final class LibraryModel {
       view == FlutterLibraryView.collections &&
       activeCollection == null &&
       activeSeries == null;
+
+  /// Where moving the card [editionId] one place [later], or earlier, puts
+  /// it in the open collection: just before the card shown before it, or
+  /// just after the card shown after it, so cards a filter hides keep their
+  /// place. Null when it is the first or last card shown.
+  CollectionMove? collectionMove(String editionId, {required bool later}) {
+    final cards = editions;
+    if (activeCollection == null || cards == null) return null;
+    final at = cards.indexWhere((edition) => edition.id == editionId);
+    if (at < 0) return null;
+    if (!later) return at == 0 ? null : (before: cards[at - 1].id, after: null);
+    return at + 1 < cards.length
+        ? (before: null, after: cards[at + 1].id)
+        : null;
+  }
+
   int get shelfLength => editions?.length ?? books.length;
   final Map<int, Uint8List> covers;
 

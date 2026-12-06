@@ -58,6 +58,42 @@ class AppLocalizationsJa extends AppLocalizations {
   String get libraryCollectionsNoMatchesBody => '検索に一致するコレクション名はありません。';
 
   @override
+  String get libraryCollectionAddEllipsis => 'コレクションに追加…';
+
+  @override
+  String libraryCollectionPickerTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count冊をコレクションに追加',
+      one: 'コレクションに追加',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get libraryCollectionPickerHint => '本は末尾に追加されます。すでに入っている本は、その位置のままです。';
+
+  @override
+  String get libraryCollectionPickerNew => '新しいコレクション…';
+
+  @override
+  String get libraryCollectionPickerIn => 'このコレクションに入っています';
+
+  @override
+  String get libraryCollectionRemoveBook => 'コレクションから外す';
+
+  @override
+  String get libraryCollectionMoveEarlier => '前へ移動';
+
+  @override
+  String get libraryCollectionMoveLater => '後ろへ移動';
+
+  @override
+  String get libraryCollectionUnread =>
+      '本を読み取れず、識別できませんでした。接続を確認してから、もう一度お試しください。';
+
+  @override
   String get libraryCollectionNew => '新しいコレクション';
 
   @override
@@ -187,6 +223,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get librarySelectThrough => 'ここまで選択…';
+
+  @override
+  String get librarySelectionCollect => 'コレクション';
 
   @override
   String get librarySelectionRemove => '外す';

@@ -42,7 +42,8 @@ class _SelectionMark extends StatelessWidget {
 }
 
 /// The section head in select mode: **Cancel**, the count (or, after Select
-/// through…, what to tap next) and **Select all**.
+/// through…, what to tap next) and **Select all**. On a phone, whose capsule
+/// has no room for it, the head also adds the chosen books to a collection.
 class _SelectionHeader extends StatelessWidget {
   const _SelectionHeader({required this.model, required this.select});
 
@@ -95,14 +96,33 @@ class _SelectionHeader extends StatelessWidget {
               : () => select(const LibrarySelectAllRequested()),
           child: Text(l10n.librarySelectAll, style: action),
         ),
+        if (ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+            ShellLayout.phone)
+          Tooltip(
+            message: l10n.libraryCollectionAddEllipsis,
+            child: ShadIconButton.ghost(
+              key: const ValueKey('library-selection-collect'),
+              width: height,
+              height: height,
+              icon: Icon(
+                LucideIcons.libraryBig,
+                size: 18,
+                semanticLabel: l10n.libraryCollectionAddEllipsis,
+              ),
+              onPressed: model.busy || (model.selection?.isEmpty ?? true)
+                  ? null
+                  : () => select(const LibraryCollectionAddRequested()),
+            ),
+          ),
       ],
     );
   }
 }
 
 /// The select-mode capsule (`inverse`, `shadow-menu`): the count, **Select
-/// through…**, the action, and a close button. In an open series the action
-/// is **Remove from series**; elsewhere it is **Add to series**.
+/// through…**, **Collection**, the series action, and a close button. In an
+/// open series the series action is **Remove from series**; elsewhere it is
+/// **Add to series**.
 class _SelectionCapsule extends StatelessWidget {
   const _SelectionCapsule({required this.model, required this.select});
 
@@ -127,6 +147,11 @@ class _SelectionCapsule extends StatelessWidget {
       weight: FontWeight.w500,
     ).copyWith(color: foreground);
     final inSeries = model.activeSeries != null;
+    // A phone's capsule has no room for a third action: Collection sits in
+    // the select-mode head there instead.
+    final compact =
+        ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+        ShellLayout.phone;
     Widget pill({
       required Key key,
       required String label,
@@ -215,6 +240,19 @@ class _SelectionCapsule extends StatelessWidget {
                         : () => select(const LibrarySelectThroughRequested()),
                   ),
                 ),
+                // Chosen books join a collection from anywhere but a
+                // collection's own page, which has no select mode.
+                if (!compact)
+                  Flexible(
+                    child: pill(
+                      key: const ValueKey('library-selection-collect'),
+                      label: l10n.librarySelectionCollect,
+                      icon: LucideIcons.libraryBig,
+                      onTap: count == 0 || !idle
+                          ? null
+                          : () => select(const LibraryCollectionAddRequested()),
+                    ),
+                  ),
                 Flexible(
                   child: pill(
                     key: const ValueKey('library-selection-action'),
@@ -535,82 +573,89 @@ class _SeriesPickerState extends State<_SeriesPicker> {
         ...body,
       ],
     );
-    final phone =
-        ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
-        ShellLayout.phone;
-    if (!phone) {
-      return ShadDialog(
-        constraints: BoxConstraints(
-          maxWidth: 520,
-          maxHeight: MediaQuery.sizeOf(context).height * .8,
+    return _pickerSurface(context, title, content);
+  }
+}
+
+/// A picker's surface, the same shape as Add books: a bottom sheet headed
+/// [title] on phones and a dialog elsewhere.
+Widget _pickerSurface(BuildContext context, String title, Widget content) {
+  final palette = ShellPalette.of(context);
+  final phone =
+      ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+      ShellLayout.phone;
+  if (!phone) {
+    return ShadDialog(
+      constraints: BoxConstraints(
+        maxWidth: 520,
+        maxHeight: MediaQuery.sizeOf(context).height * .8,
+      ),
+      title: Text(title),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SizedBox(width: 480, child: content),
+      ),
+    );
+  }
+  return Align(
+    alignment: Alignment.bottomCenter,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .88,
+      ),
+      child: Material(
+        color: palette.chrome,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(ShosaiTokens.radiusLg),
         ),
-        title: Text(title),
-        child: Material(
-          type: MaterialType.transparency,
-          child: SizedBox(width: 480, child: content),
-        ),
-      );
-    }
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .88,
-        ),
-        child: Material(
-          color: palette.chrome,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(ShosaiTokens.radiusLg),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          // The keyboard lifts the sheet with the name field.
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            // The keyboard lifts the sheet with the name field.
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: SafeArea(
-              top: false,
-              minimum: const EdgeInsets.only(bottom: 16),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: palette.line,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+          child: SafeArea(
+            top: false,
+            minimum: const EdgeInsets.only(bottom: 16),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: palette.line,
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                    Semantics(
-                      header: true,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(
-                          title,
-                          style: shellEditorialStyle(
-                            20,
-                            24,
-                          ).copyWith(color: palette.ink),
-                        ),
+                  ),
+                  Semantics(
+                    header: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        title,
+                        style: shellEditorialStyle(
+                          20,
+                          24,
+                        ).copyWith(color: palette.ink),
                       ),
                     ),
-                    Flexible(child: content),
-                  ],
-                ),
+                  ),
+                  Flexible(child: content),
+                ],
               ),
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _SeriesPickerRow extends StatelessWidget {
@@ -627,7 +672,9 @@ class _SeriesPickerRow extends StatelessWidget {
   final Widget leading;
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
+
+  /// Null for a row that cannot be picked.
+  final VoidCallback? onTap;
   final Color? titleColor;
 
   /// A series name, which names books, is set in the editorial face.

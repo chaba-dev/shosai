@@ -431,6 +431,15 @@ String sourceEditionKey(BookLocator locator, int? size, String? revision) =>
     'source:${jsonEncode([locator.locationId, locator.key, size, revision])}';
 String contentEditionKey(String hash) => 'hash:$hash';
 
+/// The file a [sourceEditionKey] names by its listing, or null for a key
+/// that names content.
+BookLocator? sourceEditionLocator(String key) {
+  if (!key.startsWith('source:')) return null;
+  final [location, locator, ...] =
+      jsonDecode(key.substring('source:'.length)) as List;
+  return (locationId: location as String, key: locator as String);
+}
+
 /// One distinct file. Equal verified hashes have one member and many locations.
 final class EditionFile {
   const EditionFile({

@@ -177,6 +177,60 @@ abstract class AppLocalizations {
   /// **'No collection names match your search.'**
   String get libraryCollectionsNoMatchesBody;
 
+  /// No description provided for @libraryCollectionAddEllipsis.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to collection…'**
+  String get libraryCollectionAddEllipsis;
+
+  /// No description provided for @libraryCollectionPickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Add to collection} other{Add {count} books to a collection}}'**
+  String libraryCollectionPickerTitle(int count);
+
+  /// No description provided for @libraryCollectionPickerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Books go at the end. A book already in a collection keeps its place.'**
+  String get libraryCollectionPickerHint;
+
+  /// No description provided for @libraryCollectionPickerNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New collection…'**
+  String get libraryCollectionPickerNew;
+
+  /// Beside a checked collection in the collection picker: the book is in it.
+  ///
+  /// In en, this message translates to:
+  /// **'Already in this collection'**
+  String get libraryCollectionPickerIn;
+
+  /// Takes a book out of the open collection; the book stays in the library.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from collection'**
+  String get libraryCollectionRemoveBook;
+
+  /// No description provided for @libraryCollectionMoveEarlier.
+  ///
+  /// In en, this message translates to:
+  /// **'Move earlier'**
+  String get libraryCollectionMoveEarlier;
+
+  /// No description provided for @libraryCollectionMoveLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Move later'**
+  String get libraryCollectionMoveLater;
+
+  /// No description provided for @libraryCollectionUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t read these books to identify them. Check the connection, then try again.'**
+  String get libraryCollectionUnread;
+
   /// Creates a collection: the tile ending the Collections grid, the empty view's button and the naming dialog's title.
   ///
   /// In en, this message translates to:
@@ -392,6 +446,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Select through…'**
   String get librarySelectThrough;
+
+  /// Select mode: adds the chosen books to a collection the reader picks.
+  ///
+  /// In en, this message translates to:
+  /// **'Collection'**
+  String get librarySelectionCollect;
 
   /// No description provided for @librarySelectionRemove.
   ///

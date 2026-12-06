@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'dart:ui' show CheckedState, SemanticsAction;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shosai_core/shosai_core.dart' as core;
@@ -284,6 +286,261 @@ void main() {
             .length,
         4,
       );
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+  }
+
+  for (final (dark, width) in [
+    (false, 390.0),
+    (true, 390.0),
+    (false, 1280.0),
+    (true, 1280.0),
+  ]) {
+    final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets("a book's menu adds it to a collection, and a collection's "
+        'cards move and leave without drag ($suffix)', (tester) async {
+      apply(tester, dark, width);
+      late String holiday;
+      late String club;
+      await tester.runAsync(() async {
+        holiday = await shelf.createCollection(
+          'Holiday reading',
+          files: await files(['Middlemarch', 'Meditations', 'こころ']),
+        );
+        club = await shelf.createCollection('Book club');
+      });
+      Future<List<String>> titlesIn(String id) async => [
+        for (final e in (await tester.runAsync(
+          () => shelf.collectionPage(id, sourceLocations: []),
+        ))!.editions)
+          e.displayFile.title,
+      ];
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => viewOption('Collections').evaluate().isNotEmpty,
+      );
+      LibraryModel shelfModel() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> menuOf(String title) async {
+        final edition = shelfModel().editions!.singleWhere(
+          (e) => e.displayFile.title == title,
+        );
+        await tap(
+          tester,
+          find.byKey(ValueKey('edition-read-as-${edition.id}')),
+        );
+        // The menu opens once the book is read from the store.
+        await until(
+          tester,
+          () => find
+              .byKey(const ValueKey('edition-add-to-collection'))
+              .evaluate()
+              .isNotEmpty,
+        );
+      }
+
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            !shelfModel().busy &&
+            (shelfModel().editions?.length ?? 0) == 4,
+      );
+      await menuOf('Middlemarch');
+      await tap(
+        tester,
+        find.byKey(const ValueKey('edition-add-to-collection')),
+      );
+      await until(
+        tester,
+        () => find
+            .byKey(ValueKey('collection-picker-$club'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      // The collection the book is in is checked and not offered again.
+      final semantics = tester.ensureSemantics();
+      await pumpHarnessFrames(tester, frames: 2);
+      final checked = tester.getSemantics(
+        find.byKey(ValueKey('collection-picker-$holiday')),
+      );
+      expect(checked.flagsCollection.isChecked, CheckedState.isTrue);
+      expect(checked.getSemanticsData().hasAction(SemanticsAction.tap), false);
+      semantics.dispose();
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-add-picker-$suffix');
+      await tap(tester, find.byKey(ValueKey('collection-picker-$club')));
+      await until(tester, () => !shelfModel().busy);
+      for (var i = 0; i < 40; i++) {
+        if ((await titlesIn(club)).isNotEmpty) break;
+        await pumpHarnessFrames(tester, frames: 2);
+      }
+      expect(await titlesIn(club), ['Middlemarch']);
+
+      await tap(tester, viewOption('Collections'));
+      await until(
+        tester,
+        () => find.text('Holiday reading').evaluate().isNotEmpty,
+      );
+      await tap(tester, find.text('Holiday reading').first);
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            shelfModel().activeCollection?.id == holiday &&
+            !shelfModel().busy &&
+            (shelfModel().editions?.length ?? 0) == 3,
+      );
+      await menuOf('Meditations');
+      expect(find.byKey(const ValueKey('edition-move-earlier')), findsOne);
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-book-menu-$suffix');
+      await tap(tester, find.byKey(const ValueKey('edition-move-later')));
+      await until(
+        tester,
+        () =>
+            !shelfModel().busy &&
+            shelfModel().editions?.map((e) => e.displayFile.title).join(',') ==
+                'Middlemarch,こころ,Meditations',
+      );
+      expect(await titlesIn(holiday), ['Middlemarch', 'こころ', 'Meditations']);
+      // The first card cannot move earlier.
+      await menuOf('Middlemarch');
+      expect(find.byKey(const ValueKey('edition-move-earlier')), findsNothing);
+      await tap(
+        tester,
+        find.byKey(const ValueKey('edition-remove-from-collection')),
+      );
+      await until(
+        tester,
+        () => !shelfModel().busy && shelfModel().editions?.length == 2,
+      );
+      expect(await titlesIn(holiday), ['こころ', 'Meditations']);
+      // Removing from a collection keeps the book in the library.
+      expect(
+        (await tester.runAsync(() => shelf.page(sourceLocations: [])))!
+            .editions
+            .length,
+        4,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-after-remove-$suffix');
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+  }
+
+  for (final (dark, width) in [
+    (false, 390.0),
+    (true, 390.0),
+    (false, 1280.0),
+    (true, 1280.0),
+  ]) {
+    final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets('a series card and select mode add books to a collection '
+        '($suffix)', (tester) async {
+      apply(tester, dark, width);
+      late String club;
+      await tester.runAsync(() async {
+        await shelf.createSeries(
+          'Barsetshire',
+          await files(['The Warden', 'Middlemarch']),
+        );
+        club = await shelf.createCollection('Book club');
+      });
+      Future<List<String>> titlesIn(String id) async => [
+        for (final e in (await tester.runAsync(
+          () => shelf.collectionPage(id, sourceLocations: []),
+        ))!.editions)
+          e.displayFile.title,
+      ];
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => viewOption('Collections').evaluate().isNotEmpty,
+      );
+      LibraryModel shelfModel() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            !shelfModel().busy &&
+            shelfModel().series.isNotEmpty,
+      );
+      final series = shelfModel().series.values.single;
+      await tap(tester, find.byKey(ValueKey('series-actions-${series.id}')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-series-menu-$suffix');
+      await tap(tester, find.byKey(const ValueKey('card-add-to-collection')));
+      await until(
+        tester,
+        () => find
+            .byKey(ValueKey('collection-picker-$club'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.text('Add 2 books to a collection'), findsOneWidget);
+      await tap(tester, find.byKey(ValueKey('collection-picker-$club')));
+      for (var i = 0; i < 40; i++) {
+        if ((await titlesIn(club)).length == 2) break;
+        await pumpHarnessFrames(tester, frames: 2);
+      }
+      // The series page's order: a manual series by title.
+      expect(await titlesIn(club), ['Middlemarch', 'The Warden']);
+      await until(tester, () => !shelfModel().busy);
+
+      // Select mode: choose two books, then Collection.
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            !shelfModel().busy,
+      );
+      final books = [
+        for (final e in shelfModel().editions!)
+          if (!shelfModel().series.containsKey(e.id)) e,
+      ];
+      expect(books, hasLength(2));
+      await tap(tester, find.text('Select').first);
+      await until(tester, () => shelfModel().selection != null);
+      for (final book in books) {
+        await tap(tester, find.byKey(ValueKey('edition-${book.id}')));
+      }
+      await until(tester, () => shelfModel().selection?.length == 2);
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(
+        tester,
+        'collections-select-capsule-$suffix',
+      );
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-selection-collect')),
+      );
+      await until(
+        tester,
+        () => find
+            .byKey(ValueKey('collection-picker-$club'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tap(tester, find.byKey(ValueKey('collection-picker-$club')));
+      await until(
+        tester,
+        () => !shelfModel().busy && shelfModel().selection == null,
+      );
+      expect(await titlesIn(club), [
+        'Middlemarch',
+        'The Warden',
+        books.first.displayFile.title,
+        books.last.displayFile.title,
+      ]);
       expect(tester.takeException(), isNull);
       await close(tester, bridge);
     });

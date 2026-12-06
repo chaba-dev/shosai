@@ -909,11 +909,12 @@ final class LibraryFolders {
     );
   });
 
-  /// Read [files], which have neither a digest nor a revision, so series
-  /// decisions can name their bytes. A file that cannot be read stays
-  /// unread; [LibraryEditions.resolveUnread] reports which.
+  /// Read [files], whose content is still unidentified, so series decisions
+  /// and collections can name their bytes. A file that cannot be read stays
+  /// unread; [LibraryEditions.resolveUnread] reports which, and a
+  /// collection refuses it.
   Future<void> readSeriesFiles(
-    List<UnreadSeriesFile> files, {
+    List<BookLocator> files, {
     CancellationToken? cancellation,
   }) => _serial(() async {
     await _load(cancellation: cancellation);

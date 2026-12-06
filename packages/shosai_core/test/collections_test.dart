@@ -222,7 +222,9 @@ void main() {
         files: [await keyOf(epub)],
       );
       expect(await cards(id), ['Pair:epub']);
-      expect(await shelf.collectionsOf(pair, sourceLocations: []), {id});
+      // Checked only where every file it would add is already a member.
+      expect(await shelf.collectionsOf([await keyOf(epub)]), {id});
+      expect(await shelf.collectionsOf(await filesOf([pair])), isEmpty);
       // Separating shows each file's own membership again.
       await shelf.separate(pair, await keyOf(pdf));
       final editions = await all();
@@ -237,7 +239,7 @@ void main() {
           )
           .id;
       expect(await cards(id), ['Pair:epub']);
-      expect(await shelf.collectionsOf(pdfCard, sourceLocations: []), isEmpty);
+      expect(await shelf.collectionsOf([await keyOf(pdf)]), isEmpty);
       // Adding the whole card adds every file it holds then.
       await shelf.group(pdfCard, epubCard, sources: []);
       await shelf.addToCollection(id, await filesOf([await card('Pair')]));
@@ -272,6 +274,16 @@ void main() {
     await shelf.group(pdfCard, epubCard, sources: []);
     final grouped = await card('Pair');
     expect(await cards(id), ['X:epub', 'Pair:epub+pdf', 'Y:epub']);
+    // After a collapsed card: just after its earliest member, so the moved
+    // card does not also pass the card between its members.
+    await shelf.moveInCollection(
+      id,
+      snapshot: await snap(id),
+      await card('X'),
+      after: grouped,
+      sourceLocations: [],
+    );
+    expect(await cards(id), ['Pair:epub+pdf', 'X:epub', 'Y:epub']);
     // Moving the card to the end moves both members, in their order.
     await shelf.moveInCollection(
       id,
@@ -313,6 +325,22 @@ void main() {
       sourceLocations: [],
     );
     expect(await cards(id), ['Pair:epub+pdf', 'Y:epub', 'X:epub']);
+    // After a card: the block goes in just after that card's member.
+    await shelf.moveInCollection(
+      id,
+      snapshot: await snap(id),
+      await card('Pair'),
+      after: await card('Y'),
+      sourceLocations: [],
+    );
+    expect(await cards(id), ['Y:epub', 'Pair:epub+pdf', 'X:epub']);
+    await shelf.moveInCollection(
+      id,
+      snapshot: await snap(id),
+      await card('Pair'),
+      before: await card('Y'),
+      sourceLocations: [],
+    );
     // Removing the card removes both memberships here, and none elsewhere.
     await shelf.removeFromCollection(id, snapshot: await snap(id), [
       await card('Pair'),
@@ -439,6 +467,88 @@ void main() {
       ),
     ]);
     expect(await titles(), ['Near by']);
+  });
+
+  test('a chosen source known only by its revision joins once read, '
+      'unless it changed while read', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('dropbox', 'Dropbox');
+    const entry = LocationEntry(
+      key: 'id:far',
+      name: 'Far away.epub',
+      isDirectory: false,
+      size: 40,
+      revision: 'r1',
+    );
+    await locations.scan('dropbox', generation, [entry]);
+    final source = (await shelf.page(
+      sourceLocations: ['dropbox'],
+    )).editions.single;
+    final chosen = (await shelf.seriesFiles(
+      [source.id],
+      sourceLocations: ['dropbox'],
+    )).values.single;
+    // Known by its revision, it is not among the files still to read.
+    expect(chosen.unread, isEmpty);
+    expect(chosen.keys.single, startsWith('source:'));
+    final dropbox = _Revisioned('dropbox', List.filled(40, 7), revision: 'r2');
+    await locations.readSeriesDigests(dropbox, generation, keys: [entry.key]);
+    await expectLater(
+      shelf.createCollection('Mine', files: chosen.keys),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.conflict,
+        ),
+      ),
+    );
+    dropbox.revision = 'r1';
+    await locations.readSeriesDigests(dropbox, generation, keys: [entry.key]);
+    final id = await shelf.createCollection('Mine', files: chosen.keys);
+    Future<List<String>> titles() async => [
+      for (final e in (await shelf.collectionPage(
+        id,
+        sourceLocations: ['dropbox'],
+      )).editions)
+        e.displayFile.title,
+    ];
+    expect(await titles(), ['Far away']);
+    // Listed again at that revision, it keeps the digest read.
+    await locations.scan('dropbox', generation, [entry]);
+    expect(await titles(), ['Far away']);
+  });
+
+  test('Select all and a series card list books in the order their shelf '
+      'shows', () async {
+    for (final title in ['Bravo', 'Charlie', 'Alpha']) {
+      await book(title);
+    }
+    Future<List<String>> titles(Map<String, SeriesFiles> books) async {
+      final editions = await all();
+      return [
+        for (final id in books.keys)
+          editions.singleWhere((e) => e.id == id).displayFile.title,
+      ];
+    }
+
+    expect(
+      await titles(
+        await shelf.shelfBooks(sourceLocations: [], sort: LibrarySort.title),
+      ),
+      ['Alpha', 'Bravo', 'Charlie'],
+    );
+    // A manual series lists its books by title, not the order they joined.
+    final series = await shelf.createSeries(
+      'Run',
+      await filesOf([await card('Charlie'), await card('Alpha')]),
+    );
+    expect(
+      await titles(
+        await shelf.shelfBooks(sourceLocations: [], seriesId: series),
+      ),
+      ['Alpha', 'Charlie'],
+    );
   });
 
   test('a change written against an older page is refused, and the page '
@@ -792,6 +902,40 @@ final class _Unread implements LibraryLocation {
 
   @override
   final String id;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}
+
+/// A connection holding one file's [bytes] at [revision], whatever its key.
+final class _Revisioned implements LibraryLocation {
+  _Revisioned(this.id, this.bytes, {required this.revision});
+
+  @override
+  final String id;
+  final List<int> bytes;
+  String revision;
+
+  @override
+  Stream<List<int>> read(
+    String key, {
+    int start = 0,
+    int? end,
+    CancellationToken? cancellation,
+  }) => Stream.value(bytes.sublist(start, end));
+
+  @override
+  Future<LocationEntry> stat(
+    String key, {
+    CancellationToken? cancellation,
+  }) async => LocationEntry(
+    key: key,
+    name: key,
+    isDirectory: false,
+    size: bytes.length,
+    revision: revision,
+  );
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
