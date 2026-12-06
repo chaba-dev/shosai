@@ -33,8 +33,12 @@ final class CbzComicInfo {
     this.genre,
     this.tags,
     this.ageRating,
+    this.unreadable = false,
   });
 
+  /// True when ComicInfo exists but could not be read. Empty metadata from
+  /// an archive with no ComicInfo is not a failure.
+  final bool unreadable;
   final String? title;
   final String? series;
   final String? number;
@@ -61,16 +65,19 @@ final class CbzComicInfo {
   }
 }
 
-/// Parse a ComicInfo.xml. An unreadable file yields empty metadata: a comic
-/// with broken metadata is still a readable comic.
+/// Parse a ComicInfo.xml. Broken metadata does not prevent reading the comic.
 CbzComicInfo parseComicInfo(Uint8List bytes) {
-  final XmlDocument document;
+  final XmlElement root;
   try {
-    document = XmlDocument.parse(utf8.decode(bytes, allowMalformed: true));
+    root = XmlDocument.parse(utf8.decode(bytes)).rootElement;
+  } on FormatException {
+    return const CbzComicInfo(unreadable: true);
   } on XmlException {
-    return const CbzComicInfo();
+    return const CbzComicInfo(unreadable: true);
   }
-  final root = document.rootElement;
+  if (root.name.local.toLowerCase() != 'comicinfo') {
+    return const CbzComicInfo(unreadable: true);
+  }
   String? field(String name) {
     for (final element in root.childElements) {
       if (element.name.local.toLowerCase() == name.toLowerCase()) {

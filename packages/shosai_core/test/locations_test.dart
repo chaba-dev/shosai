@@ -42,7 +42,12 @@ void main() {
         'allowed',
         generation,
         entries.first,
-        const BookMetadata(),
+        const BookMetadata(
+          publication: PublicationMetadata(
+            comicInspected: true,
+            comicManga: false,
+          ),
+        ),
         comicPreview: 1,
       );
       final first = await locations.unpreviewedFiles(['allowed']);

@@ -268,6 +268,32 @@ void main() {
     expect(info.manga.rightToLeft, isTrue);
   });
 
+  test('missing ComicInfo differs from unreadable ComicInfo', () async {
+    for (final (xml, unreadable) in <(String?, bool)>[
+      (null, false),
+      ('<ComicInfo/>', false),
+      ('<ComicInfo>', true),
+      ('<!-- no root -->', true),
+      ('<other/>', true),
+      (
+        '<ComicInfo>${' ' * const CbzLimits().maxComicInfoBytes}</ComicInfo>',
+        true,
+      ),
+    ]) {
+      final archive = await open(
+        zip({
+          '1.png': png(1, 1),
+          if (xml != null) 'ComicInfo.xml': utf8.encode(xml),
+        }),
+      );
+      final info = await archive.comicInfo();
+      expect(info.unreadable, unreadable);
+      expect(info.displayTitle, isNull);
+      expect(await archive.pageSize(0), isNotNull);
+      await archive.close();
+    }
+  });
+
   test('the manga mark is Yes or YesAndRightToLeft only', () {
     CbzManga manga(String value) => parseComicInfo(
       utf8.encode('<ComicInfo><Manga>$value</Manga></ComicInfo>'),
