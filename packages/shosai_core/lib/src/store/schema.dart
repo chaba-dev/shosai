@@ -1052,7 +1052,11 @@ CREATE TABLE collections (
     name        TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 256),
     name_key    TEXT NOT NULL UNIQUE,
     search_name TEXT NOT NULL,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    -- Counts changes to membership and order, so a page of the collection
+    -- names the state it showed and a change written against an older one
+    -- is refused.
+    revision    INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 -- Each member is a file, named by content as series decisions name it: an
 -- opened book's or a verified source's 'hash:', else a source revision's
@@ -1068,6 +1072,29 @@ CREATE TABLE collection_members (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX collection_members_order ON collection_members(collection_id, position);
 CREATE INDEX collection_members_file ON collection_members(file_key);
+-- Adding a book looks up the sources that hold its content.
+CREATE INDEX library_source_files_content_hash ON library_source_files(content_hash)
+    WHERE content_hash IS NOT NULL;
+-- Derived, made on demand for the editions collections show: each file's
+-- sort and search keys, so a collection filters and sorts a card by its
+-- member files alone. quality and ordinal pick the file a card shows, as
+-- an edition does. Gone with its edition row, made again on next use.
+CREATE TABLE collection_file_keys (
+    edition_id     TEXT NOT NULL,
+    file_key       TEXT NOT NULL,
+    quality        INTEGER NOT NULL,
+    ordinal        INTEGER NOT NULL,
+    title          BLOB NOT NULL,
+    author         BLOB NOT NULL,
+    missing_author INTEGER NOT NULL,
+    recent         TEXT NOT NULL,
+    format         INTEGER NOT NULL,
+    search         TEXT NOT NULL,
+    PRIMARY KEY (edition_id, file_key)
+);
+CREATE TRIGGER collection_file_keys_delete AFTER DELETE ON edition_pages BEGIN
+    DELETE FROM collection_file_keys WHERE edition_id = old.id;
+END;
 '''),
 ];
 

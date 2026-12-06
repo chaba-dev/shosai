@@ -2,6 +2,7 @@ import 'package:shosai_core/shosai_core.dart';
 import 'package:test/test.dart';
 
 import 'support/library_fixtures.dart';
+import 'support/temp_store.dart';
 
 void main() {
   late TempLibrary t;
@@ -57,6 +58,9 @@ void main() {
 
   Future<EditionPage> shown(String collection, {LibrarySort? sort}) =>
       shelf.collectionPage(collection, sourceLocations: [], sort: sort);
+
+  Future<String> snap(String collection) async =>
+      (await shown(collection)).snapshot!;
 
   /// Each card of [collection] as its title and member formats.
   Future<List<String>> cards(String collection, {LibrarySort? sort}) async => [
@@ -223,7 +227,12 @@ void main() {
     final grouped = await card('Pair');
     expect(await cards(id), ['X:epub', 'Pair:epub+pdf', 'Y:epub']);
     // Moving the card to the end moves both members, in their order.
-    await shelf.moveInCollection(id, grouped, sourceLocations: []);
+    await shelf.moveInCollection(
+      id,
+      snapshot: await snap(id),
+      grouped,
+      sourceLocations: [],
+    );
     expect(await cards(id), ['X:epub', 'Y:epub', 'Pair:epub+pdf']);
     await shelf.separate(grouped, await keyOf(pdf));
     expect(await cards(id), ['X:epub', 'Y:epub', 'Pair:epub', 'Pair:pdf']);
@@ -244,6 +253,7 @@ void main() {
     // member.
     await shelf.moveInCollection(
       id,
+      snapshot: await snap(id),
       await card('Pair'),
       before: await card('X'),
       sourceLocations: [],
@@ -251,19 +261,25 @@ void main() {
     expect(await cards(id), ['Pair:epub+pdf', 'X:epub', 'Y:epub']);
     await shelf.moveInCollection(
       id,
+      snapshot: await snap(id),
       await card('Y'),
       before: await card('X'),
       sourceLocations: [],
     );
     expect(await cards(id), ['Pair:epub+pdf', 'Y:epub', 'X:epub']);
     // Removing the card removes both memberships here, and none elsewhere.
-    await shelf.removeFromCollection(id, [
+    await shelf.removeFromCollection(id, snapshot: await snap(id), [
       await card('Pair'),
     ], sourceLocations: []);
     expect(await cards(id), ['Y:epub', 'X:epub']);
     expect(await cards(other), ['Pair:pdf']);
     await expectLater(
-      shelf.moveInCollection(id, await card('Pair'), sourceLocations: []),
+      shelf.moveInCollection(
+        id,
+        snapshot: await snap(id),
+        await card('Pair'),
+        sourceLocations: [],
+      ),
       throwsA(
         isA<CoreException>().having(
           (e) => e.kind,
@@ -351,4 +367,201 @@ void main() {
       {'file_key': 'hash:${opened.contentHash}'},
     ]);
   });
+
+  test('a change written against an older page is refused, and the page '
+      'names each change to membership and order', () async {
+    final epub = await book('Pair');
+    final pdf = await book('Pair', format: 'pdf');
+    await book('Other');
+    await shelf.separate(await card('Pair'), await keyOf(pdf));
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [
+        await keyOf(epub),
+        await filesOf([await card('Other')]),
+      ].expand((k) => k is List<String> ? k : [k as String]).toList(),
+    );
+    final before = await snap(id);
+    final epubCard = (await all())
+        .singleWhere(
+          (e) =>
+              e.files.single.format == BookFormat.epub &&
+              e.displayFile.title == 'Pair',
+        )
+        .id;
+    // A second member joins the card the reader saw with one file.
+    await shelf.addToCollection(id, [await keyOf(pdf)]);
+    final added = await snap(id);
+    expect(added, isNot(before));
+    final pdfCard = (await all())
+        .singleWhere((e) => e.files.single.format == BookFormat.pdf)
+        .id;
+    await shelf.group(pdfCard, epubCard, sources: []);
+    expect(await snap(id), isNot(added));
+    final conflict = throwsA(
+      isA<CoreException>().having(
+        (e) => e.kind,
+        'kind',
+        CoreErrorKind.conflict,
+      ),
+    );
+    await expectLater(
+      shelf.removeFromCollection(
+        id,
+        [await card('Pair')],
+        snapshot: before,
+        sourceLocations: [],
+      ),
+      conflict,
+    );
+    await expectLater(
+      shelf.moveInCollection(
+        id,
+        await card('Other'),
+        before: await card('Pair'),
+        snapshot: added,
+        sourceLocations: [],
+      ),
+      conflict,
+    );
+    expect(await cards(id), ['Pair:epub+pdf', 'Other:epub']);
+    // A move and a removal each name a new state too.
+    final current = await snap(id);
+    await shelf.moveInCollection(
+      id,
+      await card('Pair'),
+      snapshot: current,
+      sourceLocations: [],
+    );
+    expect(await snap(id), isNot(current));
+    expect(await cards(id), ['Other:epub', 'Pair:epub+pdf']);
+  });
+
+  test('filters and sorts read a card\'s member files alone', () async {
+    final epub = await book('Zebra');
+    await book('Zebra', format: 'pdf');
+    await t.execute("UPDATE books SET title = 'Aardvark' WHERE format = 'pdf'");
+    final m = await book('Middle');
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [await keyOf(m), await keyOf(epub)],
+    );
+    final pair = (await all()).singleWhere((e) => e.files.length == 2);
+    expect(pair.files, hasLength(2));
+    Future<List<String>> titles({
+      BookFormat? format,
+      String query = '',
+      LibrarySort? sort,
+    }) async => [
+      for (final e in (await shelf.collectionPage(
+        id,
+        sourceLocations: [],
+        format: format,
+        query: query,
+        sort: sort,
+      )).editions)
+        e.displayFile.title,
+    ];
+    // Only the EPUB is a member: a PDF filter and the PDF's title find
+    // nothing, and the card sorts by the EPUB's title.
+    expect(await titles(format: BookFormat.pdf), isEmpty);
+    expect(await titles(query: 'aardvark'), isEmpty);
+    expect(await titles(query: 'zebra'), ['Zebra']);
+    expect(await titles(sort: LibrarySort.title), ['Middle', 'Zebra']);
+  });
+
+  test('a removed duplicate a scan reports by digest keeps its membership '
+      'for identical bytes added again', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    LocationEntry entry({String? sha}) => LocationEntry(
+      key: 'id:dup',
+      name: 'Dup.epub',
+      isDirectory: false,
+      size: 20,
+      revision: 'r1',
+      sha256: sha,
+    );
+    await locations.scan('drive', generation, [entry()]);
+    final source = (await shelf.page(
+      sourceLocations: ['drive'],
+    )).editions.single;
+    final keys = (await shelf.seriesFiles(
+      [source.id],
+      sourceLocations: ['drive'],
+    )).values.single.keys;
+    expect(keys.single, startsWith('source:'));
+    final id = await shelf.createCollection('Mine', files: keys);
+    // Elsewhere the reader opens and then removes a book with those bytes.
+    final gone = await book('Gone');
+    await t.library.remove(gone.id);
+    // The provider now reports the removed book's digest: the file is
+    // hidden, and the membership names the content.
+    await locations.scan('drive', generation, [entry(sha: gone.contentHash)]);
+    expect(await t.select('SELECT file_key FROM collection_members'), [
+      {'file_key': 'hash:${gone.contentHash}'},
+    ]);
+    await book('Gone back', hash: gone.contentHash);
+    expect(await cards(id), ['Gone back:epub']);
+  });
+
+  test('a store at schema 31 reads digests, and upgraded keeps its sources '
+      'for collections', () async {
+    final directory = tempDataDirectory();
+    final path = '${directory.path}/library.sqlite3';
+    final old = await Store.open(
+      path,
+      migrations: schemaMigrations.where((m) => m.version <= 31).toList(),
+    );
+    final oldLocations = LibraryLocations(old);
+    final generation = await oldLocations.connect('drive', 'Drive');
+    const entry = LocationEntry(
+      key: 'id:kept',
+      name: 'Kept.epub',
+      isDirectory: false,
+      size: 40,
+      revision: 'r1',
+    );
+    await oldLocations.scan('drive', generation, [entry]);
+    await oldLocations.readSeriesDigests(const _Unread('drive'), generation);
+    await LibraryEditions(old).page(sourceLocations: ['drive']);
+    await old.close();
+    final upgraded = await Store.open(path);
+    addTearDown(upgraded.close);
+    expect(upgraded.schemaVersion, 32);
+    final editions = LibraryEditions(upgraded);
+    final source = (await editions.page(
+      sourceLocations: ['drive'],
+    )).editions.single;
+    final id = await editions.createCollection(
+      'Mine',
+      files: (await editions.seriesFiles(
+        [source.id],
+        sourceLocations: ['drive'],
+      )).values.single.keys,
+    );
+    expect(
+      [
+        for (final e in (await editions.collectionPage(
+          id,
+          sourceLocations: ['drive'],
+          sort: LibrarySort.title,
+        )).editions)
+          e.displayFile.title,
+      ],
+      ['Kept'],
+    );
+  });
+}
+
+/// A connection nothing is read from.
+final class _Unread implements LibraryLocation {
+  const _Unread(this.id);
+
+  @override
+  final String id;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
 }

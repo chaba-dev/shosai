@@ -37,6 +37,16 @@ const _collectionNotFound = CoreException.notFound('Collection not found.');
 /// it names and that file's card: a membership names a file by the file's
 /// own key or by its content's. `c` is the collection_members row; [where]
 /// is applied to both branches, so its arguments are passed twice.
+/// The cards of the memberships `files` lists: each edition with a member
+/// file, its earliest place, its member files' keys, and whether it holds
+/// only some of the edition's files, which have a row each in
+/// series_file_evidence.
+const _collectionCards = '''cards AS MATERIALIZED (SELECT edition_id,
+    min(position) AS position, json_group_array(DISTINCT file_key) AS keys,
+    count(DISTINCT file_key) < (SELECT count(*) FROM series_file_evidence e
+      WHERE e.edition_id = files.edition_id) AS partial
+  FROM files GROUP BY edition_id)''';
+
 String _collectionFiles(String where) =>
     '''SELECT c.collection_id, c.file_key AS member_key, f.edition_id,
       f.file_key, c.position
@@ -64,13 +74,20 @@ extension LibraryCollections on LibraryEditions {
     return _store.transaction((db) {
       _reconcilePages(db, null, locations);
       final needle = _normalized(query);
+      final named = db.select(
+        '''SELECT id, name FROM collections
+        WHERE ?1 = '' OR instr(search_name, ?1) > 0 ORDER BY name_key, id''',
+        [needle],
+      );
+      if (named.isEmpty) return const <CollectionSummary>[];
       final hidden = hideAdult
           ? 'WHERE edition_id NOT IN ($_adultEditionIds)'
           : '';
       final cards = <String, List<(String, Set<String>)>>{};
       final counts = <String, int>{};
-      for (final row in db.select('''
-        WITH files AS (${_collectionFiles('1')}),
+      for (final row in db.select(
+        '''
+        WITH files AS (${_collectionFiles('c.collection_id IN (SELECT value FROM json_each(?1))')}),
         cards AS (SELECT collection_id, edition_id, min(position) AS position,
             json_group_array(file_key) AS keys
           FROM files $hidden GROUP BY collection_id, edition_id),
@@ -78,7 +95,11 @@ extension LibraryCollections on LibraryEditions {
             ORDER BY position, edition_id) AS rank,
           count(*) OVER (PARTITION BY collection_id) AS total FROM cards)
         SELECT collection_id, edition_id, keys, total FROM ranked
-        WHERE rank <= $collectionCoverLimit ORDER BY collection_id, rank''')) {
+        WHERE rank <= $collectionCoverLimit ORDER BY collection_id, rank''',
+        [
+          jsonEncode([for (final row in named) row['id']]),
+        ],
+      )) {
         final id = row['collection_id'] as String;
         counts[id] = row['total'] as int;
         (cards[id] ??= []).add((
@@ -90,11 +111,7 @@ extension LibraryCollections on LibraryEditions {
         for (final list in cards.values) ...list.map((card) => card.$1),
       ]);
       return [
-        for (final row in db.select(
-          '''SELECT id, name FROM collections
-          WHERE ?1 = '' OR instr(search_name, ?1) > 0 ORDER BY name_key, id''',
-          [needle],
-        ))
+        for (final row in named)
           CollectionSummary(
             row['id'] as String,
             row['name'] as String,
@@ -112,8 +129,11 @@ extension LibraryCollections on LibraryEditions {
   /// One page of [collectionId]'s cards, as [LibraryEditions.page] pages the
   /// shelf over [sourceLocations]: in the reader's order, or by [sort], a
   /// temporary view that never changes that order. Each card holds only its
-  /// member files. [EditionPage.bookCount] counts the collection's cards,
-  /// whatever [query] and [format] show.
+  /// member files, and [query], [format] and [sort] read only those files.
+  /// [EditionPage.bookCount] counts the collection's cards, whatever [query]
+  /// and [format] show. [EditionPage.snapshot] names the shelf and the
+  /// collection's membership and order as shown; a change to either changes
+  /// it, and [removeFromCollection] and [moveInCollection] take it.
   Future<EditionPage> collectionPage(
     String collectionId, {
     required List<String> sourceLocations,
@@ -131,28 +151,58 @@ extension LibraryCollections on LibraryEditions {
     return _store.transaction((db) {
       _reconcilePages(db, null, locations);
       _checkCollection(db, collectionId);
-      final (:conditions, :arguments, folds: _) = _shelfFilter(
-        db,
-        query,
-        format,
-        hideAdult,
-        groupSeries: false,
-        seriesId: null,
-      );
+      _deriveFileKeys(db, collectionId);
+      final needle = _normalized(query);
+      final conditions = <String>[
+        if (hideAdult) 'k.edition_id NOT IN ($_adultEditionIds)',
+      ];
+      final arguments = <Object?>[];
+      // A card holding every file of its edition reads the edition's own
+      // keys; one holding only some reads those files' keys.
+      if (format != null) {
+        conditions.add(
+          '''CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
+            WHERE m.edition_id = k.edition_id AND m.format = ?)
+          ELSE (p.formats & ?) != 0 END''',
+        );
+        arguments.addAll([format.index, 1 << format.index]);
+      }
+      if (needle.isNotEmpty) {
+        _reconcileSeries(db);
+        conditions.add(
+          '''(CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
+            WHERE m.edition_id = k.edition_id AND instr(m.search, ?) > 0)
+          ELSE k.edition_id IN (SELECT id FROM edition_page_search
+            WHERE instr(text, ?) > 0) END
+          OR ${_seriesNameMatch('k.edition_id')})''',
+        );
+        arguments.addAll(List.filled(6, needle));
+      }
       final order = switch (sort) {
-        null => 'k.position, p.id',
-        LibrarySort.recent => 'p.recent DESC, p.title, p.id',
-        LibrarySort.author => 'p.missing_author, p.author, p.title, p.id',
-        LibrarySort.title => 'p.title, p.id',
+        null => 'k.position, k.edition_id',
+        LibrarySort.recent => 'recent DESC, title, k.edition_id',
+        LibrarySort.author => 'missing_author, author, title, k.edition_id',
+        LibrarySort.title => 'title, k.edition_id',
       };
-      const cards = '''cards AS (SELECT edition_id, min(position) AS position,
-          json_group_array(file_key) AS keys FROM files GROUP BY edition_id)''';
       final rows = db.select(
-        '''WITH files AS (${_collectionFiles('c.collection_id = ?')}), $cards
-        SELECT p.payload, k.keys FROM cards k
-        JOIN (SELECT * FROM edition_pages
-          ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}) p
-          ON p.id = k.edition_id
+        '''WITH files AS (${_collectionFiles('c.collection_id = ?')}),
+        $_collectionCards,
+        members AS MATERIALIZED (SELECT x.* FROM cards k
+          JOIN collection_file_keys x ON x.edition_id = k.edition_id
+          WHERE k.partial AND x.file_key IN (SELECT value FROM json_each(k.keys))),
+        shows AS (SELECT * FROM (SELECT edition_id, title, author,
+            missing_author, max(recent) OVER (PARTITION BY edition_id) AS recent,
+            row_number() OVER (PARTITION BY edition_id
+              ORDER BY quality DESC, ordinal) AS shown FROM members)
+          WHERE shown = 1)
+        SELECT p.payload, k.keys,
+          iif(k.partial, s.title, p.title) AS title,
+          iif(k.partial, s.author, p.author) AS author,
+          iif(k.partial, s.missing_author, p.missing_author) AS missing_author,
+          iif(k.partial, s.recent, p.recent) AS recent
+        FROM cards k JOIN edition_pages p ON p.id = k.edition_id
+        LEFT JOIN shows s ON s.edition_id = k.edition_id
+        ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
         ORDER BY $order LIMIT ? OFFSET ?''',
         [collectionId, collectionId, ...arguments, limit + 1, offset],
       );
@@ -167,11 +217,7 @@ extension LibraryCollections on LibraryEditions {
         List.unmodifiable(editions),
         hasMore: rows.length > limit,
         listings: Map.unmodifiable(_seriesListings(db)),
-        snapshot: db
-            .select('SELECT generation FROM edition_page_state')
-            .single
-            .columnAt(0)
-            .toString(),
+        snapshot: _collectionSnapshot(db, collectionId),
         bookCount:
             db
                     .select(
@@ -217,7 +263,7 @@ extension LibraryCollections on LibraryEditions {
     final trimmed = _collectionName(name);
     _checkNameFree(db, trimmed, null);
     final id = 'collection:${newUuid()}';
-    db.execute('INSERT INTO collections VALUES (?, ?, ?, ?, ?)', [
+    db.execute('INSERT INTO collections VALUES (?, ?, ?, ?, ?, 0)', [
       id,
       trimmed,
       bookNameKey(trimmed),
@@ -263,17 +309,20 @@ extension LibraryCollections on LibraryEditions {
 
   /// Take the cards [editionIds] out of [collectionId]: every membership
   /// that puts one of their files in it. Their other collections, the books
-  /// and their files stay. A card the shelf over [sourceLocations] no longer
-  /// shows is refused with a conflict.
+  /// and their files stay. The change is refused with a conflict unless the
+  /// collection is as [snapshot], from the [collectionPage] that showed
+  /// the cards, names it.
   Future<void> removeFromCollection(
     String collectionId,
     List<String> editionIds, {
+    required String snapshot,
     required List<String> sourceLocations,
   }) {
     final locations = sourceLocations.toSet().toList()..sort();
     return _store.transaction((db) {
       _reconcilePages(db, null, locations);
       _checkCollection(db, collectionId);
+      _checkSnapshot(db, collectionId, snapshot);
       final ids = editionIds.toSet().toList();
       _checkShown(db, ids);
       db.execute(
@@ -282,6 +331,7 @@ extension LibraryCollections on LibraryEditions {
           WHERE edition_id IN (SELECT value FROM json_each(?2)))''',
         [collectionId, jsonEncode(ids)],
       );
+      _changed(db, collectionId);
     });
   }
 
@@ -289,19 +339,21 @@ extension LibraryCollections on LibraryEditions {
   /// card [before], or to the end when [before] is null. A card holding
   /// several members moves them as one block in their relative order:
   /// they leave the order and go in before [before]'s first member. Members
-  /// no card shows keep their place. A card the shelf over
-  /// [sourceLocations] no longer shows, or that is no longer in the
-  /// collection, is refused with a conflict.
+  /// no card shows keep their place. The move is refused with a conflict
+  /// unless the collection is as [snapshot], from the [collectionPage] that
+  /// showed both cards, names it.
   Future<void> moveInCollection(
     String collectionId,
     String editionId, {
     String? before,
+    required String snapshot,
     required List<String> sourceLocations,
   }) {
     final locations = sourceLocations.toSet().toList()..sort();
     return _store.transaction((db) {
       _reconcilePages(db, null, locations);
       _checkCollection(db, collectionId);
+      _checkSnapshot(db, collectionId, snapshot);
       if (before == editionId) return;
       Set<String> membersOf(String edition) => {
         for (final row in db.select(
@@ -350,6 +402,7 @@ extension LibraryCollections on LibraryEditions {
       } finally {
         update.close();
       }
+      _changed(db, collectionId);
     });
   }
 }
@@ -411,9 +464,84 @@ void _addMembers(Database db, String collectionId, List<String> files) {
     'INSERT OR IGNORE INTO collection_members VALUES (?, ?, ?)',
   );
   try {
+    final first = next;
     for (final key in keys) {
       insert.execute([collectionId, key, next]);
       if (db.updatedRows > 0) next++;
+    }
+    if (next > first) _changed(db, collectionId);
+  } finally {
+    insert.close();
+  }
+}
+
+/// Count a change to [collectionId]'s membership or order.
+void _changed(Database db, String collectionId) => db.execute(
+  'UPDATE collections SET revision = revision + 1 WHERE id = ?',
+  [collectionId],
+);
+
+/// The shelf's generation and [collectionId]'s revision, which a page of
+/// the collection names.
+String _collectionSnapshot(Database db, String collectionId) {
+  final generation = db
+      .select('SELECT generation FROM edition_page_state')
+      .single
+      .columnAt(0);
+  final revision = db
+      .select('SELECT revision FROM collections WHERE id = ?', [collectionId])
+      .single
+      .columnAt(0);
+  return '$generation.$revision';
+}
+
+void _checkSnapshot(Database db, String collectionId, String snapshot) {
+  if (_collectionSnapshot(db, collectionId) != snapshot) {
+    throw const CoreException.conflict(collectionChangedMessage);
+  }
+}
+
+/// Make the sort and search keys of every file of the editions where
+/// [collectionId] holds only some files and that have none yet, from their stored rows, a
+/// bounded batch at a time.
+void _deriveFileKeys(Database db, String collectionId) {
+  final missing = [
+    for (final row in db.select(
+      '''WITH files AS (${_collectionFiles('c.collection_id = ?')}),
+      $_collectionCards
+      SELECT edition_id FROM cards WHERE partial
+        AND edition_id NOT IN (SELECT edition_id FROM collection_file_keys)''',
+      [collectionId, collectionId],
+    ))
+      row.columnAt(0) as String,
+  ];
+  if (missing.isEmpty) return;
+  final insert = db.prepare(
+    'INSERT OR REPLACE INTO collection_file_keys VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  try {
+    for (var start = 0; start < missing.length; start += 500) {
+      for (final row in db.select(
+        '''SELECT payload FROM edition_pages
+        WHERE id IN (SELECT value FROM json_each(?))''',
+        [jsonEncode(missing.sublist(start, min(start + 500, missing.length)))],
+      )) {
+        final edition = _decodeEdition(row.columnAt(0) as String);
+        for (final (ordinal, file) in edition.files.indexed) {
+          insert.execute([
+            edition.id,
+            file.key,
+            BookEdition._quality(file),
+            ordinal,
+            _sortBytes(_normalized(file.title)),
+            _sortBytes(_normalized(file.author ?? '')),
+            (file.author ?? '').isEmpty ? 1 : 0,
+            file.book?.lastRead ?? file.book?.dateAdded ?? '',
+            file.format.index,
+            _normalized('${file.title}\n${file.author ?? ''}\n${file.name}'),
+          ]);
+        }
+      }
     }
   } finally {
     insert.close();
@@ -424,6 +552,11 @@ void _addMembers(Database db, String collectionId, List<String> files) {
 /// memberships name the content from then on. Where the content is already
 /// a member of a collection, the earlier place stands.
 void _adoptSourceMemberships(Database db, String sourceKey, String hash) {
+  db.execute(
+    '''UPDATE collections SET revision = revision + 1 WHERE id IN (
+      SELECT collection_id FROM collection_members WHERE file_key = ?)''',
+    [sourceKey],
+  );
   db.execute(
     '''INSERT INTO collection_members
     SELECT collection_id, ?2, position FROM collection_members

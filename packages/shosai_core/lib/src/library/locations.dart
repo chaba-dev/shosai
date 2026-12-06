@@ -700,9 +700,12 @@ final class LibraryLocations {
     } finally {
       write.close();
     }
+    // Decisions and memberships naming a source revision move to the digest
+    // the listing reports before removed content is hidden: hiding takes the
+    // row that ties the revision to its digest.
+    seriesListingScanned(db, id);
     // Removed content is hidden at whatever key or revision it is listed.
     known.addAll(hideRemovedSourceFiles(db, locationId: id));
-    seriesListingScanned(db, id);
     // A preview belongs to the bytes it was read from: one whose file went,
     // changed, or is now a known book is forgotten.
     db.execute(
@@ -878,7 +881,7 @@ final class LibraryLocations {
         db.execute(
           '''DELETE FROM series_read_sources WHERE location_id = ?1 AND
           'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections
-            UNION ALL SELECT file_key FROM collection_members)''',
+            ${_hasTable(db, 'collection_members') ? 'UNION ALL SELECT file_key FROM collection_members' : ''})''',
           [id],
         );
       }
@@ -1486,3 +1489,9 @@ void _checkText(String value, int maxLength) {
     throw const CoreException.invalidRequest('Invalid location identifier.');
   }
 }
+
+// A store opened at an older schema lacks later tables.
+bool _hasTable(Database db, String name) => db.select(
+  'SELECT 1 FROM sqlite_schema WHERE type = ? AND name = ?',
+  ['table', name],
+).isNotEmpty;

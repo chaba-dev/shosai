@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import '../annotations/quote.dart';
