@@ -232,17 +232,20 @@ final class CbzArchive {
   /// by the caller, as before. Safe to call more than once.
   Future<void> close() async => _rar?.close();
 
-  /// The archive's ComicInfo.xml, or empty metadata when it has none or it
-  /// is too large or unreadable.
+  /// The archive's ComicInfo.xml, or empty metadata. A present entry that
+  /// could not be read is marked [CbzComicInfo.unreadable].
   Future<CbzComicInfo> comicInfo() async {
     final entry = _comicInfo;
-    if (entry == null || entry.uncompressedSize > limits.maxComicInfoBytes) {
-      return const CbzComicInfo();
+    if (entry == null) return const CbzComicInfo();
+    if (entry.uncompressedSize > limits.maxComicInfoBytes) {
+      return const CbzComicInfo(unreadable: true);
     }
     try {
       return parseComicInfo(await _readEntry(entry));
     } on CbzFormatError {
-      return const CbzComicInfo();
+      return const CbzComicInfo(unreadable: true);
+    } on FileSystemException {
+      return const CbzComicInfo(unreadable: true);
     }
   }
 

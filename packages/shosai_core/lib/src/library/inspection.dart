@@ -496,6 +496,9 @@ final class CbzPreviewer implements BookPreviewer {
         cancellation,
         includeCover: includeCover,
       );
+      if (!metadata.publication.comicInspected && ranges.failure != null) {
+        throw ranges.failure!;
+      }
       if (pinned) await checkListed();
       return metadata;
     } on CoreException {
@@ -555,13 +558,15 @@ Future<BookMetadata> _inspectComic(
         volume: info.volume,
         comicSeries: info.series,
         comicNumber: info.number,
-        comicManga: info.manga.rightToLeft,
-        comicInspected: true,
-        genreStrings: genreStrings(
-          genre: info.genre,
-          tags: info.tags,
-          ageRating: info.ageRating,
-        ),
+        comicManga: info.unreadable ? null : info.manga.rightToLeft,
+        comicInspected: !info.unreadable,
+        genreStrings: info.unreadable
+            ? null
+            : genreStrings(
+                genre: info.genre,
+                tags: info.tags,
+                ageRating: info.ageRating,
+              ),
       ).fitComicInfo(),
       cover: cover,
     );

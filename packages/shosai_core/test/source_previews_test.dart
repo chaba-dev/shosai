@@ -246,6 +246,8 @@ void main() {
     await locations.scan('cloud', generation, [volume, chapter, rar, known]);
     BookMetadata comic({String? volume, String? number, bool? manga}) =>
         BookMetadata(
+          title: 'Saved title',
+          author: 'Saved author',
           cover: Uint8List.fromList([1, 2, 3]),
           publication: PublicationMetadata(
             comicSeries: 'Moon',
@@ -301,6 +303,48 @@ void main() {
     // The reread of the listed bytes, without the cover, keeps the cover.
     final listed = entry('id:volume', 'Moon v1.cbz', revision: 'r2');
     await save(listed, comic(volume: '1'));
+    final before = await t.select(
+      '''SELECT publication_metadata FROM
+      library_source_previews WHERE locator_key = ?''',
+      [listed.key],
+    );
+    expect(
+      await locations.savePreview(
+        'cloud',
+        generation,
+        listed,
+        const BookMetadata(),
+        comicPreview: 1,
+      ),
+      isNull,
+    );
+    expect(
+      await t.select(
+        '''SELECT publication_metadata FROM
+      library_source_previews WHERE locator_key = ?''',
+        [listed.key],
+      ),
+      before,
+    );
+    expect(await pending(), {'id:volume'});
+    final coverOnly = await locations.savePreview(
+      'cloud',
+      generation,
+      listed,
+      BookMetadata(cover: Uint8List.fromList([4, 5, 6])),
+      comicPreview: 2,
+    );
+    expect(coverOnly?.title, 'Saved title');
+    expect(coverOnly?.author, 'Saved author');
+    expect(coverOnly?.mangaPending, isTrue);
+    expect(
+      await t.select(
+        '''SELECT publication_metadata FROM
+      library_source_previews WHERE locator_key = ?''',
+        [listed.key],
+      ),
+      before,
+    );
     expect(
       await locations.savePreview(
         'cloud',

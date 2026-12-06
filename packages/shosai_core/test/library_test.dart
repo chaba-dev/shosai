@@ -13,6 +13,78 @@ import 'package:test/test.dart';
 import 'support/library_fixtures.dart';
 
 void main() {
+  test(
+    'series backfill keeps ComicInfo on a read failure and retries',
+    () async {
+      final t = await TempLibrary.create(
+        inspectors: const {BookFormat.cbz: CbzInspector()},
+      );
+      final comic = ArchiveFile.string(
+        'ComicInfo.xml',
+        '<ComicInfo><Series>Trail</Series><Number>7</Number><Writer>Ada</Writer>'
+            '<Manga>Yes</Manga></ComicInfo>',
+      );
+      final path = t.path('series.cbz');
+      final plainPath = t.path('plain.cbz');
+      for (final (file, info) in [(path, comic), (plainPath, null)]) {
+        final archive = Archive();
+        if (info != null) archive.addFile(info); // First ZIP local entry.
+        archive.addFile(ArchiveFile.string('01.png', 'page'));
+        File(file).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      }
+      final book = await t.importBook(path);
+      final plain = await t.importBook(plainPath);
+      await t.execute('''UPDATE books SET publication_metadata =
+      json_remove(publication_metadata, '\$.comic_manga')''');
+      Future<Map<String, dynamic>> stored(Book book) async =>
+          jsonDecode(
+                (await t.select(
+                      'SELECT publication_metadata FROM books WHERE id = ?',
+                      [book.id],
+                    )).single['publication_metadata']
+                    as String,
+              )
+              as Map<String, dynamic>;
+      final before = await stored(book);
+      expect(before['comic_series'], 'Trail');
+      expect(before['comic_number'], '7');
+      expect(before['contributors'], ['Ada']);
+
+      final zone = Zone.current;
+      var failures = 0;
+      Future<T> failComicInfoRead<T>(Future<T> Function() read) =>
+          IOOverrides.runZoned(
+            read,
+            createFile: (name) {
+              final file = zone.run(() => File(name));
+              return name == book.path
+                  ? _ComicInfoReadFailingFile(file, () => failures++)
+                  : file;
+            },
+          );
+      expect(
+        await failComicInfoRead(
+          () => t.library.backfillSeries(CancellationToken()),
+        ),
+        isTrue, // The later comic still finishes even though this one failed.
+      );
+      expect(failures, 1);
+      expect(await stored(book), before);
+      expect(await stored(plain), containsPair('comic_manga', false));
+      expect((await stored(plain))['comic_series'], isNull);
+      expect(await t.library.backfillSeries(CancellationToken()), isTrue);
+      expect(await stored(book), {...before, 'comic_manga': true});
+      expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+
+      await failComicInfoRead(
+        () => t.library.refreshMetadata(book.id, book.path),
+      );
+      expect(failures, 2);
+      expect(await stored(book), {...before, 'comic_manga': true});
+      expect(await t.library.get(book.id), book);
+    },
+  );
+
   group('import', () {
     test('reads the EPUB title, author and cover', () async {
       final t = await TempLibrary.create();
@@ -1973,6 +2045,70 @@ final class _CloseFailingHandle implements RandomAccessFile {
   Future<void> close() async {
     await _handle.close();
     throw FileSystemException('Close failed', path, const OSError('EIO', 5));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Fails an async read of the ComicInfo entry without changing the bytes read
+/// by fingerprinting or by other archive reads.
+final class _ComicInfoReadFailingFile implements File {
+  _ComicInfoReadFailingFile(this.file, this.onFailure);
+
+  final File file;
+  final void Function() onFailure;
+
+  @override
+  FileStat statSync() => file.statSync();
+
+  @override
+  Future<FileStat> stat() => file.stat();
+
+  @override
+  RandomAccessFile openSync({FileMode mode = FileMode.read}) =>
+      file.openSync(mode: mode);
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) async =>
+      _ComicInfoReadFailingHandle(await file.open(mode: mode), onFailure);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _ComicInfoReadFailingHandle implements RandomAccessFile {
+  _ComicInfoReadFailingHandle(this.handle, this.onFailure);
+
+  final RandomAccessFile handle;
+  final void Function() onFailure;
+  int? _comicInfoOffset;
+
+  @override
+  Future<int> length() => handle.length();
+
+  @override
+  Future<void> close() => handle.close();
+
+  @override
+  Future<RandomAccessFile> setPosition(int position) async {
+    await handle.setPosition(position);
+    return this;
+  }
+
+  @override
+  Future<int> readInto(List<int> buffer, [int start = 0, int? end]) async {
+    final at = await handle.position();
+    if (at == _comicInfoOffset) {
+      onFailure();
+      throw const FileSystemException('Could not read ComicInfo payload');
+    }
+    final count = await handle.readInto(buffer, start, end);
+    if (at == 0 && count == 30 + 'ComicInfo.xml'.length) {
+      _comicInfoOffset =
+          at + count + buffer[start + 28] + (buffer[start + 29] << 8);
+    }
+    return count;
   }
 
   @override
