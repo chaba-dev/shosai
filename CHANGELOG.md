@@ -131,6 +131,9 @@ All notable changes to this project will be documented in this file.
 - *(library)* Choose which part of a joined series holds a book (#464)
 - *(library)* Keep collections of books (#468)
 - *(library)* Read EPUB series metadata at import (#467)
+- *(library)* Backfill series for existing EPUBs (#471)
+- *(library)* Group EPUB series on the Books shelf (#473)
+- *(library)* Show collections in the library (#475)
 
 ### 🐛 Bug Fixes
 
