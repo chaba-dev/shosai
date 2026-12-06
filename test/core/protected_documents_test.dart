@@ -12,6 +12,47 @@ import 'package:shosai_flutter/reader/pdf/pdfrx_engine.dart';
 import '../support/protected_pdf.dart';
 
 void main() {
+  test('an encrypted comic is shelved as protected and cannot open', () async {
+    final directory = await Directory.systemTemp.createTemp('locked-comic-');
+    final core = await ShosaiCore.open(
+      '${directory.path}/library',
+      pdfEngine: PdfrxPdfEngine(passwords: TestPasswordStore()),
+    );
+    final owner = CoreOwner(core);
+    final bridge = owner.bridge();
+    addTearDown(() async {
+      await owner.close();
+      await directory.delete(recursive: true);
+    });
+    final pages = ZipDecoder().decodeBytes(
+      await File('fixtures/cbz/sample-manga.cbz').readAsBytes(),
+    );
+    final comic = await File('${directory.path}/locked.cbz')
+        .writeAsBytes(ZipEncoder(password: 'fixture-password').encode(pages));
+    final cancellation = bridge.createCancellation();
+    final imported = await bridge.importPaths(
+      pathKeys: [comic.path],
+      managed: true,
+      cancellationId: cancellation,
+    );
+    expect(imported.imported.toInt(), 1);
+    final book = imported.items.single.book!;
+    final shelved = (await core.library.get(book.bookId))!;
+    expect(shelved.format, BookFormat.cbz);
+    expect(shelved.protection, BookProtection.drm);
+    expect(shelved.protectionChecked, isTrue);
+    await expectLater(
+      bridge.openLibraryBook(bookId: book.bookId, cancellationId: cancellation),
+      throwsA(
+        isA<FlutterBridgeError>().having(
+          (error) => error.kind,
+          'kind',
+          FlutterBridgeErrorKind.protected,
+        ),
+      ),
+    );
+  });
+
   test(
     'unlock refreshes shelf metadata and cover while reader stays open',
     () async {
