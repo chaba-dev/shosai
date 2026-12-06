@@ -239,6 +239,52 @@ void main() {
     expect(full.withFileGenres(strings, assign).encode(), full.encode());
   });
 
+  test('genres fit before EPUB series, which give way whole', () {
+    final table = _table();
+    FileGenres assign(List<GenreString> kept) =>
+        table.assign(kept, comic: false);
+    final adult = genreStrings(ageRating: 'Adults Only 18+');
+    EpubSeriesAssertion series(String name) => (
+      source: EpubSeriesSource.epub3,
+      name: name,
+      position: '1',
+      identifier: null,
+    );
+    final short = series('Saga');
+    final long = series('S' * 256);
+    // Room for the adult genre and the short series, not the long one too.
+    final room = PublicationMetadata(
+      title: 'T',
+      epubSeries: [short],
+    ).withFileGenres(adult, assign).encode().length;
+    final title = 'T' * (16384 - room + 1);
+    final fitted = PublicationMetadata(
+      title: title,
+      epubSeries: [short, long],
+    ).withFileGenres(adult, assign);
+    final kept = PublicationMetadata.decode(fitted.encode());
+    expect(kept.genres?.ids, contains('adult'));
+    expect(kept.epubSeries, [short]);
+
+    // When no series fits, the book is not read as naming none.
+    final crowded = PublicationMetadata(
+      title: title,
+      epubSeries: [long],
+    ).withFileGenres(adult, assign);
+    final none = PublicationMetadata.decode(crowded.encode());
+    expect(none.genres?.ids, contains('adult'));
+    expect(none.epubSeries, isNull);
+
+    // Facts at the limit on their own keep importing, without the key.
+    final full = PublicationMetadata(
+      title:
+          'T' * (16384 - const PublicationMetadata(title: '').encode().length),
+    );
+    expect(full.encode().length, 16384);
+    final read = PublicationMetadata(title: full.title, epubSeries: const []);
+    expect(read.encode(), full.encode());
+  });
+
   test('a near-limit refresh does not unhide an adult book', () async {
     final t = await TempLibrary.create();
     final table = _table();

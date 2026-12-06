@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:shosai_core/shosai_core.dart';
+import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:test/test.dart';
 
 import 'support/library_fixtures.dart';
@@ -99,6 +101,90 @@ void main() {
         }
       },
     );
+
+    test('keeps an EPUB\'s series as written, and older books unread', () async {
+      final t = await TempLibrary.create();
+      final source = ZipDecoder().decodeBytes(
+        File(fixturePath('sample.epub')).readAsBytesSync(),
+      );
+      final archive = Archive();
+      for (final file in source.files) {
+        if (file.name != 'OEBPS/content.opf') {
+          archive.addFile(file);
+          continue;
+        }
+        archive.addFile(
+          ArchiveFile.string(
+            file.name,
+            utf8
+                .decode(file.content)
+                .replaceFirst(
+                  '<meta name="cover"',
+                  '<meta property="belongs-to-collection" id="s">Saga</meta>'
+                      '<meta refines="#s" property="collection-type">series'
+                      '</meta><meta refines="#s" property="group-position">'
+                      '1.10</meta><meta name="calibre:series" content="Saga"/>'
+                      '<meta name="calibre:series_index" content="7"/>'
+                      '<meta name="cover"',
+                ),
+          ),
+        );
+      }
+      final path = t.path('saga.epub');
+      File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      final book = await t.importBook(path);
+      final stored = await t.store.read(
+        (db) =>
+            db
+                    .select(
+                      'SELECT publication_metadata FROM books WHERE id = ?',
+                      [book.id],
+                    )
+                    .single
+                    .columnAt(0)
+                as String,
+      );
+      // The two sources stay apart, each position raw: 1.10 is not 1.1.
+      expect(PublicationMetadata.decode(stored).epubSeries, [
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Saga',
+          position: '1.10',
+          identifier: null,
+        ),
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Saga',
+          position: '7',
+          identifier: null,
+        ),
+      ]);
+      // A plain EPUB is read as naming no series; a record from before
+      // series were kept is not read yet.
+      final plain = await t.importBook(t.copyFixture('sample.epub', 'p.epub'));
+      final plainStored = await t.store.read(
+        (db) =>
+            db
+                    .select(
+                      'SELECT publication_metadata FROM books WHERE id = ?',
+                      [plain.id],
+                    )
+                    .single
+                    .columnAt(0)
+                as String,
+      );
+      expect(PublicationMetadata.decode(plainStored).epubSeries, isEmpty);
+      expect(
+        PublicationMetadata.decode(
+          jsonEncode({
+            'title': 'T',
+            'contributors': <String>[],
+            'identifiers': <String>[],
+          }),
+        ).epubSeries,
+        isNull,
+      );
+    });
 
     test(
       'takes PDF metadata from the host inspector, else the file name',

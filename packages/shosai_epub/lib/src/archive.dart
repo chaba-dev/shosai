@@ -269,6 +269,7 @@ class EpubInspection {
     this.language,
     this.edition,
     this.volume,
+    this.series,
     this.isProtected = false,
   });
 
@@ -281,6 +282,12 @@ class EpubInspection {
   final String? language;
   final String? edition;
   final String? volume;
+
+  /// The series the package says the book belongs to (RFD 24): each EPUB 3
+  /// collection of type series, then calibre's series, in document order;
+  /// null when the package document could not be read, as in a protected
+  /// book.
+  final List<EpubSeries>? series;
 
   /// `dc:title`, or null when the package has none.
   final String? title;
@@ -386,6 +393,7 @@ EpubInspection _inspectEntries(
     language: package.language,
     edition: package.edition,
     volume: package.volume,
+    series: package.series,
     coverPath: coverPath,
     coverMediaType: coverMediaType,
     cover: cover,
@@ -407,6 +415,7 @@ class EpubPackageInspection {
     this.language,
     this.edition,
     this.volume,
+    this.series = const [],
   });
 
   final List<String> contributors;
@@ -417,6 +426,10 @@ class EpubPackageInspection {
   final String? language;
   final String? edition;
   final String? volume;
+
+  /// The series the package says the book belongs to (RFD 24): each EPUB 3
+  /// collection of type series, then calibre's series, in document order.
+  final List<EpubSeries> series;
 
   /// `dc:title`, or null when the package has none.
   final String? title;
@@ -529,9 +542,178 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
     language: metadataValue('language'),
     edition: _publicationMeta(metadata, {'schema:bookEdition', 'edition'}),
     volume: _publicationMeta(metadata, {'volume'}),
+    series: _series(child(document, 'package'), metadata, opfPath),
     coverPath: coverPath,
     coverMediaType: coverPath == null ? null : mediaType,
   );
+}
+
+/// Where an EPUB's series assertion comes from.
+enum EpubSeriesSource { epub3, calibre }
+
+/// One series a package says its book belongs to, as written: [position] is
+/// the raw `group-position` or `calibre:series_index`, unparsed, because the
+/// two use different conventions (RFD 24).
+final class EpubSeries {
+  const EpubSeries(this.source, this.name, {this.position, this.identifier});
+
+  final EpubSeriesSource source;
+  final String name;
+  final String? position;
+
+  /// The EPUB 3 collection's `dcterms:identifier` refinement.
+  final String? identifier;
+
+  @override
+  bool operator ==(Object other) =>
+      other is EpubSeries &&
+      other.source == source &&
+      other.name == name &&
+      other.position == position &&
+      other.identifier == identifier;
+
+  @override
+  int get hashCode => Object.hash(source, name, position, identifier);
+
+  @override
+  String toString() => 'EpubSeries($source, $name, $position, $identifier)';
+}
+
+/// Most series one package keeps.
+const maxEpubSeries = 8;
+
+/// Longest series name or identifier kept, in Unicode code points; a longer name is
+/// left out, a longer identifier dropped.
+const maxEpubSeriesText = 256;
+
+/// Longest raw position kept, in Unicode code points; a longer one is dropped and the
+/// series kept without a position.
+const maxEpubSeriesPosition = 32;
+
+/// The package's series (RFD 24): each top-level `belongs-to-collection`
+/// refined by `collection-type` series, with its own `group-position` and
+/// Dublin Core `identifier`, then `calibre:series` with
+/// `calibre:series_index`. Only the OPF `meta` children of [metadata] count.
+/// A set, an untyped collection, a collection type in a custom scheme and a
+/// collection that refines another, a parent collection, are not series.
+/// Blank names are ignored; a blank or overlong position keeps the name.
+List<EpubSeries> _series(
+  XmlElement? package,
+  XmlElement? metadata,
+  String opfPath,
+) {
+  const opf = 'http://www.idpf.org/2007/opf';
+  const metaVocabulary = 'http://idpf.org/epub/vocab/package/meta/#';
+  const dcterms = 'http://purl.org/dc/terms/';
+  final metas = metadata == null
+      ? const <XmlElement>[]
+      : metadata.children
+            .whereType<XmlElement>()
+            .where((e) => e.name.local == 'meta' && e.name.namespaceUri == opf)
+            .toList();
+  // Property prefixes: the reserved dcterms, then the package's own.
+  final prefixes = {'dcterms': dcterms};
+  final declared = (package?.getAttribute('prefix') ?? '').trim().split(
+    RegExp(r'\s+'),
+  );
+  for (var i = 0; i + 1 < declared.length; i += 2) {
+    if (declared[i].endsWith(':') && declared[i].length > 1) {
+      prefixes[declared[i].substring(0, declared[i].length - 1)] =
+          declared[i + 1];
+    }
+  }
+  // One of the four properties series use, as a fixed key, or null: no
+  // other property is resolved, refined or kept.
+  String? property(XmlElement e) {
+    final raw = e.getAttribute('property')?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final colon = raw.indexOf(':');
+    final (vocabulary, local) = colon < 0
+        ? (metaVocabulary, raw)
+        : (prefixes[raw.substring(0, colon)], raw.substring(colon + 1));
+    return switch ((vocabulary, local)) {
+      (metaVocabulary, 'belongs-to-collection') => 'belongs-to-collection',
+      (metaVocabulary, 'collection-type') => 'collection-type',
+      (metaVocabulary, 'group-position') => 'group-position',
+      (dcterms, 'identifier') => 'identifier',
+      _ => null,
+    };
+  }
+
+  String? text(XmlElement e, int limit) {
+    final value = (e.getAttribute('content') ?? e.innerText)
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return value.isEmpty || value.runes.length > limit ? null : value;
+  }
+
+  // The id a refinement names in this package document, or null.
+  String? refined(String refines) {
+    try {
+      if (refines.startsWith('#')) {
+        return decodeEpubFragment(refines.substring(1));
+      }
+      final target = resolveEpubReference(directoryOf(opfPath), refines);
+      return target.path == opfPath ? target.fragment : null;
+    } on EpubPathError {
+      return null;
+    }
+  }
+
+  final refinements = <String, Map<String, String?>>{};
+  for (final meta in metas) {
+    final refines = meta.getAttribute('refines');
+    final name = property(meta);
+    if (refines == null || name == null) continue;
+    final id = refined(refines);
+    if (id == null || id.isEmpty) continue;
+    // A collection type in a scheme of its own is not the built-in type.
+    if (name == 'collection-type' && meta.getAttribute('scheme') != null) {
+      continue;
+    }
+    final limit = name == 'group-position'
+        ? maxEpubSeriesPosition
+        : maxEpubSeriesText;
+    // The first refinement of a property counts, as for any metadata value.
+    (refinements[id] ??= {}).putIfAbsent(name, () => text(meta, limit));
+  }
+  final series = <EpubSeries>[];
+  for (final meta in metas) {
+    if (property(meta) != 'belongs-to-collection' ||
+        meta.getAttribute('refines') != null) {
+      continue;
+    }
+    final refined = refinements[meta.getAttribute('id')] ?? const {};
+    final name = text(meta, maxEpubSeriesText);
+    if (name == null || refined['collection-type'] != 'series') {
+      continue;
+    }
+    series.add(
+      EpubSeries(
+        EpubSeriesSource.epub3,
+        name,
+        position: refined['group-position'],
+        identifier: refined['identifier'],
+      ),
+    );
+  }
+  String? calibre(String key, int limit) {
+    for (final meta in metas) {
+      if (meta.getAttribute('name') == key) return text(meta, limit);
+    }
+    return null;
+  }
+
+  if (calibre('calibre:series', maxEpubSeriesText) case final name?) {
+    series.add(
+      EpubSeries(
+        EpubSeriesSource.calibre,
+        name,
+        position: calibre('calibre:series_index', maxEpubSeriesPosition),
+      ),
+    );
+  }
+  return List.unmodifiable(series.take(maxEpubSeries));
 }
 
 String? _publicationMeta(XmlElement? metadata, Set<String> names) {
