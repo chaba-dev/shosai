@@ -34,6 +34,79 @@ Future<void> _recordOfflineLocator(core.Store store, String hash, String key) =>
       ),
     );
 
+Future<void> _removeEpubSeries(core.Store store, int id) => store.transaction(
+  (db) => db.execute(
+    '''UPDATE books SET publication_metadata = json_remove(publication_metadata, '\$.epub_series')
+       WHERE id = ?''',
+    [id],
+  ),
+);
+
+Future<Map<String, dynamic>> _storedPublication(
+  core.Store store,
+  int id,
+) async => jsonDecode(
+  await store.read(
+    (db) =>
+        db
+                .select('SELECT publication_metadata FROM books WHERE id = ?', [
+                  id,
+                ])
+                .single
+                .columnAt(0)
+            as String,
+  ),
+) as Map<String, dynamic>;
+
+Future<void> _importSeriesEpub(
+  ShosaiCore data,
+  Directory directory,
+  String title,
+  String series,
+  String position, {
+  bool components = false,
+  String? calibrePosition,
+}) async {
+  var assertion = components
+      ? '<meta property="belongs-to-collection" id="s">$series</meta>'
+            '<meta refines="#s" property="collection-type">series</meta>'
+            '<meta refines="#s" property="group-position">$position</meta>'
+      : '<meta name="calibre:series" content="$series"/>'
+            '<meta name="calibre:series_index" content="$position"/>';
+  if (calibrePosition != null) {
+    assertion +=
+        '<meta name="calibre:series" content="$series"/>'
+        '<meta name="calibre:series_index" content="$calibrePosition"/>';
+  }
+  final archive = Archive();
+  for (final file
+      in ZipDecoder()
+          .decodeBytes(File('fixtures/sample.epub').readAsBytesSync())
+          .files) {
+    archive.addFile(
+      file.name == 'OEBPS/content.opf'
+          ? ArchiveFile.string(
+              file.name,
+              utf8
+                  .decode(file.content)
+                  .replaceFirst('Sample Book', title)
+                  .replaceFirst('Test Author', 'Ada Lee')
+                  .replaceFirst(
+                    '<meta name="cover"',
+                    '$assertion<meta name="cover"',
+                  ),
+            )
+          : file,
+    );
+  }
+  final epub = File('${directory.path}/$title.epub')
+    ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+  expect(
+    (await data.library.importFile(epub.path, managed: false)).error,
+    isNull,
+  );
+}
+
 /// Imports creator-less ComicInfo chapters of [series], one CBZ per number.
 Future<void> _importChapters(
   ShosaiCore data,
@@ -508,6 +581,116 @@ void main() {
     await bridge.drain();
   });
 
+  test(
+    'startup fills only missing EPUB series from verified offline bytes',
+    () async {
+      final source = File('fixtures/sample.epub').readAsBytesSync();
+      await data.locations.connect('offline', 'Offline');
+      final books = <String, core.Book>{};
+      for (final name in [
+        'local',
+        'cached',
+        'remote',
+        'changed',
+        'plain',
+        'already-read',
+      ]) {
+        final series = name == 'plain'
+            ? ''
+            : '<meta name="calibre:series" content="Trail"/>'
+                  '<meta name="calibre:series_index" content="1.10"/>';
+        final archive = Archive();
+        for (final file in ZipDecoder().decodeBytes(source).files) {
+          archive.addFile(
+            file.name == 'OEBPS/content.opf'
+                ? ArchiveFile.string(
+                    file.name,
+                    utf8
+                        .decode(file.content)
+                        .replaceFirst(
+                          '<meta name="cover"',
+                          '<!-- $name -->$series<meta name="cover"',
+                        ),
+                  )
+                : file,
+          );
+        }
+        final file = File('${directory.path}/$name.epub')
+          ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+        final book = (await data.library.importFile(
+          file.path,
+          managed: false,
+        )).book!;
+        books[name] = book;
+        if (name != 'already-read') {
+          await _removeEpubSeries(data.store, book.id);
+        }
+        if (name == 'cached' || name == 'remote') {
+          await _recordOfflineLocator(
+            data.store,
+            book.contentHash,
+            '$name.epub',
+          );
+        }
+        if (name == 'cached') {
+          await data.fileCache.withFile(
+            book,
+            file.openRead,
+            (_) async {},
+            keep: true,
+          );
+          await file.delete();
+        }
+        if (name == 'changed') await file.writeAsBytes(source);
+      }
+
+      final before = {
+        for (final entry in books.entries)
+          entry.key: await _storedPublication(data.store, entry.value.id),
+      };
+      final local = books['local']!;
+      final cover = await data.library.cover(local.id);
+      expect(cover, isNotNull);
+      await data.close();
+      dataClosed = true;
+      data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
+      dataClosed = false;
+      final bridge = ApplicationBridge(data);
+      try {
+        expect(await bridge.seriesBackfill, isTrue);
+        const evidence = [
+          {'source': 'calibre', 'name': 'Trail', 'position': '1.10'},
+        ];
+        for (final entry in books.entries) {
+          final expected = {...before[entry.key]!};
+          switch (entry.key) {
+            case 'local' || 'cached':
+              expected['epub_series'] = evidence;
+            case 'plain':
+              expected['epub_series'] = [];
+          }
+          expect(
+            await _storedPublication(data.store, entry.value.id),
+            expected,
+            reason: entry.key,
+          );
+        }
+        expect(await data.library.get(local.id), local);
+        expect(await data.library.cover(local.id), cover);
+        expect(
+          await data.library.backfillSeries(
+            core.CancellationToken(),
+            fileCache: data.fileCache,
+          ),
+          isFalse,
+        );
+      } finally {
+        bridge.dispose();
+        await bridge.drain();
+      }
+    },
+  );
+
   test('oversized series evidence does not make a comic unreadable', () async {
     final sample = ZipDecoder().decodeBytes(
       File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
@@ -803,98 +986,250 @@ void main() {
     });
   }
 
-  for (final dark in [false, true]) {
-    testWidgets('a manga series shelves volumes and chapters (dark=$dark)', (
-      tester,
-    ) async {
-      HarnessView(size: Size(dark ? 390 : 1024, 900)).apply(tester);
-      tester.platformDispatcher.platformBrightnessTestValue = dark
-          ? Brightness.dark
-          : Brightness.light;
-      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-      await tester.runAsync(() async {
-        await data.store.transaction((db) => db.execute('DELETE FROM books'));
-        final sample = ZipDecoder().decodeBytes(
-          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
-        );
-        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
-        // Chapters, one unnumbered extra, and a collected volume that says
-        // Manga yes and gives Volume alone.
-        for (final (name, fields) in [
-          ('3', '<Number>3</Number>'),
-          ('1', '<Number>1</Number>'),
-          ('2', '<Number>2</Number>'),
-          ('extra', '<Title>Harbor extra</Title>'),
-          ('volume', '<Title>Harbor volume 1</Title><Volume>1</Volume>'),
-        ]) {
-          final archive = Archive()
-            ..addFile(ArchiveFile('01.png', image.size, image.content))
-            ..addFile(
-              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+  for (final (dark, scale, japanese) in [
+    (false, 1.0, false),
+    (true, 1.0, false),
+    (false, 2.0, true),
+  ]) {
+    testWidgets(
+      'a manga series shelves volumes, chapters and books (dark=$dark, scale=$scale, ja=$japanese)',
+      (tester) async {
+        HarnessView(
+          size: Size(dark || japanese ? 390 : 1024, 900),
+          textScale: scale,
+        ).apply(tester);
+        tester.platformDispatcher.platformBrightnessTestValue = dark
+            ? Brightness.dark
+            : Brightness.light;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        await tester.runAsync(() async {
+          await data.store.transaction((db) => db.execute('DELETE FROM books'));
+          final sample = ZipDecoder().decodeBytes(
+            File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+          );
+          final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+          // Chapters, one unnumbered extra, and a collected volume that says
+          // Manga yes and gives Volume alone.
+          for (final (name, fields) in [
+            ('3', '<Number>3</Number>'),
+            ('1', '<Number>1</Number>'),
+            ('2', '<Number>2</Number>'),
+            ('extra', '<Title>Harbor extra</Title>'),
+            ('volume', '<Title>Harbor volume 1</Title><Volume>1</Volume>'),
+          ]) {
+            final archive = Archive()
+              ..addFile(ArchiveFile('01.png', image.size, image.content))
+              ..addFile(
+                ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
               <Series>Harbor Lights</Series>$fields<Writer>Ada Lee</Writer>
               <Manga>YesAndRightToLeft</Manga></ComicInfo>'''),
-            );
-          final file = File('${directory.path}/$name.cbz')
-            ..writeAsBytesSync(ZipEncoder().encode(archive));
-          await data.library.importFile(file.path, managed: false);
-        }
-      });
-      final bridge = ApplicationBridge(data);
-      final card = find.text('0 of 5 read');
-      await renderHarnessState(
-        tester,
-        productionApp(bridgeFactory: () => bridge),
-        ready: () => card.evaluate().isNotEmpty,
-      );
-      LibraryModel model() => tester
-          .widget<LibraryCollection>(find.byType(LibraryCollection))
-          .model;
-      await tester.runAsync(() async {
-        await tester.tap(card);
-        await tester.pump();
-      });
-      for (var i = 0; i < 30 && model().chapterUnits.length < 5; i++) {
-        await tester.runAsync(() async {
-          await tester.pump();
-          await Future<void>.delayed(const Duration(milliseconds: 40));
+              );
+            final file = File('${directory.path}/$name.cbz')
+              ..writeAsBytesSync(ZipEncoder().encode(archive));
+            await data.library.importFile(file.path, managed: false);
+          }
+          await _importSeriesEpub(
+            data,
+            directory,
+            'Harbor novel',
+            'Harbor Lights',
+            '2',
+          );
+          await _importSeriesEpub(
+            data,
+            directory,
+            'Harbor later',
+            'Harbor Lights',
+            '4',
+          );
+          await _importSeriesEpub(
+            data,
+            directory,
+            'Harbor disputed',
+            'Harbor Lights',
+            '6',
+            components: true,
+            calibrePosition: '7',
+          );
         });
-      }
-      expect(model().chapterUnits.values, [
-        core.SeriesUnit.volume,
-        core.SeriesUnit.chapter,
-        core.SeriesUnit.chapter,
-        core.SeriesUnit.chapter,
-        core.SeriesUnit.other,
-      ]);
-      for (final heading in ['Volumes', 'Chapters']) {
-        expect(find.text(heading), findsOneWidget);
-      }
-      expect(find.text('Volume 1 · Harbor volume 1'), findsOneWidget);
-      expect(find.text('Chapter 2 · Harbor Lights 2'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await captureHarnessArtifact(
-        tester,
-        'series-manga-units-${dark ? 'dark' : 'light'}',
-      );
-      await tester.scrollUntilVisible(
-        find.text('Harbor extra'),
-        300,
-        scrollable: find.byType(Scrollable).last,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Other'), findsOneWidget);
-      await captureHarnessArtifact(
-        tester,
-        'series-manga-other-${dark ? 'dark' : 'light'}',
-      );
-      await tester.runAsync(() async {
-        await tester.pumpWidget(const SizedBox());
-        await bridge.drain();
-        await data.close();
-        dataClosed = true;
-      });
-    });
+        final bridge = ApplicationBridge(data);
+        final card = find.text('Harbor Lights');
+        final app = productionApp(
+          bridgeFactory: () => bridge,
+          locale: Locale(japanese ? 'ja' : 'en'),
+        );
+        addTearDown(
+          () => tester.runAsync(() async {
+            await tester.pumpWidget(const SizedBox());
+            await bridge.drain();
+          }),
+        );
+        // Japanese localization loads asynchronously. Start the library after
+        // that frame on the real event loop, where its database effects run.
+        await tester.runAsync(() async {
+          await tester.pumpWidget(app);
+          for (var i = 0; i < 40; i++) {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+            final collection = find.byType(LibraryCollection);
+            if (collection.evaluate().isNotEmpty &&
+                tester.widget<LibraryCollection>(collection).model.loaded) {
+              break;
+            }
+          }
+        });
+        await renderHarnessState(
+          tester,
+          app,
+          ready: () =>
+              find.byType(LibraryCollection).evaluate().isNotEmpty &&
+              tester
+                  .widget<LibraryCollection>(find.byType(LibraryCollection))
+                  .model
+                  .series
+                  .isNotEmpty,
+        );
+        LibraryModel model() => tester
+            .widget<LibraryCollection>(find.byType(LibraryCollection))
+            .model;
+        await tester.scrollUntilVisible(
+          card,
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.runAsync(() async {
+          await tester.tap(card);
+          await tester.pump();
+        });
+        for (var i = 0; i < 30 && model().chapterUnits.length < 8; i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(model().chapterUnits.values, [
+          core.SeriesUnit.volume,
+          core.SeriesUnit.chapter,
+          core.SeriesUnit.chapter,
+          core.SeriesUnit.chapter,
+          core.SeriesUnit.book,
+          core.SeriesUnit.book,
+          core.SeriesUnit.other,
+          core.SeriesUnit.other,
+        ]);
+        expect(find.text(japanese ? '単行本' : 'Volumes'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await captureHarnessArtifact(
+          tester,
+          'series-manga-units-${japanese
+              ? 'ja-200pct'
+              : dark
+              ? 'dark'
+              : 'light'}',
+        );
+        await tester.scrollUntilVisible(
+          find.text(japanese ? '書籍' : 'Books'),
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(japanese ? '書籍' : 'Books'), findsOneWidget);
+        expect(
+          find.text(japanese ? '未所蔵の書籍：3' : 'Missing books: 3'),
+          findsOneWidget,
+        );
+        expect(
+          find.text(japanese ? '2冊目 · Harbor novel' : 'Book 2 · Harbor novel'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        await captureHarnessArtifact(
+          tester,
+          'series-manga-books-${japanese
+              ? 'ja-200pct'
+              : dark
+              ? 'dark'
+              : 'light'}',
+        );
+        await tester.scrollUntilVisible(
+          find.text(japanese ? 'その他' : 'Other'),
+          300,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(japanese ? 'その他' : 'Other'), findsOneWidget);
+        expect(find.text('6,7 · Harbor disputed'), findsOneWidget);
+        await captureHarnessArtifact(
+          tester,
+          'series-manga-other-${japanese
+              ? 'ja-200pct'
+              : dark
+              ? 'dark'
+              : 'light'}',
+        );
+        await tester.runAsync(() async {
+          await tester.pumpWidget(const SizedBox());
+          await bridge.drain();
+          await data.close();
+          dataClosed = true;
+        });
+      },
+    );
   }
+
+  testWidgets('incompatible EPUB positions explain title order', (
+    tester,
+  ) async {
+    HarnessView(size: const Size(1024, 900)).apply(tester);
+    await tester.runAsync(() async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importSeriesEpub(data, directory, 'A decimal', 'Numbering', '1.2');
+      await _importSeriesEpub(
+        data,
+        directory,
+        'Z component',
+        'Numbering',
+        '1.10',
+        components: true,
+      );
+    });
+    final bridge = ApplicationBridge(data);
+    final card = find.text('Numbering');
+    await renderHarnessState(
+      tester,
+      productionApp(bridgeFactory: () => bridge),
+      ready: () => card.evaluate().isNotEmpty,
+    );
+    await tester.runAsync(() async {
+      await tester.tap(card);
+      await tester.pump();
+    });
+    final message = find.text(
+      'These books use different numbering systems. Numbered books are shown by title.',
+    );
+    for (var i = 0; i < 30 && message.evaluate().isEmpty; i++) {
+      await tester.runAsync(() async {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      });
+    }
+    expect(message, findsOneWidget);
+    final model = tester
+        .widget<LibraryCollection>(find.byType(LibraryCollection))
+        .model;
+    expect(model.editions!.map((e) => e.displayFile.title), [
+      'A decimal',
+      'Z component',
+    ]);
+    expect(tester.takeException(), isNull);
+    await captureHarnessArtifact(tester, 'series-epub-mixed-numbering');
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const SizedBox());
+      await bridge.drain();
+      await data.close();
+      dataClosed = true;
+    });
+  });
 
   for (final dark in [false, true]) {
     testWidgets('a chapter series names its gaps (dark=$dark)', (tester) async {

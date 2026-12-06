@@ -310,14 +310,16 @@ class EpubInspection {
 /// The cover is the manifest item with the `cover-image` property (EPUB 3),
 /// else the item named by `<meta name="cover" content="…">` (EPUB 2). An image
 /// over [EpubLimits.maxImageBytes], or one that is not an image, is ignored.
+/// With [includeCover] false, the cover is not read.
 EpubInspection inspectEpubBytes(
   Uint8List bytes, {
   EpubLimits limits = const EpubLimits(),
+  bool includeCover = true,
 }) {
   final entries = _admittedEntries(bytes, limits, <String>[]);
   final isProtected = _protected(entries);
   try {
-    return _inspectEntries(entries, limits, isProtected);
+    return _inspectEntries(entries, limits, isProtected, includeCover);
   } on EpubFormatError {
     if (!isProtected) rethrow;
   } on EpubProtectedError {
@@ -345,6 +347,7 @@ EpubInspection _inspectEntries(
   Map<String, _EpubEntry> entries,
   EpubLimits limits,
   bool isProtected,
+  bool includeCover,
 ) {
   final containerFile = entries['META-INF/container.xml'];
   if (containerFile == null) {
@@ -359,7 +362,7 @@ EpubInspection _inspectEntries(
   String? coverPath;
   String? coverMediaType;
   Uint8List? cover;
-  final file = switch (package.coverPath) {
+  final file = switch (includeCover ? package.coverPath : null) {
     final path? => entries[path],
     null => null,
   };

@@ -68,6 +68,48 @@ final class _LibrarySeriesDecisionFinished extends LibraryMessage {
 }
 
 /// Select mode starts, with [editionId] chosen when a long press started it.
+/// Shows every book or the collections under the Library header (RFD 24).
+final class LibraryViewChanged extends LibraryMessage {
+  const LibraryViewChanged(this.view);
+  final FlutterLibraryView view;
+}
+
+/// Opens [collection]'s page; null returns to Collections.
+final class LibraryCollectionSelected extends LibraryMessage {
+  const LibraryCollectionSelected(this.collection);
+  final CollectionSummary? collection;
+}
+
+/// Asks for a name, then creates an empty collection with it.
+final class LibraryCollectionCreateRequested extends LibraryMessage {
+  const LibraryCollectionCreateRequested();
+}
+
+/// Asks for [collection]'s new name, then renames it.
+final class LibraryCollectionRenameRequested extends LibraryMessage {
+  const LibraryCollectionRenameRequested(this.collection);
+  final CollectionSummary collection;
+}
+
+/// Asks to confirm, then deletes [collection]; its books stay.
+final class LibraryCollectionDeleteRequested extends LibraryMessage {
+  const LibraryCollectionDeleteRequested(this.collection);
+  final CollectionSummary collection;
+}
+
+/// A create, rename or delete of a collection ended; [error] says why it
+/// failed.
+final class _LibraryCollectionDecisionFinished extends LibraryMessage {
+  const _LibraryCollectionDecisionFinished(
+    this.revision,
+    this.decision,
+    this.error,
+  );
+  final int revision;
+  final LibraryMessage decision;
+  final String? error;
+}
+
 final class LibrarySelectionStarted extends LibraryMessage {
   const LibrarySelectionStarted([this.editionId]);
   final String? editionId;
@@ -174,6 +216,13 @@ final class LibraryEditionOpened extends LibraryMessage {
   const LibraryEditionOpened(this.edition, {this.choose = false});
   final BookEdition edition;
   final bool choose;
+}
+
+/// A Read queued while the reader's saves drain, still bound to the
+/// collection whose page it came from; null for any other shelf.
+final class _LibraryQueuedEditionOpened extends LibraryEditionOpened {
+  const _LibraryQueuedEditionOpened(super.edition, this.collection);
+  final String? collection;
 }
 
 final class LibraryStarted extends LibraryMessage {
@@ -360,6 +409,9 @@ final class _LibraryLoaded extends LibraryMessage {
     this.sourceWarning,
     this.sourcesRequireReconnect = false,
     this.activeSeries,
+    this.collections,
+    this.collectionBooks = const {},
+    this.openCollection,
   });
   final int revision;
   final FlutterLibraryPage page;
@@ -387,6 +439,23 @@ final class _LibraryLoaded extends LibraryMessage {
 
   /// The open series as the core names it now, on its page.
   final SeriesSummary? activeSeries;
+
+  /// The collections a first page of Collections listed with it; null
+  /// elsewhere and on later pages.
+  final List<CollectionSummary>? collections;
+
+  /// The open collection's name and count, read with its first page.
+  final CollectionSummary? openCollection;
+
+  /// The books whose covers [collections]' cards show, by book id.
+  final Map<int, FlutterLibraryBook> collectionBooks;
+}
+
+/// The load of the open collection found it gone.
+final class _LibraryCollectionMissing extends LibraryMessage {
+  const _LibraryCollectionMissing(this.revision, this.cancellation);
+  final int revision;
+  final BigInt cancellation;
 }
 
 final class _LibraryProvisional extends LibraryMessage {

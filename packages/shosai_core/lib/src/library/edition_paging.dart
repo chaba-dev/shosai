@@ -92,7 +92,11 @@ Map<SeriesUnit, SeriesGaps> _seriesGaps(Iterable<Row> rows) {
     final unit = SeriesUnit.values.byName(row['unit'] as String);
     units.add(unit);
     if (row['position_key'] == null) continue;
-    if (_wholePosition(row['position'] as String) case final value?) {
+    final raw = row['position'] as String;
+    // Only whole positions count. An EPUB component sequence such as 2.0
+    // must not close the gap at integer 2 by being read as a decimal.
+    if (row['position_key'] != _decimalKey(raw)) continue;
+    if (_wholePosition(raw) case final value?) {
       (numbers[unit] ??= {}).add(value);
     }
   }
@@ -303,9 +307,9 @@ EditionPage _indexedPage(
         ? Map.unmodifiable(
             _seriesGaps(
               db.select(
-                '''SELECT c.unit, c.position, c.position_key
+                '''SELECT c.unit, c.position, c.parsed_position_key AS position_key
                 FROM series_chapters c JOIN edition_pages p ON p.id = c.edition_id
-                WHERE c.series_id = ? AND c.unit IN ('volume', 'chapter')
+                WHERE c.series_id = ? AND c.unit IN ('volume', 'chapter', 'book')
                   ${conditions.isEmpty ? '' : 'AND ${conditions.join(' AND ')}'}''',
                 [seriesId, ...arguments],
               ),

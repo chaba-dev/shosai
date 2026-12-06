@@ -238,12 +238,15 @@ String? _positionLabel(AppLocalizations l10n, LibraryModel model, String id) {
   return switch (model.chapterUnits[id]) {
     SeriesUnit.volume => l10n.librarySeriesVolumePosition(position),
     SeriesUnit.chapter => l10n.librarySeriesChapterPosition(position),
+    // An unresolved card has no single unit. Keep its values without
+    // inventing a Book label for a chapter/volume conflict.
+    SeriesUnit.other => position,
     _ => l10n.librarySeriesPosition(position),
   };
 }
 
 /// The open series' shelf, split where its unit changes. A manga series
-/// lists Volumes, then Chapters, then Other (RFD 24); one unit alone, and
+/// lists Volumes, then Chapters, Books and Other (RFD 24); one unit alone, and
 /// every other series, keeps one shelf without a heading.
 List<(SeriesUnit?, List<Object>)> _unitShelves(
   LibraryModel model,
@@ -304,6 +307,8 @@ class _ShelfGaps extends StatelessWidget {
       key: ValueKey('library-series-gaps-${unit.name}'),
       unit == SeriesUnit.volume
           ? l10n.librarySeriesMissingVolumes(list)
+          : unit == SeriesUnit.book
+          ? l10n.librarySeriesMissingBooks(list)
           : l10n.librarySeriesMissingChapters(list),
       style: shellInterfaceStyle(
         13,
@@ -325,6 +330,7 @@ class _UnitShelfHeading extends StatelessWidget {
     final label = switch (unit) {
       SeriesUnit.volume => l10n.librarySeriesVolumesShelf,
       SeriesUnit.chapter => l10n.librarySeriesChaptersShelf,
+      SeriesUnit.book => l10n.librarySeriesBooksShelf,
       SeriesUnit.other => l10n.librarySeriesOtherShelf,
     };
     return Semantics(
@@ -402,7 +408,8 @@ List<Widget> _phoneSeriesTitle(
   LibraryModel model,
   ShellLayout layout,
 ) => [
-  if (model.activeSeries case final series? when layout == ShellLayout.phone)
+  if ((model.activeSeries?.name ?? model.activeCollection?.name)
+      case final name? when layout == ShellLayout.phone)
     SliverToBoxAdapter(
       child: Padding(
         padding: EdgeInsets.only(bottom: _sectionSpacing(layout)),
@@ -410,7 +417,7 @@ List<Widget> _phoneSeriesTitle(
           container: true,
           header: true,
           child: Text(
-            series.name,
+            name,
             style: shellEditorialStyle(
               22,
               26,
@@ -529,6 +536,7 @@ class LibraryCollection extends StatelessWidget {
         model.format,
         model.sort,
         model.activeSeries?.id,
+        model.activeCollection?.id,
       )),
       model: model,
       openBookIds: openBookIds,
@@ -1412,7 +1420,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     ),
                   // A series page names its series above the shelf, where
                   // Select starts; its selection header shows here.
-                  if (widget.model.activeSeries == null ||
+                  if ((widget.model.activeSeries == null &&
+                          widget.model.activeCollection == null) ||
                       (selecting && widget.select != null))
                     SliverToBoxAdapter(
                       child: Padding(
@@ -1434,6 +1443,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                     ),
                   if (widget.acceptSeries case final accept?
                       when widget.model.activeSeries == null &&
+                          widget.model.activeCollection == null &&
                           !selecting &&
                           widget.model.query.isEmpty &&
                           widget.model.seriesCandidates.isNotEmpty)
@@ -1444,6 +1454,20 @@ class _LibraryGridState extends State<_LibraryGrid> {
                           candidates: widget.model.seriesCandidates,
                           enabled: !widget.model.busy,
                           accept: accept,
+                        ),
+                      ),
+                    ),
+                  if (widget.model.activeSeries?.orderUnresolved ?? false)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: spacing),
+                        child: Text(
+                          AppLocalizations.of(context)
+                              .librarySeriesOrderUnresolved,
+                          style: shellInterfaceStyle(
+                            13,
+                            18,
+                          ).copyWith(color: ShellPalette.of(context).inkMuted),
                         ),
                       ),
                     ),
@@ -1826,12 +1850,20 @@ class _LibraryEmptyCollection extends StatelessWidget {
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final empty = model.collectionState == LibraryCollectionState.empty;
+    // An empty collection is not an empty library: it offers no import.
+    final inCollection = model.activeCollection != null;
     final heading = empty
-        ? l10n.libraryEmptyHeading
+        ? inCollection
+              ? l10n.libraryCollectionNoBooks
+              : l10n.libraryEmptyHeading
         : l10n.libraryNoMatchesHeading;
     final body =
         model.displayError ??
-        (empty ? l10n.libraryEmptyBody : l10n.libraryNoMatchesBody);
+        (empty
+            ? inCollection
+                  ? l10n.libraryCollectionEmptyBody
+                  : l10n.libraryEmptyBody
+            : l10n.libraryNoMatchesBody);
     final layout = _layoutOf(context);
     final seriesTitle = _phoneSeriesTitle(context, model, layout);
     return CustomScrollView(
@@ -1885,7 +1917,7 @@ class _LibraryEmptyCollection extends StatelessWidget {
                             : l10n.libraryRetry,
                       ),
                     ),
-                  if (empty && model.displayError == null)
+                  if (empty && !inCollection && model.displayError == null)
                     ShadButton(
                       // The shared single-line control height would cut a
                       // scaled label, so the action is content-sized with a

@@ -9,6 +9,18 @@ typedef LibraryImportPicker = Future<LibraryImportSelection?> Function();
 /// are shown; true only when they confirm.
 typedef LibraryAdultConfirmer = Future<bool> Function();
 
+/// Asks the reader for a collection's name, starting from [current], for a
+/// new collection when [creating], and saying why the last name was
+/// refused, if it was; null when they cancel.
+typedef LibraryCollectionNamer = Future<String?> Function(
+  String current, {
+  required bool creating,
+  String? refusal,
+});
+
+/// Asks the reader to confirm deleting the collection named [name].
+typedef LibraryCollectionDeleteConfirmer = Future<bool> Function(String name);
+
 /// A storage connection Add books or Settings can start: device folders on
 /// desktop, and storage accounts everywhere.
 enum LibraryConnectionKind { folder, dropbox, googleDrive }
@@ -121,6 +133,10 @@ final class LibraryModel {
     this.chapterUnits = const {},
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
+    this.view = FlutterLibraryView.books,
+    this.collections,
+    this.collectionBooks = const {},
+    this.activeCollection,
     this.covers = const {},
     this.sourceCovers = const {},
     this.coverRevision = 0,
@@ -176,6 +192,27 @@ final class LibraryModel {
 
   /// Creator-less ComicInfo series All books offers to group (RFD 24).
   final List<SeriesCandidate> seriesCandidates;
+
+  /// The view under the Library header (RFD 24): every book, or the
+  /// collections.
+  final FlutterLibraryView view;
+
+  /// The reader's collections by name, as the filter matches their names;
+  /// null until a page has listed them.
+  final List<CollectionSummary>? collections;
+
+  /// The books whose covers [collections]' cards show, by book id.
+  final Map<int, FlutterLibraryBook> collectionBooks;
+
+  /// The open collection, whose books the shelf lists in the reader's order;
+  /// null outside one.
+  final CollectionSummary? activeCollection;
+
+  /// Whether the Collections grid shows instead of a shelf of books.
+  bool get showingCollections =>
+      view == FlutterLibraryView.collections &&
+      activeCollection == null &&
+      activeSeries == null;
   int get shelfLength => editions?.length ?? books.length;
   final Map<int, Uint8List> covers;
 
@@ -323,6 +360,10 @@ final class LibraryModel {
     Map<String, SeriesUnit>? chapterUnits,
     Map<SeriesUnit, SeriesGaps>? seriesGaps,
     List<SeriesCandidate>? seriesCandidates,
+    FlutterLibraryView? view,
+    Object? collections = _same,
+    Map<int, FlutterLibraryBook>? collectionBooks,
+    Object? activeCollection = _same,
     Map<int, Uint8List>? covers,
     Map<BookLocator, Uint8List>? sourceCovers,
     int? coverRevision,
@@ -373,6 +414,14 @@ final class LibraryModel {
     chapterUnits: chapterUnits ?? this.chapterUnits,
     seriesGaps: seriesGaps ?? this.seriesGaps,
     seriesCandidates: seriesCandidates ?? this.seriesCandidates,
+    view: view ?? this.view,
+    collections: identical(collections, _same)
+        ? this.collections
+        : collections as List<CollectionSummary>?,
+    collectionBooks: collectionBooks ?? this.collectionBooks,
+    activeCollection: identical(activeCollection, _same)
+        ? this.activeCollection
+        : activeCollection as CollectionSummary?,
     covers: covers ?? this.covers,
     sourceCovers: sourceCovers ?? this.sourceCovers,
     coverRevision: coverRevision ?? this.coverRevision,
@@ -436,6 +485,14 @@ final class LibraryModel {
   );
 }
 
-enum LibraryFailure { none, load, import, removal, settings, series }
+enum LibraryFailure {
+  none,
+  load,
+  import,
+  removal,
+  settings,
+  series,
+  collection,
+}
 
 const _same = Object();

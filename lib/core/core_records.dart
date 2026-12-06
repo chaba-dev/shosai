@@ -89,10 +89,7 @@ final class ShosaiCore {
         .catchError((Object _) {});
     core._seriesBackfill = core._genreRefresh.then(
       (_) => library
-          .backfillComicSeries(
-            core._genreCancellation,
-            fileCache: core.fileCache,
-          )
+          .backfillSeries(core._genreCancellation, fileCache: core.fileCache)
           .catchError((Object _) => true),
     );
     return core;
@@ -751,6 +748,7 @@ final class CoreRecords implements ShosaiRecords {
     final settings = await _core.settings.load();
     final sort = await _core.librarySettings.loadSort();
     final layout = await _core.librarySettings.loadLayout();
+    final view = await _core.librarySettings.loadView();
     return FlutterReaderSettings(
       continuous: settings.continuous,
       theme: settings.theme.name,
@@ -767,6 +765,7 @@ final class CoreRecords implements ShosaiRecords {
       zonesHintDismissed: settings.zonesHintDismissed,
       librarySort: FlutterLibrarySort.values.byName(sort.name),
       libraryLayout: FlutterLibraryLayout.values.byName(layout.name),
+      libraryView: FlutterLibraryView.values.byName(view.name),
       showAdultBooks: await _core.librarySettings.loadShowAdult(),
       hideAdultBooks: await _core.librarySettings.loadHideAdult(),
     );
@@ -805,6 +804,9 @@ final class CoreRecords implements ShosaiRecords {
         );
         await _core.librarySettings.saveLayout(
           LibraryLayout.values.byName(value.libraryLayout.name),
+        );
+        await _core.librarySettings.saveView(
+          LibraryView.values.byName(value.libraryView.name),
         );
         await _core.librarySettings.saveShowAdult(value.showAdultBooks);
         await _core.librarySettings.saveHideAdult(value.hideAdultBooks);
@@ -1690,22 +1692,60 @@ final class ApplicationBridge
     required int offset,
     required BigInt cancellationId,
   }) => records._guard(() async {
-    final cancellation = records._token(cancellationId);
     final hideAdult = await records._core.librarySettings.loadHideAdult();
-    Future<EditionPage> snapshot() => editions.page(
-      sources: sources,
-      sourceLocations: sourceLocations,
-      query: query,
-      format: format,
-      sort: sort,
-      groupSeries: groupSeries,
-      seriesId: seriesId,
-      offeredSeries: offeredSeries,
-      limit: limit,
-      offset: offset,
-      hideAdult: hideAdult,
-      includePossibleMatches: false,
+    return _classified(
+      () => editions.page(
+        sources: sources,
+        sourceLocations: sourceLocations,
+        query: query,
+        format: format,
+        sort: sort,
+        groupSeries: groupSeries,
+        seriesId: seriesId,
+        offeredSeries: offeredSeries,
+        limit: limit,
+        offset: offset,
+        hideAdult: hideAdult,
+        includePossibleMatches: false,
+      ),
+      limit,
+      records._token(cancellationId),
     );
+  });
+
+  @override
+  Future<EditionPage> collectionPage(
+    String collectionId, {
+    required List<String> sourceLocations,
+    required String query,
+    required BookFormat? format,
+    required int limit,
+    required int offset,
+    required BigInt cancellationId,
+  }) => records._guard(() async {
+    final hideAdult = await records._core.librarySettings.loadHideAdult();
+    return _classified(
+      () => editions.collectionPage(
+        collectionId,
+        sourceLocations: sourceLocations,
+        query: query,
+        format: format,
+        limit: limit,
+        offset: offset,
+        hideAdult: hideAdult,
+      ),
+      limit,
+      records._token(cancellationId),
+    );
+  });
+
+  /// Reads a page with [snapshot], classifies its unchecked local books, and
+  /// reads it again with what that found.
+  Future<EditionPage> _classified(
+    Future<EditionPage> Function() snapshot,
+    int limit,
+    CancellationToken cancellation,
+  ) async {
     cancellation.throwIfCancelled();
     final page = await snapshot();
     // Prioritize each visible card's reading file, then make bounded progress
@@ -1733,7 +1773,7 @@ final class ApplicationBridge
     final refreshed = await snapshot();
     cancellation.throwIfCancelled();
     return refreshed;
-  });
+  }
 
   @override
   FlutterLibraryBook editionBook(Book book) => _libraryBook(book);

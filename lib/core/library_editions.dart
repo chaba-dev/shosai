@@ -27,6 +27,17 @@ abstract interface class LibraryEditionsHost {
     required int offset,
     required BigInt cancellationId,
   });
+
+  /// One page of [collectionId]'s books in the reader's order (RFD 24).
+  Future<EditionPage> collectionPage(
+    String collectionId, {
+    required List<String> sourceLocations,
+    required String query,
+    required BookFormat? format,
+    required int limit,
+    required int offset,
+    required BigInt cancellationId,
+  });
 }
 
 enum EditionAction {

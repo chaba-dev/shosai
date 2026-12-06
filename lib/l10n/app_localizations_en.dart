@@ -49,6 +49,86 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesGroupAction => 'Group as series';
 
   @override
+  String get libraryViewLabel => 'Library view';
+
+  @override
+  String get libraryCollections => 'Collections';
+
+  @override
+  String get libraryCollectionsByName => 'By name';
+
+  @override
+  String get libraryCollectionsEmpty => 'No collections yet';
+
+  @override
+  String get libraryCollectionsNoMatches => 'No collections match';
+
+  @override
+  String get searchCollectionsPlaceholder => 'Search collection names';
+
+  @override
+  String get libraryCollectionsNoMatchesBody =>
+      'No collection names match your search.';
+
+  @override
+  String get libraryCollectionNew => 'New collection';
+
+  @override
+  String get libraryCollectionNoBooks => 'No books yet';
+
+  @override
+  String get libraryCollectionEmptyBody =>
+      'Books you add appear here in your order.';
+
+  @override
+  String libraryCollectionBookCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count books',
+      one: '1 book',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get libraryCollectionActions => 'Collection actions';
+
+  @override
+  String get libraryCollectionRename => 'Rename…';
+
+  @override
+  String get libraryCollectionRenameTitle => 'Rename collection';
+
+  @override
+  String get libraryCollectionDelete => 'Delete collection…';
+
+  @override
+  String get libraryCollectionName => 'Name';
+
+  @override
+  String get libraryCollectionCreate => 'Create';
+
+  @override
+  String get libraryCollectionNameTaken =>
+      'A collection already has that name.';
+
+  @override
+  String get libraryCollectionChanged => 'The collection changed. Look again.';
+
+  @override
+  String libraryCollectionDeleteTitle(String name) {
+    return 'Delete “$name”?';
+  }
+
+  @override
+  String get libraryCollectionDeleteBody =>
+      'The collection goes away. Its books stay in your library.';
+
+  @override
+  String get libraryCollectionDeleteAction => 'Delete';
+
+  @override
   String get librarySeriesUngroupAction => 'Ungroup';
 
   @override
@@ -88,6 +168,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get librarySeriesChaptersShelf => 'Chapters';
+
+  @override
+  String get librarySeriesBooksShelf => 'Books';
+
+  @override
+  String get librarySeriesOrderUnresolved =>
+      'These books use different numbering systems. Numbered books are shown by title.';
+
+  @override
+  String librarySeriesMissingBooks(String list) {
+    return 'Missing books: $list';
+  }
 
   @override
   String get librarySeriesOtherShelf => 'Other';

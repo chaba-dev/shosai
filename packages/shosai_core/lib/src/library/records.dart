@@ -94,18 +94,19 @@ final class LibraryRecords {
   /// Store [publication] for book [id] unless it no longer holds content
   /// [hash] or its publication metadata is no longer [encoded]; a deleted
   /// book's id can come back for another file.
-  Future<void> updateGenres(
+  Future<bool> updatePublication(
     int id,
     String hash,
     String? encoded,
     PublicationMetadata publication,
-  ) => _store.transaction(
-    (db) => db.execute(
+  ) => _store.transaction((db) {
+    db.execute(
       '''UPDATE books SET publication_metadata = ?
          WHERE id = ? AND content_hash = ? AND publication_metadata IS ?''',
       [publication.encode(), id, hash, encoded],
-    ),
-  );
+    );
+    return db.updatedRows != 0;
+  });
 
   Future<Uint8List?> cover(int id) => _store.read(
     (db) =>
@@ -133,16 +134,18 @@ final class LibraryRecords {
       _store.read((db) => _continueReading(db, hideAdult: hideAdult));
 
   Future<List<({Book book, String? encoded, bool connected})>>
-  comicsMissingSeries(int after) => _store.read(
+  booksMissingSeries(int after) => _store.read(
     (db) => [
       for (final row in db.select(
         '''SELECT $bookColumns, publication_metadata,
             EXISTS (SELECT 1 FROM book_locators WHERE content_hash = books.content_hash) AS connected
           FROM books
-          WHERE id > ? AND format IN ('cbz', 'cbr')
-          -- Read before ComicInfo was kept, or before its Manga field was.
-          AND ((publication_metadata ->> '\$.comic_inspected') IS NOT 1
-            OR (publication_metadata ->> '\$.comic_manga') IS NULL)
+          WHERE id > ? AND (
+            (format = 'epub' AND json_type(publication_metadata, '\$.epub_series') IS NOT 'array')
+            OR (format IN ('cbz', 'cbr') AND (
+              -- Read before ComicInfo was kept, or before its Manga field was.
+              (publication_metadata ->> '\$.comic_inspected') IS NOT 1
+              OR (publication_metadata ->> '\$.comic_manga') IS NULL)))
           AND (NOT connected OR EXISTS (SELECT 1 FROM book_file_cache WHERE content_hash = books.content_hash))
           ORDER BY id LIMIT 50''',
         [after],

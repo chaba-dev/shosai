@@ -12,6 +12,8 @@ import 'package:shosai_core/shosai_core.dart'
     show
         BookLocator,
         BookEdition,
+        CollectionSummary,
+        collectionNameLimit,
         SeriesChoice,
         SeriesSummary,
         SeriesCandidate,
@@ -63,6 +65,7 @@ import 'package:url_launcher/url_launcher.dart';
 export 'package:shosai_flutter/library/controller.dart';
 
 part 'view_collection.dart';
+part 'view_collections.dart';
 part 'view_dialogs.dart';
 part 'view_editions.dart';
 part 'view_list.dart';
@@ -242,6 +245,19 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     nameSeries: (current, offers) => _showOwnedDialog<String>(
       (context) => _SeriesNameDialog(current: current, offers: offers),
     ),
+    nameCollection: (current, {required creating, refusal}) =>
+        _showOwnedDialog<String>(
+          (context) => _CollectionNameDialog(
+            current: current,
+            creating: creating,
+            refusal: refusal,
+          ),
+        ),
+    confirmCollectionDeletion: (name) async =>
+        await _showOwnedDialog<bool>(
+          (context) => _CollectionDeleteDialog(name: name),
+        ) ??
+        false,
     groupEdition: (edition, choices) => _showOwnedDialog<String>(
       (context) => _GroupEditionDialog(edition: edition, choices: choices),
     ),
@@ -1678,11 +1694,24 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
             onOperationCancelled: () =>
                 controller.dispatch(const LibraryOperationCancelled()),
           ),
-          LibraryFilterRow(
-            model: model,
-            onFormatChanged: (format) =>
-                controller.dispatch(LibraryFormatChanged(format)),
-          ),
+          // A series or collection page has its own way back instead, and
+          // only the production core keeps collections.
+          if (_sessionBridge is LibraryEditionsHost &&
+              model.activeSeries == null &&
+              model.activeCollection == null)
+            _LibraryViewSwitch(
+              model: model,
+              layout: layout,
+              onChanged: (view) =>
+                  controller.dispatch(LibraryViewChanged(view)),
+            ),
+          // Collections have no format; a collection's books do.
+          if (!model.showingCollections)
+            LibraryFilterRow(
+              model: model,
+              onFormatChanged: (format) =>
+                  controller.dispatch(LibraryFormatChanged(format)),
+            ),
           if (layout == ShellLayout.phone && _shell.model.openBooks.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -1739,7 +1768,12 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
       onPressed: model.busy
           ? null
           : () => controller.dispatch(const LibrarySeriesSelected(null)),
-      child: Text(l10n.filterAllBooks),
+      // A series returns to the view it was opened over.
+      child: Text(
+        model.view == FlutterLibraryView.collections
+            ? l10n.libraryCollections
+            : l10n.filterAllBooks,
+      ),
     );
     final seriesActions = <Widget>[
       if (model.activeSeries case final series?) ...[
@@ -1797,9 +1831,64 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         ),
       ],
     ];
+    final collectionsBack = ShadButton.ghost(
+      key: const ValueKey('library-collections-back'),
+      onPressed: model.busy
+          ? null
+          : () => controller.dispatch(const LibraryCollectionSelected(null)),
+      child: Text(l10n.libraryCollections),
+    );
+    final collectionActions = <Widget>[
+      if (model.activeCollection case final collection?)
+        PopupMenuButton<LibraryMessage>(
+          key: const ValueKey('library-collection-actions'),
+          tooltip: l10n.libraryCollectionActions,
+          enabled: !model.busy,
+          icon: Icon(
+            LucideIcons.ellipsis,
+            size: 18,
+            color: ShellPalette.of(context).inkMuted,
+          ),
+          onSelected: controller.dispatch,
+          itemBuilder: (_) => [
+            PopupMenuItem(
+              key: const ValueKey('library-collection-rename'),
+              value: LibraryCollectionRenameRequested(collection),
+              child: Text(l10n.libraryCollectionRename),
+            ),
+            PopupMenuItem(
+              key: const ValueKey('library-collection-delete'),
+              value: LibraryCollectionDeleteRequested(collection),
+              child: Text(l10n.libraryCollectionDelete),
+            ),
+          ],
+        ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (model.activeCollection case final collection?)
+          Padding(
+            padding: EdgeInsets.only(right: _collectionPadding(layout).right),
+            // A phone's name opens the shelf's scroll view instead.
+            child: layout == ShellLayout.phone
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [collectionsBack, ...collectionActions],
+                  )
+                : Row(
+                    children: [
+                      collectionsBack,
+                      Expanded(
+                        child: Text(
+                          collection.name,
+                          style: shellEditorialStyle(22, 26),
+                        ),
+                      ),
+                      ...collectionActions,
+                    ],
+                  ),
+          ),
         if (model.activeSeries case final series?)
           Padding(
             // The back button's own inset aligns its label with the shelf;
@@ -1851,46 +1940,68 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
         Expanded(
           child: _pullToRefresh(
             layout,
-            LibraryCollection(
-              model: model,
-              openBookIds: {for (final open in _shell.model.openBooks) open.id},
-              sortBooks: (sort) =>
-                  controller.dispatch(LibrarySortChanged(sort)),
-              layoutBooks: (layout) =>
-                  controller.dispatch(LibraryLayoutChanged(layout)),
-              openBook: (book) => controller.dispatch(LibraryBookOpened(book)),
-              openSourceFile: (file) =>
-                  controller.dispatch(LibrarySourceFileOpened(file)),
-              openEdition: (edition, choose) => controller.dispatch(
-                LibraryEditionOpened(edition, choose: choose),
-              ),
-              openSeries: (series) =>
-                  controller.dispatch(LibrarySeriesSelected(series)),
-              acceptSeries: (candidate) => controller.dispatch(
-                candidate.mergesRuns
-                    ? LibrarySeriesRunsMerged(candidate)
-                    : LibrarySeriesAccepted(candidate),
-              ),
-              select: _sessionBridge is LibraryEditionsHost
-                  ? controller.dispatch
-                  : null,
-              openNotes: () =>
-                  _shell.dispatch(const ShellPlaceSelected(ShellPlace.notes)),
-              removeBook: (book) =>
-                  controller.dispatch(LibraryBookRemovalRequested(book)),
-              keepBook: (book) =>
-                  controller.dispatch(LibraryBookKeepRequested(book)),
-              loadMore: () => controller.dispatch(const LibraryMoreRequested()),
-              retryPaging: () =>
-                  controller.dispatch(const LibraryMoreRetryRequested()),
-              loadCover: controller.requestCover,
-              loadSourceCover: controller.requestSourceCover,
-              retry: () => controller.dispatch(const LibraryRetryRequested()),
-              addFirstBooks: () =>
-                  controller.dispatch(const LibraryImportRequested()),
-              cancelImport: () =>
-                  controller.dispatch(const LibraryOperationCancelled()),
-            ),
+            model.showingCollections
+                ? LibraryCollectionsGrid(
+                    model: model,
+                    open: (collection) => controller.dispatch(
+                      LibraryCollectionSelected(collection),
+                    ),
+                    create: () => controller.dispatch(
+                      const LibraryCollectionCreateRequested(),
+                    ),
+                    loadCover: controller.requestCover,
+                    retry: () =>
+                        controller.dispatch(const LibraryRetryRequested()),
+                  )
+                : LibraryCollection(
+                    model: model,
+                    openBookIds: {
+                      for (final open in _shell.model.openBooks) open.id,
+                    },
+                    sortBooks: (sort) =>
+                        controller.dispatch(LibrarySortChanged(sort)),
+                    layoutBooks: (layout) =>
+                        controller.dispatch(LibraryLayoutChanged(layout)),
+                    openBook: (book) =>
+                        controller.dispatch(LibraryBookOpened(book)),
+                    openSourceFile: (file) =>
+                        controller.dispatch(LibrarySourceFileOpened(file)),
+                    openEdition: (edition, choose) => controller.dispatch(
+                      LibraryEditionOpened(edition, choose: choose),
+                    ),
+                    openSeries: (series) =>
+                        controller.dispatch(LibrarySeriesSelected(series)),
+                    acceptSeries: (candidate) => controller.dispatch(
+                      candidate.mergesRuns
+                          ? LibrarySeriesRunsMerged(candidate)
+                          : LibrarySeriesAccepted(candidate),
+                    ),
+                    // Choosing books in a collection comes with removing them.
+                    select:
+                        _sessionBridge is LibraryEditionsHost &&
+                            model.activeCollection == null
+                        ? controller.dispatch
+                        : null,
+                    openNotes: () => _shell.dispatch(
+                      const ShellPlaceSelected(ShellPlace.notes),
+                    ),
+                    removeBook: (book) =>
+                        controller.dispatch(LibraryBookRemovalRequested(book)),
+                    keepBook: (book) =>
+                        controller.dispatch(LibraryBookKeepRequested(book)),
+                    loadMore: () =>
+                        controller.dispatch(const LibraryMoreRequested()),
+                    retryPaging: () =>
+                        controller.dispatch(const LibraryMoreRetryRequested()),
+                    loadCover: controller.requestCover,
+                    loadSourceCover: controller.requestSourceCover,
+                    retry: () =>
+                        controller.dispatch(const LibraryRetryRequested()),
+                    addFirstBooks: () =>
+                        controller.dispatch(const LibraryImportRequested()),
+                    cancelImport: () =>
+                        controller.dispatch(const LibraryOperationCancelled()),
+                  ),
           ),
         ),
       ],

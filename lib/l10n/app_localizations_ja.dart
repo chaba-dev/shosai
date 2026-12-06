@@ -37,6 +37,76 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesGroupAction => 'シリーズにまとめる';
 
   @override
+  String get libraryViewLabel => 'ライブラリの表示';
+
+  @override
+  String get libraryCollections => 'コレクション';
+
+  @override
+  String get libraryCollectionsByName => '名前順';
+
+  @override
+  String get libraryCollectionsEmpty => 'コレクションはまだありません';
+
+  @override
+  String get libraryCollectionsNoMatches => '一致するコレクションはありません';
+
+  @override
+  String get searchCollectionsPlaceholder => 'コレクション名を検索';
+
+  @override
+  String get libraryCollectionsNoMatchesBody => '検索に一致するコレクション名はありません。';
+
+  @override
+  String get libraryCollectionNew => '新しいコレクション';
+
+  @override
+  String get libraryCollectionNoBooks => 'まだ本がありません';
+
+  @override
+  String get libraryCollectionEmptyBody => '追加した本が、あなたの順番でここに並びます。';
+
+  @override
+  String libraryCollectionBookCount(int count) {
+    return '$count冊';
+  }
+
+  @override
+  String get libraryCollectionActions => 'コレクションの操作';
+
+  @override
+  String get libraryCollectionRename => '名前を変更…';
+
+  @override
+  String get libraryCollectionRenameTitle => 'コレクション名を変更';
+
+  @override
+  String get libraryCollectionDelete => 'コレクションを削除…';
+
+  @override
+  String get libraryCollectionName => '名前';
+
+  @override
+  String get libraryCollectionCreate => '作成';
+
+  @override
+  String get libraryCollectionNameTaken => '同じ名前のコレクションがあります。';
+
+  @override
+  String get libraryCollectionChanged => 'コレクションが変更されました。もう一度確認してください。';
+
+  @override
+  String libraryCollectionDeleteTitle(String name) {
+    return '「$name」を削除しますか？';
+  }
+
+  @override
+  String get libraryCollectionDeleteBody => 'コレクションだけが削除されます。本はライブラリに残ります。';
+
+  @override
+  String get libraryCollectionDeleteAction => '削除';
+
+  @override
   String get librarySeriesUngroupAction => 'まとめを解除';
 
   @override
@@ -52,7 +122,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String librarySeriesPosition(String number) {
-    return '第$number巻';
+    return '$number冊目';
   }
 
   @override
@@ -70,6 +140,18 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get librarySeriesChaptersShelf => '各話';
+
+  @override
+  String get librarySeriesBooksShelf => '書籍';
+
+  @override
+  String get librarySeriesOrderUnresolved =>
+      '番号の付け方が異なるため、番号のある書籍はタイトル順で表示しています。';
+
+  @override
+  String librarySeriesMissingBooks(String list) {
+    return '未所蔵の書籍：$list';
+  }
 
   @override
   String get librarySeriesOtherShelf => 'その他';

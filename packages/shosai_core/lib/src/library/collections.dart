@@ -83,50 +83,113 @@ extension LibraryCollections on LibraryEditions {
         WHERE ?1 = '' OR instr(search_name, ?1) > 0 ORDER BY name_key, id''',
         [needle],
       );
-      if (named.isEmpty) return const <CollectionSummary>[];
-      final hidden = hideAdult
-          ? 'WHERE edition_id NOT IN ($_adultEditionIds)'
-          : '';
-      final cards = <String, List<(String, Set<String>)>>{};
-      final counts = <String, int>{};
-      for (final row in db.select(
-        '''
-        WITH files AS (${_collectionFiles('c.collection_id IN (SELECT value FROM json_each(?1))')}),
-        cards AS (SELECT collection_id, edition_id, min(position) AS position,
-            json_group_array(file_key) AS keys
-          FROM files $hidden GROUP BY collection_id, edition_id),
-        ranked AS (SELECT *, row_number() OVER (PARTITION BY collection_id
-            ORDER BY position, edition_id) AS rank,
-          count(*) OVER (PARTITION BY collection_id) AS total FROM cards)
-        SELECT collection_id, edition_id, keys, total FROM ranked
-        WHERE rank <= $collectionCoverLimit ORDER BY collection_id, rank''',
-        [
-          jsonEncode([for (final row in named) row['id']]),
-        ],
-      )) {
-        final id = row['collection_id'] as String;
-        counts[id] = row['total'] as int;
-        (cards[id] ??= []).add((
-          row['edition_id'] as String,
-          (jsonDecode(row['keys'] as String) as List).cast<String>().toSet(),
-        ));
-      }
-      final payloads = _payloads(db, [
-        for (final list in cards.values) ...list.map((card) => card.$1),
+      return _summaries(db, named, hideAdult);
+    });
+  }
+
+  /// The summaries of the collections [named] lists, in its order: each
+  /// with its card count and first covers.
+  List<CollectionSummary> _summaries(
+    Database db,
+    List<Row> named,
+    bool hideAdult,
+  ) {
+    if (named.isEmpty) return const <CollectionSummary>[];
+    final hidden = hideAdult
+        ? 'WHERE edition_id NOT IN ($_adultEditionIds)'
+        : '';
+    final cards = <String, List<(String, Set<String>)>>{};
+    final counts = <String, int>{};
+    for (final row in db.select(
+      '''
+      WITH files AS (${_collectionFiles('c.collection_id IN (SELECT value FROM json_each(?1))')}),
+      cards AS (SELECT collection_id, edition_id, min(position) AS position,
+          json_group_array(file_key) AS keys
+        FROM files $hidden GROUP BY collection_id, edition_id),
+      ranked AS (SELECT *, row_number() OVER (PARTITION BY collection_id
+          ORDER BY position, edition_id) AS rank,
+        count(*) OVER (PARTITION BY collection_id) AS total FROM cards)
+      SELECT collection_id, edition_id, keys, total FROM ranked
+      WHERE rank <= $collectionCoverLimit ORDER BY collection_id, rank''',
+      [
+        jsonEncode([for (final row in named) row['id']]),
+      ],
+    )) {
+      final id = row['collection_id'] as String;
+      counts[id] = row['total'] as int;
+      (cards[id] ??= []).add((
+        row['edition_id'] as String,
+        (jsonDecode(row['keys'] as String) as List).cast<String>().toSet(),
+      ));
+    }
+    final payloads = _payloads(db, [
+      for (final list in cards.values) ...list.map((card) => card.$1),
+    ]);
+    return [
+      for (final row in named)
+        CollectionSummary(
+          row['id'] as String,
+          row['name'] as String,
+          counts[row['id']] ?? 0,
+          List.unmodifiable([
+            for (final (edition, keys)
+                in cards[row['id']] ?? const <(String, Set<String>)>[])
+              ?_memberEdition(payloads[edition], keys),
+          ]),
+        ),
+    ];
+  }
+
+  /// [collectionId] as the Collections view lists it, for the header of its
+  /// open page; null when it no longer exists.
+  Future<CollectionSummary?> collection(
+    String collectionId, {
+    required List<String> sourceLocations,
+    bool hideAdult = false,
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      final named = db.select('SELECT id, name FROM collections WHERE id = ?', [
+        collectionId,
       ]);
-      return [
-        for (final row in named)
-          CollectionSummary(
-            row['id'] as String,
-            row['name'] as String,
-            counts[row['id']] ?? 0,
-            List.unmodifiable([
-              for (final (edition, keys)
-                  in cards[row['id']] ?? const <(String, Set<String>)>[])
-                ?_memberEdition(payloads[edition], keys),
-            ]),
-          ),
-      ];
+      return _summaries(db, named, hideAdult).firstOrNull;
+    });
+  }
+
+  /// [editionId]'s card in [collectionId] as the collection shows it: only
+  /// its member files, so reading or choosing from the card never offers a
+  /// file the reader did not add. Null when none of its files is a member.
+  Future<BookEdition?> collectionEdition(
+    String collectionId,
+    String editionId, {
+    required List<String> sourceLocations,
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      final keys = {
+        for (final row in db.select(
+          '''SELECT file_key FROM (${_collectionFiles('c.collection_id = ?1')})
+          WHERE edition_id = ?2''',
+          [collectionId, editionId],
+        ))
+          row.columnAt(0) as String,
+      };
+      final payload =
+          db
+                  .select('SELECT payload FROM edition_pages WHERE id = ?', [
+                    editionId,
+                  ])
+                  .firstOrNull
+                  ?.columnAt(0)
+              as String?;
+      return payload == null
+          ? null
+          : _memberEdition(
+              _withPossibleMatches(db, _decodeEdition(payload)),
+              keys,
+            );
     });
   }
 
@@ -178,7 +241,7 @@ extension LibraryCollections on LibraryEditions {
           '''(CASE WHEN k.partial THEN EXISTS (SELECT 1 FROM members m
             WHERE m.edition_id = k.edition_id AND instr(m.search, ?) > 0)
           OR EXISTS (SELECT 1 FROM members m
-            JOIN series_file_evidence f USING (edition_id, file_key)
+            JOIN series_file_assertions f USING (edition_id, file_key)
             JOIN series_evidence e USING (edition_id, identity)
             WHERE m.edition_id = k.edition_id AND instr(e.search_name, ?) > 0)
           OR EXISTS (SELECT 1 FROM members m
@@ -584,5 +647,10 @@ BookEdition? _memberEdition(BookEdition? edition, Set<String> keys) {
       if (keys.contains(file.key)) file,
   ];
   if (files.isEmpty) return null;
-  return BookEdition(edition.id, files, preferredKey: edition.preferredKey);
+  return BookEdition(
+    edition.id,
+    files,
+    preferredKey: edition.preferredKey,
+    possibleMatches: edition.possibleMatches,
+  );
 }

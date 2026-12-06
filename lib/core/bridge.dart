@@ -736,6 +736,10 @@ enum FlutterLibrarySort { recent, title, author }
 /// How the library shows its books: a shelf of covers, or rows.
 enum FlutterLibraryLayout { grid, list }
 
+/// Which view the Library shows under its header (RFD 24): every book, or the
+/// reader's collections.
+enum FlutterLibraryView { books, collections }
+
 /// A book's notes at a glance: how many there are, and the words of the
 /// latest one (its quote, or its note when it quotes nothing).
 class FlutterNotesSummary {
@@ -957,6 +961,9 @@ class FlutterReaderSettings {
   final FlutterLibrarySort librarySort;
   final FlutterLibraryLayout libraryLayout;
 
+  /// The Library's view, remembered on the device.
+  final FlutterLibraryView libraryView;
+
   /// Show free books for adults only (RFD 25); set only after the reader
   /// confirms they are 18 or older.
   final bool showAdultBooks;
@@ -979,6 +986,7 @@ class FlutterReaderSettings {
     this.zonesHintDismissed = false,
     this.librarySort = FlutterLibrarySort.recent,
     this.libraryLayout = FlutterLibraryLayout.grid,
+    this.libraryView = FlutterLibraryView.books,
     this.showAdultBooks = false,
     this.hideAdultBooks = false,
   });
@@ -1000,6 +1008,7 @@ class FlutterReaderSettings {
     bool? zonesHintDismissed,
     FlutterLibrarySort? librarySort,
     FlutterLibraryLayout? libraryLayout,
+    FlutterLibraryView? libraryView,
     bool? showAdultBooks,
     bool? hideAdultBooks,
   }) => FlutterReaderSettings(
@@ -1018,6 +1027,7 @@ class FlutterReaderSettings {
     zonesHintDismissed: zonesHintDismissed ?? this.zonesHintDismissed,
     librarySort: librarySort ?? this.librarySort,
     libraryLayout: libraryLayout ?? this.libraryLayout,
+    libraryView: libraryView ?? this.libraryView,
     showAdultBooks: showAdultBooks ?? this.showAdultBooks,
     hideAdultBooks: hideAdultBooks ?? this.hideAdultBooks,
   );
@@ -1037,6 +1047,7 @@ class FlutterReaderSettings {
       zonesHintDismissed.hashCode ^
       librarySort.hashCode ^
       libraryLayout.hashCode ^
+      (libraryView.hashCode * 17) ^
       showAdultBooks.hashCode ^
       (hideAdultBooks.hashCode * 31);
 
@@ -1058,6 +1069,7 @@ class FlutterReaderSettings {
           zonesHintDismissed == other.zonesHintDismissed &&
           librarySort == other.librarySort &&
           libraryLayout == other.libraryLayout &&
+          libraryView == other.libraryView &&
           showAdultBooks == other.showAdultBooks &&
           hideAdultBooks == other.hideAdultBooks;
 }

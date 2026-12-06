@@ -135,6 +135,138 @@ abstract class AppLocalizations {
   /// **'Group as series'**
   String get librarySeriesGroupAction;
 
+  /// Accessible name of the All books / Collections switch under the Library header (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'Library view'**
+  String get libraryViewLabel;
+
+  /// The Collections view of the library, its section head, and the way back from an open collection.
+  ///
+  /// In en, this message translates to:
+  /// **'Collections'**
+  String get libraryCollections;
+
+  /// The order of the Collections view, which is always by name.
+  ///
+  /// In en, this message translates to:
+  /// **'By name'**
+  String get libraryCollectionsByName;
+
+  /// No description provided for @libraryCollectionsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No collections yet'**
+  String get libraryCollectionsEmpty;
+
+  /// No description provided for @libraryCollectionsNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No collections match'**
+  String get libraryCollectionsNoMatches;
+
+  /// The Library filter's placeholder and tooltip while Collections shows, which filters by collection name.
+  ///
+  /// In en, this message translates to:
+  /// **'Search collection names'**
+  String get searchCollectionsPlaceholder;
+
+  /// No description provided for @libraryCollectionsNoMatchesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'No collection names match your search.'**
+  String get libraryCollectionsNoMatchesBody;
+
+  /// Creates a collection: the tile ending the Collections grid, the empty view's button and the naming dialog's title.
+  ///
+  /// In en, this message translates to:
+  /// **'New collection'**
+  String get libraryCollectionNew;
+
+  /// An empty collection: inside its card's dashed frame and over its empty page.
+  ///
+  /// In en, this message translates to:
+  /// **'No books yet'**
+  String get libraryCollectionNoBooks;
+
+  /// No description provided for @libraryCollectionEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Books you add appear here in your order.'**
+  String get libraryCollectionEmptyBody;
+
+  /// A collection card's count.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 book} other{{count} books}}'**
+  String libraryCollectionBookCount(int count);
+
+  /// No description provided for @libraryCollectionActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Collection actions'**
+  String get libraryCollectionActions;
+
+  /// No description provided for @libraryCollectionRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename…'**
+  String get libraryCollectionRename;
+
+  /// No description provided for @libraryCollectionRenameTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename collection'**
+  String get libraryCollectionRenameTitle;
+
+  /// No description provided for @libraryCollectionDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete collection…'**
+  String get libraryCollectionDelete;
+
+  /// No description provided for @libraryCollectionName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get libraryCollectionName;
+
+  /// No description provided for @libraryCollectionCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Create'**
+  String get libraryCollectionCreate;
+
+  /// No description provided for @libraryCollectionNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'A collection already has that name.'**
+  String get libraryCollectionNameTaken;
+
+  /// No description provided for @libraryCollectionChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The collection changed. Look again.'**
+  String get libraryCollectionChanged;
+
+  /// No description provided for @libraryCollectionDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete “{name}”?'**
+  String libraryCollectionDeleteTitle(String name);
+
+  /// No description provided for @libraryCollectionDeleteBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The collection goes away. Its books stay in your library.'**
+  String get libraryCollectionDeleteBody;
+
+  /// No description provided for @libraryCollectionDeleteAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get libraryCollectionDeleteAction;
+
   /// No description provided for @librarySeriesUngroupAction.
   ///
   /// In en, this message translates to:
@@ -188,6 +320,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Chapters'**
   String get librarySeriesChaptersShelf;
+
+  /// The heading over a manga series' numbered EPUBs.
+  ///
+  /// In en, this message translates to:
+  /// **'Books'**
+  String get librarySeriesBooksShelf;
+
+  /// Shown when EPUB component positions and decimal fractions cannot be compared.
+  ///
+  /// In en, this message translates to:
+  /// **'These books use different numbering systems. Numbered books are shown by title.'**
+  String get librarySeriesOrderUnresolved;
+
+  /// Missing whole-number positions on the Books shelf.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing books: {list}'**
+  String librarySeriesMissingBooks(String list);
 
   /// The heading over a manga series' unnumbered books.
   ///
