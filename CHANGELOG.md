@@ -130,6 +130,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Name a series after it moves (#463)
 - *(library)* Choose which part of a joined series holds a book (#464)
 - *(library)* Keep collections of books (#468)
+- *(library)* Read EPUB series metadata at import (#467)
 
 ### 🐛 Bug Fixes
 
