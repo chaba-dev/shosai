@@ -242,6 +242,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Isolate damaged comic pages in every layout (#470)
 - *(reader)* Fit oversized spread rasters (#472)
 - *(reader)* Cap oversized manual-zoom spreads (#474)
+- *(library)* Preserve metadata when ComicInfo cannot be read (#480)
 
 ### 🚜 Refactor
 
