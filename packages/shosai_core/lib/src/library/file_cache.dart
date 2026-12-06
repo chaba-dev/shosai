@@ -157,13 +157,16 @@ final class BookFileCache {
     ],
   );
 
-  Future<T> _serial<T>(Future<T> Function() effect) {
-    final result = _tail.then((_) => _locked(effect));
+  Future<T> _serial<T>(Future<T> Function() effect, {bool reconcile = true}) {
+    final result = _tail.then((_) => _locked(effect, reconcile: reconcile));
     _tail = result.then((_) {}, onError: (Object _) {});
     return result;
   }
 
-  Future<T> _locked<T>(Future<T> Function() effect) async {
+  Future<T> _locked<T>(
+    Future<T> Function() effect, {
+    required bool reconcile,
+  }) async {
     await Directory(directory).create(recursive: true);
     final root = await Directory(directory).resolveSymbolicLinks();
     if (!_held.add(root)) {
@@ -179,8 +182,10 @@ final class BookFileCache {
       await lock.lock(FileLock.exclusive);
       await _validateRoot(root);
       _root = root;
-      _limit = (await _settings()).limit;
-      await _reconcile();
+      if (reconcile) {
+        _limit = (await _settings()).limit;
+        await _reconcile();
+      }
       return await effect();
     } finally {
       try {
@@ -210,11 +215,20 @@ final class BookFileCache {
 
   /// Inspect a cached copy without downloading it or changing its keep state.
   /// The consumer must verify the content hash before using the result.
-  Future<T?> inspectCached<T>(Book book, Future<T> Function(String) inspect) =>
-      _serial(() async {
-        if (await _state(book.contentHash) == null) return null;
-        return inspect(_path(book.contentHash, book.format));
-      });
+  Future<T?> inspectCached<T>(
+    Book book,
+    Future<T> Function(String) inspect, {
+    CancellationToken? cancellation,
+  }) => _serial(() async {
+    cancellation.throwIfCancelled();
+    final state = await _state(book.contentHash);
+    cancellation.throwIfCancelled();
+    if (state == null) return null;
+    final path = _path(book.contentHash, book.format);
+    final exists = await File(path).exists();
+    cancellation.throwIfCancelled();
+    return exists ? inspect(path) : null;
+  }, reconcile: false);
 
   /// Fetch only on a miss. Oversized automatic files are transient: at most
   /// one bounded incoming file exists, and it is removed after consumption.
