@@ -612,8 +612,8 @@ final class Library {
           }
         }
         final mapped = publication.withFileGenres(strings, assign);
-        // Facts with no room for an assertion stay as they are.
-        if (mapped.genres == null) continue;
+        // Keep the row pending if encoding the remap would drop stored series.
+        if (mapped.genres == null || !mapped.fitsWhole) continue;
         // Fitting under the limit can drop the string that marked the book
         // adult; keep the stored record rather than show a hidden book.
         bool adult(FileGenres? genres) =>

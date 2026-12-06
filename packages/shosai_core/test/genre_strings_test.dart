@@ -329,6 +329,73 @@ void main() {
     expect(read.encode(), full.encode());
   });
 
+  test(
+    'startup genre refresh leaves an overflowing series record pending',
+    () async {
+      final t = await TempLibrary.create();
+      final book = await t.importBook(
+        t.copyFixture('sample.epub', 'series.epub'),
+      );
+      final table = _table();
+      final mapping = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        genreAliases: table,
+      );
+      final strings = genreStrings(subjects: ['Fantasy']);
+      final version = table.assign(strings, comic: false).taxonomyVersion;
+      final series = <EpubSeriesAssertion>[
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Trail',
+          position: null,
+          identifier: null,
+        ),
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Valley',
+          position: '7',
+          identifier: null,
+        ),
+      ];
+      String metadata(String padding) => PublicationMetadata(
+        identifiers: [padding],
+        epubSeries: series,
+        genreStrings: strings,
+        genres: (
+          taxonomyVersion: version,
+          aliases: '0' * table.hash.length,
+          ids: [],
+        ),
+      ).encode();
+      final crowded = metadata('x' * (16383 - metadata('').length));
+      expect(crowded.length, 16383);
+      expect(PublicationMetadata.decode(crowded).epubSeries, series);
+      Future<void> store(String encoded) => t.execute(
+        'UPDATE books SET publication_metadata = ? WHERE id = ?',
+        [encoded, book.id],
+      );
+      Future<String> stored() async =>
+          (await t.select(
+                'SELECT publication_metadata FROM books WHERE id = ?',
+                [book.id],
+              )).single['publication_metadata']
+              as String;
+
+      await store(crowded);
+      await mapping.refreshGenres();
+      expect(await mapping.backfillSeries(CancellationToken()), isFalse);
+      expect(await stored(), crowded);
+
+      await store(metadata('x'));
+      await mapping.refreshGenres();
+      final remapped = PublicationMetadata.decode(await stored());
+      expect(remapped.genres?.aliases, table.hash);
+      expect(remapped.genres?.ids, ['fantasy']);
+      expect(remapped.epubSeries, series);
+    },
+  );
+
   test('a near-limit refresh does not unhide an adult book', () async {
     final t = await TempLibrary.create();
     final table = _table();
