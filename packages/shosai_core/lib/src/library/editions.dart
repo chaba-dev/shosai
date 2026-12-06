@@ -158,6 +158,16 @@ final class PublicationMetadata {
     return empty._fits ? empty : _withGenres(null, null);
   }
 
+  /// Remap already stored strings without fitting away any publication facts.
+  PublicationMetadata? remapFileGenres(
+    FileGenres Function(List<GenreString> strings) assign,
+  ) {
+    final strings = genreStrings;
+    if (strings == null) return null;
+    final candidate = _withGenres(strings, assign(strings));
+    return candidate.fitsWhole ? candidate : null;
+  }
+
   PublicationMetadata _withGenres(
     List<GenreString>? genreStrings,
     FileGenres? genres,
@@ -204,13 +214,19 @@ final class PublicationMetadata {
   /// Whether the library can store these facts without dropping any of them.
   bool get fitsWhole => utf8.encode(_json()).length <= _maxEncodedBytes;
 
+  /// Backfill all series assertions or leave the existing record pending.
+  PublicationMetadata? withWholeEpubSeries(List<EpubSeriesAssertion> series) {
+    final candidate = _withSeries(series);
+    return candidate.fitsWhole ? candidate : null;
+  }
+
   /// Add whole EPUB assertions in order without displacing existing facts.
   /// If none fit, leave the series unknown rather than recording no series.
   PublicationMetadata withEpubSeries(List<EpubSeriesAssertion> series) {
     for (var kept = series.length; kept >= 0; kept--) {
       if (kept == 0 && series.isNotEmpty) break;
-      final candidate = _withSeries(series.sublist(0, kept));
-      if (candidate.fitsWhole) return candidate;
+      final candidate = withWholeEpubSeries(series.sublist(0, kept));
+      if (candidate != null) return candidate;
     }
     return _withSeries(null);
   }

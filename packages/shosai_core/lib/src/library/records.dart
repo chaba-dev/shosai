@@ -112,13 +112,31 @@ final class LibraryRecords {
 
   /// Store [publication] for book [id] unless it no longer holds content
   /// [hash] or its publication metadata is no longer [encoded]; a deleted
-  /// book's id can come back for another file.
+  /// book's id can come back for another file. Leave the existing row intact
+  /// if its raw genre entries cannot round-trip through this version.
   Future<bool> updatePublication(
     int id,
     String hash,
     String? encoded,
     PublicationMetadata publication,
   ) => _store.transaction((db) {
+    final raw = encoded == null
+        ? null
+        : (jsonDecode(encoded) as Map)['genre_strings'];
+    if (raw != null) {
+      final kept = publication.genreStrings;
+      if (raw is! List || kept == null || raw.length != kept.length) {
+        return false;
+      }
+      for (final (i, entry) in raw.indexed) {
+        if (entry is! Map ||
+            entry.length != 2 ||
+            entry['field'] != kept[i].field.name ||
+            entry['value'] != kept[i].value) {
+          return false;
+        }
+      }
+    }
     db.execute(
       '''UPDATE books SET publication_metadata = ?
          WHERE id = ? AND content_hash = ? AND publication_metadata IS ?''',

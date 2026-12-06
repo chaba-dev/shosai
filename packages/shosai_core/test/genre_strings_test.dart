@@ -460,6 +460,74 @@ void main() {
     },
   );
 
+  test(
+    'startup genre remap keeps every stored string or stays pending',
+    () async {
+      final t = await TempLibrary.create();
+      final table = _table();
+      final mapping = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        genreAliases: table,
+      );
+      final strings = genreStrings(genre: 'Fantasy, Horror', tags: 'Sci-Fi');
+      String metadata(String padding) =>
+          PublicationMetadata(volume: padding, genreStrings: strings).encode();
+      // The mapping fits only if some of the stored strings are dropped.
+      final crowded = metadata('x' * (16274 - metadata('').length));
+      expect(PublicationMetadata.decode(crowded).genreStrings, strings);
+      await t.execute(
+        '''INSERT INTO books (title, format, file_path, storage_kind,
+           original_path, content_hash, file_size, publication_metadata)
+         VALUES ('T', 'cbz', '/a.cbz', 'referenced', '/a.cbz', ?, 1, ?)''',
+        ['a' * 64, crowded],
+      );
+      Future<String> stored() async =>
+          (await t.select(
+                'SELECT publication_metadata FROM books',
+              )).single['publication_metadata']
+              as String;
+
+      await mapping.refreshGenres();
+      expect(await stored(), crowded);
+
+      await t.execute('UPDATE books SET publication_metadata = ?', [
+        metadata(''),
+      ]);
+      await mapping.refreshGenres();
+      final remapped = PublicationMetadata.decode(await stored());
+      expect(remapped.genreStrings, strings);
+      expect(remapped.genres?.ids, ['fantasy', 'horror', 'scifi', 'comic']);
+      expect(remapped.genres?.aliases, table.hash);
+    },
+  );
+
+  test('startup genre remap does not erase an unknown stored field', () async {
+    final t = await TempLibrary.create();
+    final mapping = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      genreAliases: _table(),
+    );
+    final metadata = <String, Object?>{
+      ...jsonDecode(const PublicationMetadata().encode())
+          as Map<String, dynamic>,
+      'genre_strings': [
+        {'field': 'genre', 'value': 'Fantasy'},
+        {'field': 'category', 'value': 'Keep this string'},
+      ],
+    };
+    await t.execute(
+      '''INSERT INTO books (title, format, file_path, storage_kind,
+           original_path, content_hash, file_size, publication_metadata)
+         VALUES ('T', 'epub', '/a.epub', 'referenced', '/a.epub', ?, 1, ?)''',
+      ['a' * 64, jsonEncode(metadata)],
+    );
+    await mapping.refreshGenres();
+    final rows = await t.select('SELECT publication_metadata FROM books');
+    expect(rows.single['publication_metadata'], jsonEncode(metadata));
+  });
+
   test('a near-limit refresh does not unhide an adult book', () async {
     final t = await TempLibrary.create();
     final table = _table();

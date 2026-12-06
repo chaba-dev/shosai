@@ -210,8 +210,9 @@ final class Library {
           if (epub) {
             final series = read.epubSeries;
             if (series == null) continue;
-            publication = existing.withEpubSeries(series);
-            if (publication.epubSeries == null) continue;
+            final candidate = existing.withWholeEpubSeries(series);
+            if (candidate == null) continue;
+            publication = candidate;
           } else {
             if (!read.comicInspected) continue;
             final candidate = existing.withComicInfo(
@@ -613,9 +614,13 @@ final class Library {
             continue;
           }
         }
-        final mapped = publication.withFileGenres(strings, assign);
-        // Keep the row pending if encoding the remap would drop stored series.
-        if (mapped.genres == null || !mapped.fitsWhole) continue;
+        final mapped = pending.publication.genreStrings == null
+            ? publication.withFileGenres(strings, assign)
+            : publication.remapFileGenres(assign);
+        // Keep the row pending if encoding would drop stored facts.
+        if (mapped == null || mapped.genres == null || !mapped.fitsWhole) {
+          continue;
+        }
         // Fitting under the limit can drop the string that marked the book
         // adult; keep the stored record rather than show a hidden book.
         bool adult(FileGenres? genres) =>
