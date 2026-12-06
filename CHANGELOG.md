@@ -134,6 +134,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Backfill series for existing EPUBs (#471)
 - *(library)* Group EPUB series on the Books shelf (#473)
 - *(library)* Show collections in the library (#475)
+- *(library)* Add books to collections and reorder them (#477)
+- *(library)* Add series and selections to collections (#478)
 
 ### 🐛 Bug Fixes
 
