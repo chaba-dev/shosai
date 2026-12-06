@@ -18,6 +18,7 @@ class _EditionCard extends StatelessWidget {
     this.onLongPress,
     this.selected,
     this.dimmed = false,
+    this.onCollect,
   });
   final BookEdition edition;
   final FlutterLibraryBook? book;
@@ -42,6 +43,9 @@ class _EditionCard extends StatelessWidget {
 
   /// A series card in select mode, which cannot be chosen.
   final bool dimmed;
+
+  /// A series card's **Add to collection…**; null leaves its menu out.
+  final VoidCallback? onCollect;
 
   @override
   Widget build(BuildContext context) {
@@ -218,6 +222,16 @@ class _EditionCard extends StatelessWidget {
             right: 8,
             top: shelf.columnWidth * 1.5 - 8 - _SelectionMark.size,
             child: IgnorePointer(child: _SelectionMark(selected: selected)),
+          )
+        else if (series != null && onCollect != null)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: _BookActionsMenu(
+              key: ValueKey('series-actions-${series.id}'),
+              onAddToCollection: onCollect,
+              centred: true,
+            ),
           )
         else if (series == null)
           Positioned(

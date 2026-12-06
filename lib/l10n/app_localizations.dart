@@ -447,6 +447,12 @@ abstract class AppLocalizations {
   /// **'Select through…'**
   String get librarySelectThrough;
 
+  /// Select mode: adds the chosen books to a collection the reader picks.
+  ///
+  /// In en, this message translates to:
+  /// **'Collection'**
+  String get librarySelectionCollect;
+
   /// No description provided for @librarySelectionRemove.
   ///
   /// In en, this message translates to:

@@ -714,7 +714,8 @@ extension SeriesCorrections on LibraryEditions {
       });
 
   /// Every edition one shelf lists, unbounded by paging, for Select all,
-  /// with its files as decisions name them now. The arguments match
+  /// with its files as decisions name them now, in the order the shelf
+  /// shows them: by [sort], or a series' order. The arguments match
   /// [LibraryEditions.page] with `groupSeries` set; a folded shelf lists its
   /// books, not its series cards.
   Future<Map<String, SeriesFiles>> shelfBooks({
@@ -722,6 +723,7 @@ extension SeriesCorrections on LibraryEditions {
     String query = '',
     BookFormat? format,
     String? seriesId,
+    LibrarySort sort = LibrarySort.recent,
     bool hideAdult = false,
   }) {
     final locations = sourceLocations.toSet().toList()..sort();
@@ -740,12 +742,19 @@ extension SeriesCorrections on LibraryEditions {
           ? db.select(
               '''SELECT p.id FROM series_chapters c
               JOIN edition_pages p ON p.id = c.edition_id
-              WHERE c.series_id = ? ${where.isEmpty ? '' : 'AND $where'}''',
+              WHERE c.series_id = ? ${where.isEmpty ? '' : 'AND $where'}
+              ORDER BY c.unit_rank, c.missing_position, c.position_key,
+                c.title, c.content_key, c.edition_id''',
               [seriesId, ...arguments],
             )
           : db.select(
               '''SELECT id FROM ${folds ? 'series_standalone' : 'edition_pages'}
-              ${where.isEmpty ? '' : 'WHERE $where'}''',
+              ${where.isEmpty ? '' : 'WHERE $where'}
+              ORDER BY ${switch (sort) {
+                LibrarySort.recent => 'recent DESC, title, id',
+                LibrarySort.author => 'missing_author, author, title, id',
+                LibrarySort.title => 'title, id',
+              }}''',
               arguments,
             );
       return _filesOf(db, [for (final row in rows) row.columnAt(0) as String]);

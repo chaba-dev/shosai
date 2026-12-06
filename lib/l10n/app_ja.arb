@@ -58,6 +58,7 @@
   "librarySelectionCount": "{count}冊を選択",
   "librarySelectAll": "すべて選択",
   "librarySelectThrough": "ここまで選択…",
+  "librarySelectionCollect": "コレクション",
   "librarySelectionRemove": "外す",
   "librarySelectThroughHint": "範囲の最後の本を選んでください",
   "librarySelectionEnd": "選択を終了",
