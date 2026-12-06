@@ -224,9 +224,18 @@ void main() {
   setUpAll(loadHarnessFonts);
 
   for (final damaged in [false, true]) {
-    for (final reopen in [false, true]) {
-      testWidgets('Fit Width admits a ${damaged ? 'damaged' : 'healthy'} tall '
-          'comic spread on ${reopen ? 'reopen' : 'turn'}', (tester) async {
+    for (final (manual, reopen) in [
+      (false, false),
+      (false, true),
+      (true, false),
+    ]) {
+      testWidgets('${manual ? 'Manual zoom' : 'Fit Width'} admits a '
+          '${damaged ? 'damaged' : 'healthy'} tall '
+          'comic spread on ${manual
+              ? 'turn and reopen after panning'
+              : reopen
+              ? 'reopen'
+              : 'turn'}', (tester) async {
         final directory = Directory.systemTemp.createTempSync('tall-spread-');
         addTearDown(() => directory.deleteSync(recursive: true));
         final path = '${directory.path}/tall.cbz';
@@ -245,7 +254,7 @@ void main() {
         File(path).writeAsBytesSync(ZipEncoder().encode(archive));
         final bridge = _ComicBridge(path)
           ..positions[7001] = FlutterReadingState(
-            unit: BigInt.from(reopen ? 1 : 0),
+            unit: BigInt.from(reopen ? 2 : 0),
             zoom: 1,
             twoPages: true,
             rightToLeft: false,
@@ -253,7 +262,7 @@ void main() {
           );
         final controller = ReaderController(
           bridge: bridge,
-          renderPdfAhead: false,
+          renderPdfAhead: manual && !reopen,
           decoder: _decodeRgba,
         );
         addTearDown(() => tester.runAsync(() async => controller.dispose()));
@@ -281,72 +290,133 @@ void main() {
           if (!reopen) {
             expect(controller.model.error, isNull);
             expect(controller.model.unit, 0);
+            if (manual) {
+              controller.dispatch(
+                const ReaderTypographyChanged(
+                  rasterFit: ReaderRasterFit.manual,
+                  zoom: 1.25,
+                ),
+              );
+              await ready();
+            }
             controller.dispatch(const ReaderPageStepRequested(1));
             await ready();
           }
-          expect(controller.model.error, isNull);
-          expect(controller.model.relayoutError, isNull);
-          expect(controller.model.unit, 1);
-          expect(controller.model.pdfSpread?.facingUnit, 2);
-          expect(
-            controller.model.typography.rasterFit,
-            ReaderRasterFit.fitWidth,
-          );
-          final image = controller.model.pageImage!;
-          expect(image.width * image.height, lessThanOrEqualTo(40000000));
-          expect(image.width, inInclusiveRange(2600, 2799));
-          final pixels = (await image.toByteData())!;
-          final first = (10 * image.width + 10) * 4;
-          final partner = (10 * image.width + image.width - 10) * 4;
-          expect(pixels.getUint32(first), damaged ? 0xfdfaf3ff : 0x000000ff);
-          expect(pixels.getUint32(partner), 0xf2b14cff);
+          Future<void> expectSpread() async {
+            expect(controller.model.error, isNull);
+            expect(controller.model.relayoutError, isNull);
+            expect(controller.model.unit, 1);
+            expect(controller.model.pdfSpread?.facingUnit, 2);
+            expect(
+              controller.model.typography.rasterFit,
+              manual ? ReaderRasterFit.manual : ReaderRasterFit.fitWidth,
+            );
+            if (manual) {
+              expect(controller.model.layout.scale, 1.25);
+              expect(controller.model.typography.rasterZoom, 1.25);
+            }
+            final image = controller.model.pageImage!;
+            expect(image.width * image.height, lessThanOrEqualTo(40000000));
+            expect(image.width, inInclusiveRange(2600, 2799));
+            final pixels = (await image.toByteData())!;
+            final first = (10 * image.width + 10) * 4;
+            final partner = (10 * image.width + image.width - 10) * 4;
+            expect(pixels.getUint32(first), damaged ? 0xfdfaf3ff : 0x000000ff);
+            expect(pixels.getUint32(partner), 0xf2b14cff);
+          }
+
+          await expectSpread();
+          if (manual) {
+            final model = controller.model;
+            controller.dispatch(
+              ReaderPdfViewportChanged(
+                model.generation,
+                model.locationRequestRevision,
+                123,
+              ),
+            );
+            expect(bridge.positions[7001]?.pdfY, 123);
+            expect(bridge.positions[7001]?.manualZoom, isTrue);
+            controller.dispatch(ReaderOpenRequested(path, bookId: 7001));
+            await ready();
+            expect(controller.model.generation, model.generation + 1);
+            expect(controller.model.pdfY, 123);
+            await expectSpread();
+          }
         });
       });
     }
   }
 
-  testWidgets('Fit Width admits a tall spread rendered by PDFium', (
-    tester,
-  ) async {
-    final directory = Directory.systemTemp.createTempSync('tall-pdf-spread-');
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final file = File('${directory.path}/tall.pdf')
-      ..writeAsBytesSync(columnsAfterFrontMatterPdf(tallFigure: true));
-    final bridge = _ComicBridge(file.path, FlutterBookFormat.pdf)
-      ..positions[7001] = FlutterReadingState(
-        unit: BigInt.from(3),
-        zoom: 2.7,
-        pdfFit: FlutterPdfFit.fitWidth,
-      );
-    final controller = ReaderController(
-      bridge: bridge,
-      pdfEngine: PdfrxPdfEngine(),
-      renderPdfAhead: false,
-      decoder: _decodeRgba,
-    );
-    addTearDown(() => tester.runAsync(() async => controller.dispose()));
+  for (final manual in [false, true]) {
+    testWidgets(
+      '${manual ? 'Manual zoom' : 'Fit Width'} admits a tall spread rendered by PDFium',
+      (tester) async {
+        final directory = Directory.systemTemp.createTempSync(
+          'tall-pdf-spread-',
+        );
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final file = File('${directory.path}/tall.pdf')
+          ..writeAsBytesSync(columnsAfterFrontMatterPdf(tallFigure: true));
+        final zoom = manual ? 4.0 : 2.7;
+        final bridge = _ComicBridge(file.path, FlutterBookFormat.pdf)
+          ..positions[7001] = FlutterReadingState(
+            unit: BigInt.from(3),
+            zoom: zoom,
+            pdfFit: manual ? null : FlutterPdfFit.fitWidth,
+          );
+        final controller = ReaderController(
+          bridge: bridge,
+          pdfEngine: PdfrxPdfEngine(),
+          renderPdfAhead: false,
+          decoder: _decodeRgba,
+        );
+        addTearDown(() => tester.runAsync(() async => controller.dispose()));
 
-    await tester.runAsync(() async {
-      controller.dispatch(
-        const ReaderViewportChanged(
-          ReaderLayout(width: 1100, spread: true),
-          height: 750,
-          devicePixelRatio: 3,
-        ),
-      );
-      controller.dispatch(ReaderOpenRequested(file.path, bookId: 7001));
-      for (var i = 0; i < 500 && controller.model.busy; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(controller.model.busy, isFalse);
-      expect(controller.model.error, isNull);
-      expect(controller.model.unit, 3);
-      expect(controller.model.pdfSpread?.facingUnit, 4);
-      final image = controller.model.pageImage!;
-      expect(image.width * image.height, lessThanOrEqualTo(40000000));
-      expect(image.width, inInclusiveRange(3000, 3299));
-    });
-  });
+        await tester.runAsync(() async {
+          controller.dispatch(
+            const ReaderViewportChanged(
+              ReaderLayout(width: 1100, spread: true),
+              height: 750,
+              devicePixelRatio: 3,
+            ),
+          );
+          controller.dispatch(ReaderOpenRequested(file.path, bookId: 7001));
+          if (manual) {
+            controller.dispatch(
+              const ReaderTypographyChanged(
+                rasterFit: ReaderRasterFit.manual,
+                zoom: 4,
+              ),
+            );
+          }
+          for (var i = 0; i < 500 && controller.model.busy; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(controller.model.busy, isFalse);
+          expect(controller.model.error, isNull);
+          expect(controller.model.unit, 3);
+          expect(controller.model.pdfSpread?.facingUnit, 4);
+          expect(
+            controller.model.typography.rasterFit,
+            manual ? ReaderRasterFit.manual : ReaderRasterFit.fitWidth,
+          );
+          expect(controller.model.layout.scale, zoom);
+          if (manual) {
+            expect(controller.model.selectionError, isNull);
+            final surface = controller.model.selectionSurface!;
+            expect(surface.width, 4896);
+            expect(surface.height, 20000);
+            expect(surface.text, contains('Body row 00'));
+            expect(surface.endpoints, isNotEmpty);
+          }
+          final image = controller.model.pageImage!;
+          expect(image.width * image.height, lessThanOrEqualTo(40000000));
+          expect(image.width, inInclusiveRange(3000, 3299));
+        });
+      },
+    );
+  }
 
   for (final format in [FlutterBookFormat.cbz, FlutterBookFormat.cbr]) {
     for (final rtl in [false, true]) {
