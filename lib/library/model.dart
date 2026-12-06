@@ -18,10 +18,6 @@ typedef LibraryCollectionNamer = Future<String?> Function(
   String? refusal,
 });
 
-/// Where a card moves in its collection: just [before] one card or just
-/// [after] another; exactly one is set.
-typedef CollectionMove = ({String? before, String? after});
-
 /// What the reader picked in the collection picker: a collection's [id], or
 /// null for a new one they will name.
 typedef CollectionPick = ({String? id});
@@ -220,7 +216,7 @@ final class LibraryModel {
   /// The books whose covers [collections]' cards show, by book id.
   final Map<int, FlutterLibraryBook> collectionBooks;
 
-  /// The open collection, whose books the shelf lists in the reader's order;
+  /// The open collection, whose books the shelf lists in its sort;
   /// null outside one.
   final CollectionSummary? activeCollection;
 
@@ -229,21 +225,6 @@ final class LibraryModel {
       view == FlutterLibraryView.collections &&
       activeCollection == null &&
       activeSeries == null;
-
-  /// Where moving the card [editionId] one place [later], or earlier, puts
-  /// it in the open collection: just before the card shown before it, or
-  /// just after the card shown after it, so cards a filter hides keep their
-  /// place. Null when it is the first or last card shown.
-  CollectionMove? collectionMove(String editionId, {required bool later}) {
-    final cards = editions;
-    if (activeCollection == null || cards == null) return null;
-    final at = cards.indexWhere((edition) => edition.id == editionId);
-    if (at < 0) return null;
-    if (!later) return at == 0 ? null : (before: cards[at - 1].id, after: null);
-    return at + 1 < cards.length
-        ? (before: null, after: cards[at + 1].id)
-        : null;
-  }
 
   int get shelfLength => editions?.length ?? books.length;
   final Map<int, Uint8List> covers;
@@ -525,6 +506,10 @@ enum LibraryFailure {
   settings,
   series,
   collection,
+
+  /// The open collection's sort could not be saved; the reader's next sort
+  /// saved there ends it.
+  collectionSort,
 }
 
 const _same = Object();

@@ -418,6 +418,40 @@ void main() {
     },
   );
 
+  test('does not report empty series from XML without OPF metadata', () {
+    for (final packageXml in [
+      '<notice>Package unavailable</notice>',
+      '<notice><package><metadata/></package></notice>',
+      '<package><manifest/></package>',
+      '<package xmlns="urn:not-opf"><metadata/></package>',
+    ]) {
+      expect(
+        () => inspectEpubBytes(_epub(packageXml: packageXml)),
+        throwsA(isA<EpubFormatError>()),
+        reason: packageXml,
+      );
+    }
+  });
+
+  test('requires OPF structure for packages that omit the namespace', () {
+    expect(
+      () => inspectEpubBytes(
+        _epub(
+          packageXml:
+              '<package><metadata><id>widgets</id><version>1.0</version>'
+              '<authors>Example</authors></metadata></package>',
+        ),
+      ),
+      throwsA(isA<EpubFormatError>()),
+    );
+    expect(
+      inspectEpubBytes(
+        _epub(packageXml: '<package><metadata/><manifest/><spine/></package>'),
+      ).series,
+      isEmpty,
+    );
+  });
+
   test('falls back to the EPUB 2 cover meta', () {
     final inspection = inspectEpubBytes(
       _epub(

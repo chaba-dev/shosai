@@ -158,6 +158,16 @@ final class PublicationMetadata {
     return empty._fits ? empty : _withGenres(null, null);
   }
 
+  /// Remap already stored strings without fitting away any publication facts.
+  PublicationMetadata? remapFileGenres(
+    FileGenres Function(List<GenreString> strings) assign,
+  ) {
+    final strings = genreStrings;
+    if (strings == null) return null;
+    final candidate = _withGenres(strings, assign(strings));
+    return candidate.fitsWhole ? candidate : null;
+  }
+
   PublicationMetadata _withGenres(
     List<GenreString>? genreStrings,
     FileGenres? genres,
@@ -204,13 +214,19 @@ final class PublicationMetadata {
   /// Whether the library can store these facts without dropping any of them.
   bool get fitsWhole => utf8.encode(_json()).length <= _maxEncodedBytes;
 
+  /// Backfill all series assertions or leave the existing record pending.
+  PublicationMetadata? withWholeEpubSeries(List<EpubSeriesAssertion> series) {
+    final candidate = _withSeries(series);
+    return candidate.fitsWhole ? candidate : null;
+  }
+
   /// Add whole EPUB assertions in order without displacing existing facts.
   /// If none fit, leave the series unknown rather than recording no series.
   PublicationMetadata withEpubSeries(List<EpubSeriesAssertion> series) {
     for (var kept = series.length; kept >= 0; kept--) {
       if (kept == 0 && series.isNotEmpty) break;
-      final candidate = _withSeries(series.sublist(0, kept));
-      if (candidate.fitsWhole) return candidate;
+      final candidate = withWholeEpubSeries(series.sublist(0, kept));
+      if (candidate != null) return candidate;
     }
     return _withSeries(null);
   }
@@ -578,6 +594,7 @@ final class EditionPage {
     this.seriesCandidates = const [],
     this.listings = const {},
     this.activeSeries,
+    this.collectionSort,
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -612,6 +629,10 @@ final class EditionPage {
   /// The open series a page of one series lists, as the shelf names it now;
   /// null on other pages and once it has no chapters.
   final SeriesSummary? activeSeries;
+
+  /// The sort a collection's page was read in, read with it; null on other
+  /// pages. Paging on under another sort would repeat and skip books.
+  final CollectionSort? collectionSort;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.

@@ -62,44 +62,81 @@ final class LibraryRecords {
         ),
       );
 
-  /// Up to 50 EPUBs and comics after book [after], in id order, whose genres
-  /// were not mapped through the table with hash [aliases], leaving out books
-  /// that keep no genre strings and whose file is not on this device.
-  Future<List<({Book book, String? encoded, PublicationMetadata publication})>>
-  genrePending(String aliases, int after) => _store.read(
-    (db) => [
+  /// Scan up to 50 books after [after] before filtering for EPUBs and comics
+  /// still pending for [aliases]. Advance even across an empty candidate list.
+  Future<
+    ({
+      int through,
+      List<({Book book, String? encoded, PublicationMetadata publication})>
+      candidates,
+    })?
+  >
+  genrePending(String aliases, int after) => _store.read((db) {
+    final ids = [
       for (final row in db.select(
-        '''SELECT $bookColumns, publication_metadata FROM books
-           WHERE id > ? AND format IN ('epub', 'cbz', 'cbr')
+        'SELECT id FROM books WHERE id > ? ORDER BY id LIMIT 50',
+        [after],
+      ))
+        row.columnAt(0) as int,
+    ];
+    if (ids.isEmpty) return null;
+    // Another connection can change the books between these reads. Query
+    // the selected IDs, not a range that new rows could expand.
+    final placeholders = List.filled(ids.length, '?').join(', ');
+    return (
+      through: ids.last,
+      candidates: [
+        for (final row in db.select(
+          '''SELECT $bookColumns, publication_metadata FROM books NOT INDEXED
+           WHERE id IN ($placeholders) AND format IN ('epub', 'cbz', 'cbr')
              AND NOT EXISTS (SELECT 1 FROM json_each(publication_metadata, '\$.genres')
                WHERE value ->> 'source' = 'file' AND value ->> 'aliases' = ?)
              AND (publication_metadata ->> '\$.genre_strings' IS NOT NULL
                OR NOT EXISTS (SELECT 1 FROM book_locators
                  WHERE content_hash = books.content_hash))
-           ORDER BY id LIMIT 50''',
-        [after, aliases],
-      ))
-        if (bookFromRow(row) case final book)
-          (
-            book: book,
-            encoded: row['publication_metadata'] as String?,
-            publication: publicationOf(
-              row['publication_metadata'] as String?,
-              book,
+           ORDER BY id''',
+          [...ids, aliases],
+        ))
+          if (bookFromRow(row) case final book)
+            (
+              book: book,
+              encoded: row['publication_metadata'] as String?,
+              publication: publicationOf(
+                row['publication_metadata'] as String?,
+                book,
+              ),
             ),
-          ),
-    ],
-  );
+      ],
+    );
+  });
 
   /// Store [publication] for book [id] unless it no longer holds content
   /// [hash] or its publication metadata is no longer [encoded]; a deleted
-  /// book's id can come back for another file.
+  /// book's id can come back for another file. Leave the existing row intact
+  /// if its raw genre entries cannot round-trip through this version.
   Future<bool> updatePublication(
     int id,
     String hash,
     String? encoded,
     PublicationMetadata publication,
   ) => _store.transaction((db) {
+    final raw = encoded == null
+        ? null
+        : (jsonDecode(encoded) as Map)['genre_strings'];
+    if (raw != null) {
+      final kept = publication.genreStrings;
+      if (raw is! List || kept == null || raw.length != kept.length) {
+        return false;
+      }
+      for (final (i, entry) in raw.indexed) {
+        if (entry is! Map ||
+            entry.length != 2 ||
+            entry['field'] != kept[i].field.name ||
+            entry['value'] != kept[i].value) {
+          return false;
+        }
+      }
+    }
     db.execute(
       '''UPDATE books SET publication_metadata = ?
          WHERE id = ? AND content_hash = ? AND publication_metadata IS ?''',

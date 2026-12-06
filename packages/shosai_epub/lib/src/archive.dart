@@ -468,25 +468,44 @@ String epubPackagePath(List<int> containerXml) {
 /// else the item named by `<meta name="cover" content="…">` (EPUB 2).
 EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
   final document = _parseXml(opf, opfPath);
+  final package = document.children.whereType<XmlElement>().firstOrNull;
+  final namespace = package?.name.namespaceUri;
+  // Older books sometimes omit the OPF namespace. Still require a package
+  // root and its own metadata, not similarly named elements in unrelated XML.
+  if (package == null ||
+      package.name.local != 'package' ||
+      (namespace != null && namespace != _opfNamespace)) {
+    throw EpubFormatError('EPUB XML at $opfPath is not an OPF package');
+  }
+  XmlElement? packageChild(String local) => package.childElements
+      .where((e) => e.name.local == local && e.name.namespaceUri == namespace)
+      .firstOrNull;
+  final metadata = packageChild('metadata');
+  if (metadata == null) {
+    throw EpubFormatError('EPUB package at $opfPath has no metadata');
+  }
+  final manifest = packageChild('manifest');
+  if (namespace == null &&
+      (manifest == null || packageChild('spine') == null)) {
+    throw EpubFormatError('EPUB XML at $opfPath is not an OPF package');
+  }
   XmlElement? child(XmlNode parent, String local) => parent.descendants
       .whereType<XmlElement>()
       .where((element) => element.name.local == local)
       .firstOrNull;
-  final metadata = child(document, 'metadata');
   String? metadataValue(String local) {
-    final value = metadata == null ? null : child(metadata, local)?.innerText;
+    final value = child(metadata, local)?.innerText;
     final trimmed = value?.trim();
     return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
-  final manifest = child(document, 'manifest');
   final items = manifest == null
       ? const <XmlElement>[]
       : manifest.children
             .whereType<XmlElement>()
             .where((element) => element.name.local == 'item')
             .toList();
-  final legacyCoverId = metadata?.descendants
+  final legacyCoverId = metadata.descendants
       .whereType<XmlElement>()
       .where(
         (element) =>
@@ -515,41 +534,40 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
     title: metadataValue('title'),
     author: metadataValue('creator'),
     contributors: List.unmodifiable(
-      metadata?.descendants
-              .whereType<XmlElement>()
-              .where((e) => e.name.local == 'creator')
-              .map((e) => e.innerText.trim())
-              .where((e) => e.isNotEmpty) ??
-          const <String>[],
+      metadata.descendants
+          .whereType<XmlElement>()
+          .where((e) => e.name.local == 'creator')
+          .map((e) => e.innerText.trim())
+          .where((e) => e.isNotEmpty),
     ),
     identifiers: List.unmodifiable(
-      metadata?.descendants
-              .whereType<XmlElement>()
-              .where((e) => e.name.local == 'identifier')
-              .map((e) => e.innerText.trim())
-              .where((e) => e.isNotEmpty) ??
-          const <String>[],
+      metadata.descendants
+          .whereType<XmlElement>()
+          .where((e) => e.name.local == 'identifier')
+          .map((e) => e.innerText.trim())
+          .where((e) => e.isNotEmpty),
     ),
     subjects: List.unmodifiable(
-      metadata?.descendants
-              .whereType<XmlElement>()
-              .where(
-                (e) =>
-                    e.name.local == 'subject' &&
-                    e.name.namespaceUri == 'http://purl.org/dc/elements/1.1/',
-              )
-              .map((e) => e.innerText.trim())
-              .where((e) => e.isNotEmpty) ??
-          const <String>[],
+      metadata.descendants
+          .whereType<XmlElement>()
+          .where(
+            (e) =>
+                e.name.local == 'subject' &&
+                e.name.namespaceUri == 'http://purl.org/dc/elements/1.1/',
+          )
+          .map((e) => e.innerText.trim())
+          .where((e) => e.isNotEmpty),
     ),
     language: metadataValue('language'),
     edition: _publicationMeta(metadata, {'schema:bookEdition', 'edition'}),
     volume: _publicationMeta(metadata, {'volume'}),
-    series: _series(child(document, 'package'), metadata, opfPath),
+    series: _series(package, metadata, opfPath),
     coverPath: coverPath,
     coverMediaType: coverPath == null ? null : mediaType,
   );
 }
+
+const _opfNamespace = 'http://www.idpf.org/2007/opf';
 
 /// Where an EPUB's series assertion comes from.
 enum EpubSeriesSource { epub3, calibre }
@@ -601,22 +619,20 @@ const maxEpubSeriesPosition = 32;
 /// collection that refines another, a parent collection, are not series.
 /// Blank names are ignored; a blank or overlong position keeps the name.
 List<EpubSeries> _series(
-  XmlElement? package,
-  XmlElement? metadata,
+  XmlElement package,
+  XmlElement metadata,
   String opfPath,
 ) {
-  const opf = 'http://www.idpf.org/2007/opf';
   const metaVocabulary = 'http://idpf.org/epub/vocab/package/meta/#';
   const dcterms = 'http://purl.org/dc/terms/';
-  final metas = metadata == null
-      ? const <XmlElement>[]
-      : metadata.children
-            .whereType<XmlElement>()
-            .where((e) => e.name.local == 'meta' && e.name.namespaceUri == opf)
-            .toList();
+  final metas = metadata.childElements
+      .where(
+        (e) => e.name.local == 'meta' && e.name.namespaceUri == _opfNamespace,
+      )
+      .toList();
   // Property prefixes: the reserved dcterms, then the package's own.
   final prefixes = {'dcterms': dcterms};
-  final declared = (package?.getAttribute('prefix') ?? '').trim().split(
+  final declared = (package.getAttribute('prefix') ?? '').trim().split(
     RegExp(r'\s+'),
   );
   for (var i = 0; i + 1 < declared.length; i += 2) {

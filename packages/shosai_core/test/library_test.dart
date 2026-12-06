@@ -57,6 +57,54 @@ void main() {
     },
   );
 
+  test('series backfill keeps an EPUB pending when only a prefix fits', () async {
+    final t = await TempLibrary.create();
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('mimetype', 'application/epub+zip'))
+      ..addFile(
+        ArchiveFile.string(
+          'META-INF/container.xml',
+          '<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>',
+        ),
+      )
+      ..addFile(
+        ArchiveFile.string(
+          'content.opf',
+          '<package xmlns="http://www.idpf.org/2007/opf"><metadata>'
+              '<meta property="belongs-to-collection" id="one">One</meta>'
+              '<meta refines="#one" property="collection-type">series</meta>'
+              '<meta name="calibre:series" content="${'S' * 256}"/>'
+              '</metadata><manifest/><spine/></package>',
+        ),
+      );
+    final file = File(t.path('limit.epub'))
+      ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    await t.importBook(file.path);
+    String legacy(String padding) =>
+        PublicationMetadata(volume: padding).encode();
+    final crowded = legacy('x' * (16284 - legacy('').length));
+    Future<void> store(String metadata) =>
+        t.execute('UPDATE books SET publication_metadata = ?', [metadata]);
+    Future<String> stored() async =>
+        (await t.select(
+              'SELECT publication_metadata FROM books',
+            )).single['publication_metadata']
+            as String;
+
+    await store(crowded);
+    expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+    expect(await stored(), crowded);
+
+    await store(legacy(''));
+    expect(await t.library.backfillSeries(CancellationToken()), isTrue);
+    final series = PublicationMetadata.decode(await stored()).epubSeries!;
+    expect(series.map((s) => (s.source, s.name)), [
+      (EpubSeriesSource.epub3, 'One'),
+      (EpubSeriesSource.calibre, 'S' * 256),
+    ]);
+    expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+  });
+
   test('series backfill leaves oversized ComicInfo pending', () async {
     final t = await TempLibrary.create(
       inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},

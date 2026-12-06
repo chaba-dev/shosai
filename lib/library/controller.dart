@@ -19,6 +19,7 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesFiles,
         seriesFilesOf,
         CollectionSummary,
+        CollectionSort,
         LibraryCollections,
         collectionNameTakenMessage,
         collectionChangedMessage,
@@ -188,6 +189,16 @@ class LibraryController implements Listenable {
   bool _editionsStale = false;
   String? _editionSnapshot;
 
+  /// The sort the open collection's shown pages were read in: a page read
+  /// in another is not appended to them.
+  CollectionSort? _editionSort;
+
+  /// Counts the reader's collection sort choices; each save runs after the
+  /// one before, so the last choice is the one kept.
+  int _collectionSortRevision = 0;
+  int _collectionSortsSaving = 0;
+  Future<void> _collectionSortSaves = Future.value();
+
   /// The listings the shown shelf was read at, as [EditionPage.listings]; an
   /// appended page keeps the earlier, so a file shown before is never bound
   /// to a later listing.
@@ -275,6 +286,7 @@ class LibraryController implements Listenable {
         message is! _LibrarySettingsSaved &&
         message is! _LibrarySeriesDecisionFinished &&
         message is! _LibraryCollectionDecisionFinished &&
+        message is! _LibraryCollectionSortSaved &&
         message is! _LibrarySeriesChoicesLoaded &&
         message is! _LibrarySelectAllLoaded &&
         message is! _LibraryAdultConfirmed &&
@@ -379,7 +391,7 @@ class LibraryController implements Listenable {
             _load();
           case LibraryFailure.settings:
             _saveSettings();
-          case LibraryFailure.collection:
+          case LibraryFailure.collection || LibraryFailure.collectionSort:
             // The reader names or confirms again on the collections as they
             // are now.
             _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
@@ -469,6 +481,62 @@ class LibraryController implements Listenable {
           break;
         }
         _showCollection(collection);
+      case LibraryCollectionSortChanged(:final sort):
+        final collection = _model.activeCollection;
+        final host = _bridge;
+        if (_closing ||
+            collection == null ||
+            collection.sort == sort ||
+            host is! LibraryEditionsHost) {
+          break;
+        }
+        final editions = (host as LibraryEditionsHost).editions;
+        // The control shows each choice at once. Saves run one after
+        // another, so the last choice is kept, and it reloads the page.
+        _emit(_model.copyWith(activeCollection: collection.withSort(sort)));
+        final revision = ++_collectionSortRevision;
+        _collectionSortsSaving += 1;
+        _activeEffects += 1;
+        _collectionSortSaves = _collectionSortSaves.then((_) async {
+          String? error;
+          try {
+            await editions.sortCollection(collection.id, sort);
+          } catch (failure) {
+            error = _collectionError(failure);
+          }
+          dispatch(_LibraryCollectionSortSaved(revision, collection.id, error));
+        });
+      case _LibraryCollectionSortSaved(
+        :final revision,
+        :final collection,
+        :final error,
+      ):
+        _activeEffects -= 1;
+        _collectionSortsSaving -= 1;
+        // Only the latest choice speaks: an earlier one, failed or not, is
+        // followed by it. On its collection's page it reloads in the sort
+        // saved, which a failure leaves as it was, and says why, or ends an
+        // earlier sort's failure there; on the Collections grid it reloads
+        // the covers silently.
+        if (!_closing && revision == _collectionSortRevision) {
+          if (_model.activeCollection?.id == collection) {
+            if (error != null) {
+              _emit(
+                _model.copyWith(
+                  error: error,
+                  failure: LibraryFailure.collectionSort,
+                ),
+              );
+            } else if (_model.failure == LibraryFailure.collectionSort) {
+              _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
+            }
+            _loadRevision += 1;
+            _load();
+          } else if (_model.showingCollections) {
+            _load(preserveVisible: true);
+          }
+        }
+        _disposeBridgeIfIdle();
       case LibraryCollectionCreateRequested():
         _nameThenDecide(message, '', (editions, name) async {
           await editions.createCollection(name);
@@ -528,28 +596,11 @@ class LibraryController implements Listenable {
         if (ids.isEmpty || against == null) break;
         _changeCollection(
           message,
-          against,
+          against.collection,
           (editions, locations) => editions.removeFromCollection(
             against.collection,
             ids,
             snapshot: against.snapshot,
-            sourceLocations: locations,
-          ),
-        );
-      case LibraryCollectionMoveRequested(
-        :final editionId,
-        :final shown,
-        :final move,
-      ):
-        _changeCollection(
-          message,
-          shown,
-          (editions, locations) => editions.moveInCollection(
-            shown.collection,
-            editionId,
-            before: move.before,
-            after: move.after,
-            snapshot: shown.snapshot,
             sourceLocations: locations,
           ),
         );
@@ -1120,6 +1171,7 @@ class LibraryController implements Listenable {
         // completion that arrives after disposal cannot write it.
         if (!_closing && message.revision == _loadRevision) {
           _editionSnapshot = message.editionSnapshot;
+          _editionSort = message.editionSort;
           // Books chosen on a collection page belong to it: a page read
           // under another snapshot may show them otherwise, so the reader
           // chooses again on it.
@@ -1192,10 +1244,21 @@ class LibraryController implements Listenable {
               collectionBooks: message.append || message.openCollection != null
                   ? _model.collectionBooks
                   : Map.unmodifiable(message.collectionBooks),
-              // The open collection's header follows its name and count.
-              activeCollection: switch (message.openCollection) {
-                final open? when open.id == _model.activeCollection?.id => open,
-                _ => _model.activeCollection,
+              // The open collection's header follows its name and count,
+              // and the sort its page was read in unless the reader's
+              // latest choice is still being saved.
+              activeCollection: switch ((
+                switch (message.openCollection) {
+                  final open? when open.id == _model.activeCollection?.id =>
+                    open,
+                  _ => _model.activeCollection,
+                },
+                _collectionSortsSaving > 0
+                    ? _model.activeCollection?.sort
+                    : message.editionSort,
+              )) {
+                (final open?, final sort?) => open.withSort(sort),
+                (final open, _) => open,
               },
               books: List.unmodifiable(
                 message.append
@@ -1390,7 +1453,8 @@ class LibraryController implements Listenable {
         // screen. It must not restore preferences changed by the reader.
         _editionsStale = true;
         if (message.error case final error?) {
-          _emit(_model.copyWith(error: error));
+          // The reader's failure is its own; the refresh after it retries.
+          _emit(_model.copyWith(error: error, failure: LibraryFailure.load));
         }
         if (message.next case final next?) {
           dispatch(next);
@@ -1919,6 +1983,7 @@ class LibraryController implements Listenable {
           var seriesGaps = const <SeriesUnit, SeriesGaps>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
+          CollectionSort? editionSort;
           var listings = const <String, int>{};
           var appendPage = append;
           SeriesSummary? currentSeries;
@@ -1966,6 +2031,7 @@ class LibraryController implements Listenable {
               chapterPositions.clear();
               chapterUnits.clear();
               editionSnapshot = null;
+              editionSort = null;
               Map<String, int>? attemptListings;
               var changed = false;
               do {
@@ -1995,12 +2061,17 @@ class LibraryController implements Listenable {
                         cancellationId: cancellation,
                       );
                 discovery.throwIfCancelled();
+                // A collection's pages also continue only in one sort.
                 changed =
-                    (appendPage && grouped.snapshot != _editionSnapshot) ||
+                    (appendPage &&
+                        (grouped.snapshot != _editionSnapshot ||
+                            grouped.collectionSort != _editionSort)) ||
                     (editions.isNotEmpty &&
-                        grouped.snapshot != editionSnapshot);
+                        (grouped.snapshot != editionSnapshot ||
+                            grouped.collectionSort != editionSort));
                 if (changed) break;
                 editionSnapshot = grouped.snapshot;
+                editionSort = grouped.collectionSort;
                 attemptListings ??= grouped.listings;
                 listings = attemptListings;
                 if (pageOffset + editions.length == 0) {
@@ -2083,6 +2154,7 @@ class LibraryController implements Listenable {
               seriesGaps: seriesGaps,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
+              editionSort: editionSort,
               listings: listings,
               discoveryError: discoveryError,
               sourceWarning: sourceWarning,
@@ -2327,7 +2399,9 @@ class LibraryController implements Listenable {
 
   /// Opens [collection]'s page, or returns to Collections when null.
   void _showCollection(CollectionSummary? collection) {
-    final collectionFailure = _model.failure == LibraryFailure.collection;
+    final collectionFailure =
+        _model.failure == LibraryFailure.collection ||
+        _model.failure == LibraryFailure.collectionSort;
     _emit(
       _model.copyWith(
         error: collectionFailure ? null : _model.error,
@@ -2655,22 +2729,21 @@ class LibraryController implements Listenable {
     return keys;
   }
 
-  /// Records [change] to the collection [shown] names, checked against the
-  /// page that showed its cards; the collection then reloads. A change asked
-  /// for once that page is gone, or cancelled before it is written, writes
-  /// nothing.
+  /// Records [change] to [collection] while its page is open; the
+  /// collection then reloads. A change asked for once that page is gone, or
+  /// cancelled before it is written, writes nothing.
   void _changeCollection(
     LibraryMessage decision,
-    CollectionShown shown,
+    String collection,
     Future<void> Function(LibraryEditions editions, List<String> locations)
     change,
   ) {
     final host = _bridge;
-    // As for an add, a shelf load alone does not hold it back; the page it
-    // was chosen on is checked by its snapshot.
+    // As for an add, a shelf load alone does not hold it back; a removal
+    // checks the page its books were chosen on by that page's snapshot.
     if (_closing ||
         _activeBusyEffects > _activeLoadEffects ||
-        _model.activeCollection?.id != shown.collection ||
+        _model.activeCollection?.id != collection ||
         host is! LibraryEditionsHost) {
       return;
     }
@@ -2693,12 +2766,10 @@ class LibraryController implements Listenable {
     }());
   }
 
-  /// The collection page a book's menu was opened from, and where its card
-  /// can move there, as that page showed it; null outside a collection.
-  ({CollectionShown shown, CollectionMove? earlier, CollectionMove? later})?
-  get bookMenuPlace => _bookMenuPlace;
-  ({CollectionShown shown, CollectionMove? earlier, CollectionMove? later})?
-  _bookMenuPlace;
+  /// The collection page a book's menu was opened from, as that page showed
+  /// it; null outside a collection.
+  CollectionShown? get bookMenuPlace => _bookMenuPlace;
+  CollectionShown? _bookMenuPlace;
 
   /// Asks the reader to confirm, then deletes [collection].
   void _deleteCollection(CollectionSummary collection) {
@@ -2745,8 +2816,11 @@ class LibraryController implements Listenable {
 
   void _showSeries(SeriesSummary? series) {
     _leaveEmptySeries = false;
-    // A failed group or ungroup belongs to the shelf it was tried on.
-    final seriesFailure = _model.failure == LibraryFailure.series;
+    // A failed group or ungroup belongs to the shelf it was tried on, as a
+    // failed sort does to the collection a series is opened from.
+    final seriesFailure =
+        _model.failure == LibraryFailure.series ||
+        _model.failure == LibraryFailure.collectionSort;
     if (seriesFailure) _failedSeriesDecision = null;
     _emit(
       _model.copyWith(
@@ -3243,11 +3317,7 @@ class LibraryController implements Listenable {
         collection != null &&
             collection == _model.activeCollection?.id &&
             snapshot != null
-        ? (
-            shown: (collection: collection, snapshot: snapshot),
-            earlier: _model.collectionMove(requested.id, later: false),
-            later: _model.collectionMove(requested.id, later: true),
-          )
+        ? (collection: collection, snapshot: snapshot)
         : null;
     final visible = !_editionsStale && _model.loadError == null
         ? _model.editions
@@ -3481,20 +3551,7 @@ class LibraryController implements Listenable {
             );
           case EditionAction.removeFromCollection:
             if (place != null) {
-              next = LibraryCollectionRemoveRequested([
-                edition.id,
-              ], place.shown);
-            }
-          case EditionAction.moveEarlier || EditionAction.moveLater:
-            final move = choice.action == EditionAction.moveLater
-                ? place?.later
-                : place?.earlier;
-            if (place != null && move != null) {
-              next = LibraryCollectionMoveRequested(
-                edition.id,
-                place.shown,
-                move,
-              );
+              next = LibraryCollectionRemoveRequested([edition.id], place);
             }
         }
       } catch (failure) {

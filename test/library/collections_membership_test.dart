@@ -15,7 +15,7 @@ final class _Pdf implements PdfEngine {
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
 
-/// Adding books to collections, taking them out and moving them (RFD 24),
+/// Adding books to collections and taking them out (RFD 24),
 /// through the library controller over a real store.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -159,8 +159,8 @@ void main() {
     expect(await titlesIn(fresh.id), ['Beta']);
   });
 
-  test('removing and moving change the open collection, and its books '
-      'stay in the library', () async {
+  test('removing changes the open collection, and its books stay in the '
+      'library', () async {
     await start();
     c.dispatch(const LibraryViewChanged(FlutterLibraryView.collections));
     await idle();
@@ -174,33 +174,6 @@ void main() {
       [for (final e in c.model.editions!) e.displayFile.title],
       ['Alpha', 'Gamma'],
     );
-    // The first card cannot move earlier, nor the last later.
-    expect(c.model.collectionMove(card('Alpha').id, later: false), isNull);
-    expect(c.model.collectionMove(card('Gamma').id, later: true), isNull);
-    await choose('Alpha', EditionAction.moveLater);
-    expect(await titlesIn(collection), ['Gamma', 'Alpha']);
-    await choose('Alpha', EditionAction.moveEarlier);
-    expect(await titlesIn(collection), ['Alpha', 'Gamma']);
-  });
-
-  test('a move against a collection changed since its page showed is '
-      'refused and moves nothing', () async {
-    await start();
-    c.dispatch(const LibraryViewChanged(FlutterLibraryView.collections));
-    await idle();
-    c.dispatch(LibraryCollectionSelected(c.model.collections!.single));
-    await idle();
-    final now = await shelf.collectionPage(collection, sourceLocations: []);
-    await shelf.moveInCollection(
-      collection,
-      now.editions.last.id,
-      before: now.editions.first.id,
-      snapshot: now.snapshot!,
-      sourceLocations: [],
-    );
-    await choose('Alpha', EditionAction.moveLater);
-    expect(c.model.error, 'The collection changed. Look again.');
-    expect(await titlesIn(collection), ['Gamma', 'Alpha', 'Beta']);
   });
 
   Future<void> openCollection() async {
@@ -261,24 +234,6 @@ void main() {
       ))?.files,
       hasLength(2),
     );
-  });
-
-  test('a filtered move passes only the card shown next, and hidden cards '
-      'keep their place', () async {
-    await shelf.addToCollection(collection, await zulu());
-    await start();
-    await openCollection();
-    c.dispatch(const LibraryFormatChanged(FlutterBookFormat.epub));
-    await idle();
-    expect(c.model.editions!.map((x) => x.displayFile.title), [
-      'Alpha',
-      'Beta',
-      'Gamma',
-    ]);
-    await choose('Beta', EditionAction.moveLater);
-    expect(await titlesIn(collection), ['Alpha', 'Gamma', 'Beta', 'Zulu']);
-    await choose('Beta', EditionAction.moveEarlier);
-    expect(await titlesIn(collection), ['Alpha', 'Beta', 'Gamma', 'Zulu']);
   });
 
   test('a removal cancelled before it is written removes nothing', () async {
@@ -405,10 +360,13 @@ void main() {
     await idle();
     expect(c.model.error, isNull);
     expect(c.model.selection, isNull);
-    expect(await titlesIn(empty), [
-      for (final id in [shelfOrder.first, shelfOrder.last])
-        c.model.editions!.singleWhere((e) => e.id == id).displayFile.title,
-    ]);
+    expect(
+      await titlesIn(empty),
+      [
+        for (final id in [shelfOrder.first, shelfOrder.last])
+          c.model.editions!.singleWhere((e) => e.id == id).displayFile.title,
+      ]..sort(),
+    );
   });
 
   test('Select all then Collection adds every book the shelf lists, in its '
@@ -545,7 +503,7 @@ void main() {
     pick = (id: empty);
     c.dispatch(const LibraryCollectionAddRequested());
     await idle();
-    expect(await titlesIn(empty), ['Beta', title]);
+    expect(await titlesIn(empty), ['Beta', title]..sort());
   });
 
   test(
@@ -593,7 +551,7 @@ void main() {
     expect(c.model.error, isNull);
     final titles = await titlesIn(collection);
     expect(titles, hasLength(4));
-    expect(titles.take(3), ['Alpha', 'Beta', 'Gamma']);
+    expect(titles, containsAll(['Alpha', 'Beta', 'Gamma']));
   });
 
   int revisionOf(String? snapshot) => int.parse(snapshot!.split('.').last);
@@ -687,17 +645,236 @@ void main() {
     expect(await shelf.shelfBooks(sourceLocations: []), hasLength(63));
   });
 
-  /// Moves the collection's last card first, as another change would.
-  Future<void> reorderElsewhere() async {
-    final now = await shelf.collectionPage(collection, sourceLocations: []);
-    await shelf.moveInCollection(
-      collection,
-      now.editions.last.id,
-      before: now.editions.first.id,
-      snapshot: now.snapshot!,
-      sourceLocations: [],
+  /// Adds Zulu to the end of the collection, as another change would.
+  Future<void> changeElsewhere() async =>
+      shelf.addToCollection(collection, await zulu());
+
+  test('a collection sorted elsewhere since its first page is read again '
+      'from the start in that sort, not appended to', () async {
+    await data.store.transaction((db) {
+      for (var i = 0; i < 60; i++) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind, original_path, content_hash, file_size, protection_checked) VALUES (?,'epub',?,'referenced',?,?,1024,1)''',
+          [
+            'Later ${i.toString().padLeft(3, '0')}',
+            '/bulk/$i.epub',
+            '/bulk/$i.epub',
+            (i + 100).toRadixString(16).padLeft(64, '0'),
+          ],
+        );
+      }
+    });
+    final all = await shelf.shelfBooks(sourceLocations: []);
+    collection = await shelf.createCollection(
+      'Everything',
+      files: [for (final f in all.values) ...f.keys],
     );
-  }
+    await start();
+    await openCollection();
+    expect(c.model.editions, hasLength(50));
+    expect(c.model.editions!.first.displayFile.title, 'Alpha');
+    // Another writer sorts it Z to A; membership is unchanged.
+    const descending = core.CollectionSort(
+      core.LibrarySort.title,
+      descending: true,
+    );
+    await shelf.sortCollection(collection, descending);
+    c.dispatch(const LibraryMoreRequested());
+    await idle();
+    final titles = [for (final e in c.model.editions!) e.displayFile.title];
+    expect(titles, hasLength(63));
+    expect(titles.toSet(), hasLength(63));
+    expect(titles.take(2), ['Later 059', 'Later 058']);
+    expect(c.model.activeCollection!.sort, descending);
+  });
+
+  test('sort choices made while one is saved keep the last', () async {
+    await start();
+    await openCollection();
+    c.dispatch(
+      const LibraryCollectionSortChanged(
+        core.CollectionSort(core.LibrarySort.recent, descending: true),
+      ),
+    );
+    c.dispatch(
+      const LibraryCollectionSortChanged(
+        core.CollectionSort(core.LibrarySort.recent),
+      ),
+    );
+    c.dispatch(
+      const LibraryCollectionSortChanged(
+        core.CollectionSort(core.LibrarySort.author, descending: true),
+      ),
+    );
+    const last = core.CollectionSort(core.LibrarySort.author, descending: true);
+    expect(c.model.activeCollection!.sort, last);
+    Future<core.CollectionSort> saved() async =>
+        (await shelf.collection(collection, sourceLocations: []))!.sort;
+    for (var i = 0; i < 200 && await saved() != last; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await idle();
+    expect(await saved(), last);
+    expect(c.model.activeCollection!.sort, last);
+    expect(c.model.error, isNull);
+  });
+
+  group('a sort choice whose save fails', () {
+    // The store refuses to save Recent.
+    setUp(
+      () => data.store.transaction(
+        (db) => db.execute('''CREATE TRIGGER no_recent
+          BEFORE UPDATE OF sort ON collections WHEN NEW.sort = 'recent'
+          BEGIN SELECT RAISE(ABORT, 'refused'); END'''),
+      ),
+    );
+    Future<core.CollectionSort> saved() async =>
+        (await shelf.collection(collection, sourceLocations: []))!.sort;
+
+    test('says so and shows the sort saved when it is the latest', () async {
+      await start();
+      await openCollection();
+      c.dispatch(
+        const LibraryCollectionSortChanged(
+          core.CollectionSort(core.LibrarySort.recent, descending: true),
+        ),
+      );
+      for (var i = 0; i < 200 && c.model.error == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await idle();
+      expect(c.model.error, isNotNull);
+      expect(await saved(), core.CollectionSort.initial);
+      expect(c.model.activeCollection!.sort, core.CollectionSort.initial);
+    });
+
+    Future<void> failRecent() async {
+      c.dispatch(
+        const LibraryCollectionSortChanged(
+          core.CollectionSort(core.LibrarySort.recent, descending: true),
+        ),
+      );
+      for (var i = 0; i < 200 && c.model.error == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await idle();
+      expect(c.model.error, isNotNull);
+    }
+
+    Future<void> sortByAuthor() async {
+      const author = core.CollectionSort(core.LibrarySort.author);
+      c.dispatch(const LibraryCollectionSortChanged(author));
+      for (var i = 0; i < 200 && await saved() != author; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await idle();
+      expect(c.model.activeCollection!.sort, author);
+    }
+
+    test('is ended by the next sort saved there', () async {
+      await start();
+      await openCollection();
+      await failRecent();
+      await sortByAuthor();
+      expect(c.model.error, isNull);
+    });
+
+    test('leaves a later failure of another kind showing', () async {
+      await start();
+      await openCollection();
+      await failRecent();
+      final sortFailure = c.model.error;
+      // A removal checked against a page that is gone fails on its own.
+      c.dispatch(
+        LibraryCollectionRemoveRequested(
+          [card('Alpha').id],
+          (collection: collection, snapshot: 'gone'),
+        ),
+      );
+      await idle();
+      final removal = c.model.error;
+      expect(removal, allOf(isNotNull, isNot(sortFailure)));
+      await sortByAuthor();
+      expect(c.model.error, removal);
+    });
+
+    test('leaves a reader failure after it showing', () async {
+      await start();
+      await openCollection();
+      await failRecent();
+      final sortFailure = c.model.error;
+      // Another writer takes the shown book out before the reader opens it.
+      final alpha = card('Alpha');
+      await shelf.removeFromCollection(
+        collection,
+        [alpha.id],
+        snapshot: (await shelf.collectionPage(
+          collection,
+          sourceLocations: [],
+        )).snapshot!,
+        sourceLocations: [],
+      );
+      c.dispatch(LibraryEditionOpened(alpha));
+      for (var i = 0; i < 200 && c.model.error == sortFailure; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await idle();
+      final reader = c.model.error;
+      expect(reader, allOf(isNotNull, isNot(sortFailure)));
+      await sortByAuthor();
+      expect(c.model.error, reader);
+    });
+
+    test('ends when a series is opened from the collection', () async {
+      await shelf.createSeries('Run', await keysOf('Alpha', []));
+      await start();
+      await openCollection();
+      await failRecent();
+      await choose('Alpha', EditionAction.openSeries);
+      expect(c.model.activeSeries?.name, 'Run');
+      expect(c.model.activeCollection, isNull);
+      expect(c.model.error, isNull);
+    });
+
+    test('is silent when a later choice follows it', () async {
+      await start();
+      await openCollection();
+      c.dispatch(
+        const LibraryCollectionSortChanged(
+          core.CollectionSort(core.LibrarySort.recent, descending: true),
+        ),
+      );
+      const author = core.CollectionSort(core.LibrarySort.author);
+      c.dispatch(const LibraryCollectionSortChanged(author));
+      for (var i = 0; i < 200 && await saved() != author; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await idle();
+      expect(await saved(), author);
+      expect(c.model.activeCollection!.sort, author);
+      expect(c.model.error, isNull);
+    });
+  });
+
+  test('closed while a sort is saved, the controller still lets its bridge '
+      'go', () async {
+    await start();
+    await openCollection();
+    const author = core.CollectionSort(core.LibrarySort.author);
+    c.dispatch(const LibraryCollectionSortChanged(author));
+    c.dispose();
+    for (var i = 0; i < 200 && !bridge.isDisposed; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      (await shelf.collection(collection, sourceLocations: []))!.sort,
+      author,
+    );
+    expect(bridge.isDisposed, isTrue);
+  });
 
   test('books chosen on a collection page that changed since are not '
       'removed, and the reader chooses again', () async {
@@ -705,23 +882,24 @@ void main() {
     await openCollection();
     c.dispatch(LibrarySelectionStarted(card('Alpha').id));
     c.dispatch(LibrarySelectionToggled(card('Beta').id));
-    await reorderElsewhere();
+    await changeElsewhere();
     c.dispatch(const LibraryCollectionRemoveRequested());
     await idle();
     expect(c.model.error, 'The collection changed. Look again.');
-    expect(await titlesIn(collection), ['Gamma', 'Alpha', 'Beta']);
+    expect(await titlesIn(collection), ['Alpha', 'Beta', 'Gamma', 'Zulu']);
     // Select mode stays, with nothing chosen, over the page read again.
     expect(c.model.selection, isEmpty);
     expect(c.model.editions!.map((e) => e.displayFile.title), [
-      'Gamma',
       'Alpha',
       'Beta',
+      'Gamma',
+      'Zulu',
     ]);
     c.dispatch(LibrarySelectionToggled(card('Alpha').id));
     c.dispatch(const LibraryCollectionRemoveRequested());
     await idle();
     expect(c.model.error, isNull);
-    expect(await titlesIn(collection), ['Gamma', 'Beta']);
+    expect(await titlesIn(collection), ['Beta', 'Gamma', 'Zulu']);
   });
 
   test('a collection page read again under another snapshot empties the '
@@ -730,7 +908,7 @@ void main() {
     await openCollection();
     c.dispatch(LibrarySelectionStarted(card('Alpha').id));
     c.dispatch(LibrarySelectionToggled(card('Beta').id));
-    await reorderElsewhere();
+    await changeElsewhere();
     c.dispatch(const LibraryRefreshed());
     await idle();
     expect(c.model.selection, isEmpty);
@@ -740,7 +918,7 @@ void main() {
     c.dispatch(const LibraryCollectionRemoveRequested());
     await idle();
     expect(c.model.error, isNull);
-    expect(await titlesIn(collection), ['Gamma', 'Alpha']);
+    expect(await titlesIn(collection), ['Alpha', 'Gamma', 'Zulu']);
   });
 
   test('books chosen through a range into an emptied selection are removed '
@@ -750,13 +928,14 @@ void main() {
     c.dispatch(LibrarySelectionStarted(card('Alpha').id));
     c.dispatch(LibrarySelectionToggled(card('Alpha').id));
     expect(c.model.selection, isEmpty);
-    await reorderElsewhere();
+    await changeElsewhere();
     c.dispatch(const LibraryRefreshed());
     await idle();
     expect(c.model.editions!.map((e) => e.displayFile.title), [
-      'Gamma',
       'Alpha',
       'Beta',
+      'Gamma',
+      'Zulu',
     ]);
     // Select through, then a book: chosen on the page shown now.
     c.dispatch(const LibrarySelectThroughRequested());
@@ -764,7 +943,7 @@ void main() {
     final chosen = {...c.model.selection!};
     expect(chosen, contains(card('Beta').id));
     final kept = [
-      for (final title in ['Gamma', 'Alpha', 'Beta'])
+      for (final title in ['Alpha', 'Beta', 'Gamma', 'Zulu'])
         if (!chosen.contains(card(title).id)) title,
     ];
     c.dispatch(const LibraryCollectionRemoveRequested());

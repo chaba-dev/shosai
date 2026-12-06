@@ -213,18 +213,6 @@ abstract class AppLocalizations {
   /// **'Remove from collection'**
   String get libraryCollectionRemoveBook;
 
-  /// No description provided for @libraryCollectionMoveEarlier.
-  ///
-  /// In en, this message translates to:
-  /// **'Move earlier'**
-  String get libraryCollectionMoveEarlier;
-
-  /// No description provided for @libraryCollectionMoveLater.
-  ///
-  /// In en, this message translates to:
-  /// **'Move later'**
-  String get libraryCollectionMoveLater;
-
   /// No description provided for @libraryCollectionUnread.
   ///
   /// In en, this message translates to:
@@ -246,7 +234,7 @@ abstract class AppLocalizations {
   /// No description provided for @libraryCollectionEmptyBody.
   ///
   /// In en, this message translates to:
-  /// **'Books you add appear here in your order.'**
+  /// **'Books you add appear here.'**
   String get libraryCollectionEmptyBody;
 
   /// A collection card's count.
@@ -254,6 +242,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 book} other{{count} books}}'**
   String libraryCollectionBookCount(int count);
+
+  /// Names the control beside a collection's sort that sorts ascending or descending.
+  ///
+  /// In en, this message translates to:
+  /// **'Direction'**
+  String get libraryCollectionSortDirection;
+
+  /// A collection sorted by title or author, ascending.
+  ///
+  /// In en, this message translates to:
+  /// **'A to Z'**
+  String get libraryCollectionSortAToZ;
+
+  /// A collection sorted by title or author, descending.
+  ///
+  /// In en, this message translates to:
+  /// **'Z to A'**
+  String get libraryCollectionSortZToA;
+
+  /// A collection sorted by Recent, ascending: the book read or added longest ago first.
+  ///
+  /// In en, this message translates to:
+  /// **'Oldest first'**
+  String get libraryCollectionSortOldestFirst;
+
+  /// A collection sorted by Recent, descending: the book read or added most recently first.
+  ///
+  /// In en, this message translates to:
+  /// **'Newest first'**
+  String get libraryCollectionSortNewestFirst;
 
   /// No description provided for @libraryCollectionActions.
   ///
