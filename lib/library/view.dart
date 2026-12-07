@@ -1709,7 +1709,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
           // only the production core keeps collections.
           if (_sessionBridge is LibraryEditionsHost &&
               model.activeSeries == null &&
-              model.activeCollection == null)
+              model.activeCollection == null &&
+              model.addingTo == null)
             _LibraryViewSwitch(
               model: model,
               layout: layout,
@@ -1851,6 +1852,38 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     );
     final collectionActions = <Widget>[
       if (model.activeCollection case final collection?) ...[
+        // Every book shows in select mode, and the chosen ones join it. A
+        // phone's one-row header has room for its icon only.
+        if (model.selection == null)
+          if (layout == ShellLayout.phone)
+            Tooltip(
+              message: l10n.libraryCollectionAddFromLibrary,
+              child: ShadIconButton.ghost(
+                key: const ValueKey('library-collection-add-from-library'),
+                icon: Icon(
+                  LucideIcons.plus,
+                  size: 18,
+                  semanticLabel: l10n.libraryCollectionAddFromLibrary,
+                ),
+                onPressed: model.busy
+                    ? null
+                    : () => controller.dispatch(
+                        const LibraryCollectionAddFromLibraryRequested(),
+                      ),
+              ),
+            )
+          else
+            ShadButton.outline(
+              key: const ValueKey('library-collection-add-from-library'),
+              height: shosaiShadButtonHeight(context),
+              leading: const Icon(LucideIcons.plus, size: 16),
+              onPressed: model.busy
+                  ? null
+                  : () => controller.dispatch(
+                      const LibraryCollectionAddFromLibraryRequested(),
+                    ),
+              child: Text(l10n.libraryCollectionAddFromLibrary),
+            ),
         // Only a shelf with books to choose offers Select.
         if (model.selection == null &&
             model.collectionState == LibraryCollectionState.ready)

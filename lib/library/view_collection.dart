@@ -1197,9 +1197,10 @@ class _LibraryGridState extends State<_LibraryGrid> {
       final series = model.series[item.id];
       final select = widget.select;
       final selecting = model.selection != null && select != null;
+      final held = selecting && model.addingTo != null && model.holds(item);
       return _LibraryListRow(
         key: ValueKey('edition-${item.id}'),
-        dimmed: selecting && series != null,
+        dimmed: selecting && (series != null || held),
         selected: selecting && series == null
             ? model.selection!.contains(item.id)
             : null,
@@ -1249,6 +1250,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
                   series.assignedCount,
                 ),
               )
+            : held
+            ? statusText(l10n.libraryCollectionHeld)
             : !reading.unavailable && reading.protection != BookProtection.none
             ? const _LockedBookStatus()
             : statusText(
@@ -1265,8 +1268,9 @@ class _LibraryGridState extends State<_LibraryGrid> {
           (file) =>
               !file.unavailable && widget.openBookIds.contains(file.book?.id),
         ),
+        // A held book can only end a range.
         onPressed: selecting
-            ? series == null
+            ? series == null && (!held || model.selectingThrough)
                   ? () => select(LibrarySelectionToggled(item.id))
                   : null
             : model.busy && !model.savingReader && !model.scanReadEnabled
@@ -1279,6 +1283,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                   ? Center(
                       child: _SelectionMark(
                         selected: model.selection!.contains(item.id),
+                        held: held,
                       ),
                     )
                   : null
@@ -1605,12 +1610,17 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             final coverFile = _editionCoverFiles[item]!;
                             final series = widget.model.series[item.id];
                             final select = widget.select;
+                            final held =
+                                selecting &&
+                                widget.model.addingTo != null &&
+                                widget.model.holds(item);
                             return _EditionCard(
                               key: ValueKey(series?.id ?? 'edition-${item.id}'),
                               selected: selecting && series == null
                                   ? widget.model.selection!.contains(item.id)
                                   : null,
-                              dimmed: selecting && series != null,
+                              dimmed: selecting && (series != null || held),
+                              held: held,
                               onLongPress:
                                   select == null ||
                                       selecting ||
@@ -1638,8 +1648,11 @@ class _LibraryGridState extends State<_LibraryGrid> {
                                 widget.model,
                                 item.id,
                               ),
+                              // A held book can only end a range.
                               onOpen: selecting
-                                  ? series == null
+                                  ? series == null &&
+                                            (!held ||
+                                                widget.model.selectingThrough)
                                         ? () => select?.call(
                                             LibrarySelectionToggled(item.id),
                                           )

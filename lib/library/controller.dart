@@ -481,6 +481,38 @@ class LibraryController implements Listenable {
           break;
         }
         _showCollection(collection);
+      case LibraryCollectionAddFromLibraryRequested():
+        final collection = _model.activeCollection;
+        if (_model.busy ||
+            collection == null ||
+            _bridge is! LibraryEditionsHost) {
+          break;
+        }
+        // Every book shows in select mode; Cancel or the add returns to
+        // the collection's page.
+        _chosenFiles.clear();
+        _selectionSnapshot = null;
+        _emit(
+          _model.copyWith(
+            activeCollection: null,
+            addingTo: collection,
+            addingHeld: null,
+            selection: <String>{},
+            selectionAnchor: null,
+            selectingThrough: false,
+            editions: const <BookEdition>[],
+            books: const [],
+            sourceFiles: const [],
+            series: const {},
+            chapterPositions: const {},
+            chapterUnits: const {},
+            seriesGaps: const {},
+            continueReading: null,
+            bookCount: null,
+            hasMore: false,
+          ),
+        );
+        _load();
       case LibraryCollectionSortChanged(:final sort):
         final collection = _model.activeCollection;
         final host = _bridge;
@@ -565,6 +597,7 @@ class LibraryController implements Listenable {
         _addToCollection(
           message,
           books: (_, _) async => (ids: selection, files: files),
+          into: _model.addingTo?.id,
         );
       case LibraryCollectSeriesRequested(:final series):
         _addToCollection(
@@ -649,11 +682,15 @@ class LibraryController implements Listenable {
             ),
           );
         }
-        // A deleted collection's open page returns to Collections.
+        // A deleted collection's open page returns to Collections, and Add
+        // from library to the collection it added to.
         if (decision case LibraryCollectionDeleteRequested(:final collection)
             when error == null &&
                 _model.activeCollection?.id == collection.id) {
           _showCollection(null);
+        } else if (_model.addingTo case final target?
+            when error == null && decision is LibraryCollectionAddRequested) {
+          _showCollection(target);
         } else {
           _load(preserveVisible: true);
         }
@@ -914,6 +951,13 @@ class LibraryController implements Listenable {
         );
       case LibrarySelectionToggled(:final editionId):
         final selection = _model.selection;
+        // A book the collection Add from library adds to holds already is
+        // never chosen.
+        final held = {
+          if (_model.addingTo != null)
+            for (final edition in _model.editions ?? const <BookEdition>[])
+              if (_model.holds(edition)) edition.id,
+        };
         if (selection == null || _model.series.containsKey(editionId)) break;
         // A selection begun again belongs to the page shown now.
         if (selection.isEmpty) _selectionSnapshot = _editionSnapshot;
@@ -927,21 +971,25 @@ class LibraryController implements Listenable {
             from < to ? from : to,
             (from < to ? to : from) + 1,
           );
-          _choose([
-            for (final id in range)
-              if (!_model.series.containsKey(id)) id,
-          ]);
+          final chosen = <String>[
+            for (final String id in range)
+              if (!_model.series.containsKey(id) && !held.contains(id)) id,
+          ];
+          _choose(chosen);
           _emit(
             _model.copyWith(
-              selection: <String>{
-                ...selection,
-                for (final id in range)
-                  if (!_model.series.containsKey(id)) id,
-              },
+              selection: <String>{...selection, ...chosen},
               selectionAnchor: editionId,
               selectingThrough: false,
             ),
           );
+          break;
+        }
+        // A range may end on a held book; the book alone is not chosen.
+        if (held.contains(editionId)) {
+          if (_model.selectingThrough) {
+            _emit(_model.copyWith(selectingThrough: false));
+          }
           break;
         }
         final chosen = !selection.contains(editionId);
@@ -962,6 +1010,10 @@ class LibraryController implements Listenable {
         _chosenFiles.clear();
         _selectionSnapshot = null;
         _seriesPreparation?.cancel();
+        if (_model.addingTo case final target?) {
+          _showCollection(target);
+          break;
+        }
         _emit(
           _model.copyWith(
             selection: null,
@@ -997,16 +1049,22 @@ class LibraryController implements Listenable {
             );
             _load(preserveVisible: true);
           } else {
+            // Add from library leaves out the books its collection holds.
+            final chosen = {
+              for (final MapEntry(:key, :value) in books.entries)
+                if (_model.addingTo == null || !_model.holdsFiles(value))
+                  key: value,
+            };
             if (error == null) {
               _chosenFiles
                 ..clear()
-                ..addAll(books);
+                ..addAll(chosen);
               _selectionSnapshot = message.snapshot;
             }
             _emit(
               _model.copyWith(
                 selection: error == null
-                    ? books.keys.toSet()
+                    ? chosen.keys.toSet()
                     : _model.selection,
                 selectingThrough: false,
                 error: error,
@@ -1243,6 +1301,7 @@ class LibraryController implements Listenable {
               collectionBooks: message.append || message.openCollection != null
                   ? _model.collectionBooks
                   : Map.unmodifiable(message.collectionBooks),
+              addingHeld: message.addingHeld ?? _model.addingHeld,
               // The open collection's header follows its name and count,
               // and the sort its page was read in unless the reader's
               // latest choice is still being saved.
@@ -1329,6 +1388,45 @@ class LibraryController implements Listenable {
               hasMore: message.page.hasMore,
             ),
           );
+          // A fresh read of what Add from library's collection holds drops
+          // the chosen books it holds now, on the page or past it: they
+          // can no longer be unchosen, and the add would not add them.
+          final selection = _model.selection;
+          if (message.addingHeld != null &&
+              _model.addingTo != null &&
+              selection != null) {
+            final shelf = {
+              for (final edition in _model.editions ?? const <BookEdition>[])
+                edition.id: edition,
+            };
+            // A chosen book is held when the files it was chosen by are, or
+            // when its card as read now is; the add still names the files
+            // it was chosen by.
+            bool held(String id) {
+              final chosen = _chosenFiles[id];
+              final edition = shelf[id];
+              return (chosen != null && _model.holdsFiles(chosen)) ||
+                  (edition != null && _model.holds(edition));
+            }
+
+            final dropped = {
+              for (final id in selection)
+                if (held(id)) id,
+            };
+            if (dropped.isNotEmpty) {
+              _chosenFiles.removeWhere((id, _) => dropped.contains(id));
+              final anchor = dropped.contains(_model.selectionAnchor)
+                  ? null
+                  : _model.selectionAnchor;
+              _emit(
+                _model.copyWith(
+                  selection: selection.difference(dropped),
+                  selectionAnchor: anchor,
+                  selectingThrough: anchor != null && _model.selectingThrough,
+                ),
+              );
+            }
+          }
           // An order chosen before the saved settings arrived is saved now
           // that there are settings to save it with.
           if (message.settings case final loaded?
@@ -1354,7 +1452,7 @@ class LibraryController implements Listenable {
         _releaseCancellation(message.cancellation);
         if (!_closing &&
             message.revision == _loadRevision &&
-            _model.activeCollection != null) {
+            (_model.activeCollection != null || _model.addingTo != null)) {
           _showCollection(null);
         }
       case _LibraryFailed():
@@ -1876,6 +1974,7 @@ class LibraryController implements Listenable {
     final sort = _model.sort;
     final activeSeries = _model.activeSeries;
     final activeCollection = _model.activeCollection;
+    final addingTo = _model.addingTo;
     final view = _model.view;
     final viewChosen = _viewChosen;
     // The rows on screen stay in the core's bounded window while eligible,
@@ -1964,7 +2063,9 @@ class LibraryController implements Listenable {
             (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
           );
           var page = host is ApplicationBridge
-              ? activeSeries == null && activeCollection == null
+              ? activeSeries == null &&
+                        activeCollection == null &&
+                        addingTo == null
                     ? await host.editionHero(cancellation)
                     : const FlutterLibraryPage(books: [], hasMore: false)
               : await _records.libraryPage(
@@ -1988,6 +2089,7 @@ class LibraryController implements Listenable {
           SeriesSummary? currentSeries;
           List<CollectionSummary>? collections;
           CollectionSummary? openCollection;
+          Set<String>? addingHeld;
           final collectionBooks = <int, FlutterLibraryBook>{};
           if (host is LibraryEditionsHost) {
             discovery.throwIfCancelled();
@@ -2005,6 +2107,12 @@ class LibraryController implements Listenable {
                 hideAdult: await editionsHost.hideAdultBooks(),
               );
               if (openCollection == null) throw _collectionNotFound;
+              discovery.throwIfCancelled();
+            } else if (!append && addingTo != null) {
+              // Add from library marks the books its collection holds.
+              addingHeld = await editionsHost.editions.collectionFiles(
+                addingTo.id,
+              );
               discovery.throwIfCancelled();
             } else if (!append && showing == FlutterLibraryView.collections) {
               collections = await editionsHost.editions.collections(
@@ -2052,7 +2160,8 @@ class LibraryController implements Listenable {
                         query: query,
                         format: pageFormat,
                         sort: LibrarySort.values.byName(pageSort.name),
-                        groupSeries: true,
+                        // Add from library chooses among every book.
+                        groupSeries: addingTo == null,
                         seriesId: activeSeries?.id,
                         offeredSeries: offeredSeries,
                         limit: libraryPageSize,
@@ -2126,11 +2235,16 @@ class LibraryController implements Listenable {
               ],
               hasMore: grouped.hasMore,
               bookCount: grouped.bookCount,
-              continueReading: activeSeries == null && activeCollection == null
+              continueReading:
+                  activeSeries == null &&
+                      activeCollection == null &&
+                      addingTo == null
                   ? page.continueReading
                   : null,
               continueReadingNotes:
-                  activeSeries == null && activeCollection == null
+                  activeSeries == null &&
+                      activeCollection == null &&
+                      addingTo == null
                   ? page.continueReadingNotes
                   : null,
             );
@@ -2162,6 +2276,7 @@ class LibraryController implements Listenable {
               collections: collections,
               collectionBooks: collectionBooks,
               openCollection: openCollection,
+              addingHeld: addingHeld,
             ),
           );
           // The stable merge reorders these rows without changing which are
@@ -2212,7 +2327,11 @@ class LibraryController implements Listenable {
                         sourceLocations = locations;
                         await publishPage(const [], cached: true);
                       },
-                onBatch: append || activeCollection != null ? null : batch,
+                // Add from library chooses among editions; a provisional row
+                // opens a reader instead.
+                onBatch: append || activeCollection != null || addingTo != null
+                    ? null
+                    : batch,
                 onProgress: progress,
               );
             } else {
@@ -2225,7 +2344,11 @@ class LibraryController implements Listenable {
                         sourceFiles = files;
                         await publishPage(files, cached: true);
                       },
-                onBatch: append || activeCollection != null ? null : batch,
+                // Add from library chooses among editions; a provisional row
+                // opens a reader instead.
+                onBatch: append || activeCollection != null || addingTo != null
+                    ? null
+                    : batch,
                 onProgress: progress,
               );
             }
@@ -2250,8 +2373,9 @@ class LibraryController implements Listenable {
         discovery.throwIfCancelled();
         await publishPage(sourceFiles);
       } catch (error) {
-        // The open collection went away: its page returns to Collections.
-        if (activeCollection != null &&
+        // The open collection, or the one Add from library adds to, went
+        // away: its page returns to Collections.
+        if ((activeCollection != null || addingTo != null) &&
             !discovery.isCancelled &&
             (error is CoreException && error.kind == CoreErrorKind.notFound ||
                 error is FlutterBridgeError &&
@@ -2407,6 +2531,8 @@ class LibraryController implements Listenable {
         failure: collectionFailure ? LibraryFailure.none : _model.failure,
         activeCollection: collection,
         activeSeries: null,
+        addingTo: null,
+        addingHeld: null,
         selection: null,
         selectionAnchor: null,
         selectingThrough: false,
@@ -2513,6 +2639,7 @@ class LibraryController implements Listenable {
     final collection = _model.activeCollection?.id;
     final series = _model.activeSeries?.id;
     final sort = LibrarySort.values.byName(_model.sort.name);
+    final groupSeries = _model.addingTo == null;
     return (editions, sourceLocations) async {
       final hideAdult = await (_bridge as LibraryEditionsHost).hideAdultBooks();
       if (collection != null) {
@@ -2532,6 +2659,7 @@ class LibraryController implements Listenable {
           seriesId: series,
           sort: sort,
           hideAdult: hideAdult,
+          groupSeries: groupSeries,
         ),
         snapshot: null,
       );
@@ -2544,7 +2672,8 @@ class LibraryController implements Listenable {
   /// the files known for them; others are read as they are now. Files not
   /// yet known by their content are read first, since a collection holds
   /// only content (RFD 24); the read can be cancelled, through [canCancel],
-  /// until the books are added.
+  /// until the books are added. With [into], as from _Add from library_,
+  /// they join that collection without asking.
   void _addToCollection(
     LibraryMessage decision, {
     Future<({List<String> ids, Map<String, SeriesFiles> files})> Function(
@@ -2552,6 +2681,7 @@ class LibraryController implements Listenable {
       List<String> sourceLocations,
     )?
     books,
+    String? into,
   }) {
     final host = _bridge;
     final pickCollection = _pickCollection;
@@ -2565,8 +2695,7 @@ class LibraryController implements Listenable {
     if (_closing ||
         _activeBusyEffects > _activeLoadEffects ||
         (chosen != null && chosen.isEmpty) ||
-        pickCollection == null ||
-        nameCollection == null ||
+        (into == null && (pickCollection == null || nameCollection == null)) ||
         host is! LibraryEditionsHost) {
       return;
     }
@@ -2594,27 +2723,32 @@ class LibraryController implements Listenable {
             'The books are no longer in the library.',
           );
         }
-        final collections = await editions.collections(
-          sourceLocations: locations,
-          hideAdult: await (host as LibraryEditionsHost).hideAdultBooks(),
-        );
-        // Checked where every file the add names is already a member; a
-        // file still to read cannot be one yet, nor can a book not shown.
-        final shown = listed.values;
-        final containing =
-            listed.length < ids.length ||
-                shown.any((files) => files.unread.isNotEmpty)
-            ? const <String>{}
-            : await editions.collectionsOf([
-                for (final files in shown) ...files.keys,
-              ]);
-        final pick = !preparation.isCancelled && _ownsAdapter(revision)
-            ? await pickCollection(
-                collections,
-                containing: containing,
-                books: ids.length,
-              )
-            : null;
+        final CollectionPick? pick;
+        if (into != null) {
+          pick = (id: into);
+        } else {
+          final collections = await editions.collections(
+            sourceLocations: locations,
+            hideAdult: await (host as LibraryEditionsHost).hideAdultBooks(),
+          );
+          // Checked where every file the add names is already a member; a
+          // file still to read cannot be one yet, nor can a book not shown.
+          final shown = listed.values;
+          final containing =
+              listed.length < ids.length ||
+                  shown.any((files) => files.unread.isNotEmpty)
+              ? const <String>{}
+              : await editions.collectionsOf([
+                  for (final files in shown) ...files.keys,
+                ]);
+          pick = !preparation.isCancelled && _ownsAdapter(revision)
+              ? await pickCollection!(
+                  collections,
+                  containing: containing,
+                  books: ids.length,
+                )
+              : null;
+        }
         if (pick == null ||
             preparation.isCancelled ||
             !_ownsAdapter(revision)) {
@@ -2634,7 +2768,7 @@ class LibraryController implements Listenable {
           }
           await editions.addToCollection(id, keys);
         } else if (!await _nameUntilFree(
-          nameCollection,
+          nameCollection!,
           revision,
           '',
           creating: true,
@@ -2795,6 +2929,8 @@ class LibraryController implements Listenable {
         activeSeries: series,
         // A series opened from a collection's book leaves the collection.
         activeCollection: series == null ? _model.activeCollection : null,
+        addingTo: null,
+        addingHeld: null,
         selection: null,
         selectionAnchor: null,
         selectingThrough: false,
