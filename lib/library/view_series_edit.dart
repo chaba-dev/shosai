@@ -9,11 +9,15 @@ part of 'view.dart';
 const double _selectionCapsuleRoom = 88;
 
 /// A select-mode check on a cover or row: an `accent` disc with a check when
-/// chosen, an outlined disc otherwise.
+/// chosen, an `ink-muted` one on a book Add from library's collection holds,
+/// an outlined disc otherwise.
 class _SelectionMark extends StatelessWidget {
-  const _SelectionMark({required this.selected});
+  const _SelectionMark({required this.selected, this.held = false});
 
   final bool selected;
+
+  /// The collection holds the book already; it cannot be chosen.
+  final bool held;
 
   static const double size = 24;
 
@@ -25,16 +29,18 @@ class _SelectionMark extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: selected
+        color: held
+            ? palette.inkMuted
+            : selected
             ? palette.accent
             : palette.surface.withValues(alpha: .9),
         border: Border.all(
-          color: selected ? palette.surface : palette.inkMuted,
+          color: selected || held ? palette.surface : palette.inkMuted,
           width: 1.5,
         ),
         boxShadow: palette.thumbShadow,
       ),
-      child: selected
+      child: selected || held
           ? Icon(LucideIcons.check, size: 15, color: palette.surface)
           : null,
     );
@@ -57,6 +63,8 @@ class _SelectionHeader extends StatelessWidget {
     final label = model.selectingThrough
         ? l10n.librarySelectThroughHint
         : l10n.librarySelectionCount(model.selection?.length ?? 0);
+    // Add from library names the collection the books join above the count.
+    final adding = model.addingTo;
     final touch = ShellLayout.forWidth(MediaQuery.sizeOf(context).width).touch;
     final height = touch
         ? ShosaiTokens.sizeTouchTarget
@@ -72,19 +80,41 @@ class _SelectionHeader extends StatelessWidget {
           child: Text(l10n.locationCancel, style: action),
         ),
         Expanded(
-          child: Semantics(
-            liveRegion: true,
-            child: Text(
-              label,
-              key: const ValueKey('library-selection-count'),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: shosaiInterfaceStyleForText(
-                shellInterfaceStyle(15, 20, weight: FontWeight.w600),
-                label,
-              ).copyWith(color: palette.ink),
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (adding != null)
+                Text(
+                  l10n.libraryCollectionAddingTo(adding.name),
+                  key: const ValueKey('library-adding-to'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: shosaiInterfaceStyleForText(
+                    shellInterfaceStyle(15, 20, weight: FontWeight.w600),
+                    adding.name,
+                  ).copyWith(color: palette.ink),
+                ),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  label,
+                  key: const ValueKey('library-selection-count'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: adding != null
+                      ? shellInterfaceStyle(
+                          12,
+                          14,
+                        ).copyWith(color: palette.inkMuted)
+                      : shosaiInterfaceStyleForText(
+                          shellInterfaceStyle(15, 20, weight: FontWeight.w600),
+                          label,
+                        ).copyWith(color: palette.ink),
+                ),
+              ),
+            ],
           ),
         ),
         ShadButton.ghost(
@@ -96,8 +126,9 @@ class _SelectionHeader extends StatelessWidget {
               : () => select(const LibrarySelectAllRequested()),
           child: Text(l10n.librarySelectAll, style: action),
         ),
-        if (ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
-            ShellLayout.phone)
+        if (adding == null &&
+            ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+                ShellLayout.phone)
           Tooltip(
             message: l10n.libraryCollectionAddEllipsis,
             child: ShadIconButton.ghost(
@@ -148,6 +179,8 @@ class _SelectionCapsule extends StatelessWidget {
     ).copyWith(color: foreground);
     final inSeries = model.activeSeries != null;
     final inCollection = model.activeCollection != null;
+    // Add from library has one action: the chosen books join its collection.
+    final adding = model.addingTo != null;
     // A phone's capsule has no room for a third action: Collection sits in
     // the select-mode head there instead.
     final compact =
@@ -243,7 +276,7 @@ class _SelectionCapsule extends StatelessWidget {
                 ),
                 // Chosen books join a collection from any shelf, also
                 // another collection's.
-                if (!compact)
+                if (!compact && !adding)
                   Flexible(
                     child: pill(
                       key: const ValueKey('library-selection-collect'),
@@ -259,21 +292,29 @@ class _SelectionCapsule extends StatelessWidget {
                     key: const ValueKey('library-selection-action'),
                     // The page names its series or collection, so a phone
                     // fits the short label.
-                    label: inSeries || inCollection
+                    label: adding
+                        ? l10n.libraryCollectionAddBooks(count)
+                        : inSeries || inCollection
                         ? l10n.librarySelectionRemove
                         : l10n.librarySeriesAdd,
-                    icon: inSeries || inCollection
+                    icon: adding
+                        ? LucideIcons.plus
+                        : inSeries || inCollection
                         ? LucideIcons.listMinus
                         : LucideIcons.layers,
                     filled: true,
                     onTap: count == 0 || !idle
                         ? null
-                        : () => select(switch ((inSeries, inCollection)) {
-                            (true, _) => const LibrarySeriesRemoveRequested(),
-                            (_, true) =>
-                              const LibraryCollectionRemoveRequested(),
-                            _ => const LibrarySeriesAddRequested(),
-                          }),
+                        : () =>
+                              select(switch ((adding, inSeries, inCollection)) {
+                                (true, _, _) =>
+                                  const LibraryCollectionAddRequested(),
+                                (_, true, _) =>
+                                  const LibrarySeriesRemoveRequested(),
+                                (_, _, true) =>
+                                  const LibraryCollectionRemoveRequested(),
+                                _ => const LibrarySeriesAddRequested(),
+                              }),
                   ),
                 ),
                 Tooltip(

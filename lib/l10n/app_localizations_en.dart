@@ -111,6 +111,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get libraryCollectionEmptyBody => 'Books you add appear here.';
 
   @override
+  String get libraryCollectionAddFromLibrary => 'Add from library';
+
+  @override
+  String libraryCollectionAddingTo(String name) {
+    return 'Add to $name';
+  }
+
+  @override
+  String libraryCollectionAddBooks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Add $count books',
+      one: 'Add 1 book',
+      zero: 'Add books',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get libraryCollectionHeld => 'In this collection';
+
+  @override
   String libraryCollectionBookCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -698,6 +698,110 @@ void main() {
     });
   }
 
+  for (final (dark, width) in [
+    (false, 390.0),
+    (true, 390.0),
+    (false, 1280.0),
+    (true, 1280.0),
+  ]) {
+    final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets('Add from library chooses books on the shelf, past those the '
+        'collection holds, and returns to it with them ($suffix)', (
+      tester,
+    ) async {
+      apply(tester, dark, width);
+      late String holiday;
+      await tester.runAsync(() async {
+        holiday = await shelf.createCollection(
+          'Holiday reading',
+          files: await files(['Meditations', 'Middlemarch']),
+        );
+      });
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => viewOption('Collections').evaluate().isNotEmpty,
+      );
+      LibraryModel shelfModel() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await tap(tester, viewOption('Collections'));
+      await until(
+        tester,
+        () => find.text('Holiday reading').evaluate().isNotEmpty,
+      );
+      await tap(tester, find.text('Holiday reading').first);
+      await until(
+        tester,
+        () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            shelfModel().activeCollection?.id == holiday &&
+            !shelfModel().busy &&
+            (shelfModel().editions?.length ?? 0) == 2,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-add-entry-$suffix');
+      await tap(
+        tester,
+        find.byKey(const ValueKey('library-collection-add-from-library')),
+      );
+      await until(
+        tester,
+        () =>
+            shelfModel().addingTo?.id == holiday &&
+            !shelfModel().busy &&
+            shelfModel().editions?.length == 4,
+      );
+      expect(find.text('Add to Holiday reading'), findsOneWidget);
+      expect(find.byKey(const ValueKey('library-view')), findsNothing);
+      expect(find.text('In this collection'), findsNWidgets(2));
+      String id(String title) => shelfModel().editions!
+          .singleWhere((e) => e.displayFile.title == title)
+          .id;
+      // A book the collection holds is not chosen.
+      await tap(tester, find.byKey(ValueKey('edition-${id('Meditations')}')));
+      expect(shelfModel().selection, isEmpty);
+      // A held book still ends a range from a chosen one, without joining.
+      await tap(tester, find.byKey(ValueKey('edition-${id('The Warden')}')));
+      await tap(tester, find.byKey(const ValueKey('library-select-through')));
+      expect(shelfModel().selectingThrough, isTrue);
+      await tap(tester, find.byKey(ValueKey('edition-${id('Meditations')}')));
+      expect(shelfModel().selectingThrough, isFalse);
+      expect(shelfModel().selection, contains(id('The Warden')));
+      expect(shelfModel().selection, isNot(contains(id('Meditations'))));
+      expect(shelfModel().selection, isNot(contains(id('Middlemarch'))));
+      if (!shelfModel().selection!.contains(id('こころ'))) {
+        await tap(tester, find.byKey(ValueKey('edition-${id('こころ')}')));
+      }
+      await until(tester, () => shelfModel().selection?.length == 2);
+      final semantics = tester.ensureSemantics();
+      await pumpHarnessFrames(tester, frames: 2);
+      final add = tester
+          .getSemantics(find.byKey(const ValueKey('library-selection-action')))
+          .getSemanticsData();
+      expect(add.label, contains('Add 2 books'));
+      expect(add.hasAction(SemanticsAction.tap), isTrue);
+      semantics.dispose();
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-add-chosen-$suffix');
+      await tap(tester, find.byKey(const ValueKey('library-selection-action')));
+      await until(
+        tester,
+        () =>
+            !shelfModel().busy &&
+            shelfModel().activeCollection?.id == holiday &&
+            shelfModel().editions?.length == 4,
+      );
+      expect(shelfModel().addingTo, isNull);
+      expect(shelfModel().selection, isNull);
+      await tester.pump(const Duration(milliseconds: 400));
+      await captureHarnessArtifact(tester, 'collections-add-after-$suffix');
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+  }
+
   for (final (dark, width) in [(false, 390.0), (true, 1280.0)]) {
     final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
     testWidgets('with no collections, New collection names the first '

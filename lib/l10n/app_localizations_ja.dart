@@ -97,6 +97,28 @@ class AppLocalizationsJa extends AppLocalizations {
   String get libraryCollectionEmptyBody => '追加した本がここに表示されます。';
 
   @override
+  String get libraryCollectionAddFromLibrary => 'ライブラリから追加';
+
+  @override
+  String libraryCollectionAddingTo(String name) {
+    return '$nameに追加';
+  }
+
+  @override
+  String libraryCollectionAddBooks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count冊を追加',
+      zero: '本を追加',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get libraryCollectionHeld => 'このコレクションにあります';
+
+  @override
   String libraryCollectionBookCount(int count) {
     return '$count冊';
   }

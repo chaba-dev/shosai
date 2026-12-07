@@ -237,6 +237,30 @@ abstract class AppLocalizations {
   /// **'Books you add appear here.'**
   String get libraryCollectionEmptyBody;
 
+  /// A collection page's action: every book shows in select mode, and the chosen ones join the collection.
+  ///
+  /// In en, this message translates to:
+  /// **'Add from library'**
+  String get libraryCollectionAddFromLibrary;
+
+  /// The select-mode head while Add from library chooses books for the collection named name.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to {name}'**
+  String libraryCollectionAddingTo(String name);
+
+  /// Add from library's capsule action: adds the chosen books to the collection.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Add books} =1{Add 1 book} other{Add {count} books}}'**
+  String libraryCollectionAddBooks(int count);
+
+  /// Add from library: under a book the collection already holds, which cannot be chosen.
+  ///
+  /// In en, this message translates to:
+  /// **'In this collection'**
+  String get libraryCollectionHeld;
+
   /// A collection card's count.
   ///
   /// In en, this message translates to:

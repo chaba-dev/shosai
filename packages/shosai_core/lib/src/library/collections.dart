@@ -432,6 +432,33 @@ extension LibraryCollections on LibraryEditions {
     );
   }
 
+  /// The keys of every file [collectionId] holds, as [seriesFiles] names
+  /// them, for _Add from library_: a book whose files are all here is in it
+  /// already. A source listed by its revision whose digest is now known to
+  /// be one of them is too, by its source key: the revision is never
+  /// reused, so the key a reader chose it by still names those bytes.
+  Future<Set<String>> collectionFiles(String collectionId) => _store.read((db) {
+    _checkCollection(db, collectionId);
+    return {
+      for (final row in db.select(
+        '''WITH held AS (SELECT file_key FROM collection_members
+          WHERE collection_id = ?)
+        SELECT file_key FROM held
+        UNION SELECT 'source:' || json_array(f.location_id, f.locator_key,
+            f.size, f.revision)
+          FROM library_source_files f
+          WHERE f.revision IS NOT NULL AND f.content_hash IS NOT NULL
+            AND 'hash:' || f.content_hash IN held
+        UNION SELECT 'source:' || json_array(a.location_id, a.locator_key,
+            a.size, a.revision)
+          FROM library_source_admissions a
+          WHERE a.revision IS NOT NULL AND 'hash:' || a.content_hash IN held''',
+        [collectionId],
+      ))
+        row.columnAt(0) as String,
+    };
+  });
+
   /// The collections that already hold every one of [files], as
   /// [seriesFiles] names them, for the checks beside _Add to collection_:
   /// adding them there would change nothing. A collection holding only some
