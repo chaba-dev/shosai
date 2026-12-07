@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-06
+## [0.1.0] - 2026-12-07
 
 ### 🚀 Features
 
@@ -139,6 +139,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Remove several books from a collection at once (#481)
 - *(library)* Drop Move earlier and Move later from collections (#488)
 - *(library)* Sort a collection's books (#492)
+- *(library)* Add books to a collection from the library (#506)
 
 ### 🐛 Bug Fixes
 
