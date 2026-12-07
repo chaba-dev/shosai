@@ -17,7 +17,7 @@ anything. Promote the staged export into `static/catalog/` in the
 using its [manual promotion and recovery instructions](https://github.com/chaba-dev/shosai-catalog#manual-promotion-and-recovery),
 then commit the catalog-only proposal there, not as website or app bundle assets.
 Readers can fetch the published
-[catalog revision index](https://catalog.shosai.dev/revisions.json).
+[catalog revision index](https://resources.shosai.dev/revisions.json).
 The catalog repository's [weekly refresh runbook](https://github.com/chaba-dev/shosai-catalog#scheduled-refresh-prs)
 describes generation and publication safeguards. Import with `dart run tool/import_gutenberg.dart
 DOWNLOADED_CSV_OR_CSV_GZ DOWNLOADED_RDF_TAR_BZ2 NEW.sqlite` before exporting;
