@@ -217,6 +217,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesUseSourceMetadata => 'Use source metadata';
 
   @override
+  String librarySeriesLine(String series, String position) {
+    return '$series · $position';
+  }
+
+  @override
   String librarySeriesPosition(String number) {
     return 'Book $number';
   }

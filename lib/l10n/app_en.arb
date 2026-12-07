@@ -81,6 +81,8 @@
   "@librarySeriesCandidateRunsBooks": {"description": "A series name asserted under several ComicInfo Volume values: how many, and its book count.", "placeholders": {"runs": {"type": "int"}, "count": {"type": "int"}}},
   "librarySeriesUseSourceMetadata": "Use source metadata",
   "@librarySeriesUseSourceMetadata": {"description": "Undoes how the library regrouped a series and groups its books by their own metadata again."},
+  "librarySeriesLine": "{series} · {position}",
+  "@librarySeriesLine": {"description": "A book's series line under its title: the series name and the book's position label, such as Book 2.", "placeholders": {"series": {"type": "String"}, "position": {"type": "String"}}},
   "librarySeriesPosition": "Book {number}",
   "@librarySeriesPosition": {
     "placeholders": {"number": {"type": "String"}}

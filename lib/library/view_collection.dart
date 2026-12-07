@@ -34,6 +34,7 @@ final class LibraryShelf {
     required this.layout,
     required this.openTag,
     required this.editionCards,
+    required this.seriesLine,
   });
 
   /// The shelf for [available] px of content width at [layout]: three
@@ -48,6 +49,7 @@ final class LibraryShelf {
     double available, {
     bool openTag = false,
     bool editionCards = false,
+    bool seriesLine = false,
   }) {
     final columnGap = switch (layout) {
       ShellLayout.phone => 14.0,
@@ -66,6 +68,7 @@ final class LibraryShelf {
       layout: layout,
       openTag: openTag,
       editionCards: editionCards,
+      seriesLine: seriesLine,
     );
   }
 
@@ -80,6 +83,10 @@ final class LibraryShelf {
 
   /// Edition cards keep their format badges above the per-file reading status.
   final bool editionCards;
+
+  /// Whether a book on the shelf names its series under its title (RFD 24),
+  /// so every card keeps a run for that line and the rows stay level.
+  final bool seriesLine;
 
   bool get phone => layout == ShellLayout.phone;
 
@@ -133,6 +140,7 @@ const double _cardProgressHeight = 3;
 double libraryCardTileExtent(BuildContext context, LibraryShelf shelf) =>
     shelf.columnWidth * 3 / 2 +
     _cardSpacing * 3 +
+    (shelf.seriesLine ? _cardSeriesLineBox(context) + _cardSpacing : 0) +
     _cardTitleBox(context, shelf) +
     _cardMetadataBox(context, shelf) +
     _cardProgressHeight;
@@ -145,6 +153,69 @@ double _cardTitleBox(BuildContext context, LibraryShelf shelf) => _textHeight(
   lines: 2,
   textHeightBehavior: _cardTitleHeightBehavior,
 );
+
+/// The series line's run: up to two lines of the card's meta text inside a
+/// Link, which keeps the touch target.
+double _cardSeriesLineBox(BuildContext context) => math.max(
+  math.max(ShosaiTokens.sizeTouchTarget, shosaiShadButtonHeight(context)),
+  _textHeight(context, _cardMetaStyle(context), lines: _seriesLineLines),
+);
+
+/// The most lines a series line takes before it is ellipsized.
+const int _seriesLineLines = 2;
+
+/// A book's series line (RFD 24): _Chronicles of Barsetshire · Book 2_, by
+/// unit in a manga series, or the series name alone when the position is
+/// unknown or conflicting.
+String _seriesLineText(AppLocalizations l10n, SeriesLine line) {
+  final position = line.position;
+  if (position == null) return line.series.name;
+  final label = switch (line.unit) {
+    SeriesUnit.volume => l10n.librarySeriesVolumePosition(position),
+    SeriesUnit.chapter => l10n.librarySeriesChapterPosition(position),
+    _ => l10n.librarySeriesPosition(position),
+  };
+  // A wrapped line breaks before the position, never inside it.
+  return l10n.librarySeriesLine(
+    line.series.name,
+    label.replaceAll(' ', '\u00a0'),
+  );
+}
+
+/// The series line under a book's title: a Link to the series page, or the
+/// same words in `ink-muted` where opening it would leave a selection.
+class _SeriesLine extends StatelessWidget {
+  const _SeriesLine({required this.line, required this.onOpen});
+
+  final SeriesLine line;
+  final ValueChanged<SeriesSummary>? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _seriesLineText(AppLocalizations.of(context), line);
+    final style = shosaiInterfaceStyleForText(_cardMetaStyle(context), text);
+    final onOpen = this.onOpen;
+    // Two lines fit the Link's touch target, so a long name keeps its
+    // position.
+    return Align(
+      alignment: AlignmentDirectional.topStart,
+      child: onOpen == null
+          ? Text(
+              text,
+              maxLines: _seriesLineLines,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            )
+          : ShellLink(
+              key: ValueKey('series-line-${line.series.id}'),
+              label: text,
+              maxLines: _seriesLineLines,
+              style: style.copyWith(color: ShellPalette.of(context).accent),
+              onPressed: () => onOpen(line.series),
+            ),
+    );
+  }
+}
 
 /// Whether the card's meta line wraps into a second run: above 100% text a
 /// format badge and a status no longer share a column's width.
@@ -1230,6 +1301,14 @@ class _LibraryGridState extends State<_LibraryGrid> {
               )
             : const SizedBox.shrink(),
         title: series?.name ?? item.displayFile.title,
+        series: switch (series == null ? model.seriesLines[item.id] : null) {
+          final line? => _SeriesLine(
+            line: line,
+            // Opening it would leave the selection.
+            onOpen: selecting || model.busy ? null : widget.openSeries,
+          ),
+          null => null,
+        },
         author: series != null
             ? l10n.librarySeriesBadge
             : _positionLabel(l10n, model, item.id) ?? item.displayFile.author,
@@ -1465,6 +1544,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
           layout,
           available,
           editionCards: widget.model.editions != null,
+          seriesLine: widget.model.seriesLines.isNotEmpty,
           openTag: widget.model.books.any(
             (book) => widget.openBookIds.contains(book.bookId),
           ),
@@ -1648,6 +1728,13 @@ class _LibraryGridState extends State<_LibraryGrid> {
                                 widget.model,
                                 item.id,
                               ),
+                              seriesLine: series == null
+                                  ? widget.model.seriesLines[item.id]
+                                  : null,
+                              // Opening it would leave the selection.
+                              openSeries: selecting || widget.model.busy
+                                  ? null
+                                  : widget.openSeries,
                               // A held book can only end a range.
                               onOpen: selecting
                                   ? series == null &&

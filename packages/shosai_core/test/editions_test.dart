@@ -1104,6 +1104,256 @@ void main() {
     );
   });
 
+  test(
+    'a book outside its series page names the series it folds into',
+    () async {
+      EpubSeriesAssertion series(
+        String name,
+        String raw, {
+        EpubSeriesSource source = EpubSeriesSource.epub3,
+      }) => (source: source, name: name, position: raw, identifier: null);
+      // Alpha = {x, y} inside Zeta = {x, y, z}: x and y fold into Zeta, the
+      // larger, though Alpha comes first by name.
+      final x = await book(
+        title: 'X',
+        epubSeries: [series('Alpha', '1'), series('Zeta', '2')],
+      );
+      await book(
+        title: 'Y',
+        epubSeries: [series('Alpha', '9'), series('Zeta', '3')],
+      );
+      // EPUB 3 and calibre disagree: the line names the series alone.
+      await book(
+        title: 'Z',
+        epubSeries: [
+          series('Zeta', '5'),
+          series('Zeta', '6', source: EpubSeriesSource.calibre),
+        ],
+      );
+      await book(
+        title: 'Moon three',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        volume: '3',
+        manga: true,
+      );
+      await book(
+        title: 'Moon four',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        volume: '4',
+        manga: true,
+      );
+      await book(title: 'Alone');
+
+      final unfolded = await shelf.page(sources: []);
+      String id(String title) =>
+          unfolded.editions.singleWhere((e) => e.displayFile.title == title).id;
+      (String, String?, SeriesUnit?)? line(EditionPage page, String title) =>
+          switch (page.seriesLines[id(title)]) {
+            final l? => (l.series.name, l.position, l.unit),
+            null => null,
+          };
+      expect(line(unfolded, 'X'), ('Zeta', '2', null));
+      expect(line(unfolded, 'Y'), ('Zeta', '3', null));
+      expect(line(unfolded, 'Z'), ('Zeta', null, null));
+      expect(line(unfolded, 'Moon three'), ('Moon', '3', SeriesUnit.volume));
+      expect(line(unfolded, 'Alone'), isNull);
+      final zeta = unfolded.seriesLines[id('X')]!.series;
+      expect(zeta.memberCount, 3);
+      // The line opens the series the book picker offers.
+      expect((await shelf.seriesOf(id('X')))!.id, zeta.id);
+
+      // Folded, series cards carry no line, and nothing else on the shelf is
+      // in a series.
+      final folded = await shelf.page(sources: [], groupSeries: true);
+      expect(folded.series, hasLength(2));
+      expect(folded.seriesLines, isEmpty);
+      // Filtering unfolds the series, and its books name it.
+      final filtered = await shelf.page(
+        sources: [],
+        groupSeries: true,
+        query: 'X',
+      );
+      expect(filtered.seriesLines[id('X')]?.series.id, zeta.id);
+
+      // A series' own page names no series under its books.
+      expect(
+        (await shelf.page(sources: [], seriesId: zeta.id)).seriesLines,
+        isEmpty,
+      );
+
+      final collection = await shelf.createCollection(
+        'Mine',
+        files: [contentEditionKey(x.contentHash)],
+      );
+      final members = await shelf.collectionPage(
+        collection,
+        sourceLocations: [],
+      );
+      expect(members.seriesLines[id('X')]?.position, '2');
+      expect(members.seriesLines[id('X')]?.series.id, zeta.id);
+    },
+  );
+
+  test(
+    'a series line is ranked before Hide 18+ and keeps its series',
+    () async {
+      EpubSeriesAssertion series(String name, String raw) => (
+        source: EpubSeriesSource.epub3,
+        name: name,
+        position: raw,
+        identifier: null,
+      );
+      // X is in Largest (3 books, one adult) and Smaller (2 books).
+      await book(
+        title: 'X',
+        epubSeries: [series('Largest', '1'), series('Smaller', '1')],
+      );
+      await book(title: 'L2', epubSeries: [series('Largest', '2')]);
+      await book(
+        title: 'L3',
+        epubSeries: [series('Largest', '3')],
+        genres: ['adult'],
+      );
+      await book(title: 'S2', epubSeries: [series('Smaller', '2')]);
+      final shown = await shelf.page(sources: []);
+      final x = shown.editions
+          .singleWhere((e) => e.displayFile.title == 'X')
+          .id;
+      expect(shown.seriesLines[x]?.series.name, 'Largest');
+      // Hiding Largest hides the line; it does not name another series.
+      final hidden = await shelf.page(sources: [], hideAdult: true);
+      expect(hidden.editions.map((e) => e.id), contains(x));
+      expect(hidden.seriesLines[x], isNull);
+      expect(
+        hidden.seriesLines.values.map((l) => l.series.name),
+        everyElement('Smaller'),
+      );
+    },
+  );
+
+  test('a collection card names only its member files\' series', () async {
+    final epub = await book(
+      title: 'Pair',
+      epubSeries: [
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Only EPUB',
+          position: '4',
+          identifier: null,
+        ),
+      ],
+    );
+    final pdf = await book(title: 'Pair', format: 'pdf');
+    final shelfPage = await shelf.page(sources: []);
+    final pair = shelfPage.editions.single;
+    expect(pair.files, hasLength(2));
+    expect(shelfPage.seriesLines[pair.id]?.position, '4');
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [contentEditionKey(pdf.contentHash)],
+    );
+    // The card holds the PDF alone, which is in no series.
+    final pdfOnly = await shelf.collectionPage(id, sourceLocations: []);
+    expect(pdfOnly.editions.single.files, hasLength(1));
+    expect(pdfOnly.seriesLines, isEmpty);
+    // With the EPUB too the card names its series again.
+    await shelf.addToCollection(id, [contentEditionKey(epub.contentHash)]);
+    final both = await shelf.collectionPage(id, sourceLocations: []);
+    expect(both.seriesLines.values.map((l) => (l.series.name, l.position)), [
+      ('Only EPUB', '4'),
+    ]);
+  });
+
+  test('a partial collection card keeps the place its files give', () async {
+    EpubSeriesAssertion series(String name, String raw) => (
+      source: EpubSeriesSource.epub3,
+      name: name,
+      position: raw,
+      identifier: null,
+    );
+    // Each card: files in its series, and a third in none, which the
+    // collection leaves out. The card is the files' own title.
+    Future<(String, List<Book>)> card(String title, List<Book> files) async {
+      final extra = await book(title: title, format: 'cbz');
+      // Group each file into the first one's edition, by hand where the
+      // matcher left them apart.
+      for (final file in [...files.skip(1), extra]) {
+        final now = await shelf.page(sources: []);
+        String current(Book b) => now.editions
+            .singleWhere(
+              (e) =>
+                  e.files.any((f) => f.key == contentEditionKey(b.contentHash)),
+            )
+            .id;
+        if (current(file) != current(files.first)) {
+          await shelf.group(current(file), current(files.first), sources: []);
+        }
+      }
+      final collection = await shelf.createCollection(
+        title,
+        files: [for (final f in files) contentEditionKey(f.contentHash)],
+      );
+      return (collection, files);
+    }
+
+    Future<(String, String?, SeriesUnit?)> line(String collection) async {
+      final page = await shelf.collectionPage(collection, sourceLocations: []);
+      expect(page.editions.single.files, hasLength(2));
+      final l = page.seriesLines.values.single;
+      return (l.series.name, l.position, l.unit);
+    }
+
+    // B is larger than A, so the card folds into B.
+    for (final title in ['B one', 'B two']) {
+      await book(title: title, epubSeries: [series('B', '1$title')]);
+    }
+    final (first, _) = await card('First', [
+      await book(
+        title: 'First',
+        epubSeries: [series('A', '2'), series('B', '7')],
+      ),
+      await book(title: 'First', format: 'pdf', epubSeries: [series('A', '2')]),
+    ]);
+    expect(await line(first), ('B', '7', null));
+
+    final (second, _) = await card('Second', [
+      await book(title: 'Second', epubSeries: [series('B', '8')]),
+      await book(
+        title: 'Second',
+        format: 'pdf',
+        epubSeries: [
+          (
+            source: EpubSeriesSource.epub3,
+            name: 'B',
+            position: null,
+            identifier: null,
+          ),
+        ],
+      ),
+    ]);
+    expect(await line(second), ('B', '8', null));
+
+    final (third, _) = await card('Moon', [
+      await book(
+        title: 'Moon',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        volume: '3',
+        manga: true,
+      ),
+      await book(
+        title: 'Moon',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        comicNumber: '21',
+        manga: true,
+      ),
+    ]);
+    expect(await line(third), ('Moon', '3', SeriesUnit.volume));
+  });
+
   test('each shelf of a manga series names its own gaps', () async {
     Future<void> comic(
       String series, {

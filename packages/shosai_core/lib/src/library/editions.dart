@@ -613,6 +613,7 @@ final class EditionPage {
     this.listings = const {},
     this.activeSeries,
     this.collectionSort,
+    this.seriesLines = const {},
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -651,6 +652,12 @@ final class EditionPage {
   /// The sort a collection's page was read in, read with it; null on other
   /// pages. Paging on under another sort would repeat and skip books.
   final CollectionSort? collectionSort;
+
+  /// The series line of each book card listed outside a series page (RFD
+  /// 24), keyed by edition: the series the book folds into, as
+  /// [SeriesCorrections.seriesOf] names it. Books in no series, series
+  /// cards and every book on a series page have none.
+  final Map<String, SeriesLine> seriesLines;
 
   /// Opaque materialized-page generation within this library. Unrelated writes
   /// do not change it; callers must not combine different generations.

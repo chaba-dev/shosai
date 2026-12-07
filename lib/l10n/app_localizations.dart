@@ -387,6 +387,12 @@ abstract class AppLocalizations {
   /// **'Use source metadata'**
   String get librarySeriesUseSourceMetadata;
 
+  /// A book's series line under its title: the series name and the book's position label, such as Book 2.
+  ///
+  /// In en, this message translates to:
+  /// **'{series} · {position}'**
+  String librarySeriesLine(String series, String position);
+
   /// No description provided for @librarySeriesPosition.
   ///
   /// In en, this message translates to:

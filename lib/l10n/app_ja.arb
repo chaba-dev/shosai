@@ -48,6 +48,7 @@
   "librarySeriesTreatAsOneAction": "ひとつのシリーズにする",
   "librarySeriesCandidateRunsBooks": "ボリューム{runs}種・{count}冊",
   "librarySeriesUseSourceMetadata": "ファイルのメタデータに戻す",
+  "librarySeriesLine": "{series}・{position}",
   "librarySeriesPosition": "{number}冊目",
   "librarySeriesVolumePosition": "第{number}巻",
   "librarySeriesChapterPosition": "第{number}話",

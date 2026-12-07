@@ -143,6 +143,7 @@ final class LibraryModel {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.seriesLines = const {},
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.view = FlutterLibraryView.books,
@@ -199,6 +200,10 @@ final class LibraryModel {
   /// The shelf each listed edition of a manga series stands on (RFD 24);
   /// empty on every other page.
   final Map<String, SeriesUnit> chapterUnits;
+
+  /// The series line under each book card listed outside a series page
+  /// (RFD 24), by edition.
+  final Map<String, SeriesLine> seriesLines;
 
   /// The gaps each shelf of the open manga series names (RFD 24); empty on
   /// every other page.
@@ -397,6 +402,7 @@ final class LibraryModel {
     Map<String, SeriesSummary>? series,
     Map<String, String>? chapterPositions,
     Map<String, SeriesUnit>? chapterUnits,
+    Map<String, SeriesLine>? seriesLines,
     Map<SeriesUnit, SeriesGaps>? seriesGaps,
     List<SeriesCandidate>? seriesCandidates,
     FlutterLibraryView? view,
@@ -453,6 +459,7 @@ final class LibraryModel {
     series: series ?? this.series,
     chapterPositions: chapterPositions ?? this.chapterPositions,
     chapterUnits: chapterUnits ?? this.chapterUnits,
+    seriesLines: seriesLines ?? this.seriesLines,
     seriesGaps: seriesGaps ?? this.seriesGaps,
     seriesCandidates: seriesCandidates ?? this.seriesCandidates,
     view: view ?? this.view,

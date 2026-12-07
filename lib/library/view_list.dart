@@ -96,6 +96,7 @@ class _LibraryListRow extends StatelessWidget {
     required this.wide,
     required this.cover,
     required this.title,
+    this.series,
     required this.author,
     required this.formats,
     required this.status,
@@ -113,6 +114,9 @@ class _LibraryListRow extends StatelessWidget {
   final bool wide;
   final Widget cover;
   final String title;
+
+  /// The book's series line under the title (RFD 24), if it has one.
+  final Widget? series;
   final String? author;
   final List<FlutterBookFormat> formats;
 
@@ -214,7 +218,7 @@ class _LibraryListRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 2,
-              children: [heading, byline],
+              children: [heading, ?series, byline],
             ),
           ),
           SizedBox(width: _listFormatWidth, child: badges),
@@ -254,6 +258,7 @@ class _LibraryListRow extends StatelessWidget {
               spacing: 2,
               children: [
                 heading,
+                ?series,
                 byline,
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
