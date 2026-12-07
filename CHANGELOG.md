@@ -261,6 +261,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Retry partial EPUB series assertions (#505)
 - *(epub)* Import readable packages without metadata (#502)
 - *(library)* Inspect a verified copy for stored metadata (#504)
+- *(catalog)* Use the resources host by default (#508)
+- *(library)* Keep sorting available on empty collection pages (#507)
 
 ### 🚜 Refactor
 
