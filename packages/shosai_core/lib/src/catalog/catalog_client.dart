@@ -40,7 +40,8 @@ final class CatalogClient {
     required this.userAgent,
     Uri? snapshot,
     DateTime Function()? clock,
-  }) : snapshot = snapshot ?? Uri.parse('https://catalog.shosai.dev/current/'),
+  }) : snapshot =
+           snapshot ?? Uri.parse('https://resources.shosai.dev/current/'),
        _clock = clock ?? DateTime.now;
 
   final String directory;

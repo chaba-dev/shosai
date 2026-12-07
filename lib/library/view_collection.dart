@@ -535,6 +535,7 @@ class LibraryCollection extends StatelessWidget {
     LibraryCollectionState.empty ||
     LibraryCollectionState.noMatches => _LibraryEmptyCollection(
       model: model,
+      sortCollection: sortCollection,
       select: select,
       retry: retry,
       addFirstBooks: addFirstBooks,
@@ -1942,6 +1943,7 @@ class LibrarySkeletonCard extends StatelessWidget {
 class _LibraryEmptyCollection extends StatelessWidget {
   const _LibraryEmptyCollection({
     required this.model,
+    this.sortCollection,
     this.select,
     required this.retry,
     required this.addFirstBooks,
@@ -1949,6 +1951,7 @@ class _LibraryEmptyCollection extends StatelessWidget {
   });
 
   final LibraryModel model;
+  final ValueChanged<CollectionSort>? sortCollection;
 
   /// Select mode's messages: a selection the shelf no longer shows keeps
   /// its head above the notice, so it can still be cancelled.
@@ -1984,14 +1987,29 @@ class _LibraryEmptyCollection extends StatelessWidget {
             : l10n.libraryNoMatchesBody);
     final layout = _layoutOf(context);
     final seriesTitle = _phoneSeriesTitle(context, model, layout);
+    final showSort =
+        inCollection && sortCollection != null && model.selection == null;
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         // An open series filtered to nothing keeps its name above the notice.
-        if (seriesTitle.isNotEmpty)
+        if (seriesTitle.isNotEmpty || showSort)
           SliverPadding(
             padding: _collectionPadding(layout).copyWith(bottom: 0),
-            sliver: SliverMainAxisGroup(slivers: seriesTitle),
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                ...seriesTitle,
+                if (showSort)
+                  SliverToBoxAdapter(
+                    child: _CollectionSectionTitle(
+                      model: model,
+                      layout: layout,
+                      sortBooks: null,
+                      sortCollection: sortCollection,
+                    ),
+                  ),
+              ],
+            ),
           ),
         if (select case final select? when model.selection != null)
           SliverPadding(

@@ -804,6 +804,91 @@ void main() {
 
   for (final (dark, width) in [(false, 390.0), (true, 1280.0)]) {
     final suffix = '${dark ? 'dark' : 'light'}-${width.toInt()}';
+    testWidgets('collection sorting stays available without visible books '
+        '($suffix)', (tester) async {
+      apply(tester, dark, width);
+      await tester.runAsync(() async {
+        await shelf.createCollection('Empty collection');
+        await shelf.createCollection(
+          'EPUB collection',
+          files: await files(['Middlemarch']),
+        );
+        await core.LibrarySettingsStore(data.store)
+            .saveView(core.LibraryView.collections);
+      });
+      final bridge = ApplicationBridge(data);
+      final grid = find.byType(LibraryCollectionsGrid);
+      final populated = find.text('EPUB collection');
+      bool gridReady() =>
+          grid.evaluate().isNotEmpty &&
+          !tester.widget<LibraryCollectionsGrid>(grid).model.busy &&
+          populated.evaluate().isNotEmpty;
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: gridReady,
+      );
+
+      await tap(tester, find.text('Empty collection'));
+      final empty = find.text('No books yet');
+      await until(tester, () => empty.evaluate().isNotEmpty);
+      await captureHarnessArtifact(tester, 'collection-sort-empty-$suffix');
+      expect(find.text('Recent').hitTestable(), findsOneWidget);
+      await tap(tester, find.text('Recent'));
+      await until(
+        tester,
+        () =>
+            empty.evaluate().isNotEmpty &&
+            !tester
+                .widget<LibraryCollection>(find.byType(LibraryCollection))
+                .model
+                .busy &&
+            find.byTooltip('Oldest first').evaluate().isNotEmpty,
+      );
+
+      await tap(tester, find.byKey(const ValueKey('library-collections-back')));
+      await until(tester, gridReady);
+      await tap(tester, populated);
+      final pdf = find.descendant(
+        of: find.byType(LibraryFilterRow),
+        matching: find.text('PDF'),
+      );
+      await until(
+        tester,
+        () => find.text('Middlemarch').hitTestable().evaluate().isNotEmpty,
+      );
+      await tap(tester, pdf);
+      final noMatches = find.text('No matching books');
+      await until(tester, () => noMatches.evaluate().isNotEmpty);
+      await captureHarnessArtifact(
+        tester,
+        'collection-sort-no-matches-$suffix',
+      );
+      expect(find.byTooltip('Z to A').hitTestable(), findsOneWidget);
+      await tap(tester, find.byTooltip('Z to A'));
+      final collections = (await tester.runAsync(
+        () => shelf.collections(sourceLocations: []),
+      ))!;
+      expect(
+        {
+          for (final collection in collections)
+            collection.name: collection.sort,
+        },
+        const {
+          'Empty collection': core.CollectionSort(
+            core.LibrarySort.recent,
+            descending: true,
+          ),
+          'EPUB collection': core.CollectionSort(
+            core.LibrarySort.title,
+            descending: true,
+          ),
+        },
+      );
+      expect(tester.takeException(), isNull);
+      await close(tester, bridge);
+    });
+
     testWidgets('with no collections, New collection names the first '
         '($suffix)', (tester) async {
       apply(tester, dark, width);
