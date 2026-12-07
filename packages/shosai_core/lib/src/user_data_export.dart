@@ -30,7 +30,7 @@ Future<void> writeUserDataExport(Store store, String stagingPath) =>
                 separator = ',';
               }
             } finally {
-              statement.dispose();
+              statement.close();
             }
             file.writeStringSync(']');
           }
