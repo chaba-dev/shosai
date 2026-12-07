@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shosai_core/shosai_core.dart' show GenreAliasTable;
 import 'package:shosai_flutter/app_theme.dart';
+import 'package:shosai_flutter/core/app_diagnostics.dart';
 import 'package:shosai_flutter/core/core_records.dart';
 import 'package:shosai_flutter/l10n/app_localizations.dart';
 import 'package:shosai_flutter/library/view.dart';
@@ -108,6 +109,7 @@ export 'package:shosai_flutter/reader/controller.dart'
         ReaderProgressSource;
 
 Future<void> main() async {
+  installAppDiagnostics();
   WidgetsFlutterBinding.ensureInitialized();
   final owner = await applicationCoreOwner();
   // The core outlives every reader and library bridge; it closes once, when
