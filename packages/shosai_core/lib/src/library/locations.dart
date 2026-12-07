@@ -916,7 +916,8 @@ final class LibraryLocations {
           '''DELETE FROM series_read_sources WHERE location_id = ?1 AND
           'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections
             ${_hasTable(db, 'collection_members') ? 'UNION ALL SELECT file_key FROM collection_members' : ''}
-            ${_hasTable(db, 'series_rejections') ? 'UNION ALL SELECT file_key FROM series_rejections' : ''})''',
+            ${_hasTable(db, 'series_rejections') ? 'UNION ALL SELECT file_key FROM series_rejections' : ''}
+            ${_hasTable(db, 'series_positions') ? 'UNION ALL SELECT file_key FROM series_positions' : ''})''',
           [id],
         );
       }
