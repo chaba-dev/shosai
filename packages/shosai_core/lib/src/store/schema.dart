@@ -1134,6 +1134,29 @@ ALTER TABLE collections ADD COLUMN sort TEXT NOT NULL DEFAULT 'title'
 ALTER TABLE collections ADD COLUMN sort_descending INTEGER NOT NULL DEFAULT 0
     CHECK (sort_descending IN (0, 1));
 '''),
+  Migration(36, 'rejected series assertions', '''
+-- The reader's rejections of one source's series assertion (RFD 24), kept
+-- across rescans and rebuilds. file_key names the content as
+-- series_file_corrections does. source is the assertion's own: ComicInfo,
+-- EPUB 3 or calibre metadata, or a catalog acquisition. identity is the
+-- series identity it named when it was rejected; a ComicInfo assertion
+-- whose Volume is read again later stays rejected under the identity it
+-- names then. Only that assertion is suppressed; the file's others still
+-- count.
+CREATE TABLE series_rejections (
+    file_key    TEXT NOT NULL,
+    source      TEXT NOT NULL
+                CHECK (source IN ('comicinfo', 'epub3', 'calibre', 'catalog')),
+    identity    TEXT NOT NULL,
+    rejected_at TEXT NOT NULL,
+    PRIMARY KEY (file_key, source, identity)
+) STRICT;
+-- A series' name now comes from the assertions the reader did not reject,
+-- read per identity.
+DROP INDEX series_file_assertions_identity;
+CREATE INDEX series_file_assertions_identity_name
+    ON series_file_assertions(identity, name);
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

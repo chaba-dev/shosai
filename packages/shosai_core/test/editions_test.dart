@@ -1104,6 +1104,346 @@ void main() {
     );
   });
 
+  test('rejecting one source leaves the others, through rebuilds', () async {
+    EpubSeriesAssertion series(
+      String name,
+      String raw,
+      EpubSeriesSource source,
+    ) => (source: source, name: name, position: raw, identifier: null);
+    final house = await book(
+      title: 'House',
+      epubSeries: [
+        series('Barset', '6', EpubSeriesSource.epub3),
+        series('Barset', '7', EpubSeriesSource.calibre),
+        series('Classics', '12', EpubSeriesSource.calibre),
+      ],
+    );
+    await book(
+      title: 'Towers',
+      epubSeries: [series('Barset', '2', EpubSeriesSource.epub3)],
+    );
+    await book(
+      title: 'Other',
+      epubSeries: [series('Classics', '3', EpubSeriesSource.calibre)],
+    );
+    final key = contentEditionKey(house.contentHash);
+    await shelf.page(sources: []);
+    final barset = (await shelf.seriesChoices())
+        .singleWhere((s) => s.name == 'Barset')
+        .id;
+    final classics = (await shelf.seriesChoices())
+        .singleWhere((s) => s.name == 'Classics')
+        .id;
+    Future<Map<String, String>> positions(String id) async {
+      final page = await shelf.page(sources: [], seriesId: id);
+      return {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+      };
+    }
+
+    // EPUB 3 and calibre disagree: a conflict with both values.
+    expect((await positions(barset))['House'], anyOf('6,7', '7,6'));
+    final assertions = await shelf.seriesAssertions([key]);
+    expect(
+      assertions.map((a) => (a.source, a.name, a.position, a.rejected)),
+      unorderedEquals([
+        (SeriesSource.epub3, 'Barset', '6', false),
+        (SeriesSource.calibre, 'Barset', '7', false),
+        (SeriesSource.calibre, 'Classics', '12', false),
+      ]),
+    );
+    SeriesAssertion find(String name, SeriesSource source) =>
+        assertions.singleWhere((a) => a.name == name && a.source == source);
+    await shelf.rejectAssertion(find('Barset', SeriesSource.calibre));
+    expect((await positions(barset))['House'], '6');
+    // Only that assertion: calibre's other series still counts.
+    expect((await positions(classics))['House'], '12');
+    expect(
+      (await shelf.seriesAssertions([
+        key,
+      ])).where((a) => a.rejected).map((a) => (a.source, a.name)),
+      [(SeriesSource.calibre, 'Barset')],
+    );
+
+    // A rebuild of every derived table keeps it.
+    await t.store.transaction(
+      (db) => db.execute('UPDATE series_evidence_pending SET pending = 1'),
+    );
+    await t.store.transaction(
+      (db) => db.execute('UPDATE edition_page_state SET dirty = 1'),
+    );
+    expect((await positions(barset))['House'], '6');
+
+    // Rejecting the book's only assertion of a series takes it out.
+    await shelf.rejectAssertion(find('Classics', SeriesSource.calibre));
+    expect((await positions(classics)).keys, ['Other']);
+
+    await shelf.restoreAssertion(find('Barset', SeriesSource.calibre));
+    expect((await positions(barset))['House'], anyOf('6,7', '7,6'));
+    expect((await positions(classics)).keys, ['Other']);
+  });
+
+  test(
+    'a rejected ComicInfo assertion stays out after its runs merge',
+    () async {
+      for (final volume in ['1', '2']) {
+        await book(
+          title: 'Moon $volume',
+          format: 'cbz',
+          comicSeries: 'Moon',
+          volume: volume,
+        );
+      }
+      final page = await shelf.page(sources: []);
+      final two = page.editions.singleWhere(
+        (e) => e.displayFile.title == 'Moon 2',
+      );
+      final [assertion] = await shelf.seriesAssertions(
+        await filesOf(shelf, [two.id]),
+      );
+      expect(assertion.source, SeriesSource.comicinfo);
+      await shelf.rejectAssertion(assertion);
+      expect(await shelf.seriesOf(two.id), isNull);
+      // Only Moon 1's run is left, so no runs offer stands; merge through a
+      // second book of run 2 that still counts.
+      await book(
+        title: 'Moon 2b',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        volume: '2',
+      );
+      final offer = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.singleWhere((c) => c.mergesRuns);
+      await shelf.treatAsOneSeries(offer.id);
+      final merged = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.single;
+      expect(merged.memberCount, 2);
+      expect(await shelf.seriesOf(two.id), isNull);
+      expect(
+        (await shelf.seriesAssertions(
+          await filesOf(shelf, [two.id]),
+        )).single.rejected,
+        isTrue,
+      );
+    },
+  );
+
+  test('a rejection holds for a placed book, lists a volume\'s number and '
+      'restores after Volume is read again', () async {
+    final house = await book(
+      title: 'House',
+      epubSeries: [
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Barset',
+          position: '6',
+          identifier: null,
+        ),
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Barset',
+          position: '7',
+          identifier: null,
+        ),
+      ],
+    );
+    final key = contentEditionKey(house.contentHash);
+    await shelf.page(sources: []);
+    final barset = (await shelf.seriesChoices()).single.id;
+    // Placed by the reader, the book takes its positions from its own
+    // assertions there, the rejected one not among them.
+    await shelf.addToSeries(barset, [key]);
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions([
+        key,
+      ])).singleWhere((a) => a.source == SeriesSource.calibre),
+    );
+    final page = await shelf.page(sources: [], seriesId: barset);
+    expect(page.chapterPositions.values, ['6']);
+
+    final moon = await book(
+      title: 'Moon three',
+      format: 'cbz',
+      comicSeries: 'Moon',
+      volume: '3',
+    );
+    final moonKey = contentEditionKey(moon.contentHash);
+    await shelf.page(sources: []);
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions([moonKey])).single,
+    );
+    // The file now says Manga yes: Volume is its collected volume, and the
+    // assertion names another identity, still rejected.
+    await t.execute(
+      '''UPDATE books SET publication_metadata =
+        json_set(publication_metadata, '\$.comic_manga', json('true'))
+      WHERE content_hash = ?''',
+      [moon.contentHash],
+    );
+    await t.execute('UPDATE edition_page_state SET dirty = 1');
+    await shelf.page(sources: []);
+    final fresh = (await shelf.seriesAssertions([moonKey])).single;
+    expect((fresh.position, fresh.rejected), ('3', true));
+    await shelf.restoreAssertion(fresh);
+    expect((await shelf.seriesAssertions([moonKey])).single.rejected, isFalse);
+  });
+
+  test('a rejected ComicInfo Number stays off a placed book, and a rejected '
+      'spelling no longer names its series', () async {
+    for (final number in ['1', '2']) {
+      await book(
+        title: 'Moon $number',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        comicNumber: number,
+      );
+    }
+    var page = await shelf.page(sources: []);
+    final two = page.editions.singleWhere(
+      (e) => e.displayFile.title == 'Moon 2',
+    );
+    final moon = (await shelf.seriesChoices()).single.id;
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions(await filesOf(shelf, [two.id]))).single,
+    );
+    // Placed by the reader, it keeps no Number from the rejected assertion.
+    await shelf.addToSeries(moon, await filesOf(shelf, [two.id]));
+    page = await shelf.page(sources: [], seriesId: moon);
+    expect(
+      {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id],
+      },
+      {'Moon 1': '1', 'Moon 2': null},
+    );
+
+    EpubSeriesAssertion series(String name, EpubSeriesSource source) =>
+        (source: source, name: name, position: '1', identifier: null);
+    final house = await book(
+      title: 'House',
+      epubSeries: [
+        series('Barset', EpubSeriesSource.epub3),
+        series('barset', EpubSeriesSource.calibre),
+      ],
+    );
+    await book(
+      title: 'Towers',
+      epubSeries: [series('barset', EpubSeriesSource.calibre)],
+    );
+    await shelf.page(sources: []);
+    final before = (await shelf.seriesChoices()).singleWhere(
+      (s) => s.name.toLowerCase() == 'barset',
+    );
+    expect(before.name, 'Barset');
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions([
+        contentEditionKey(house.contentHash),
+      ])).singleWhere((a) => a.source == SeriesSource.epub3),
+    );
+    expect(
+      (await shelf.seriesChoices()).singleWhere((s) => s.id == before.id).name,
+      'barset',
+    );
+  });
+
+  test('a Drive comic lists its assertion once its digest is read, and '
+      'restores after the shelf leaves Drive', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    const entry = LocationEntry(
+      key: 'id:Moon',
+      name: 'Moon 3.cbz',
+      isDirectory: false,
+      size: 30,
+    );
+    Future<void> preview({required bool manga}) => locations.savePreview(
+      'drive',
+      generation,
+      entry,
+      BookMetadata(
+        title: 'Moon 3',
+        publication: PublicationMetadata(
+          comicSeries: 'Moon',
+          volume: '3',
+          comicManga: manga,
+          comicInspected: true,
+        ),
+      ),
+    );
+    await locations.scan('drive', generation, [entry]);
+    await preview(manga: false);
+    final page = await shelf.page(sourceLocations: ['drive']);
+    final chosen = seriesFilesOf(page.editions.single, page.listings);
+    expect(chosen.unread, hasLength(1));
+    final drive = _Bytes('drive', {'id:Moon': List.filled(30, 1)});
+    await locations.readSeriesDigests(drive, generation, keys: ['id:Moon']);
+    final keys = (await shelf.resolveUnread(chosen.unread)).keys;
+    // Listed straight after the digest is read, with no page between.
+    final [assertion] = await shelf.seriesAssertions(
+      keys,
+      sourceLocations: ['drive'],
+    );
+    expect(assertion.name, 'Moon');
+    await shelf.rejectAssertion(assertion);
+
+    // The file now says Manga yes, and the shelf then leaves Drive: restore
+    // needs nothing from the shelf's rows.
+    await preview(manga: true);
+    final fresh = (await shelf.seriesAssertions(
+      keys,
+      sourceLocations: ['drive'],
+    )).single;
+    expect(fresh.rejected, isTrue);
+    await shelf.page(sourceLocations: []);
+    await shelf.restoreAssertion(fresh);
+    expect(
+      (await shelf.seriesAssertions(
+        keys,
+        sourceLocations: ['drive'],
+      )).single.rejected,
+      isFalse,
+    );
+  });
+
+  test('a series keeps a name its assertions still give', () async {
+    EpubSeriesAssertion series(String name) => (
+      source: EpubSeriesSource.epub3,
+      name: name,
+      position: '1',
+      identifier: 'urn:series:shared',
+    );
+    final typo = await book(title: 'Typo', epubSeries: [series('A typo')]);
+    final right = await book(
+      title: 'Right',
+      epubSeries: [series('Right Name')],
+    );
+    final placed = await book(title: 'Placed');
+    await shelf.page(sources: []);
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions([
+        contentEditionKey(typo.contentHash),
+      ])).single,
+    );
+    final choice = (await shelf.seriesChoices()).single;
+    expect(choice.name, 'Right Name');
+    await shelf.addToSeries(choice.id, [contentEditionKey(placed.contentHash)]);
+    await t.library.remove(right.id);
+    await shelf.page(sources: []);
+    expect((await shelf.seriesChoices()).single.name, 'Right Name');
+    expect(
+      (await shelf.page(
+        sources: [],
+        query: 'right name',
+      )).editions.map((e) => e.displayFile.title),
+      ['Placed'],
+    );
+  });
+
   test('each shelf of a manga series names its own gaps', () async {
     Future<void> comic(
       String series, {
@@ -2494,6 +2834,41 @@ void main() {
     await locations.scan('dropbox', generation, [chapter('r1', sha: 'a' * 64)]);
     await locations.scan('dropbox', generation, [chapter('r2', sha: 'a' * 64)]);
     expect(await chapters(), ['Chapter']);
+  });
+
+  test('a rejection by revision follows the digest a scan learns', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('dropbox', 'Dropbox');
+    LocationEntry chapter({String? sha}) => LocationEntry(
+      key: 'id:Chapter',
+      name: 'Chapter.cbz',
+      isDirectory: false,
+      size: 30,
+      revision: 'r1',
+      sha256: sha,
+    );
+    await locations.scan('dropbox', generation, [chapter()]);
+    final source = sourceEditionKey(
+      (locationId: 'dropbox', key: 'id:Chapter'),
+      30,
+      'r1',
+    );
+    await t.execute('INSERT INTO series_rejections VALUES (?, ?, ?, ?)', [
+      source,
+      'comicinfo',
+      '["comicinfo","moon",[],""]',
+      'now',
+    ]);
+    await locations.scan('dropbox', generation, [chapter(sha: 'a' * 64)]);
+    final rows = await t.store.read(
+      (db) => [
+        for (final row in db.select(
+          'SELECT file_key, source FROM series_rejections',
+        ))
+          (row.columnAt(0) as String, row.columnAt(1) as String),
+      ],
+    );
+    expect(rows, [(contentEditionKey('a' * 64), 'comicinfo')]);
   });
 
   test(
