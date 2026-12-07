@@ -2144,6 +2144,28 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsStorageTab => 'ストレージ';
 
   @override
+  String get settingsDataTab => 'ユーザーデータ';
+
+  @override
+  String get settingsExportData => 'データを書き出す';
+
+  @override
+  String get settingsExportDataHint =>
+      'ライブラリの情報、コレクション、しおり、ノート、読書位置、リーダー設定を JSON ファイルに保存します。本のファイルと接続情報は含まれません。';
+
+  @override
+  String get settingsExportDataButton => '書き出す';
+
+  @override
+  String get settingsExportDataSaving => '書き出し中…';
+
+  @override
+  String get settingsExportDataSaved => 'データを保存しました。';
+
+  @override
+  String get settingsExportDataFailed => 'データを保存できませんでした。もう一度お試しください。';
+
+  @override
   String get settingsStorageIntro =>
       '本の場所から開いた本はこの端末にダウンロードされ、コピーが端末にある間はダウンロードせずに開けます。';
 

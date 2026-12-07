@@ -1,5 +1,16 @@
 part of 'controller.dart';
 
+enum DataExportStatus { idle, saving, saved, failed }
+
+final class LibraryDataExportRequested extends LibraryMessage {
+  const LibraryDataExportRequested();
+}
+
+final class _LibraryDataExportFinished extends LibraryMessage {
+  const _LibraryDataExportFinished(this.status);
+  final DataExportStatus status;
+}
+
 final class _LibrarySeriesBackfilled extends LibraryMessage {
   const _LibrarySeriesBackfilled();
 }
