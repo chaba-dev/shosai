@@ -949,7 +949,7 @@ void main() {
       // A Link, as the design system's Link is announced.
       expect(
         tester.getSemantics(line),
-        containsSemantics(label: 'Mountain Trails · Book\u00a02', isLink: true),
+        isSemantics(label: 'Mountain Trails · Book\u00a02', isLink: true),
       );
       expect(
         tester
