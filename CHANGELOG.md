@@ -263,6 +263,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Inspect a verified copy for stored metadata (#504)
 - *(catalog)* Use the resources host by default (#508)
 - *(library)* Keep sorting available on empty collection pages (#507)
+- *(library)* Enforce portable book filename rules (#510)
 
 ### 🚜 Refactor
 
@@ -279,6 +280,7 @@ All notable changes to this project will be documented in this file.
 - *(design-system)* Widen the middle tap zone to half the page (#267)
 - Retire obsolete Rust-era guidance (#328)
 - *(release)* Add CBZ comics and the zoom reset to the v0.1.0 notes (#401)
+- *(catalog)* Document the resources host (#511)
 
 ### ⚡ Performance
 
