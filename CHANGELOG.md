@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-07
+## [0.1.0] - 2026-12-08
 
 ### 🚀 Features
 
@@ -140,6 +140,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Drop Move earlier and Move later from collections (#488)
 - *(library)* Sort a collection's books (#492)
 - *(library)* Add books to a collection from the library (#506)
+- *(library)* Reject one source's series assertion (#514)
+- *(library)* Set a book's position in a series (#515)
 
 ### 🐛 Bug Fixes
 
