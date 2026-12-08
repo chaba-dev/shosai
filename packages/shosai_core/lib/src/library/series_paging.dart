@@ -51,6 +51,52 @@ final class SeriesSummary {
   final List<String> parts;
 }
 
+/// How a position the reader sets is ordered (RFD 24): decimal, as calibre
+/// and ComicInfo number (1.5 before 2), or by components, as EPUB 3 does
+/// (1.2 before 1.10).
+enum SeriesPositionOrder { decimal, component }
+
+/// Where a series assertion comes from (RFD 24); a rejection names it.
+enum SeriesSource { comicinfo, epub3, calibre, catalog }
+
+/// One source's assertion that a file belongs to a series, as
+/// [SeriesCorrections.seriesAssertions] lists it for _Edit series_.
+final class SeriesAssertion {
+  const SeriesAssertion._({
+    required this.fileKey,
+    required this.source,
+    required this.identity,
+    required this.seriesId,
+    required this.name,
+    required this.position,
+    required this.rejected,
+    required String? runIdentity,
+    required String? volumeIdentity,
+  }) : _runIdentity = runIdentity,
+       _volumeIdentity = volumeIdentity;
+
+  /// The file, as decisions name it.
+  final String fileKey;
+  final SeriesSource source;
+
+  /// The series identity the assertion names; with [source] and [fileKey]
+  /// it is the stable key a rejection records.
+  final String identity;
+
+  /// The series the assertion names on the shelf, merges followed.
+  final String seriesId;
+
+  /// The series name and raw position as the file spells them.
+  final String name;
+  final String? position;
+  final bool rejected;
+
+  /// The other identities the assertion read as when listed, under which a
+  /// rejection made before Volume was read again is recorded.
+  final String? _runIdentity;
+  final String? _volumeIdentity;
+}
+
 String? _seriesText(String value) {
   try {
     return caseFold(normalizeQuoteV1(value));
@@ -589,6 +635,188 @@ extension SeriesCorrections on LibraryEditions {
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
 
+  /// What each of [files], from [seriesFiles], asserts about its series
+  /// (RFD 24), for _Edit series_: one row per source assertion, with whether
+  /// the reader rejected it. Rejected assertions stay listed so the reader
+  /// can restore them.
+  /// [sourceLocations] are the shelf's, as [LibraryEditions.page] takes
+  /// them, so a digest read since the shelf was shown counts.
+  Future<List<SeriesAssertion>> seriesAssertions(
+    List<String> files, {
+    List<String> sourceLocations = const [],
+  }) => _store.transaction((db) {
+    _reconcilePages(db, null, sourceLocations.toSet().toList()..sort());
+    _reconcileSeries(db);
+    final keys = jsonEncode(files);
+    return [
+      for (final row in db.select(
+        '''SELECT DISTINCT coalesce(a.hash_key, a.file_key) AS file_key,
+              a.source, a.identity, a.run_identity, a.volume_identity, a.name,
+              -- A collected volume's number is its unit's value.
+              coalesce(a.unit_position, a.position) AS position,
+              coalesce(j.series_id, t.target, a.identity) AS series_id,
+              EXISTS (SELECT 1 FROM series_rejections x
+                WHERE x.file_key IN (a.file_key, a.hash_key)
+                  AND x.source = a.source AND x.identity IN
+                    (a.identity, a.run_identity, a.volume_identity)) AS rejected
+            FROM series_file_assertions a
+            LEFT JOIN series_aliases t ON t.identity = a.identity
+            -- The series the shelf shows a part of a joined series as.
+            LEFT JOIN series_parts j
+              ON j.part_id = coalesce(t.target, a.identity)
+            WHERE a.file_key IN (SELECT value FROM json_each(?1))
+              OR a.hash_key IN (SELECT value FROM json_each(?1))
+            ORDER BY a.name, a.source, a.identity''',
+        [keys],
+      ))
+        SeriesAssertion._(
+          fileKey: row['file_key'] as String,
+          source: SeriesSource.values.byName(row['source'] as String),
+          identity: row['identity'] as String,
+          seriesId: row['series_id'] as String,
+          name: row['name'] as String,
+          position: row['position'] as String?,
+          rejected: row['rejected'] == 1,
+          runIdentity: row['run_identity'] as String?,
+          volumeIdentity: row['volume_identity'] as String?,
+        ),
+    ];
+  });
+
+  /// Reject one source's assertion (RFD 24): [assertion], from
+  /// [seriesAssertions], no longer puts its file in a series or gives it a
+  /// position, through rescans and rebuilds. The file's other assertions
+  /// still count, also for the same series. Files that changed since are
+  /// refused with a conflict.
+  Future<void> rejectAssertion(SeriesAssertion assertion) =>
+      _store.transaction((db) {
+        _reconcileSeries(db);
+        for (final key in _currentFiles(db, [assertion.fileKey])) {
+          db.execute(
+            '''INSERT INTO series_rejections VALUES (?, ?, ?, ?)
+            ON CONFLICT DO NOTHING''',
+            [
+              key,
+              assertion.source.name,
+              assertion.identity,
+              DateTime.now().toUtc().toIso8601String(),
+            ],
+          );
+        }
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+      });
+
+  /// Restore [assertion], clearing its rejection and nothing else; a no-op
+  /// when it is not rejected.
+  Future<void> restoreAssertion(SeriesAssertion assertion) =>
+      _store.transaction((db) {
+        db.execute(
+          // Recorded under the identity the assertion named then, which may
+          // be its run or its collected volume now, as it read when listed.
+          '''DELETE FROM series_rejections WHERE source = ?2
+            AND identity IN (?3, ?4, ?5)
+            AND file_key IN (?1, (SELECT 'hash:' || content_hash
+              FROM library_source_files WHERE content_hash IS NOT NULL AND
+                'source:' || json_array(location_id, locator_key, size,
+                  revision) = ?1))''',
+          [
+            assertion.fileKey,
+            assertion.source.name,
+            assertion.identity,
+            assertion._runIdentity,
+            assertion._volumeIdentity,
+          ],
+        );
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+      });
+
+  /// Set the position of [files], from [seriesFiles], in [seriesId] (RFD
+  /// 24), read with [order]: it stands over what their metadata gives,
+  /// through rescans and rebuilds, until [clearSeriesPosition]. It replaces
+  /// every position the reader set that shows for those files there, and is
+  /// recorded on each part of the series a file is a member of. Refused as
+  /// invalid when [position] does not parse under [order], and with a
+  /// conflict when a file is no longer in the series. [sourceLocations] are
+  /// the shelf's, as [LibraryEditions.page] takes them, so files changed
+  /// since it was shown count.
+  Future<void> setSeriesPosition(
+    String seriesId,
+    List<String> files,
+    String position,
+    SeriesPositionOrder order, {
+    List<String> sourceLocations = const [],
+  }) {
+    final raw = position.trim();
+    final key = switch (order) {
+      SeriesPositionOrder.decimal => _decimalKey(raw),
+      SeriesPositionOrder.component => _componentKey(raw),
+    };
+    if (raw.isEmpty || raw.length > 32 || key == null) {
+      throw const CoreException.invalidRequest('Invalid series position.');
+    }
+    final kind = _positionKind(
+      raw,
+      key,
+      components: order == SeriesPositionOrder.component,
+    )!;
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _liveSeries(db, seriesId);
+      final decided = _nextDecision(db);
+      final memberships = db.prepare('''SELECT m.part_id, min(m.identity)
+        FROM series_file_evidence f JOIN series_file_members m
+          ON m.edition_id = f.edition_id AND m.file_key = f.file_key
+        WHERE (f.file_key = ?1 OR f.hash_key = ?1) AND m.series_id = ?2
+        GROUP BY m.part_id''');
+      try {
+        final found = [
+          for (final file in _currentFiles(db, files))
+            (file, memberships.select([file, series])),
+        ];
+        if (found.any((f) => f.$2.isEmpty)) {
+          throw const CoreException.conflict(seriesChangedMessage);
+        }
+        for (final (file, parts) in found) {
+          _setPosition(
+            db,
+            series,
+            file,
+            {
+              for (final row in parts)
+                row.columnAt(0) as String: row.columnAt(1) as String?,
+            },
+            [raw, order.name, key, kind, decided],
+          );
+        }
+      } finally {
+        memberships.close();
+      }
+      db.execute('UPDATE edition_page_state SET generation = generation + 1');
+    });
+  }
+
+  /// Clear the positions the reader set that show for [files] in
+  /// [seriesId], and nothing else: their metadata places them there again.
+  /// [sourceLocations] are as [setSeriesPosition] takes them.
+  Future<void> clearSeriesPosition(
+    String seriesId,
+    List<String> files, {
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _liveSeries(db, seriesId);
+      for (final file in _currentFiles(db, files)) {
+        _clearPositions(db, series, file);
+      }
+      db.execute('UPDATE edition_page_state SET generation = generation + 1');
+    });
+  }
+
   /// Undo the move of [seriesId] onto RFD 24's reading of Volume: every part
   /// of it holds the identities it held before, and each book goes where its
   /// assertions name now. The parts gain no identity afterwards. Changes no
@@ -921,9 +1149,7 @@ List<SeriesChoice> _placementParts(Database db, String series) {
                   // Each by the name its own books give, not one the reader
                   // gave the joined series, which every part carries.
                   '''SELECT coalesce(
-                    (SELECT min(e.name) FROM series_evidence e
-                      LEFT JOIN series_aliases a USING (identity)
-                      WHERE coalesce(a.target, e.identity) = ?1),
+                    ${_assertedName('coalesce(a.target, e.identity) = ?1')},
                     (SELECT name FROM series_names WHERE id = ?1), '')''',
                   [id],
                 )
@@ -1140,7 +1366,9 @@ const _keepLater = '''ON CONFLICT DO UPDATE SET removed = excluded.removed,
 
 int _nextDecision(Database db) =>
     (db
-                .select('SELECT max(decided) FROM series_file_corrections')
+                .select('''SELECT max(decided) FROM (
+                  SELECT decided FROM series_file_corrections
+                  ${_keepsPositions(db) ? 'UNION ALL SELECT decided FROM series_positions' : ''})''')
                 .single
                 .columnAt(0)
             as int? ??
@@ -1185,20 +1413,26 @@ void _keepSeriesName(Database db, String series) {
       ]).isNotEmpty) {
     return;
   }
-  final name = db
-      .select(
-        '''SELECT e.name, e.search_name FROM series_evidence e
+  // From an assertion the reader did not reject, so a rejected spelling is
+  // not what the series keeps.
+  final name =
+      db
+              .select(
+                '''SELECT e.name FROM series_file_assertions e
     LEFT JOIN series_aliases a USING (identity)
     WHERE coalesce(a.target, e.identity) = ?1
+      AND ${_notRejected('e', 'e.source')}
     ORDER BY e.identity != ?1, e.name LIMIT 1''',
-        [series],
-      )
-      .firstOrNull;
+                [series],
+              )
+              .firstOrNull
+              ?.columnAt(0)
+          as String?;
   if (name == null) return;
   db.execute('INSERT INTO series_names VALUES (?, ?, ?, ?, ?)', [
     series,
-    name.columnAt(0),
-    name.columnAt(1),
+    name,
+    _normalized(name),
     DateTime.now().toUtc().toIso8601String(),
     _seriesCreators(db, series) ?? '',
   ]);
@@ -1267,8 +1501,100 @@ void _forgetIfEmpty(Database db, String series) {
       series,
     ]);
     db.execute('DELETE FROM series_given_names WHERE series_id = ?', [series]);
+    db.execute('DELETE FROM series_positions WHERE series_id = ?', [series]);
   }
 }
+
+/// The series a position the reader set in [p]'s series shows in now, its
+/// merges and joins followed.
+String _positionSeries(String p) =>
+    '''coalesce(
+    (SELECT j.series_id FROM series_parts j WHERE j.part_id = coalesce(
+      (SELECT target FROM series_aliases WHERE identity = $p.series_id),
+      $p.series_id)),
+    (SELECT target FROM series_aliases WHERE identity = $p.series_id),
+    $p.series_id)''';
+
+/// The positions the reader set that apply to each series member, one row
+/// each: those set in the series it shows in, merges and joins followed;
+/// else, while there are none, those set under the identity of the
+/// counting assertion that makes it a member, as that assertion reads
+/// Volume now or did. A book the reader placed has no such assertion.
+/// Needs series_file_members.
+final _positionsApplying =
+    '''SELECT DISTINCT p.rowid AS row, m.series_id,
+    m.edition_id, m.file_key, e.hash_key, p.position, p.position_key,
+    p.position_kind, p.series_id AS owner, p.identity,
+    ${_positionSeries('p')} = m.series_id AS direct
+  FROM series_file_members m
+  JOIN series_file_evidence e ON e.edition_id = m.edition_id
+    AND e.file_key = m.file_key
+  JOIN series_positions p ON p.file_key IN (m.file_key, e.hash_key)
+  WHERE ${_positionSeries('p')} = m.series_id
+    OR (m.identity IS NOT NULL AND p.identity IS NOT NULL
+      AND EXISTS (SELECT 1 FROM series_file_assertions s
+        WHERE s.edition_id = m.edition_id AND s.file_key = m.file_key
+          AND s.identity = m.identity AND ${_notRejected('s', 's.source')}
+          AND p.identity IN (s.identity, s.run_identity, s.volume_identity))
+      AND NOT EXISTS (SELECT 1 FROM series_positions o
+        WHERE o.file_key IN (m.file_key, e.hash_key)
+          AND ${_positionSeries('o')} = m.series_id))''';
+
+/// Set [file]'s position in [series]: it replaces the positions set in that
+/// series, on every part they were set in, and is recorded on each of
+/// [parts], with the identity each gives. A position set in another series
+/// that shows there only while none was set there stays with that series.
+void _setPosition(
+  Database db,
+  String series,
+  String file,
+  Map<String, String?> parts,
+  List<Object?> value,
+) {
+  final owners = <String, String?>{
+    for (final row in db.select(
+      '''SELECT owner, identity FROM ($_positionsApplying)
+      WHERE direct AND series_id = ?1 AND ?2 IN (file_key, hash_key)''',
+      [series, file],
+    ))
+      row.columnAt(0) as String: row.columnAt(1) as String?,
+    ...parts,
+  };
+  db.execute(
+    '''DELETE FROM series_positions WHERE rowid IN (
+      SELECT row FROM ($_positionsApplying)
+      WHERE direct AND series_id = ?1 AND ?2 IN (file_key, hash_key))''',
+    [series, file],
+  );
+  final record = db.prepare(
+    'INSERT INTO series_positions VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  try {
+    for (final MapEntry(key: owner, value: identity) in owners.entries) {
+      record.execute([file, owner, identity, ...value]);
+    }
+  } finally {
+    record.close();
+  }
+}
+
+/// Delete the positions the reader set that show for [file] in [series].
+void _clearPositions(Database db, String series, String file) => db.execute(
+  '''DELETE FROM series_positions WHERE rowid IN (
+    SELECT row FROM ($_positionsApplying)
+    WHERE series_id = ?1 AND ?2 IN (file_key, hash_key))''',
+  [series, file],
+);
+
+/// Stores opened at schemas before 37 keep no positions the reader set.
+bool _keepsPositions(Database db) => db
+    .select("SELECT 1 FROM sqlite_schema WHERE name = 'series_positions'")
+    .isNotEmpty;
+
+/// Stores opened at schemas before 36 keep no rejections.
+bool _keepsRejections(Database db) => db
+    .select("SELECT 1 FROM sqlite_schema WHERE name = 'series_rejections'")
+    .isNotEmpty;
 
 // Scans also run on stores opened at older schemas, which keep no series
 // corrections.
@@ -1292,8 +1618,10 @@ void seriesListingScanned(Database db, String locationId) {
   );
   final candidates = [
     for (final row in db.select(
-      '''SELECT DISTINCT file_key FROM series_file_corrections
-      WHERE file_key GLOB 'source:*' ''',
+      '''SELECT file_key FROM series_file_corrections
+      WHERE file_key GLOB 'source:*'
+      ${_keepsRejections(db) ? "UNION SELECT file_key FROM series_rejections WHERE file_key GLOB 'source:*'" : ''}
+      ${_keepsPositions(db) ? "UNION SELECT file_key FROM series_positions WHERE file_key GLOB 'source:*'" : ''}''',
     ))
       row.columnAt(0) as String,
   ];
@@ -1334,10 +1662,15 @@ void adoptSeriesDigest(
 ) {
   if (revision == null || !_keepsSeriesCorrections(db)) return;
   final key = sourceEditionKey(locator, size, revision);
-  if (db.select(
-    'SELECT 1 FROM series_file_corrections WHERE file_key = ? LIMIT 1',
-    [key],
-  ).isEmpty) {
+  if (db
+      .select(
+        '''SELECT 1 FROM series_file_corrections WHERE file_key = ?1
+    ${_keepsRejections(db) ? 'UNION ALL SELECT 1 FROM series_rejections WHERE file_key = ?1' : ''}
+    ${_keepsPositions(db) ? 'UNION ALL SELECT 1 FROM series_positions WHERE file_key = ?1' : ''}
+    LIMIT 1''',
+        [key],
+      )
+      .isEmpty) {
     return;
   }
   _adoptSourceCorrections(db, key, hash);
@@ -1360,6 +1693,37 @@ void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
   db.execute('DELETE FROM series_file_corrections WHERE file_key = ?', [
     sourceKey,
   ]);
+  // Rejections name the file the same way and follow it to its content.
+  if (_keepsRejections(db)) {
+    db.execute(
+      '''INSERT OR IGNORE INTO series_rejections
+      SELECT ?2, source, identity, rejected_at FROM series_rejections
+      WHERE file_key = ?1''',
+      [sourceKey, key],
+    );
+    db.execute('DELETE FROM series_rejections WHERE file_key = ?', [sourceKey]);
+  }
+  if (_keepsPositions(db)) {
+    // Of the two keys' positions in one series, those of the later decision
+    // stand, all of them.
+    db.execute(
+      '''WITH latest AS (SELECT series_id, file_key, max(decided) AS decided
+        FROM series_positions WHERE file_key IN (?1, ?2)
+        GROUP BY series_id, file_key)
+      DELETE FROM series_positions WHERE (series_id, file_key) IN (
+        SELECT a.series_id, a.file_key FROM latest a JOIN latest b
+          ON b.series_id = a.series_id AND b.file_key != a.file_key
+        WHERE b.decided > a.decided)''',
+      [sourceKey, key],
+    );
+    db.execute(
+      '''INSERT OR IGNORE INTO series_positions
+      SELECT ?2, series_id, identity, position, kind, position_key,
+        position_kind, decided FROM series_positions WHERE file_key = ?1''',
+      [sourceKey, key],
+    );
+    db.execute('DELETE FROM series_positions WHERE file_key = ?', [sourceKey]);
+  }
   final displaced = [
     for (final row in db.select(
       '''SELECT series_id FROM (SELECT series_id, row_number() OVER (
@@ -1557,7 +1921,15 @@ void _rederiveEditions(Database db, List<String> ids) {
 /// first name a series merged into it asserts. A joined series is as it was
 /// named while it has the parts it had then. Covers the series that have
 /// chapters.
-const _seriesNames = '''SELECT s.id, coalesce(
+/// The name a series' own assertions give, from those the reader did not
+/// reject; `?` stands for the series the subquery reads.
+String _assertedName(String series) =>
+    '''(SELECT min(e.name) FROM series_file_assertions e
+      LEFT JOIN series_aliases a USING (identity)
+      WHERE $series AND ${_notRejected('e', 'e.source')})''';
+
+final _seriesNames =
+    '''SELECT s.id, coalesce(
         (SELECT g.name FROM series_given_names g WHERE g.series_id = s.id
           AND CASE WHEN s.id IN (SELECT series_id FROM series_parts)
             THEN json_array_length(g.parts) = (SELECT count(*)
@@ -1569,10 +1941,9 @@ const _seriesNames = '''SELECT s.id, coalesce(
         CASE WHEN s.id GLOB 'manual:*'
           AND s.id NOT IN (SELECT series_id FROM series_parts) THEN k.name END,
         (SELECT m.name FROM series_moved_names m WHERE m.id = s.id),
-        (SELECT min(e.name) FROM series_evidence e WHERE e.identity = s.id),
+        ${_assertedName('e.identity = s.id')},
         k.name,
-        (SELECT min(e.name) FROM series_evidence e JOIN series_aliases a
-          USING (identity) WHERE a.target = s.id)) AS name
+        ${_assertedName('a.target = s.id')}) AS name
       FROM (SELECT DISTINCT series_id AS id FROM series_chapters) s
       LEFT JOIN series_names k ON k.id = s.id''';
 
@@ -1839,9 +2210,13 @@ void _saveSeriesEvidence(
 /// identity it covers, and the assertions it suppressed under whatever
 /// identity they name now; one made before RFD 24's reading of Volume
 /// (suppressed NULL) suppressed the assertion as that reading named it.
-String _assertionCounts(String f) =>
+/// [source] is the assertion's source, a column of [f] or a literal, and
+/// the reader rejected no assertion of that source about the file's content
+/// under any identity it names under either reading of Volume.
+String _assertionCounts(String f, {String? source}) =>
     '''NOT EXISTS (SELECT 1 FROM series_placed p
       WHERE p.edition_id = $f.edition_id AND p.file_key = $f.file_key)
+    AND ${_notRejected(f, source ?? '$f.source')}
     AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
       AND r.edition_id = $f.edition_id AND r.file_key = $f.file_key AND (
         EXISTS (SELECT 1 FROM json_each(r.covers) WHERE value = $f.identity)
@@ -1849,6 +2224,15 @@ String _assertionCounts(String f) =>
           WHERE value = coalesce($f.run_identity, $f.identity)))
         OR EXISTS (SELECT 1 FROM json_each(r.suppressed)
           WHERE value IN ($f.identity, $f.run_identity, $f.volume_identity))))''';
+
+/// Whether the reader rejected none of the series_file_* row [f]'s
+/// assertion of [source] (RFD 24): a rejection names the file by its own key
+/// or its content's, and the identity the assertion named then, which may
+/// be its run or its collected volume now.
+String _notRejected(String f, String source) =>
+    '''NOT EXISTS (SELECT 1 FROM series_rejections x
+      WHERE x.file_key IN ($f.file_key, $f.hash_key) AND x.source = $source
+        AND x.identity IN ($f.identity, $f.run_identity, $f.volume_identity))''';
 
 /// The identities series the reader corrected gain under RFD 24's reading of
 /// Volume. Each ComicInfo assertion that put a file in such a series under
@@ -1868,7 +2252,7 @@ const _gainsInsert = """INSERT INTO series_gains
       LEFT JOIN series_aliases a ON a.identity = p.series_id
   ), earlier AS (
     SELECT coalesce(o.target, f.run_identity) AS series_id, f.identity,
-      f.edition_id, f.file_key, f.run_identity, f.volume_identity,
+      f.edition_id, f.file_key, f.hash_key, f.run_identity, f.volume_identity,
       coalesce(a.target, f.identity) AS now_series
     FROM series_file_evidence f
     LEFT JOIN series_aliases o ON o.identity = f.run_identity
@@ -1886,6 +2270,9 @@ const _gainsInsert = """INSERT INTO series_gains
     AND series_id != now_series
     AND NOT EXISTS (SELECT 1 FROM series_placed p
       WHERE p.edition_id = m.edition_id AND p.file_key = m.file_key)
+    AND NOT EXISTS (SELECT 1 FROM series_rejections x
+      WHERE x.file_key IN (m.file_key, m.hash_key) AND x.source = 'comicinfo'
+        AND x.identity IN (m.identity, m.run_identity, m.volume_identity))
     AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
       AND r.edition_id = m.edition_id AND r.file_key = m.file_key AND (
         EXISTS (SELECT 1 FROM json_each(r.covers)
@@ -1984,23 +2371,62 @@ void _reconcileSeries(Database db) {
     -- only to the destination series, including its aliases and joined parts.
     SELECT coalesce(j.series_id, m.series_id), m.series_id, m.edition_id,
       m.file_key, NULL,
-      NULL, f.manga, coalesce(s.unit, f.unit), coalesce(s.unit_position, f.unit_position),
-      coalesce(s.unit_key, f.unit_key), coalesce(s.position, f.position),
-      coalesce(s.position_key, f.position_key), p.title,
+      NULL, f.manga, coalesce(s.unit, c.unit), coalesce(s.unit_position, c.unit_position),
+      coalesce(s.unit_key, c.unit_key), coalesce(s.position, c.position),
+      coalesce(s.position_key, c.position_key), p.title,
       (SELECT max(x.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') x),
       (SELECT coalesce(max((x.value ->> '\$[14][10]') >= 1), 0)
         FROM json_each(p.payload, '\$[3]') x), s.position_kind
     FROM series_placed m JOIN edition_pages p ON p.id = m.edition_id
     JOIN series_file_evidence f ON f.edition_id = m.edition_id
       AND f.file_key = m.file_key
+    -- The file's own Number and unit, unless its ComicInfo assertion is
+    -- rejected.
+    LEFT JOIN series_file_evidence c ON c.edition_id = f.edition_id
+      AND c.file_key = f.file_key AND ${_notRejected('c', "'comicinfo'")}
     LEFT JOIN series_parts j ON j.part_id = m.series_id
     LEFT JOIN series_file_assertions s ON s.edition_id = m.edition_id
       AND s.file_key = m.file_key
+      -- A rejected assertion gives a placed book no position either.
+      AND ${_notRejected('s', 's.source')}
       AND (s.source = 'comicinfo' OR coalesce(
         (SELECT target FROM series_aliases WHERE identity = s.identity), s.identity)
         IN (SELECT part_id FROM series_parts
           WHERE series_id = coalesce(j.series_id, m.series_id)
           UNION SELECT coalesce(j.series_id, m.series_id)));
+
+    -- The positions the reader set stand over what metadata gives (RFD 24),
+    -- each value once; where several differ for one file they all show. A
+    -- position takes the unit the file's metadata gives, a Book position
+    -- where that gives none.
+    CREATE TEMP TABLE IF NOT EXISTS series_position_values (
+        series_id TEXT, edition_id TEXT, file_key TEXT, position TEXT,
+        position_key TEXT, position_kind TEXT, rank INTEGER);
+    DELETE FROM series_position_values;
+    INSERT INTO series_position_values
+    SELECT *, row_number() OVER (PARTITION BY series_id, edition_id, file_key
+        ORDER BY position_key, position)
+    FROM (SELECT DISTINCT series_id, edition_id, file_key, position,
+        position_key, position_kind FROM ($_positionsApplying));
+    UPDATE series_file_members SET position = v.position,
+      position_key = v.position_key, position_kind = v.position_kind,
+      unit = coalesce(unit, 'book'), unit_position = v.position,
+      unit_key = v.position_key
+    FROM series_position_values v
+    WHERE v.series_id = series_file_members.series_id
+      AND v.edition_id = series_file_members.edition_id
+      AND v.file_key = series_file_members.file_key AND v.rank = 1;
+    INSERT INTO series_file_members (series_id, part_id, edition_id, file_key,
+      identity, name, manga, unit, unit_position, unit_key, position,
+      position_key, first_title, last_read, finished, position_kind)
+    SELECT m.series_id, m.part_id, m.edition_id, m.file_key, m.identity,
+      m.name, m.manga, m.unit, v.position, v.position_key, v.position,
+      v.position_key, m.first_title, m.last_read, m.finished, v.position_kind
+    FROM series_position_values v JOIN series_file_members m
+      ON m.rowid = (SELECT min(x.rowid) FROM series_file_members x
+        WHERE x.series_id = v.series_id AND x.edition_id = v.edition_id
+          AND x.file_key = v.file_key)
+    WHERE v.rank > 1;
 
     INSERT INTO series_chapters
     WITH common_series AS (
@@ -2149,7 +2575,8 @@ void _reconcileSeries(Database db) {
         json(json_extract(e.identity, '\$[2]')) AS creators,
         json_extract(e.identity, '\$[3]') AS run, e.name, e.edition_id
       FROM series_file_evidence e
-      WHERE e.identity IS NOT NULL AND ${_assertionCounts('e')})
+      WHERE e.identity IS NOT NULL
+        AND ${_assertionCounts('e', source: "'comicinfo'")})
       AS o
     WHERE NOT EXISTS (SELECT 1 FROM series_runs_merged m
       WHERE m.name = o.key_name AND json(m.creators) = o.creators)
