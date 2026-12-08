@@ -39,6 +39,7 @@ dev_dependencies:
   # contents, fragment targets, painted links) instead of extending the shared
   # conformance corpus; the engine already depends on `archive`.
   archive: ^4.3.0
+  file_selector_platform_interface: ^2.7.0
   flutter_lints: ^6.0.0
   flutter_secure_storage_platform_interface: ^2.1.1
   flutter_test:
