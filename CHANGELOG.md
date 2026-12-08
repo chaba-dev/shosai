@@ -143,6 +143,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Reject one source's series assertion (#514)
 - *(library)* Set a book's position in a series (#515)
 - *(settings)* Export user data (#512)
+- *(library)* Name a book's series under its title (#513)
 
 ### 🐛 Bug Fixes
 
