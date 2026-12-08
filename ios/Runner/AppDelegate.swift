@@ -18,6 +18,50 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenedDocuments") {
       OpenedDocuments.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "UserDataSave") {
+      UserDataSave.register(with: registrar)
+    }
+  }
+}
+
+final class UserDataSave: NSObject, UIDocumentPickerDelegate {
+  private var pending: FlutterResult?
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let instance = UserDataSave()
+    FlutterMethodChannel(
+      name: "dev.shosai/user_data_save", binaryMessenger: registrar.messenger()
+    ).setMethodCallHandler(instance.handle)
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "save" else { result(FlutterMethodNotImplemented); return }
+    guard pending == nil, let path = call.arguments as? String,
+          let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+          var presenter = scene.windows.first(where: \.isKeyWindow)?.rootViewController else {
+      result(FlutterError(code: "save_unavailable", message: nil, details: nil))
+      return
+    }
+    while let next = presenter.presentedViewController { presenter = next }
+    pending = result
+    let picker = UIDocumentPickerViewController(forExporting: [URL(fileURLWithPath: path)], asCopy: true)
+    picker.delegate = self
+    presenter.present(picker, animated: true)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    finish(!urls.isEmpty)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    finish(false)
+  }
+
+  private func finish(_ saved: Bool) {
+    let result = pending
+    pending = nil
+    result?(saved)
   }
 }
 

@@ -673,7 +673,10 @@ void main() {
       expect(controller.model.busy, isFalse);
       expect(controller.model.document?.handle, _documentHandle);
       // The six open transitions, then the Contents entries the open loads.
-      expect(reported, hasLength(7));
+      expect(
+        reported.map((error) => error.toString()),
+        List.filled(7, 'AppDiagnostic.readerListenerFailed'),
+      );
 
       controller.dispose();
       await bridge.disposed.future;

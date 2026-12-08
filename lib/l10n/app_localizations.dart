@@ -3661,6 +3661,48 @@ abstract class AppLocalizations {
   /// **'Storage'**
   String get settingsStorageTab;
 
+  /// No description provided for @settingsDataTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Your data'**
+  String get settingsDataTab;
+
+  /// No description provided for @settingsExportData.
+  ///
+  /// In en, this message translates to:
+  /// **'Export your data'**
+  String get settingsExportData;
+
+  /// No description provided for @settingsExportDataHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Save a JSON copy of your library details, collections, bookmarks, notes, reading positions, and reader preferences. Book files and connections aren’t included.'**
+  String get settingsExportDataHint;
+
+  /// No description provided for @settingsExportDataButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Export'**
+  String get settingsExportDataButton;
+
+  /// No description provided for @settingsExportDataSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Exporting…'**
+  String get settingsExportDataSaving;
+
+  /// No description provided for @settingsExportDataSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Your data was saved.'**
+  String get settingsExportDataSaved;
+
+  /// No description provided for @settingsExportDataFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save your data. Try exporting again.'**
+  String get settingsExportDataFailed;
+
   /// No description provided for @settingsStorageIntro.
   ///
   /// In en, this message translates to:

@@ -31,6 +31,7 @@ import 'package:shosai_core/shosai_core.dart'
 import 'package:shosai_flutter/android_document_import_adapter.dart';
 import 'package:shosai_flutter/app_theme.dart';
 import 'package:shosai_flutter/core/records.dart';
+import 'package:shosai_flutter/core/user_data_save.dart';
 import 'package:shosai_flutter/shared/pdf_password_dialog.dart';
 import 'package:shosai_flutter/shared/protected_book_dialog.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
@@ -210,6 +211,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
   AppLocalizations _localizations = lookupAppLocalizations(const Locale('en'));
   late final LibraryController controller = LibraryController(
     bridge: widget.bridgeFactory(),
+    saveData: saveUserData,
     confirmRemoval: _confirmRemoval,
     confirmAdult: _confirmAdult,
     pickImport: _pickImport,
@@ -1604,6 +1606,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                       model: controller.model,
                       folders: _settingsFolders,
                       storage: _settingsStorage,
+                      onExportData: controller.canExportData
+                          ? () => controller.dispatch(
+                              const LibraryDataExportRequested(),
+                            )
+                          : null,
                       onChanged: (value) =>
                           controller.dispatch(LibrarySettingsChanged(value)),
                       onShowAdult: (show) =>

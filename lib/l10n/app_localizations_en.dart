@@ -2318,6 +2318,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsStorageTab => 'Storage';
 
   @override
+  String get settingsDataTab => 'Your data';
+
+  @override
+  String get settingsExportData => 'Export your data';
+
+  @override
+  String get settingsExportDataHint =>
+      'Save a JSON copy of your library details, collections, bookmarks, notes, reading positions, and reader preferences. Book files and connections aren’t included.';
+
+  @override
+  String get settingsExportDataButton => 'Export';
+
+  @override
+  String get settingsExportDataSaving => 'Exporting…';
+
+  @override
+  String get settingsExportDataSaved => 'Your data was saved.';
+
+  @override
+  String get settingsExportDataFailed =>
+      'Couldn’t save your data. Try exporting again.';
+
+  @override
   String get settingsStorageIntro =>
       'Books you open from a source are downloaded to this device, and open again without downloading while a copy is here.';
 

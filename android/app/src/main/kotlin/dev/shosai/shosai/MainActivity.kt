@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val CHANNEL = "dev.shosai/document_import"
 private const val PICK_DOCUMENTS = 4104
+private const val SAVE_USER_DATA = 4106
 private const val MAX_BYTES = 512L * 1024L * 1024L
 private const val MAX_ACQUISITIONS = 2
 private const val MAX_SELECTIONS = 256
@@ -41,6 +42,70 @@ private const val SESSION_PREFIX = "provider-"
 private const val STAGED_FILE_NAME = "document"
 /** No file system keeps a longer name; a longer provider label is not a file name. */
 private const val MAX_NAME_BYTES = 1024
+
+/** The export picker, like the engine, survives activity recreation. */
+private object UserDataSave {
+    private var activity = WeakReference<MainActivity>(null)
+    private val picker = HostOperation<Pair<File, MethodChannel.Result>>()
+    private var channel: MethodChannel? = null
+    private val executor = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    fun attach(host: MainActivity, engine: FlutterEngine) {
+        picker.attach(host.importHostId)?.second?.error("save_unavailable", null, null)
+        activity = WeakReference(host)
+        if (channel == null) {
+            channel = MethodChannel(engine.dartExecutor.binaryMessenger, "dev.shosai/user_data_save").also {
+                it.setMethodCallHandler(::chooseDestination)
+            }
+        }
+    }
+
+    fun detach(host: MainActivity, recreating: Boolean) {
+        picker.detach(host.importHostId, recreating)?.second?.error("save_unavailable", null, null)
+        if (activity.get() === host) activity.clear()
+    }
+
+    private fun chooseDestination(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method != "save") {
+            result.notImplemented()
+            return
+        }
+        val path = call.arguments as? String
+        val host = activity.get()
+        if (host == null || path == null || !picker.start(host.importHostId, File(path) to result)) {
+            result.error("save_unavailable", null, null)
+            return
+        }
+        try {
+            host.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "shosai-user-data.json")
+            }, SAVE_USER_DATA)
+        } catch (_: Exception) {
+            picker.take(host.importHostId)?.second?.error("save_unavailable", null, null)
+        }
+    }
+
+    fun complete(host: MainActivity, resultCode: Int, uri: Uri?) {
+        val (file, result) = picker.take(host.importHostId) ?: return
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            result.success(false)
+            return
+        }
+        val resolver = host.applicationContext.contentResolver
+        executor.execute {
+            try {
+                val output = resolver.openOutputStream(uri, "wt") ?: throw IOException()
+                output.use { destination -> file.inputStream().use { it.copyTo(destination) } }
+                main.post { result.success(true) }
+            } catch (_: Exception) {
+                main.post { result.error("save_failed", null, null) }
+            }
+        }
+    }
+}
 
 private data class Owner(
     val id: String = UUID.randomUUID().toString(),
@@ -670,6 +735,7 @@ class MainActivity : FlutterActivity() {
         DocumentImportManager.initialize(this)
         DocumentImportChannel.attach(this, flutterEngine)
         OpenedDocumentsChannel.attach(flutterEngine)
+        UserDataSave.attach(this, flutterEngine)
         FolderLocations.attach(this, flutterEngine)
         ReaderSystemBars.attach(this, flutterEngine)
     }
@@ -687,6 +753,10 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated by Android, retained for FlutterActivity result forwarding")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == SAVE_USER_DATA) {
+            UserDataSave.complete(this, resultCode, data?.data)
+            return
+        }
         if (requestCode == FolderLocations.PICK_FOLDER) {
             FolderLocations.onActivityResult(resultCode, data)
             return
@@ -699,6 +769,7 @@ class MainActivity : FlutterActivity() {
         ReaderSystemBars.detach(this)
         FolderLocations.detach(this, isChangingConfigurations)
         DocumentImportChannel.detach(this, isChangingConfigurations)
+        UserDataSave.detach(this, isChangingConfigurations)
         super.onDestroy()
     }
 }

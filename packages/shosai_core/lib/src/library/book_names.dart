@@ -9,6 +9,8 @@ import '../search/case_fold.dart';
 
 String bookNameKey(String name) => unorm.nfd(caseFold(unorm.nfd(name)));
 
+/// Builds a portable name with the book format's dotless [extension].
+/// Throws [ArgumentError] if adding [number] exceeds 255 UTF-8 bytes.
 String bookFileName(
   String title,
   String? author,
@@ -25,15 +27,19 @@ String bookFileName(
   ).hasMatch(name)) {
     name = '_$name';
   }
-  return number == 1
-      ? name
-      : '${name.substring(0, name.length - extension.length - 1)} ($number).$extension';
+  if (number == 1) return name;
+  final numbered =
+      '${name.substring(0, name.length - extension.length - 1)} ($number).$extension';
+  if (utf8.encode(numbered).length > 255) {
+    throw ArgumentError.value(number, 'number', 'Filename exceeds 255 bytes');
+  }
+  return numbered;
 }
 
 String _clean(String text) => unorm.nfc(
   text
       .replaceAll(RegExp(r'[\/\\:*?"<>|\x00-\x1f\x7f-\x9f]'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp(r' +'), ' ')
       .replaceAll(RegExp(r'^[ .]+|[ .]+$'), ''),
 );
 

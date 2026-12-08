@@ -165,6 +165,7 @@ final class LibraryModel {
     this.settings,
     this.busy = false,
     this.savingReader = false,
+    this.dataExport = DataExportStatus.idle,
     this.readerPlace,
     this.importing = false,
     this.loading = false,
@@ -289,6 +290,7 @@ final class LibraryModel {
   /// The reader has gone, but its writes and shelf refresh still own the
   /// shelf. Read can queue; mutations must still wait for [busy] to clear.
   final bool savingReader;
+  final DataExportStatus dataExport;
 
   /// The destination owned by the admitted Read, not a later queued choice.
   final ReaderPlace? readerPlace;
@@ -424,6 +426,7 @@ final class LibraryModel {
     Object? settings = _same,
     bool? busy,
     bool? savingReader,
+    DataExportStatus? dataExport,
     Object? readerPlace = _same,
     bool? importing,
     bool? loading,
@@ -497,6 +500,7 @@ final class LibraryModel {
         : settings as FlutterReaderSettings?,
     busy: busy ?? this.busy,
     savingReader: savingReader ?? this.savingReader,
+    dataExport: dataExport ?? this.dataExport,
     readerPlace: identical(readerPlace, _same)
         ? this.readerPlace
         : readerPlace as ReaderPlace?,

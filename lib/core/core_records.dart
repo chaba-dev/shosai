@@ -1452,6 +1452,11 @@ final class ApplicationBridge
   @override
   final CoreRecords records;
 
+  Future<void> writeUserData(String path) => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    await writeUserDataExport(records._core.store, path);
+  });
+
   @override
   CatalogClient get catalog => records._core.catalog;
 
