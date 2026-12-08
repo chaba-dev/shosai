@@ -272,8 +272,21 @@ extension LibraryCollections on LibraryEditions {
         offset: offset,
         hideAdult: hideAdult,
       );
+      final editions = _memberEditions(rows.take(limit));
       return EditionPage(
-        List.unmodifiable(_memberEditions(rows.take(limit))),
+        List.unmodifiable(editions),
+        seriesLines: Map.unmodifiable(
+          _seriesLines(
+            db,
+            [for (final edition in editions) edition.id],
+            // A card holds only its member files; its line reads them.
+            memberFiles: {
+              for (final edition in editions)
+                edition.id: {for (final file in edition.files) file.key},
+            },
+            hideAdult: hideAdult,
+          ),
+        ),
         hasMore: rows.length > limit,
         listings: Map.unmodifiable(_seriesListings(db)),
         snapshot: _collectionSnapshot(db, collectionId),

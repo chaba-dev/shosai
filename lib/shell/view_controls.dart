@@ -42,6 +42,7 @@ class ShellLink extends StatefulWidget {
     required this.onPressed,
     this.trailing,
     this.style,
+    this.maxLines,
   });
 
   final String label;
@@ -50,6 +51,12 @@ class ShellLink extends StatefulWidget {
 
   /// Interface body 16/24 unless the surrounding line sets another role.
   final TextStyle? style;
+
+  /// Where a line has room for only so many lines, the rest is ellipsized;
+  /// the accessible name stays whole. Such a link reads from the start of
+  /// its target's first line, as the text around it does, rather than
+  /// centred in the target.
+  final int? maxLines;
 
   @override
   State<ShellLink> createState() => _ShellLinkState();
@@ -99,6 +106,9 @@ class _ShellLinkState extends State<ShellLink> {
           hoverForegroundColor: accent,
           pressedForegroundColor: accent,
           hoverTextDecoration: TextDecoration.underline,
+          crossAxisAlignment: widget.maxLines == null
+              ? null
+              : CrossAxisAlignment.start,
           onPressed: widget.onPressed,
           trailing: widget.trailing == null
               ? null
@@ -106,6 +116,9 @@ class _ShellLinkState extends State<ShellLink> {
           child: Flexible(
             child: Text(
               widget.label,
+              maxLines: widget.maxLines,
+              overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
+              textAlign: widget.maxLines == null ? null : TextAlign.start,
               style: widget.style ?? shellInterfaceStyle(16, 24),
             ),
           ),

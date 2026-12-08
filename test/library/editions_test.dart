@@ -889,6 +889,108 @@ void main() {
     });
   }
 
+  for (final (width, list) in [
+    (1024.0, false),
+    (390.0, false),
+    (1024.0, true),
+  ]) {
+    testWidgets('a book alone in its series names it and opens it '
+        '(width=$width, list=$list)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final source = Directory('${directory.path}/line')..createSync();
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        for (final (title, series) in [
+          ('Trail 2', '<Series>Mountain Trails</Series><Number>2</Number>'),
+          ('Harbour', ''),
+        ]) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Title>$title</Title>$series<Writer>Ada Lee</Writer>
+              </ComicInfo>'''),
+            );
+          File('${source.path}/$title.cbz')
+              .writeAsBytesSync(ZipEncoder().encode(archive));
+        }
+        await data.folders.add(
+          LibraryConnection('test', 'Test', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+        if (list) {
+          await core.LibrarySettingsStore(data.store)
+              .saveLayout(core.LibraryLayout.list);
+        }
+      });
+      final line = find.text('Mountain Trails · Book\u00a02');
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => line.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      // One book in the series: no series card, so the line is the way in.
+      expect(model().series, isEmpty);
+      expect(find.text('Trail 2'), findsWidgets);
+      expect(find.text('Harbour'), findsWidgets);
+      expect(model().seriesLines.values.map((l) => l.series.name), [
+        'Mountain Trails',
+      ]);
+      // A Link, as the design system's Link is announced.
+      expect(
+        tester.getSemantics(line),
+        isSemantics(label: 'Mountain Trails · Book\u00a02', isLink: true),
+      );
+      expect(
+        tester
+            .getSize(
+              find.byKey(
+                ValueKey(
+                  'series-line-${model().seriesLines.values.single.series.id}',
+                ),
+              ),
+            )
+            .height,
+        greaterThanOrEqualTo(44),
+      );
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-line-${list ? 'list' : 'grid'}-${width.round()}',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(line);
+        await tester.pump();
+      });
+      for (var i = 0; i < 30 && model().chapterPositions.isEmpty; i++) {
+        await tester.runAsync(() async {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        });
+      }
+      expect(model().activeSeries?.name, 'Mountain Trails');
+      expect(model().chapterPositions.values, ['2']);
+      // On its series page the book names no series.
+      expect(line, findsNothing);
+      expect(model().seriesLines, isEmpty);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+      });
+    });
+  }
+
   for (final dark in [false, true]) {
     testWidgets('ComicInfo series opens a separate shelf (dark=$dark)', (
       tester,
