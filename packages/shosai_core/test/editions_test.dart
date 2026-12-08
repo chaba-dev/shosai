@@ -2119,6 +2119,332 @@ void main() {
     expect(await line(third), ('Moon', '3', SeriesUnit.volume));
   });
 
+  group('a series the reader splits', () {
+    EpubSeriesAssertion series(
+      String name,
+      String? raw, {
+      EpubSeriesSource source = EpubSeriesSource.epub3,
+    }) => (source: source, name: name, position: raw, identifier: null);
+    Future<String?> seriesNamed(String name) async {
+      await shelf.page(sources: []);
+      return (await shelf.seriesChoices())
+          .where((s) => s.name == name)
+          .singleOrNull
+          ?.id;
+    }
+
+    Future<Map<String, String>> positions(String id) async {
+      final page = await shelf.page(sources: [], seriesId: id);
+      return {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+      };
+    }
+
+    String keyOf(Book b) => contentEditionKey(b.contentHash);
+
+    test('puts each book in its new series, keeps the identity out and '
+        'clears', () async {
+      final books = [
+        for (final n in ['1', '2', '3'])
+          await book(title: 'B$n', epubSeries: [series('Barset', n)]),
+      ];
+      final barset = (await seriesNamed('Barset'))!;
+      final [early, late] = await shelf.splitSeries(barset, [
+        (name: 'Early', files: [keyOf(books[0]), keyOf(books[1])]),
+        (name: 'Late', files: [keyOf(books[2])]),
+      ]);
+      expect(await seriesNamed('Barset'), isNull);
+      expect(await positions(early), {'B1': '1', 'B2': '2'});
+      expect(await positions(late), {'B3': '3'});
+      // A later book naming the split series stays unresolved, through a
+      // rebuild.
+      final b4 = await book(title: 'B4', epubSeries: [series('Barset', '4')]);
+      await t.store.transaction(
+        (db) => db.execute('UPDATE series_evidence_pending SET pending = 1'),
+      );
+      await t.store.transaction(
+        (db) => db.execute('UPDATE edition_page_state SET dirty = 1'),
+      );
+      final page = await shelf.page(sources: []);
+      String edition(String title) =>
+          page.editions.singleWhere((e) => e.displayFile.title == title).id;
+      expect(await shelf.seriesOf(edition('B4')), isNull);
+      expect((await shelf.seriesOf(edition('B1')))!.id, early);
+      await expectLater(
+        shelf.addToSeries(barset, [keyOf(b4)]),
+        throwsCoreError(CoreErrorKind.notFound),
+      );
+
+      await shelf.clearSeriesSplit(late);
+      expect(await seriesNamed('Early'), isNull);
+      expect(await seriesNamed('Late'), isNull);
+      expect(await positions(barset), {
+        'B1': '1',
+        'B2': '2',
+        'B3': '3',
+        'B4': '4',
+      });
+    });
+
+    test('carries the positions shown, sets aside those recorded in the '
+        'series, and keeps other series and removals', () async {
+      final house = await book(
+        title: 'House',
+        epubSeries: [
+          series('Barset', '6'),
+          series('Barset', '7', source: EpubSeriesSource.calibre),
+          series('Classics', '12', source: EpubSeriesSource.calibre),
+        ],
+      );
+      final towers = await book(
+        title: 'Towers',
+        epubSeries: [series('Barset', '2')],
+      );
+      final placed = await book(title: 'Placed');
+      final barset = (await seriesNamed('Barset'))!;
+      final classics = (await seriesNamed('Classics'))!;
+      await shelf.addToSeries(barset, [keyOf(placed)]);
+      await shelf.setSeriesPosition(
+        barset,
+        [keyOf(placed)],
+        '9',
+        SeriesPositionOrder.decimal,
+      );
+      final [one, two] = await shelf.splitSeries(barset, [
+        (name: 'One', files: [keyOf(house), keyOf(placed)]),
+        (name: 'Two', files: [keyOf(towers)]),
+      ]);
+      expect((await positions(one))['House'], anyOf('6,7', '7,6'));
+      expect((await positions(one))['Placed'], '9');
+      // House's other series stands.
+      expect((await positions(classics))['House'], '12');
+      // A position set now applies in the new series alone.
+      await shelf.setSeriesPosition(
+        one,
+        [keyOf(house)],
+        '6',
+        SeriesPositionOrder.decimal,
+      );
+      expect((await positions(one))['House'], '6');
+      // A removal from a new series holds.
+      await shelf.removeFromSeries(two, [keyOf(towers)]);
+      expect(await positions(two), isEmpty);
+
+      await shelf.clearSeriesSplit(one);
+      expect(await positions(barset), {
+        'House': anyOf('6,7', '7,6'),
+        'Towers': '2',
+        'Placed': '9',
+      });
+      expect(await seriesNamed('One'), isNull);
+    });
+
+    test('is refused unless it assigns every book to one of two or more '
+        'series', () async {
+      final a = await book(title: 'A', epubSeries: [series('Pair', '1')]);
+      final b = await book(title: 'B', epubSeries: [series('Pair', '2')]);
+      final pair = (await seriesNamed('Pair'))!;
+      await expectLater(
+        () => shelf.splitSeries(pair, [
+          (name: 'All', files: [keyOf(a), keyOf(b)]),
+        ]),
+        throwsCoreError(CoreErrorKind.invalidRequest),
+      );
+      await expectLater(
+        () => shelf.splitSeries(pair, [
+          (name: 'X', files: [keyOf(a)]),
+          (name: 'Y', files: [keyOf(a)]),
+        ]),
+        throwsCoreError(CoreErrorKind.invalidRequest),
+      );
+      final c = await book(title: 'C', epubSeries: [series('Pair', '3')]);
+      await shelf.page(sources: []);
+      await expectLater(
+        shelf.splitSeries(pair, [
+          (name: 'X', files: [keyOf(a)]),
+          (name: 'Y', files: [keyOf(b)]),
+        ]),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
+      await expectLater(
+        shelf.splitSeries(pair, [
+          (name: 'X', files: [keyOf(a)]),
+          (name: 'Y', files: [keyOf(b), keyOf(c)]),
+        ]),
+        completes,
+      );
+      await expectLater(
+        shelf.clearSeriesSplit(pair),
+        throwsCoreError(CoreErrorKind.notFound),
+      );
+    });
+
+    test('a split result is no grouping to ungroup, and clears through '
+        'the series its books were merged into', () async {
+      final xs = [
+        for (final n in ['1', '2'])
+          await book(title: 'X$n', epubSeries: [series('Ex', n)]),
+      ];
+      final ys = [
+        for (final n in ['1', '2', '3'])
+          await book(title: 'Y$n', epubSeries: [series('Why', n)]),
+      ];
+      final [x1, _] = await shelf.splitSeries((await seriesNamed('Ex'))!, [
+        (name: 'X one', files: [keyOf(xs[0])]),
+        (name: 'X two', files: [keyOf(xs[1])]),
+      ]);
+      final why = (await seriesNamed('Why'))!;
+      final [y1, _] = await shelf.splitSeries(why, [
+        (name: 'Y one', files: [keyOf(ys[0]), keyOf(ys[2])]),
+        (name: 'Y two', files: [keyOf(ys[1])]),
+      ]);
+      final page = await shelf.page(sources: []);
+      String edition(String title) =>
+          page.editions.singleWhere((e) => e.displayFile.title == title).id;
+      final summary = (await shelf.seriesOf(edition('Y1')))!;
+      expect((summary.split, summary.accepted), (true, false));
+      final card = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.where((s) => s.id == y1).single;
+      expect((card.split, card.accepted), (true, false));
+      await expectLater(
+        shelf.ungroupSeries(y1),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
+      await shelf.aliasSeries(x1, y1);
+      expect((await shelf.seriesOf(edition('X1')))!.id, y1);
+      await shelf.clearSeriesSplit(y1);
+      expect(await positions(why), {'Y1': '1', 'Y2': '2', 'Y3': '3'});
+      // The split of Ex stands, its book where the merge put it.
+      expect((await shelf.seriesOf(edition('X1')))!.id, y1);
+    });
+
+    test('assignments follow merges of their series', () async {
+      final [a, b] = [
+        for (final n in ['1', '2'])
+          await book(title: 'A$n', epubSeries: [series('Pair', n)]),
+      ];
+      await book(title: 'M', epubSeries: [series('Middle', '1')]);
+      await book(title: 'E', epubSeries: [series('End', '1')]);
+      final [left, _] = await shelf.splitSeries((await seriesNamed('Pair'))!, [
+        (name: 'Left', files: [keyOf(a)]),
+        (name: 'Right', files: [keyOf(b)]),
+      ]);
+      final middle = (await seriesNamed('Middle'))!;
+      final end = (await seriesNamed('End'))!;
+      await shelf.aliasSeries(left, middle);
+      await shelf.aliasSeries(middle, end);
+      expect((await positions(end)).keys, unorderedEquals(['A1', 'M', 'E']));
+      // The split is found and cleared through where its book is now.
+      final page = await shelf.page(sources: []);
+      final a1 = page.editions.singleWhere((e) => e.displayFile.title == 'A1');
+      expect((await shelf.seriesOf(a1.id))!.split, isTrue);
+      await shelf.clearSeriesSplit(end);
+      expect((await shelf.seriesOf(a1.id))!.name, 'Pair');
+    });
+
+    test('keeps a placed book\'s position when it is removed and placed '
+        'back', () async {
+      final [a, b] = [
+        for (final n in ['7', '8'])
+          await book(title: 'A$n', epubSeries: [series('Pair', n)]),
+      ];
+      final [left, _] = await shelf.splitSeries((await seriesNamed('Pair'))!, [
+        (name: 'Left', files: [keyOf(a)]),
+        (name: 'Right', files: [keyOf(b)]),
+      ]);
+      await shelf.removeFromSeries(left, [keyOf(a)]);
+      await shelf.addToSeries(left, [keyOf(a)]);
+      expect(await positions(left), {'A7': '7'});
+    });
+
+    test('keeps the units of a manga series on each side', () async {
+      final volume = await book(
+        title: 'Moon v1',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        volume: '1',
+        manga: true,
+      );
+      final chapter = await book(
+        title: 'Moon 12',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        comicNumber: '12',
+      );
+      final [_, chapters] = await shelf.splitSeries(
+        (await seriesNamed('Moon'))!,
+        [
+          (name: 'Volumes', files: [keyOf(volume)]),
+          (name: 'Chapters', files: [keyOf(chapter)]),
+        ],
+      );
+      final page = await shelf.page(sources: [], seriesId: chapters);
+      expect(page.chapterUnits[page.editions.single.id], SeriesUnit.chapter);
+    });
+
+    test('needs each book\'s content', () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('drive', 'Drive');
+      const entry = LocationEntry(
+        key: 'id:Moon',
+        name: 'Moon 2.cbz',
+        isDirectory: false,
+        size: 30,
+        revision: 'r1',
+      );
+      await locations.scan('drive', generation, [entry]);
+      await locations.savePreview(
+        'drive',
+        generation,
+        entry,
+        const BookMetadata(
+          title: 'Moon 2',
+          author: 'Ada Lee',
+          publication: PublicationMetadata(
+            contributors: ['Ada Lee'],
+            comicSeries: 'Moon',
+            comicNumber: '2',
+            comicInspected: true,
+          ),
+        ),
+      );
+      final local = await book(
+        title: 'Moon 1',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        comicNumber: '1',
+      );
+      final page = await shelf.page(sourceLocations: ['drive']);
+      final drive = seriesFilesOf(
+        page.editions.singleWhere((e) => e.displayFile.title == 'Moon 2'),
+        page.listings,
+      );
+      expect(drive.keys.single, startsWith('source:'));
+      final moon = (await shelf.seriesChoices()).single.id;
+      expect(
+        (await shelf.page(
+          sourceLocations: ['drive'],
+          seriesId: moon,
+        )).editions.length,
+        2,
+      );
+      await expectLater(
+        shelf.splitSeries(
+          moon,
+          [
+            (name: 'One', files: [keyOf(local)]),
+            (name: 'Two', files: drive.keys),
+          ],
+          sourceLocations: ['drive'],
+        ),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
+    });
+  });
+
   test('each shelf of a manga series names its own gaps', () async {
     Future<void> comic(
       String series, {
@@ -2395,6 +2721,508 @@ void main() {
         () => shelf.useSourceMetadata(moved),
         throwsA(isA<CoreException>()),
       );
+    });
+
+    test('a split after the move protects the identity the series '
+        'gained', () async {
+      final volumes = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 copy', volume: '1'),
+        await comic('Star v2', volume: '2'),
+        await comic('Star v2 copy', volume: '2'),
+      ];
+      final chapters = [
+        await comic('Star 1', number: '1'),
+        await comic('Star 2', number: '2'),
+      ];
+      final third = [
+        await comic('Star v3', volume: '3'),
+        await comic('Star v3 copy', volume: '3'),
+      ];
+      final run1 = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+      final run2 = (await shelf.seriesOf(await editionOf(volumes[2])))!.id;
+      await shelf.aliasSeries(run2, run1);
+      await sayManga(volumes);
+      final moved = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+      expect(
+        (await shelf.seriesOf(await editionOf(third[0])))!.id,
+        isNot(moved),
+      );
+      String key(Book b) => contentEditionKey(b.contentHash);
+      await shelf.splitSeries(moved, [
+        (name: 'Volumes', files: [for (final b in volumes) key(b)]),
+        (name: 'Chapters', files: [for (final b in chapters) key(b)]),
+      ]);
+      expect(await cards(), {
+        'Volumes': (4, false),
+        'Chapters': (2, false),
+        'Star': (2, false),
+      });
+      // A later chapter names the identity the series gained: no rescan
+      // joins it to either side.
+      final later = await comic('Star 3', number: '3');
+      expect(await shelf.seriesOf(await editionOf(later)), isNull);
+      // Nor does a series corrected since gain it: run 3 keeps the book
+      // the reader placed there when its volumes say Manga yes.
+      final run3 = (await shelf.seriesOf(await editionOf(third[0])))!.id;
+      final guide = await book(title: 'Guide');
+      await shelf.addToSeries(run3, [key(guide)]);
+      await sayManga(third);
+      expect((await shelf.seriesOf(await editionOf(guide)))?.id, run3);
+      // Its volume stays there too, as protection keeps the run from
+      // gaining the identity it names now; the placement recorded for it
+      // outlasts the book that made the run corrected.
+      expect((await shelf.seriesOf(await editionOf(third[0])))?.id, run3);
+      await shelf.removeFromSeries(run3, [key(guide)]);
+      expect((await shelf.seriesOf(await editionOf(third[0])))?.id, run3);
+      await shelf.clearSeriesSplit(await seriesId('Chapters'));
+      expect((await cards())['Star'], (9, true));
+    });
+
+    group('a placement a split recorded', () {
+      String key(Book b) => contentEditionKey(b.contentHash);
+      // Run 3, corrected by a book the reader placed there, cannot gain the
+      // identity its volumes name once they say Manga yes: a split protects
+      // it.
+      Future<({String run3, List<Book> third, Book guide})> blocked() async {
+        final volumes = [
+          await comic('Star v1', volume: '1'),
+          await comic('Star v1 copy', volume: '1'),
+        ];
+        final chapters = [await comic('Star 1', number: '1')];
+        final third = [
+          await comic('Star v3', volume: '3'),
+          await comic('Star v3 copy', volume: '3'),
+        ];
+        final run1 = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+        final run1b = await shelf.createSeries('Keep', [key(volumes[0])]);
+        await shelf.aliasSeries(run1b, run1);
+        await sayManga(volumes);
+        final moved = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+        await shelf.splitSeries(moved, [
+          (name: 'Volumes', files: [for (final b in volumes) key(b)]),
+          (name: 'Chapters', files: [for (final b in chapters) key(b)]),
+        ]);
+        final run3 = (await shelf.seriesOf(await editionOf(third[0])))!.id;
+        final guide = await book(title: 'Guide');
+        await shelf.addToSeries(run3, [key(guide)]);
+        return (run3: run3, third: third, guide: guide);
+      }
+
+      test('is recorded before a removal made on stale evidence', () async {
+        final (:run3, :third, :guide) = await blocked();
+        await sayManga(third);
+        // No read of the shelf between.
+        await shelf.removeFromSeries(run3, [key(guide)]);
+        expect((await shelf.seriesOf(await editionOf(third[0])))?.id, run3);
+      });
+
+      test('is recorded before a placement or a rejection made on stale '
+          'evidence', () async {
+        final (:run3, :third, :guide) = await blocked();
+        final [listed] = await shelf.seriesAssertions([key(third[0])]);
+        await sayManga(third);
+        // No read of the shelf between.
+        await shelf.rejectAssertion(listed);
+        await shelf.createSeries('Shelf', [key(guide)]);
+        await shelf.restoreAssertion(listed);
+        expect((await shelf.seriesOf(await editionOf(third[0])))?.id, run3);
+      });
+
+      test('is set aside when its series is split in turn', () async {
+        final (:run3, :third, :guide) = await blocked();
+        await sayManga(third);
+        expect((await shelf.seriesOf(await editionOf(third[0])))?.id, run3);
+        final [one, _] = await shelf.splitSeries(run3, [
+          (name: 'One', files: [key(third[0])]),
+          (name: 'Two', files: [key(guide), key(third[1])]),
+        ]);
+        await shelf.seriesChoices();
+        final members = await t.select(
+          'SELECT DISTINCT series_id FROM series_file_members m '
+          'JOIN series_file_evidence f USING (edition_id, file_key) '
+          'WHERE ? IN (f.file_key, f.hash_key)',
+          [key(third[0])],
+        );
+        expect([for (final m in members) m['series_id']], [one]);
+      });
+
+      test('follows a merge of its series, once', () async {
+        final (:run3, :third, guide: _) = await blocked();
+        await book(
+          title: 'Middle book',
+          epubSeries: [
+            (
+              source: EpubSeriesSource.epub3,
+              name: 'Middle',
+              position: '1',
+              identifier: null,
+            ),
+          ],
+        );
+        await sayManga(third);
+        expect((await shelf.seriesOf(await editionOf(third[0])))?.id, run3);
+        await shelf.page(sources: []);
+        final middle = (await shelf.seriesChoices())
+            .singleWhere((s) => s.name == 'Middle')
+            .id;
+        await shelf.aliasSeries(run3, middle);
+        final kept = await t.select(
+          'SELECT series_id FROM series_split_kept WHERE file_key = ?',
+          [key(third[0])],
+        );
+        expect([for (final k in kept) k['series_id']], [middle]);
+        await shelf.seriesChoices();
+        final members = await t.select(
+          'SELECT DISTINCT series_id FROM series_file_members m '
+          'JOIN series_file_evidence f USING (edition_id, file_key) '
+          'WHERE ? IN (f.file_key, f.hash_key)',
+          [key(third[0])],
+        );
+        expect([for (final m in members) m['series_id']], [middle]);
+      });
+    });
+
+    test('a placement a split recorded by revision follows the digest a '
+        'scan learns', () async {
+      final locations = LibraryLocations(t.store);
+      final generation = await locations.connect('dropbox', 'Dropbox');
+      LocationEntry chapter({String? sha}) => LocationEntry(
+        key: 'id:Chapter',
+        name: 'Chapter.cbz',
+        isDirectory: false,
+        size: 30,
+        revision: 'r1',
+        sha256: sha,
+      );
+      await locations.scan('dropbox', generation, [chapter()]);
+      final source = sourceEditionKey(
+        (locationId: 'dropbox', key: 'id:Chapter'),
+        30,
+        'r1',
+      );
+      await t.execute(
+        "INSERT INTO series_splits VALUES ('split:x', 'manual:s', '[]', 1)",
+      );
+      await t.execute(
+        "INSERT INTO series_split_kept VALUES ('split:x', ?, 'run', 'id')",
+        [source],
+      );
+      await locations.scan('dropbox', generation, [chapter(sha: 'a' * 64)]);
+      final rows = await t.select('SELECT file_key FROM series_split_kept');
+      expect(
+        [for (final r in rows) r['file_key']],
+        [contentEditionKey('a' * 64)],
+      );
+    });
+
+    test('a second split records only the sources the first left '
+        'counting', () async {
+      final b = await book(
+        title: 'B',
+        format: 'cbz',
+        edition: null,
+        comicSeries: 'Star',
+        volume: '3',
+        manga: false,
+        epubSeries: [
+          (
+            source: EpubSeriesSource.epub3,
+            name: 'Star',
+            position: '7',
+            identifier: null,
+          ),
+        ],
+      );
+      final c = await comic('C', volume: '3');
+      final d = await comic('D', volume: '4');
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final run3 = (await shelf.seriesOf(await editionOf(c)))!.id;
+      final [first, _] = await shelf.splitSeries(run3, [
+        (name: 'Bee', files: [key(b)]),
+        (name: 'See', files: [key(c)]),
+      ]);
+      final offer = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.singleWhere((o) => o.mergesRuns);
+      await shelf.treatAsOneSeries(offer.id);
+      final merged = (await shelf.seriesOf(await editionOf(d)))!.id;
+      await shelf.splitSeries(merged, [
+        (name: 'Seven', files: [key(b)]),
+        (name: 'Four', files: [key(d)]),
+      ]);
+      final sources = await t.select(
+        '''SELECT sources FROM series_split_members x
+        JOIN series_split_results r ON r.series_id = x.series_id
+        WHERE x.file_key = ? AND r.split_id != (
+          SELECT split_id FROM series_split_results WHERE series_id = ?)''',
+        [key(b), first],
+      );
+      expect([for (final r in sources) r['sources']], ['["epub3"]']);
+      await shelf.clearSeriesSplit(first);
+      await shelf.useSourceMetadata(merged);
+      expect(
+        (await shelf.page(
+          sources: [],
+          seriesId: run3,
+        )).editions.map((e) => e.displayFile.title),
+        unorderedEquals(['B', 'C']),
+      );
+    });
+
+    test('a split keeps out only a source that still counted', () async {
+      Future<Book> both(String title, String volume) =>
+          book(
+            title: title,
+            format: 'cbz',
+            edition: null,
+            comicSeries: 'Star',
+            volume: volume,
+            epubSeries: [
+              (
+                source: EpubSeriesSource.epub3,
+                name: 'Star',
+                position: '7',
+                identifier: null,
+              ),
+            ],
+          );
+      final three = await both('Star v3', '3');
+      final four = await comic('Star v4', volume: '4');
+      final four2 = await comic('Star v4 b', volume: '4');
+      final three2 = await comic('Star v3 b', volume: '3');
+      final other = await book(
+        title: 'Other',
+        epubSeries: [
+          (
+            source: EpubSeriesSource.epub3,
+            name: 'Star',
+            position: '8',
+            identifier: null,
+          ),
+        ],
+      );
+      String key(Book b) => contentEditionKey(b.contentHash);
+      final run3 = (await shelf.seriesOf(await editionOf(three2)))!.id;
+      final offer = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).seriesCandidates.singleWhere((c) => c.mergesRuns);
+      await shelf.treatAsOneSeries(offer.id);
+      final merged = (await shelf.seriesOf(await editionOf(four)))!.id;
+      final comicInfo = (await shelf.seriesAssertions([
+        key(three),
+      ])).singleWhere((a) => a.source == SeriesSource.comicinfo);
+      await shelf.rejectAssertion(comicInfo);
+      final runless = (await shelf.seriesOf(await editionOf(other)))!.id;
+      final members = (await shelf.page(
+        sources: [],
+        seriesId: runless,
+      )).editions.map((e) => e.displayFile.title).toSet();
+      expect(members, containsAll(['Star v3', 'Other']));
+      final rest = [
+        for (final b in [four, four2, three2])
+          if (members.contains(b.title)) key(b),
+      ];
+      await shelf.splitSeries(runless, [
+        (name: 'Seven', files: [key(three)]),
+        (name: 'Rest', files: [key(other), ...rest]),
+      ]);
+      await shelf.useSourceMetadata(merged);
+      await shelf.restoreAssertion(comicInfo);
+      expect(
+        (await shelf.page(
+          sources: [],
+          seriesId: run3,
+        )).editions.map((e) => e.displayFile.title),
+        containsAll(['Star v3']),
+      );
+    });
+
+    test(
+      'a split keeps out only the source that made a book a member',
+      () async {
+        final both = await book(
+          title: 'Both',
+          format: 'cbz',
+          edition: null,
+          comicSeries: 'Star',
+          volume: '3',
+          manga: false,
+          epubSeries: [
+            (
+              source: EpubSeriesSource.calibre,
+              name: 'Star',
+              position: '7',
+              identifier: null,
+            ),
+          ],
+        );
+        final other = await book(
+          title: 'Other',
+          epubSeries: [
+            (
+              source: EpubSeriesSource.calibre,
+              name: 'Star',
+              position: '8',
+              identifier: null,
+            ),
+          ],
+        );
+        final edition = (await shelf.page(
+          sources: [],
+        )).editions.singleWhere((e) => e.displayFile.title == 'Both').id;
+        await shelf.seriesChoices();
+        final before = await t.select(
+          'SELECT DISTINCT series_id FROM series_chapters WHERE edition_id = ?',
+          [edition],
+        );
+        expect(before, hasLength(2));
+        final runless =
+            (await t.select(
+                  '''SELECT series_id FROM series_chapters WHERE edition_id = ?
+        AND series_id IN (SELECT series_id FROM series_chapters c
+          JOIN edition_pages p ON p.id = c.edition_id WHERE p.id != ?)''',
+                  [edition, edition],
+                )).single['series_id']
+                as String;
+        final run3 = [
+          for (final r in before)
+            if (r['series_id'] != runless) r['series_id'] as String,
+        ].single;
+        await shelf.splitSeries(runless, [
+          (name: 'Seven', files: [contentEditionKey(both.contentHash)]),
+          (name: 'Eight', files: [contentEditionKey(other.contentHash)]),
+        ]);
+        expect(
+          (await shelf.page(
+            sources: [],
+            seriesId: run3,
+          )).editions.map((e) => e.displayFile.title),
+          ['Both'],
+        );
+      },
+    );
+
+    test('books a split set apart stay apart when Volume is read '
+        'again', () async {
+      final [a, b] = [
+        await comic('Star v3', volume: '3'),
+        await comic('Star v3 b', volume: '3'),
+      ];
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final run3 = (await shelf.seriesOf(await editionOf(a)))!.id;
+      final [left, right] = await shelf.splitSeries(run3, [
+        (name: 'Left', files: [key(a)]),
+        (name: 'Right', files: [key(b)]),
+      ]);
+      await sayManga([a, b]);
+      expect((await shelf.seriesOf(await editionOf(a)))?.id, left);
+      expect((await shelf.seriesOf(await editionOf(b)))?.id, right);
+    });
+
+    test('a book the reader placed returns to its run', () async {
+      final volume = await book(
+        title: 'Star v3',
+        format: 'cbz',
+        edition: null,
+        comicSeries: 'Star',
+        volume: '3',
+        manga: false,
+      );
+      final chapter = await comic('Star 1', number: '1');
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final run3 = (await shelf.seriesOf(await editionOf(volume)))!.id;
+      final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      await shelf.addToSeries(runless, [key(volume)]);
+      await shelf.splitSeries(runless, [
+        (name: 'Volumes', files: [key(volume)]),
+        (name: 'Chapters', files: [key(chapter)]),
+      ]);
+      // The placement is set aside, so its ComicInfo places it again.
+      final page = await shelf.page(sources: [], seriesId: run3);
+      expect(page.editions.map((e) => e.displayFile.title), ['Star v3']);
+    });
+
+    test('a series gains no identity a split\'s series holds', () async {
+      final pair = [
+        for (final n in ['1', '2'])
+          await book(
+            title: 'P$n',
+            epubSeries: [
+              (
+                source: EpubSeriesSource.epub3,
+                name: 'Pair',
+                position: n,
+                identifier: null,
+              ),
+            ],
+          ),
+      ];
+      final volumes = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 copy', volume: '1'),
+      ];
+      final chapter = await comic('Star 1', number: '1');
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final pairId = (await shelf.page(
+        sources: [],
+      )).editions.singleWhere((e) => e.displayFile.title == 'P1').id;
+      final [left, _] = await shelf.splitSeries(
+        (await shelf.seriesOf(pairId))!.id,
+        [
+          (name: 'Left', files: [key(pair[0])]),
+          (name: 'Right', files: [key(pair[1])]),
+        ],
+      );
+      final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      await shelf.aliasSeries(runless, left);
+      final run1 = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+      final guide = await book(title: 'Guide');
+      await shelf.addToSeries(run1, [key(guide)]);
+      await sayManga(volumes);
+      // The run stays as it was, its volume kept there by a placement in
+      // place of the assertion, which puts it in no other series.
+      expect((await shelf.seriesOf(await editionOf(guide)))?.id, run1);
+      expect((await shelf.seriesOf(await editionOf(volumes[0])))?.id, run1);
+    });
+
+    test('a split\'s series keeps the volumes merged into it', () async {
+      final pair = [
+        for (final n in ['1', '2'])
+          await book(
+            title: 'P$n',
+            epubSeries: [
+              (
+                source: EpubSeriesSource.epub3,
+                name: 'Pair',
+                position: n,
+                identifier: null,
+              ),
+            ],
+          ),
+      ];
+      final volumes = [
+        await comic('Star v1', volume: '1'),
+        await comic('Star v1 copy', volume: '1'),
+      ];
+      await comic('Star 1', number: '1');
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final pairId = (await shelf.page(
+        sources: [],
+      )).editions.singleWhere((e) => e.displayFile.title == 'P1').id;
+      final [left, _] = await shelf.splitSeries(
+        (await shelf.seriesOf(pairId))!.id,
+        [
+          (name: 'Left', files: [key(pair[0])]),
+          (name: 'Right', files: [key(pair[1])]),
+        ],
+      );
+      final run1 = (await shelf.seriesOf(await editionOf(volumes[0])))!.id;
+      await shelf.aliasSeries(run1, left);
+      await sayManga(volumes);
+      expect((await shelf.seriesOf(await editionOf(volumes[0])))?.id, left);
     });
 
     test('two accepted creator-less volumes become one series', () async {
