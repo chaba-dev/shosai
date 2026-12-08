@@ -47,3 +47,4 @@ export 'src/search/search.dart';
 export 'src/store/schema.dart';
 export 'src/store/store.dart';
 export 'src/unit_text.dart';
+export 'src/user_data_export.dart';

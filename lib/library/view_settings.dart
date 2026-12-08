@@ -1,7 +1,7 @@
 part of 'view.dart';
 
 /// A part of Settings: one section of its single page.
-enum _SettingsSection { sources, reading, pdfComics, content, storage }
+enum _SettingsSection { sources, reading, pdfComics, content, storage, data }
 
 /// The Settings place (`docs/design-system.md`, Settings): the book sources,
 /// then the settings every book opens with, as one page of sections. Where
@@ -14,6 +14,7 @@ class _SettingsPage extends StatefulWidget {
     required this.model,
     required this.folders,
     required this.storage,
+    required this.onExportData,
     required this.onChanged,
     required this.onShowAdult,
     required this.onRetry,
@@ -27,6 +28,7 @@ class _SettingsPage extends StatefulWidget {
 
   /// The device's download storage; null where this build has none.
   final StorageController? storage;
+  final VoidCallback? onExportData;
   final ValueChanged<FlutterReaderSettings> onChanged;
 
   /// Show adult free books (true) or hide them; showing asks for 18+ first.
@@ -77,6 +79,7 @@ class _SettingsPageState extends State<_SettingsPage> {
     _SettingsSection.pdfComics,
     _SettingsSection.content,
     if (widget.storage != null) _SettingsSection.storage,
+    if (widget.onExportData != null) _SettingsSection.data,
   ];
 
   void _track() {
@@ -160,6 +163,46 @@ class _SettingsPageState extends State<_SettingsPage> {
         layout: layout,
         storage: widget.storage!,
       ),
+      _SettingsSection.data => SettingsCard(
+        children: [
+          _SettingRow(
+            layout: layout,
+            label: l10n.settingsExportData,
+            hint: l10n.settingsExportDataHint,
+            control: ShadButton.outline(
+              enabled: model.dataExport != DataExportStatus.saving,
+              onPressed: model.dataExport == DataExportStatus.saving
+                  ? null
+                  : widget.onExportData,
+              child: Text(l10n.settingsExportDataButton),
+            ),
+          ),
+          if (model.dataExport != DataExportStatus.idle)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                ShosaiTokens.space4,
+                0,
+                ShosaiTokens.space4,
+                ShosaiTokens.space3,
+              ),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  switch (model.dataExport) {
+                    DataExportStatus.idle => '',
+                    DataExportStatus.saving => l10n.settingsExportDataSaving,
+                    DataExportStatus.saved => l10n.settingsExportDataSaved,
+                    DataExportStatus.failed => l10n.settingsExportDataFailed,
+                  },
+                  style: shellInterfaceStyle(
+                    13,
+                    18,
+                  ).copyWith(color: ShellPalette.of(context).inkMuted),
+                ),
+              ),
+            ),
+        ],
+      ),
       _ when settings == null => const Center(
         child: CircularProgressIndicator(),
       ),
@@ -186,6 +229,7 @@ class _SettingsPageState extends State<_SettingsPage> {
       _SettingsSection.pdfComics => null,
       _SettingsSection.content => l10n.settingsContentIntro,
       _SettingsSection.storage => l10n.settingsStorageIntro,
+      _SettingsSection.data => null,
     };
     final attention =
         folders?.model.grants.any(
@@ -316,6 +360,7 @@ String _sectionLabel(AppLocalizations l10n, _SettingsSection section) =>
       _SettingsSection.pdfComics => l10n.settingsPdfComicsTab,
       _SettingsSection.content => l10n.settingsContentTab,
       _SettingsSection.storage => l10n.settingsStorageTab,
+      _SettingsSection.data => l10n.settingsDataTab,
     };
 
 /// The desktop index of Settings' sections: a hairline with each section's

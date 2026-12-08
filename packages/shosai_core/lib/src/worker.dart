@@ -69,6 +69,9 @@ Future<R> runCancellable<R>(
   Object? reply;
   var cancelled = false;
   port.handler = (Object? message) {
+    // The VM sends uncaught isolate errors as lists. Do not retain their raw
+    // text or stacks; the subsequent exit still completes the caller's future.
+    if (message is List) return;
     // The worker's reply (never null) arrives before its exit message (null).
     if (message != null) {
       reply = message;
@@ -95,6 +98,7 @@ Future<R> runCancellable<R>(
     isolate = await Isolate.spawn(
       _runWork<R>,
       (work, port.sendPort),
+      onError: port.sendPort,
       onExit: port.sendPort,
       errorsAreFatal: true,
     );

@@ -72,6 +72,7 @@ class LibraryController implements Listenable {
     this._confirmCollectionDeletion,
     this._pickCollection,
     this._manageConnections,
+    this._saveData,
     this._confirmAdult = _declineAdult,
     this._retryProviderCleanup = _ignoreProviderCleanupRetry,
     this._cancelImportAdapter = _ignoreImportAdapterCancellation,
@@ -116,6 +117,7 @@ class LibraryController implements Listenable {
   final LibraryCollectionDeleteConfirmer? _confirmCollectionDeletion;
   final LibraryCollectionPicker? _pickCollection;
   final LibraryConnectionsManager? _manageConnections;
+  final Future<bool> Function(Future<void> Function(String))? _saveData;
   final LibraryProviderCleanupRetrier _retryProviderCleanup;
   final LibraryImportAdapterCanceller _cancelImportAdapter;
   final LibraryCoverEvicter _evictCover;
@@ -262,6 +264,20 @@ class LibraryController implements Listenable {
     if (!_canLoadSourceCover(locator)) return false;
     dispatch(LibrarySourceCoverRequested(locator));
     return true;
+  }
+
+  bool get canExportData => _saveData != null && _bridge is ApplicationBridge;
+
+  Future<void> _exportData(ApplicationBridge bridge) async {
+    DataExportStatus status;
+    try {
+      status = await _saveData!(bridge.writeUserData)
+          ? DataExportStatus.saved
+          : DataExportStatus.idle;
+    } catch (_) {
+      status = DataExportStatus.failed;
+    }
+    dispatch(_LibraryDataExportFinished(status));
   }
 
   void dispatch(LibraryMessage message) {
@@ -710,6 +726,15 @@ class LibraryController implements Listenable {
         if (changed == settings) return;
         _emit(_model.copyWith(settings: changed));
         _saveSettings();
+      case LibraryDataExportRequested():
+        if (_bridge case final ApplicationBridge bridge
+            when _saveData != null &&
+                _model.dataExport != DataExportStatus.saving) {
+          _emit(_model.copyWith(dataExport: DataExportStatus.saving));
+          unawaited(_exportData(bridge));
+        }
+      case _LibraryDataExportFinished(:final status):
+        _emit(_model.copyWith(dataExport: status));
       case LibrarySettingsSaveRetried():
         // Retry the settings already in place, without leaving the page or
         // the reader where the change was made.

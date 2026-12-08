@@ -97,6 +97,7 @@ final class Store {
       await Isolate.spawn(
         _workerMain,
         _Startup(startup.sendPort, responses.sendPort, path, migrations),
+        onError: responses.sendPort,
         onExit: exit.sendPort,
         debugName: 'shosai-store',
         errorsAreFatal: true,
@@ -160,6 +161,8 @@ final class Store {
 final class _StoreClient {
   _StoreClient(this._responses, this._exit, this._onDone) {
     _responses.listen((message) {
+      // This handles only typed responses, not the VM's raw error lists.
+      // An uncaught worker failure is accounted for by the exit listener.
       switch (message) {
         case _Result(:final id, :final value):
           _pending.remove(id)?.complete(value);

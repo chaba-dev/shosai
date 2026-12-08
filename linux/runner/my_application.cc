@@ -90,9 +90,8 @@ static gboolean my_application_local_command_line(GApplication* application,
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
 
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
+  if (!g_application_register(application, nullptr, nullptr)) {
+    g_warning("[shosai.app] event=applicationRegistrationFailed");
     *exit_status = 1;
     return TRUE;
   }
@@ -105,7 +104,8 @@ static gboolean my_application_local_command_line(GApplication* application,
   for (const char* root : storage_roots) {
     g_autofree char* path = g_build_filename(root, APPLICATION_ID, nullptr);
     if (g_mkdir_with_parents(path, 0700) != 0) {
-      g_warning("Could not create %s: %s", path, g_strerror(errno));
+      g_warning("[shosai.app] event=storageDirectoryCreationFailed errno=%d",
+                errno);
       *exit_status = 1;
       return TRUE;
     }

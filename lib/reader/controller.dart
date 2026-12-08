@@ -4,16 +4,11 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart'
-    show
-        ChangeNotifier,
-        FlutterError,
-        FlutterErrorDetails,
-        Listenable,
-        VoidCallback,
-        listEquals;
+    show ChangeNotifier, Listenable, VoidCallback, listEquals;
 import 'package:shosai_epub/shosai_epub.dart';
 import 'package:shosai_flutter/app_theme.dart'
     show shosaiJapaneseInterfaceFontFamily, shosaiInterfaceFontForText;
+import 'package:shosai_flutter/core/app_diagnostics.dart';
 import 'package:shosai_flutter/core/reader_text.dart';
 import 'package:shosai_flutter/core/document_access.dart';
 import 'package:shosai_flutter/core/records.dart';
@@ -4163,15 +4158,9 @@ final class ReaderController implements Listenable {
     if (_closing) return;
     try {
       await _navigationAdapter();
-    } catch (error, stackTrace) {
+    } catch (_) {
       if (!_closing) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stackTrace,
-            library: 'shosai_flutter',
-          ),
-        );
+        reportAppDiagnostic(AppDiagnostic.readerNavigationFailed);
       }
     }
   }
@@ -7826,15 +7815,9 @@ final class ReaderController implements Listenable {
       for (final listener in _listeners.toList(growable: false)) {
         try {
           listener();
-        } catch (error, stackTrace) {
+        } catch (_) {
           scheduleMicrotask(
-            () => FlutterError.reportError(
-              FlutterErrorDetails(
-                exception: error,
-                stack: stackTrace,
-                library: 'shosai_flutter',
-              ),
-            ),
+            () => reportAppDiagnostic(AppDiagnostic.readerListenerFailed),
           );
         }
       }
@@ -8015,15 +7998,9 @@ final class ReaderController implements Listenable {
   Future<void> _announceSelection(String description) async {
     try {
       await _selectionAnnouncer!(description);
-    } catch (error, stackTrace) {
+    } catch (_) {
       if (!_closing) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stackTrace,
-            library: 'shosai_flutter',
-          ),
-        );
+        reportAppDiagnostic(AppDiagnostic.readerSelectionAnnouncementFailed);
       }
     }
   }
@@ -8136,14 +8113,10 @@ final class ReaderController implements Listenable {
     _activeNoteEditorToken = null;
     try {
       _noteEditorCanceller();
-    } catch (error, stackTrace) {
+    } catch (_) {
       scheduleMicrotask(
-        () => FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stackTrace,
-            library: 'shosai_flutter',
-          ),
+        () => reportAppDiagnostic(
+          AppDiagnostic.readerNoteEditorCancellationFailed,
         ),
       );
     }
@@ -8155,14 +8128,10 @@ final class ReaderController implements Listenable {
     _associationPickerRevision = null;
     try {
       _annotationAssociationPickerCanceller();
-    } catch (error, stackTrace) {
+    } catch (_) {
       scheduleMicrotask(
-        () => FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stackTrace,
-            library: 'shosai_flutter',
-          ),
+        () => reportAppDiagnostic(
+          AppDiagnostic.readerAssociationPickerCancellationFailed,
         ),
       );
     }
