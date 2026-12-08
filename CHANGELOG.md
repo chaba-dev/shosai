@@ -142,6 +142,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Add books to a collection from the library (#506)
 - *(library)* Reject one source's series assertion (#514)
 - *(library)* Set a book's position in a series (#515)
+- *(settings)* Export user data (#512)
 
 ### 🐛 Bug Fixes
 
@@ -266,6 +267,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Use the resources host by default (#508)
 - *(library)* Keep sorting available on empty collection pages (#507)
 - *(library)* Enforce portable book filename rules (#510)
+- *(privacy)* Redact application failure diagnostics (#509)
 
 ### 🚜 Refactor
 
