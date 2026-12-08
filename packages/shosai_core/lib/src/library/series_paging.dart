@@ -51,6 +51,11 @@ final class SeriesSummary {
   final List<String> parts;
 }
 
+/// How a position the reader sets is ordered (RFD 24): decimal, as calibre
+/// and ComicInfo number (1.5 before 2), or by components, as EPUB 3 does
+/// (1.2 before 1.10).
+enum SeriesPositionOrder { decimal, component }
+
 /// Where a series assertion comes from (RFD 24); a rejection names it.
 enum SeriesSource { comicinfo, epub3, calibre, catalog }
 
@@ -725,6 +730,93 @@ extension SeriesCorrections on LibraryEditions {
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
 
+  /// Set the position of [files], from [seriesFiles], in [seriesId] (RFD
+  /// 24), read with [order]: it stands over what their metadata gives,
+  /// through rescans and rebuilds, until [clearSeriesPosition]. It replaces
+  /// every position the reader set that shows for those files there, and is
+  /// recorded on each part of the series a file is a member of. Refused as
+  /// invalid when [position] does not parse under [order], and with a
+  /// conflict when a file is no longer in the series. [sourceLocations] are
+  /// the shelf's, as [LibraryEditions.page] takes them, so files changed
+  /// since it was shown count.
+  Future<void> setSeriesPosition(
+    String seriesId,
+    List<String> files,
+    String position,
+    SeriesPositionOrder order, {
+    List<String> sourceLocations = const [],
+  }) {
+    final raw = position.trim();
+    final key = switch (order) {
+      SeriesPositionOrder.decimal => _decimalKey(raw),
+      SeriesPositionOrder.component => _componentKey(raw),
+    };
+    if (raw.isEmpty || raw.length > 32 || key == null) {
+      throw const CoreException.invalidRequest('Invalid series position.');
+    }
+    final kind = _positionKind(
+      raw,
+      key,
+      components: order == SeriesPositionOrder.component,
+    )!;
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _liveSeries(db, seriesId);
+      final decided = _nextDecision(db);
+      final memberships = db.prepare('''SELECT m.part_id, min(m.identity)
+        FROM series_file_evidence f JOIN series_file_members m
+          ON m.edition_id = f.edition_id AND m.file_key = f.file_key
+        WHERE (f.file_key = ?1 OR f.hash_key = ?1) AND m.series_id = ?2
+        GROUP BY m.part_id''');
+      try {
+        final found = [
+          for (final file in _currentFiles(db, files))
+            (file, memberships.select([file, series])),
+        ];
+        if (found.any((f) => f.$2.isEmpty)) {
+          throw const CoreException.conflict(seriesChangedMessage);
+        }
+        for (final (file, parts) in found) {
+          _setPosition(
+            db,
+            series,
+            file,
+            {
+              for (final row in parts)
+                row.columnAt(0) as String: row.columnAt(1) as String?,
+            },
+            [raw, order.name, key, kind, decided],
+          );
+        }
+      } finally {
+        memberships.close();
+      }
+      db.execute('UPDATE edition_page_state SET generation = generation + 1');
+    });
+  }
+
+  /// Clear the positions the reader set that show for [files] in
+  /// [seriesId], and nothing else: their metadata places them there again.
+  /// [sourceLocations] are as [setSeriesPosition] takes them.
+  Future<void> clearSeriesPosition(
+    String seriesId,
+    List<String> files, {
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _liveSeries(db, seriesId);
+      for (final file in _currentFiles(db, files)) {
+        _clearPositions(db, series, file);
+      }
+      db.execute('UPDATE edition_page_state SET generation = generation + 1');
+    });
+  }
+
   /// Undo the move of [seriesId] onto RFD 24's reading of Volume: every part
   /// of it holds the identities it held before, and each book goes where its
   /// assertions name now. The parts gain no identity afterwards. Changes no
@@ -1274,7 +1366,9 @@ const _keepLater = '''ON CONFLICT DO UPDATE SET removed = excluded.removed,
 
 int _nextDecision(Database db) =>
     (db
-                .select('SELECT max(decided) FROM series_file_corrections')
+                .select('''SELECT max(decided) FROM (
+                  SELECT decided FROM series_file_corrections
+                  ${_keepsPositions(db) ? 'UNION ALL SELECT decided FROM series_positions' : ''})''')
                 .single
                 .columnAt(0)
             as int? ??
@@ -1407,8 +1501,95 @@ void _forgetIfEmpty(Database db, String series) {
       series,
     ]);
     db.execute('DELETE FROM series_given_names WHERE series_id = ?', [series]);
+    db.execute('DELETE FROM series_positions WHERE series_id = ?', [series]);
   }
 }
+
+/// The series a position the reader set in [p]'s series shows in now, its
+/// merges and joins followed.
+String _positionSeries(String p) =>
+    '''coalesce(
+    (SELECT j.series_id FROM series_parts j WHERE j.part_id = coalesce(
+      (SELECT target FROM series_aliases WHERE identity = $p.series_id),
+      $p.series_id)),
+    (SELECT target FROM series_aliases WHERE identity = $p.series_id),
+    $p.series_id)''';
+
+/// The positions the reader set that apply to each series member, one row
+/// each: those set in the series it shows in, merges and joins followed;
+/// else, while there are none, those set under the identity of the
+/// counting assertion that makes it a member, as that assertion reads
+/// Volume now or did. A book the reader placed has no such assertion.
+/// Needs series_file_members.
+final _positionsApplying =
+    '''SELECT DISTINCT p.rowid AS row, m.series_id,
+    m.edition_id, m.file_key, e.hash_key, p.position, p.position_key,
+    p.position_kind, p.series_id AS owner, p.identity,
+    ${_positionSeries('p')} = m.series_id AS direct
+  FROM series_file_members m
+  JOIN series_file_evidence e ON e.edition_id = m.edition_id
+    AND e.file_key = m.file_key
+  JOIN series_positions p ON p.file_key IN (m.file_key, e.hash_key)
+  WHERE ${_positionSeries('p')} = m.series_id
+    OR (m.identity IS NOT NULL AND p.identity IS NOT NULL
+      AND EXISTS (SELECT 1 FROM series_file_assertions s
+        WHERE s.edition_id = m.edition_id AND s.file_key = m.file_key
+          AND s.identity = m.identity AND ${_notRejected('s', 's.source')}
+          AND p.identity IN (s.identity, s.run_identity, s.volume_identity))
+      AND NOT EXISTS (SELECT 1 FROM series_positions o
+        WHERE o.file_key IN (m.file_key, e.hash_key)
+          AND ${_positionSeries('o')} = m.series_id))''';
+
+/// Set [file]'s position in [series]: it replaces the positions set in that
+/// series, on every part they were set in, and is recorded on each of
+/// [parts], with the identity each gives. A position set in another series
+/// that shows there only while none was set there stays with that series.
+void _setPosition(
+  Database db,
+  String series,
+  String file,
+  Map<String, String?> parts,
+  List<Object?> value,
+) {
+  final owners = <String, String?>{
+    for (final row in db.select(
+      '''SELECT owner, identity FROM ($_positionsApplying)
+      WHERE direct AND series_id = ?1 AND ?2 IN (file_key, hash_key)''',
+      [series, file],
+    ))
+      row.columnAt(0) as String: row.columnAt(1) as String?,
+    ...parts,
+  };
+  db.execute(
+    '''DELETE FROM series_positions WHERE rowid IN (
+      SELECT row FROM ($_positionsApplying)
+      WHERE direct AND series_id = ?1 AND ?2 IN (file_key, hash_key))''',
+    [series, file],
+  );
+  final record = db.prepare(
+    'INSERT INTO series_positions VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  try {
+    for (final MapEntry(key: owner, value: identity) in owners.entries) {
+      record.execute([file, owner, identity, ...value]);
+    }
+  } finally {
+    record.close();
+  }
+}
+
+/// Delete the positions the reader set that show for [file] in [series].
+void _clearPositions(Database db, String series, String file) => db.execute(
+  '''DELETE FROM series_positions WHERE rowid IN (
+    SELECT row FROM ($_positionsApplying)
+    WHERE series_id = ?1 AND ?2 IN (file_key, hash_key))''',
+  [series, file],
+);
+
+/// Stores opened at schemas before 37 keep no positions the reader set.
+bool _keepsPositions(Database db) => db
+    .select("SELECT 1 FROM sqlite_schema WHERE name = 'series_positions'")
+    .isNotEmpty;
 
 /// Stores opened at schemas before 36 keep no rejections.
 bool _keepsRejections(Database db) => db
@@ -1439,7 +1620,8 @@ void seriesListingScanned(Database db, String locationId) {
     for (final row in db.select(
       '''SELECT file_key FROM series_file_corrections
       WHERE file_key GLOB 'source:*'
-      ${_keepsRejections(db) ? "UNION SELECT file_key FROM series_rejections WHERE file_key GLOB 'source:*'" : ''}''',
+      ${_keepsRejections(db) ? "UNION SELECT file_key FROM series_rejections WHERE file_key GLOB 'source:*'" : ''}
+      ${_keepsPositions(db) ? "UNION SELECT file_key FROM series_positions WHERE file_key GLOB 'source:*'" : ''}''',
     ))
       row.columnAt(0) as String,
   ];
@@ -1484,6 +1666,7 @@ void adoptSeriesDigest(
       .select(
         '''SELECT 1 FROM series_file_corrections WHERE file_key = ?1
     ${_keepsRejections(db) ? 'UNION ALL SELECT 1 FROM series_rejections WHERE file_key = ?1' : ''}
+    ${_keepsPositions(db) ? 'UNION ALL SELECT 1 FROM series_positions WHERE file_key = ?1' : ''}
     LIMIT 1''',
         [key],
       )
@@ -1519,6 +1702,27 @@ void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
       [sourceKey, key],
     );
     db.execute('DELETE FROM series_rejections WHERE file_key = ?', [sourceKey]);
+  }
+  if (_keepsPositions(db)) {
+    // Of the two keys' positions in one series, those of the later decision
+    // stand, all of them.
+    db.execute(
+      '''WITH latest AS (SELECT series_id, file_key, max(decided) AS decided
+        FROM series_positions WHERE file_key IN (?1, ?2)
+        GROUP BY series_id, file_key)
+      DELETE FROM series_positions WHERE (series_id, file_key) IN (
+        SELECT a.series_id, a.file_key FROM latest a JOIN latest b
+          ON b.series_id = a.series_id AND b.file_key != a.file_key
+        WHERE b.decided > a.decided)''',
+      [sourceKey, key],
+    );
+    db.execute(
+      '''INSERT OR IGNORE INTO series_positions
+      SELECT ?2, series_id, identity, position, kind, position_key,
+        position_kind, decided FROM series_positions WHERE file_key = ?1''',
+      [sourceKey, key],
+    );
+    db.execute('DELETE FROM series_positions WHERE file_key = ?', [sourceKey]);
   }
   final displaced = [
     for (final row in db.select(
@@ -2190,6 +2394,39 @@ void _reconcileSeries(Database db) {
         IN (SELECT part_id FROM series_parts
           WHERE series_id = coalesce(j.series_id, m.series_id)
           UNION SELECT coalesce(j.series_id, m.series_id)));
+
+    -- The positions the reader set stand over what metadata gives (RFD 24),
+    -- each value once; where several differ for one file they all show. A
+    -- position takes the unit the file's metadata gives, a Book position
+    -- where that gives none.
+    CREATE TEMP TABLE IF NOT EXISTS series_position_values (
+        series_id TEXT, edition_id TEXT, file_key TEXT, position TEXT,
+        position_key TEXT, position_kind TEXT, rank INTEGER);
+    DELETE FROM series_position_values;
+    INSERT INTO series_position_values
+    SELECT *, row_number() OVER (PARTITION BY series_id, edition_id, file_key
+        ORDER BY position_key, position)
+    FROM (SELECT DISTINCT series_id, edition_id, file_key, position,
+        position_key, position_kind FROM ($_positionsApplying));
+    UPDATE series_file_members SET position = v.position,
+      position_key = v.position_key, position_kind = v.position_kind,
+      unit = coalesce(unit, 'book'), unit_position = v.position,
+      unit_key = v.position_key
+    FROM series_position_values v
+    WHERE v.series_id = series_file_members.series_id
+      AND v.edition_id = series_file_members.edition_id
+      AND v.file_key = series_file_members.file_key AND v.rank = 1;
+    INSERT INTO series_file_members (series_id, part_id, edition_id, file_key,
+      identity, name, manga, unit, unit_position, unit_key, position,
+      position_key, first_title, last_read, finished, position_kind)
+    SELECT m.series_id, m.part_id, m.edition_id, m.file_key, m.identity,
+      m.name, m.manga, m.unit, v.position, v.position_key, v.position,
+      v.position_key, m.first_title, m.last_read, m.finished, v.position_kind
+    FROM series_position_values v JOIN series_file_members m
+      ON m.rowid = (SELECT min(x.rowid) FROM series_file_members x
+        WHERE x.series_id = v.series_id AND x.edition_id = v.edition_id
+          AND x.file_key = v.file_key)
+    WHERE v.rank > 1;
 
     INSERT INTO series_chapters
     WITH common_series AS (

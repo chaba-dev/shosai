@@ -1157,6 +1157,31 @@ DROP INDEX series_file_assertions_identity;
 CREATE INDEX series_file_assertions_identity_name
     ON series_file_assertions(identity, name);
 '''),
+  Migration(37, 'series positions the reader sets', '''
+-- Positions the reader set for a book in a series (RFD 24), kept across
+-- rescans and rebuilds. file_key names the content as
+-- series_file_corrections does. series_id is the series, or the part of a
+-- joined series, the book was a member of when the position was set: it
+-- applies wherever that series shows now, its merges followed, and where
+-- several apply to one book they all show until the reader sets one.
+-- identity is the series identity of the assertion that put the book in
+-- the series, NULL for a book the reader placed: while no position applies
+-- through its series, it follows that assertion to the series it names.
+-- kind is the ordering the reader chose; position_key and position_kind are
+-- its parsed sort key and kind, as an assertion's are. decided orders it
+-- with the reader's other series decisions.
+CREATE TABLE series_positions (
+    file_key      TEXT NOT NULL,
+    series_id     TEXT NOT NULL,
+    identity      TEXT,
+    position      TEXT NOT NULL CHECK (length(position) BETWEEN 1 AND 32),
+    kind          TEXT NOT NULL CHECK (kind IN ('decimal', 'component')),
+    position_key  TEXT NOT NULL,
+    position_kind TEXT NOT NULL,
+    decided       INTEGER NOT NULL,
+    PRIMARY KEY (file_key, series_id, decided)
+) STRICT;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.
