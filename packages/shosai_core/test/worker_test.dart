@@ -107,6 +107,15 @@ void main() {
     );
   });
 
+  test('an uncaught worker error does not reach VM stderr', () async {
+    final result = await Process.run(Platform.resolvedExecutable, [
+      'test/support/uncaught_worker_error.dart',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect(result.stdout, contains('Worker exit reported to caller'));
+    expect(result.stderr, isEmpty);
+  });
+
   test('cancelling kills a worker that never yields', () async {
     final cancellation = CancellationToken();
     final running = runCancellable<int>(() {
