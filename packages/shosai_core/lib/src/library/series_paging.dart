@@ -97,6 +97,140 @@ final class SeriesAssertion {
   final String? _volumeIdentity;
 }
 
+/// A book card's series line outside its series page (RFD 24): the series
+/// the book folds into, the one with the most books, then by name and id,
+/// and the book's position in it. [position] is null where the position is
+/// unknown, not a number, or conflicting; the line then names the series
+/// alone. [unit] labels it in a manga series, and is null in every other
+/// series, whose positions are _Book N_.
+final class SeriesLine {
+  const SeriesLine(this.series, {this.position, this.unit});
+
+  /// The series the line opens. Its flags are not read here; the series
+  /// page reads them again as it opens.
+  final SeriesSummary series;
+  final String? position;
+  final SeriesUnit? unit;
+}
+
+/// The [SeriesLine] of each of [editionIds] in a series, read as
+/// [SeriesCorrections.seriesOf] picks the series: by size across the whole
+/// library, then name and id. A book whose series [hideAdult] hides has no
+/// line; it does not move to another series. [memberFiles] names, for a
+/// card that shows only some of its edition's files, as a collection's card
+/// does, the files it shows: its line is read from those files alone. None
+/// on a store opened at a schema older than the series it reads.
+Map<String, SeriesLine> _seriesLines(
+  Database db,
+  List<String> editionIds, {
+  Map<String, Set<String>> memberFiles = const {},
+  bool hideAdult = false,
+}) {
+  if (editionIds.isEmpty || !_keepsEpubAssertions(db)) return const {};
+  _reconcileSeries(db);
+  final hidden = hideAdult
+      ? '''series_id IN (SELECT series_id FROM series_chapters
+          WHERE edition_id IN ($_adultEditionIds))'''
+      : '0';
+  // A card that shows all its edition's files reads the edition's place.
+  final fileCounts = <String, int>{
+    for (final row in db.select(
+      '''SELECT edition_id, count(*) FROM series_file_evidence
+      WHERE edition_id IN (SELECT value FROM json_each(?)) GROUP BY 1''',
+      [jsonEncode(memberFiles.keys.toList())],
+    ))
+      row.columnAt(0) as String: row.columnAt(1) as int,
+  };
+  final partial = {
+    for (final MapEntry(key: id, value: files) in memberFiles.entries)
+      if (files.length < (fileCounts[id] ?? 0)) id: files,
+  };
+  final whole = [
+    for (final id in editionIds)
+      if (!partial.containsKey(id)) id,
+  ];
+  // A partial card is placed by the rows of its shown files alone, in the
+  // series as the whole library classifies them.
+  const shown = '''(SELECT x.* FROM series_file_members x
+    JOIN json_each(?1) p ON x.edition_id = json_extract(p.value, '\$[0]')
+      AND x.file_key = json_extract(p.value, '\$[1]'))''';
+  const mangaSeries = '''(SELECT max(s.manga) FROM series_file_members s
+    WHERE s.series_id = chapters.series_id)''';
+  final rows = [
+    if (whole.isNotEmpty)
+      ...db.select(
+        '''WITH page AS (SELECT value AS id FROM json_each(?1)),
+        mine AS (SELECT DISTINCT series_id FROM series_chapters
+          WHERE edition_id IN (SELECT id FROM page)),
+        counts AS (SELECT series_id, count(*) AS members,
+            sum(finished) AS finished
+          FROM series_chapters WHERE series_id IN (SELECT series_id FROM mine)
+          GROUP BY series_id),
+        names AS (SELECT * FROM ($_seriesNames)
+          WHERE id IN (SELECT series_id FROM mine)),
+        ranked AS (SELECT c.edition_id, c.series_id, n.name, k.members,
+            k.finished, c.position, c.unit,
+            c.parsed_position_key IS NOT NULL
+              AND coalesce(c.unit, '') != 'other' AS numbered,
+            row_number() OVER (PARTITION BY c.edition_id
+              ORDER BY k.members DESC, n.name, n.id) AS rank
+          FROM series_chapters c JOIN counts k USING (series_id)
+          JOIN names n ON n.id = c.series_id
+          WHERE c.edition_id IN (SELECT id FROM page))
+        SELECT *, $hidden AS hidden FROM ranked WHERE rank = 1''',
+        [jsonEncode(whole)],
+      ),
+    if (partial.isNotEmpty)
+      ...db.select(
+        '''WITH ranked AS (SELECT c.edition_id, c.series_id, n.name,
+            k.members, k.finished, c.position, c.unit,
+            c.parsed_position_key IS NOT NULL
+              AND coalesce(c.unit, '') != 'other' AS numbered,
+            row_number() OVER (PARTITION BY c.edition_id
+              ORDER BY k.members DESC, n.name, n.id) AS rank
+          FROM (${_chapterSelect(shown, mangaSeries)}) c
+          JOIN (SELECT series_id, count(*) AS members,
+              sum(finished) AS finished FROM series_chapters
+            WHERE series_id IN (SELECT series_id FROM $shown m)
+            GROUP BY series_id) k USING (series_id)
+          JOIN (SELECT * FROM ($_seriesNames)
+            WHERE id IN (SELECT series_id FROM $shown m)) n
+            ON n.id = c.series_id)
+        SELECT *, $hidden AS hidden FROM ranked WHERE rank = 1''',
+        [
+          jsonEncode([
+            for (final MapEntry(key: id, value: files) in partial.entries)
+              for (final file in files) [id, file],
+          ]),
+        ],
+      ),
+  ];
+  return {
+    for (final row in rows)
+      if (row['hidden'] != 1)
+        row['edition_id'] as String: () {
+          final numbered = row['numbered'] == 1;
+          final members = row['members'] as int;
+          return SeriesLine(
+            SeriesSummary(
+              row['series_id'] as String,
+              row['name'] as String,
+              members,
+              members,
+              row['finished'] as int,
+            ),
+            position: numbered ? row['position'] as String? : null,
+            unit: numbered
+                ? switch (row['unit']) {
+                    final String unit => SeriesUnit.values.byName(unit),
+                    _ => null,
+                  }
+                : null,
+          );
+        }(),
+  };
+}
+
 String? _seriesText(String value) {
   try {
     return caseFold(normalizeQuoteV1(value));
@@ -2322,6 +2456,86 @@ void _joinMovedSeries(Database db) {
   }
 }
 
+/// Each card's place in each series it stands in (RFD 24), as series_chapters
+/// keeps it, worked out from [members], series_file_members rows or a
+/// selection of them. [seriesManga] says, for a `chapters` row, whether its
+/// series is a manga series.
+String _chapterSelect(String members, String seriesManga) =>
+    '''
+    WITH common_series AS (
+      -- Extra memberships on one file do not make an edition disagree: at
+      -- least one series must be shared by every file that has memberships.
+      SELECT edition_id, series_id FROM $members m
+      GROUP BY edition_id, series_id HAVING count(DISTINCT file_key) = (
+        SELECT count(DISTINCT file_key) FROM $members f
+        WHERE f.edition_id = m.edition_id)
+    ), members AS (
+      SELECT *, NOT EXISTS (SELECT 1 FROM common_series c
+        WHERE c.edition_id = m.edition_id) AS disagree
+      FROM $members m
+    ), unit_conflicts AS (
+      -- A Book position cannot be hidden by volume/chapter precedence. Any
+      -- differing unit/value pair beside it makes this card unresolved.
+      SELECT series_id, edition_id, max(unit = 'book') AND count(DISTINCT
+        json_array(unit, coalesce(unit_key, unit_position)))
+        FILTER (WHERE unit_position IS NOT NULL) > 1 AS book_conflict
+      FROM members GROUP BY series_id, edition_id
+    ), ranked_units AS (
+      -- A card stands with the Volumes when any of its member files is a
+      -- volume, else with the Chapters; only that unit's values place it.
+      SELECT *, CASE WHEN disagree OR book_conflict THEN NULL
+        WHEN max(unit = 'volume') OVER card THEN 'volume'
+        WHEN max(unit = 'chapter') OVER card THEN 'chapter'
+        WHEN max(unit = 'book') OVER card THEN 'book' END AS card_unit
+      FROM members JOIN unit_conflicts USING (series_id, edition_id)
+      WINDOW card AS (PARTITION BY series_id, edition_id)
+    ), chapters AS (SELECT series_id, edition_id,
+           CASE WHEN count(DISTINCT position_key) <= 1 AND
+                     count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
+                THEN min(position) ELSE group_concat(DISTINCT position) END AS position,
+           CASE WHEN count(DISTINCT position_key) = 1 AND
+                     count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
+                     AND NOT max(disagree)
+                THEN min(position_key) END AS sort_position,
+           min(first_title) AS title, min(file_key) AS content_key,
+           max(last_read) AS last_read, max(finished) AS finished,
+           max(position_kind = 'component') AS components,
+           max(position_kind = 'decimal') AS decimals,
+           max(manga) AS manga, min(card_unit) AS unit,
+           CASE WHEN max(disagree OR book_conflict) THEN group_concat(DISTINCT unit_position)
+                WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) <= 1 AND
+                     count(DISTINCT unit_position) FILTER (
+                       WHERE unit = card_unit AND unit_key IS NULL) = 0
+                THEN min(unit_position) FILTER (WHERE unit = card_unit)
+                ELSE group_concat(DISTINCT unit_position) FILTER (WHERE unit = card_unit)
+           END AS unit_position,
+           CASE WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) = 1 AND
+                     count(DISTINCT unit_position) FILTER (
+                       WHERE unit = card_unit AND unit_key IS NULL) = 0
+                THEN min(unit_key) FILTER (WHERE unit = card_unit) END AS unit_key
+    FROM ranked_units GROUP BY 1, 2)
+    -- A series is a manga series when any of its files says Manga yes; there
+    -- each card stands on the shelf of its unit (RFD 24).
+    SELECT series_id, edition_id,
+      CASE WHEN series_manga THEN unit_position ELSE position END AS position,
+      CASE WHEN mixed_order THEN NULL
+        WHEN series_manga THEN unit_key ELSE sort_position END AS position_key,
+      CASE WHEN series_manga THEN unit_key ELSE sort_position END IS NULL
+        AS missing_position,
+      title, content_key, last_read, finished,
+      CASE WHEN series_manga THEN coalesce(unit, 'other') END AS unit,
+      CASE WHEN NOT series_manga THEN 0 WHEN unit = 'volume' THEN 0
+        WHEN unit = 'chapter' THEN 1 WHEN unit = 'book' THEN 2 ELSE 3 END
+        AS unit_rank,
+      coalesce(mixed_order, 0) AS order_unresolved,
+      CASE WHEN series_manga THEN unit_key ELSE sort_position END
+        AS parsed_position_key
+    FROM (SELECT *, max(components) OVER ordering AND max(decimals) OVER ordering
+        AS mixed_order FROM (
+        SELECT *, $seriesManga AS series_manga
+        FROM chapters)
+      WINDOW ordering AS (PARTITION BY series_id, CASE WHEN series_manga THEN unit END))''';
+
 // Rebuild only the derived series projection after edition membership changes.
 // No edition payload is decoded and no chapter list leaves the Store worker.
 void _reconcileSeries(Database db) {
@@ -2428,77 +2642,7 @@ void _reconcileSeries(Database db) {
           AND x.file_key = v.file_key)
     WHERE v.rank > 1;
 
-    INSERT INTO series_chapters
-    WITH common_series AS (
-      -- Extra memberships on one file do not make an edition disagree: at
-      -- least one series must be shared by every file that has memberships.
-      SELECT edition_id, series_id FROM series_file_members m
-      GROUP BY edition_id, series_id HAVING count(DISTINCT file_key) = (
-        SELECT count(DISTINCT file_key) FROM series_file_members f
-        WHERE f.edition_id = m.edition_id)
-    ), members AS (
-      SELECT *, NOT EXISTS (SELECT 1 FROM common_series c
-        WHERE c.edition_id = m.edition_id) AS disagree
-      FROM series_file_members m
-    ), unit_conflicts AS (
-      -- A Book position cannot be hidden by volume/chapter precedence. Any
-      -- differing unit/value pair beside it makes this card unresolved.
-      SELECT series_id, edition_id, max(unit = 'book') AND count(DISTINCT
-        json_array(unit, coalesce(unit_key, unit_position)))
-        FILTER (WHERE unit_position IS NOT NULL) > 1 AS book_conflict
-      FROM members GROUP BY series_id, edition_id
-    ), ranked_units AS (
-      -- A card stands with the Volumes when any of its member files is a
-      -- volume, else with the Chapters; only that unit's values place it.
-      SELECT *, CASE WHEN disagree OR book_conflict THEN NULL
-        WHEN max(unit = 'volume') OVER card THEN 'volume'
-        WHEN max(unit = 'chapter') OVER card THEN 'chapter'
-        WHEN max(unit = 'book') OVER card THEN 'book' END AS card_unit
-      FROM members JOIN unit_conflicts USING (series_id, edition_id)
-      WINDOW card AS (PARTITION BY series_id, edition_id)
-    ), chapters AS (SELECT series_id, edition_id,
-           CASE WHEN count(DISTINCT position_key) <= 1 AND
-                     count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
-                THEN min(position) ELSE group_concat(DISTINCT position) END AS position,
-           CASE WHEN count(DISTINCT position_key) = 1 AND
-                     count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
-                     AND NOT max(disagree)
-                THEN min(position_key) END AS sort_position,
-           min(first_title) AS title, min(file_key) AS content_key,
-           max(last_read) AS last_read, max(finished) AS finished,
-           max(position_kind = 'component') AS components,
-           max(position_kind = 'decimal') AS decimals,
-           max(manga) AS manga, min(card_unit) AS unit,
-           CASE WHEN max(disagree OR book_conflict) THEN group_concat(DISTINCT unit_position)
-                WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) <= 1 AND
-                     count(DISTINCT unit_position) FILTER (
-                       WHERE unit = card_unit AND unit_key IS NULL) = 0
-                THEN min(unit_position) FILTER (WHERE unit = card_unit)
-                ELSE group_concat(DISTINCT unit_position) FILTER (WHERE unit = card_unit)
-           END AS unit_position,
-           CASE WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) = 1 AND
-                     count(DISTINCT unit_position) FILTER (
-                       WHERE unit = card_unit AND unit_key IS NULL) = 0
-                THEN min(unit_key) FILTER (WHERE unit = card_unit) END AS unit_key
-    FROM ranked_units GROUP BY 1, 2)
-    -- A series is a manga series when any of its files says Manga yes; there
-    -- each card stands on the shelf of its unit (RFD 24).
-    SELECT series_id, edition_id,
-      CASE WHEN series_manga THEN unit_position ELSE position END,
-      CASE WHEN mixed_order THEN NULL
-        WHEN series_manga THEN unit_key ELSE sort_position END,
-      CASE WHEN series_manga THEN unit_key ELSE sort_position END IS NULL,
-      title, content_key, last_read, finished,
-      CASE WHEN series_manga THEN coalesce(unit, 'other') END,
-      CASE WHEN NOT series_manga THEN 0 WHEN unit = 'volume' THEN 0
-        WHEN unit = 'chapter' THEN 1 WHEN unit = 'book' THEN 2 ELSE 3 END,
-      coalesce(mixed_order, 0),
-      CASE WHEN series_manga THEN unit_key ELSE sort_position END
-    FROM (SELECT *, max(components) OVER ordering AND max(decimals) OVER ordering
-        AS mixed_order FROM (
-        SELECT *, max(manga) OVER (PARTITION BY series_id) AS series_manga
-        FROM chapters)
-      WINDOW ordering AS (PARTITION BY series_id, CASE WHEN series_manga THEN unit END));
+    INSERT INTO series_chapters ${_chapterSelect('series_file_members', 'max(manga) OVER (PARTITION BY series_id)')};
     -- A series that moved shows the spelling most of its member files give
     -- for the identities it gained, then the first in code point order. Each
     -- file counts once for each spelling its own assertion gives.

@@ -188,6 +188,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesUseSourceMetadata => 'ファイルのメタデータに戻す';
 
   @override
+  String librarySeriesLine(String series, String position) {
+    return '$series・$position';
+  }
+
+  @override
   String librarySeriesPosition(String number) {
     return '$number冊目';
   }

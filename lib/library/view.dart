@@ -20,6 +20,7 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,
+        SeriesLine,
         SeriesGaps,
         seriesNameLimit,
         EditionFile,

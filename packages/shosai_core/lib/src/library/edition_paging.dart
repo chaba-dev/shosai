@@ -290,8 +290,16 @@ EditionPage _indexedPage(
       units[edition.id] = SeriesUnit.values.byName(unit);
     }
   }
+  // A book listed outside its series page names its series under its title.
+  final lines = seriesId != null
+      ? const <String, SeriesLine>{}
+      : _seriesLines(db, [
+          for (final edition in editions)
+            if (!summaries.containsKey(edition.id)) edition.id,
+        ], hideAdult: hideAdult);
   return EditionPage(
     List.unmodifiable(editions),
+    seriesLines: Map.unmodifiable(lines),
     series: Map.unmodifiable(summaries),
     chapterPositions: Map.unmodifiable(positions),
     chapterUnits: Map.unmodifiable(units),

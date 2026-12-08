@@ -13,6 +13,8 @@ class _EditionCard extends StatelessWidget {
     required this.loadSourceCover,
     this.series,
     this.chapterPosition,
+    this.seriesLine,
+    this.openSeries,
     this.onOpen,
     this.onChoose,
     this.onLongPress,
@@ -33,6 +35,11 @@ class _EditionCard extends StatelessWidget {
 
   /// The card's position label in the open series, such as _Volume 3_.
   final String? chapterPosition;
+
+  /// The series the book folds into, named under its title outside its
+  /// series page (RFD 24); [openSeries] opens it, null while choosing.
+  final SeriesLine? seriesLine;
+  final ValueChanged<SeriesSummary>? openSeries;
   final VoidCallback? onOpen;
   final VoidCallback? onChoose;
 
@@ -147,6 +154,17 @@ class _EditionCard extends StatelessWidget {
                           .copyWith(color: palette.ink),
                     ),
                   ),
+                  if (shelf.seriesLine)
+                    SizedBox(
+                      height: _cardSeriesLineBox(context),
+                      child: switch (seriesLine) {
+                        final line? => _SeriesLine(
+                          line: line,
+                          onOpen: openSeries,
+                        ),
+                        null => null,
+                      },
+                    ),
                   SizedBox(
                     height: _cardMetadataBox(context, shelf),
                     child: Align(
