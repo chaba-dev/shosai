@@ -797,11 +797,12 @@ final class LibraryEditions {
     String identity,
     String target,
   ) => _store.transaction((db) {
+    _reconcileShown(db);
     final source = _canonicalSeries(db, identity);
     final destination = _canonicalSeries(db, target);
     if (source == destination) return;
     for (final key in [source, destination]) {
-      if (!_seriesExists(db, key)) {
+      if (!_seriesExists(db, key) || _splitAway(db, key)) {
         throw const CoreException.notFound('Series not found.');
       }
     }
@@ -834,6 +835,17 @@ final class LibraryEditions {
     // Positions the reader set there apply through the alias; a series the
     // reader named has none, so its positions move. Both stand where they
     // differ, until the reader sets one.
+    // A split's assignments to it follow it, and so do the placements a
+    // split recorded there, once.
+    db.execute(
+      'UPDATE series_split_members SET series_id = ? WHERE series_id = ?',
+      [destination, source],
+    );
+    db.execute(
+      'UPDATE OR IGNORE series_split_kept SET series_id = ? WHERE series_id = ?',
+      [destination, source],
+    );
+    db.execute('DELETE FROM series_split_kept WHERE series_id = ?', [source]);
     if (_readerNamed(source)) {
       db.execute(
         'UPDATE OR IGNORE series_positions SET series_id = ? WHERE series_id = ?',
@@ -873,6 +885,12 @@ final class LibraryEditions {
   /// an accepted series stay out of it. A series an alias joins stays grouped
   /// without the acceptance, so it is refused rather than reported ungrouped.
   Future<void> ungroupSeries(String identity) => _store.transaction((db) {
+    // A split's series ends with the split.
+    if (db.select('SELECT 1 FROM ($_splitMade) WHERE series_id = ?', [
+      identity,
+    ]).isNotEmpty) {
+      throw const CoreException.conflict(seriesChangedMessage);
+    }
     const unaliased = '''?1 NOT IN (SELECT identity FROM series_aliases)
       AND ?1 NOT IN (SELECT target FROM series_aliases)''';
     final table = _readerNamed(identity)

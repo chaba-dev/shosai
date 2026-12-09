@@ -1182,6 +1182,63 @@ CREATE TABLE series_positions (
     PRIMARY KEY (file_key, series_id, decided)
 ) STRICT;
 '''),
+  Migration(38, 'series splits', '''
+-- Series the reader split (RFD 24). identities are those the series held
+-- when it was split, of every part, gained ones and aliases included: while
+-- the split stands they are protected, so no series gains one, no file
+-- that names one is placed by it, and what the reader recorded on those
+-- series about membership and position is set aside. decided orders the
+-- split with the reader's other series decisions.
+CREATE TABLE series_splits (
+    id         TEXT PRIMARY KEY NOT NULL,
+    series_id  TEXT NOT NULL,
+    identities TEXT NOT NULL,
+    decided    INTEGER NOT NULL
+) STRICT;
+-- Where a split put each file of the series: series_id is the series the
+-- reader assigned it to, merges followed. file_key is the content's key. The
+-- other columns are the unit and position the file showed in the series
+-- that was split, one row for each value of a conflict, and manga whether
+-- that series was a manga series. identity is the series identity of the
+-- assertion that made the file a member, NULL for a book the reader placed,
+-- and sources a JSON array of the sources that asserted it: those
+-- assertions place the file nowhere while the split stands, however Volume
+-- reads later; another source's assertions still count.
+CREATE TABLE series_split_members (
+    split_id      TEXT NOT NULL REFERENCES series_splits(id) ON DELETE CASCADE,
+    file_key      TEXT NOT NULL,
+    series_id     TEXT NOT NULL,
+    identity      TEXT,
+    sources       TEXT,
+    manga         INTEGER NOT NULL,
+    unit          TEXT,
+    unit_position TEXT,
+    unit_key      TEXT,
+    position      TEXT,
+    position_key  TEXT,
+    position_kind TEXT
+) STRICT;
+CREATE INDEX series_split_members_file ON series_split_members(file_key);
+-- The series each split made, as it made them: a split is cleared through
+-- any of them, also after the reader merged one into another series.
+-- The placements a split recorded (RFD 24): where it kept a corrected
+-- series from gaining the identity a file's ComicInfo assertion names now,
+-- the file stays in that series by its assertion's unit and number, and the
+-- assertion puts it nowhere else. file_key is the content's key, identity
+-- the one the assertion names.
+CREATE TABLE series_split_kept (
+    split_id  TEXT NOT NULL REFERENCES series_splits(id) ON DELETE CASCADE,
+    file_key  TEXT NOT NULL,
+    series_id TEXT NOT NULL,
+    identity  TEXT NOT NULL,
+    PRIMARY KEY (file_key, series_id, identity)
+) STRICT;
+CREATE TABLE series_split_results (
+    series_id TEXT PRIMARY KEY NOT NULL,
+    split_id  TEXT NOT NULL REFERENCES series_splits(id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX series_split_members_series ON series_split_members(series_id);
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

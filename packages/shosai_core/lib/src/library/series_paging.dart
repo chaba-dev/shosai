@@ -10,6 +10,7 @@ final class SeriesSummary {
     this.memberCount,
     this.finishedCount, {
     this.accepted = false,
+    this.split = false,
     this.moved = false,
     this.runsMerged = false,
     this.named = false,
@@ -26,6 +27,10 @@ final class SeriesSummary {
   /// The reader grouped this series from a [SeriesCandidate], and only that
   /// decision forms it; [LibraryEditions.ungroupSeries] undoes it.
   final bool accepted;
+
+  /// A split of another series that stands made this series, or put books
+  /// in it; [SeriesCorrections.clearSeriesSplit] clears that split.
+  final bool split;
 
   /// The series moved onto RFD 24's reading of Volume: it gained an identity
   /// its books name now, or became one with a series that did.
@@ -554,7 +559,7 @@ extension SeriesCorrections on LibraryEditions {
       _reconcilePages(db, null, locations);
       _reconcileSeries(db);
       final series = _canonicalSeries(db, seriesId);
-      if (!_seriesExists(db, series)) {
+      if (!_seriesExists(db, series) || _splitAway(db, series)) {
         throw const CoreException.notFound('Series not found.');
       }
       if (_liveSeries(db, series) != series) {
@@ -571,6 +576,7 @@ extension SeriesCorrections on LibraryEditions {
   /// Name a new series and place [files] in it; returns its id.
   Future<String> createSeries(String name, List<String> files) =>
       _store.transaction((db) {
+        _reconcileShown(db);
         final trimmed = name.trim();
         if (trimmed.isEmpty || trimmed.length > seriesNameLimit) {
           throw const CoreException.invalidRequest('Invalid series name.');
@@ -711,7 +717,7 @@ extension SeriesCorrections on LibraryEditions {
   /// with no books is forgotten.
   Future<void> removeFromSeries(String seriesId, List<String> files) =>
       _store.transaction((db) {
-        _reconcileSeries(db);
+        _reconcileShown(db);
         final series = _canonicalSeries(db, seriesId);
         final decided = _nextDecision(db);
         // A removal covers the identities the series holds now, those of
@@ -824,7 +830,7 @@ extension SeriesCorrections on LibraryEditions {
   /// refused with a conflict.
   Future<void> rejectAssertion(SeriesAssertion assertion) =>
       _store.transaction((db) {
-        _reconcileSeries(db);
+        _reconcileShown(db);
         for (final key in _currentFiles(db, [assertion.fileKey])) {
           db.execute(
             '''INSERT INTO series_rejections VALUES (?, ?, ?, ?)
@@ -844,6 +850,7 @@ extension SeriesCorrections on LibraryEditions {
   /// when it is not rejected.
   Future<void> restoreAssertion(SeriesAssertion assertion) =>
       _store.transaction((db) {
+        _reconcileShown(db);
         db.execute(
           // Recorded under the identity the assertion named then, which may
           // be its run or its collected volume now, as it read when listed.
@@ -951,13 +958,211 @@ extension SeriesCorrections on LibraryEditions {
     });
   }
 
+  /// Split [seriesId] into new series (RFD 24): each of [groups] names one,
+  /// with the files, from [seriesFiles], the reader assigned to it. Every
+  /// file of the series is assigned to exactly one. While the split stands
+  /// each file is in its new series with the position it showed in
+  /// [seriesId], and in neither [seriesId] nor a part of it; the identities
+  /// the series held are protected, so no rescan joins what the reader
+  /// split and a file that names one stays unresolved. What the reader
+  /// recorded in [seriesId] about membership and position is set aside, not
+  /// deleted; removals and rejections stay in force. Returns the new series,
+  /// in the order of [groups]. Refused as invalid with fewer than two
+  /// groups, an empty group or name, or a file in two groups, and with a
+  /// conflict when the files are not those the series has now or a file's
+  /// content is not yet known: a split names content, so two copies of one
+  /// book cannot land on both sides. [sourceLocations] are the shelf's, as
+  /// [LibraryEditions.page] takes them, so files changed since it was shown
+  /// count.
+  Future<List<String>> splitSeries(
+    String seriesId,
+    List<({String name, List<String> files})> groups, {
+    List<String> sourceLocations = const [],
+  }) {
+    final names = [for (final group in groups) group.name.trim()];
+    if (groups.length < 2 ||
+        groups.any((g) => g.files.isEmpty) ||
+        names.any((n) => n.isEmpty || n.length > seriesNameLimit)) {
+      throw const CoreException.invalidRequest('Invalid series split.');
+    }
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _canonicalSeries(db, seriesId);
+      if (!_seriesExists(db, series) || _splitAway(db, series)) {
+        throw const CoreException.notFound('Series not found.');
+      }
+      if (_liveSeries(db, series) != series) {
+        throw const CoreException.conflict(seriesChangedMessage);
+      }
+      final assigned = [
+        for (final group in groups) _currentFiles(db, group.files),
+      ];
+      final all = [for (final files in assigned) ...files];
+      if (all.toSet().length != all.length) {
+        throw const CoreException.invalidRequest('Invalid series split.');
+      }
+      if (all.any((key) => !key.startsWith('hash:'))) {
+        throw const CoreException.conflict(seriesChangedMessage);
+      }
+      // What each member file shows now, by either of its keys, read once,
+      // and whether the series is a manga series.
+      final shown = <String, Set<String>>{};
+      final rows = <String, List<List<Object?>>>{};
+      var manga = 0;
+      for (final row in db.select(
+        '''SELECT DISTINCT f.file_key, f.hash_key, m.manga, m.identity,
+          -- Only the sources whose assertions made it a member.
+          (SELECT json_group_array(DISTINCT a.source)
+            FROM series_file_assertions a WHERE a.edition_id = m.edition_id
+              AND a.file_key = m.file_key AND a.identity = m.identity
+              AND ${_assertionCounts('a')} AND ${_splitAllows('a')}),
+          m.unit, m.unit_position, m.unit_key, m.position, m.position_key,
+          m.position_kind
+        FROM series_file_members m JOIN series_file_evidence f
+          ON f.edition_id = m.edition_id AND f.file_key = m.file_key
+        WHERE m.series_id = ?''',
+        [series],
+      )) {
+        final keys = {row.columnAt(0) as String, ?row.columnAt(1) as String?};
+        final value = row.values.sublist(3);
+        if (row.columnAt(2) == 1) manga = 1;
+        for (final key in keys) {
+          (shown[key] ??= {}).addAll(keys);
+          final list = rows[key] ??= [];
+          if (!list.any((v) => _sameValues(v, value))) list.add(value);
+        }
+      }
+      // Every member file is assigned, and every assigned file is one.
+      final covered = {for (final key in all) ...?shown[key]};
+      if (all.any((key) => !shown.containsKey(key)) ||
+          shown.keys.any((key) => !covered.contains(key))) {
+        throw const CoreException.conflict(seriesChangedMessage);
+      }
+      final parts = _partsOf(db, series);
+      final identities = [
+        for (final row in db.select(
+          '''SELECT value FROM json_each(?1)
+          UNION SELECT identity FROM series_aliases
+            WHERE target IN (SELECT value FROM json_each(?1))
+          UNION SELECT identity FROM series_gains
+            WHERE series_id IN (SELECT value FROM json_each(?1))
+          UNION SELECT coalesce(a.target, g.identity) FROM series_gains g
+            LEFT JOIN series_aliases a ON a.identity = g.identity
+            WHERE g.series_id IN (SELECT value FROM json_each(?1))
+          ORDER BY 1''',
+          [
+            jsonEncode({series, ...parts}.toList()),
+          ],
+        ))
+          row.columnAt(0) as String,
+      ];
+      final split = 'split:${newUuid()}';
+      final now = DateTime.now().toUtc().toIso8601String();
+      db.execute('INSERT INTO series_splits VALUES (?, ?, ?, ?)', [
+        split,
+        series,
+        jsonEncode(identities),
+        _nextDecision(db),
+      ]);
+      final record = db.prepare(
+        '''INSERT INTO series_split_members (split_id, file_key, series_id,
+          identity, sources, manga, unit, unit_position, unit_key, position,
+          position_key, position_kind)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+      );
+      try {
+        final made = <String>[];
+        for (final (i, files) in assigned.indexed) {
+          final id = 'manual:${newUuid()}';
+          db.execute(
+            '''INSERT INTO series_names (id, name, search_name, created_at)
+            VALUES (?, ?, ?, ?)''',
+            [id, names[i], _normalized(names[i]), now],
+          );
+          db.execute('INSERT INTO series_split_results VALUES (?, ?)', [
+            id,
+            split,
+          ]);
+          for (final file in files) {
+            for (final value in rows[file]!) {
+              record.execute([
+                split,
+                file,
+                id,
+                value[0],
+                value[1],
+                manga,
+                ...value.skip(2),
+              ]);
+            }
+          }
+          made.add(id);
+        }
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+        return made;
+      } finally {
+        record.close();
+      }
+    });
+  }
+
+  /// Clear the split that made [seriesId], or the one split whose books the
+  /// reader merged into it (RFD 24): its protection and its
+  /// assignments end, what it set aside applies again, and every book goes
+  /// where the corrections that remain put it. A series it made, or one its
+  /// books were merged into, that holds no other book is forgotten. Refused
+  /// with not found when no split that stands made [seriesId].
+  Future<void> clearSeriesSplit(String seriesId) => _store.transaction((db) {
+    // The split that made [seriesId], else the one split whose books are in
+    // it now; several are refused, as is none.
+    var splits = [
+      for (final row in db.select(
+        'SELECT split_id FROM series_split_results WHERE series_id = ?',
+        [seriesId],
+      ))
+        row.columnAt(0) as String,
+    ];
+    if (splits.isEmpty) {
+      splits = [
+        for (final row in db.select(
+          '''SELECT DISTINCT split_id FROM series_split_members
+          WHERE series_id = ?''',
+          [_canonicalSeries(db, seriesId)],
+        ))
+          row.columnAt(0) as String,
+      ];
+    }
+    if (splits.length > 1) {
+      throw const CoreException.conflict(seriesChangedMessage);
+    }
+    if (splits.isEmpty) {
+      throw const CoreException.notFound('Series not found.');
+    }
+    final split = splits.single;
+    final made = [
+      for (final row in db.select(
+        '''SELECT series_id FROM series_split_results WHERE split_id = ?1
+        UNION SELECT series_id FROM series_split_members WHERE split_id = ?1''',
+        [split],
+      ))
+        row.columnAt(0) as String,
+    ];
+    db.execute('DELETE FROM series_splits WHERE id = ?', [split]);
+    for (final id in made) {
+      _forgetIfEmpty(db, id);
+    }
+    db.execute('UPDATE edition_page_state SET generation = generation + 1');
+  });
+
   /// Undo the move of [seriesId] onto RFD 24's reading of Volume: every part
   /// of it holds the identities it held before, and each book goes where its
   /// assertions name now. The parts gain no identity afterwards. Changes no
   /// other correction. A series that did not move but whose runs the reader
   /// treated as one series has that merge undone instead.
   Future<void> useSourceMetadata(String seriesId) => _store.transaction((db) {
-    _reconcileSeries(db);
+    _reconcileShown(db);
     final series = _canonicalSeries(db, seriesId);
     final parts = [
       for (final row in db.select(
@@ -1320,6 +1525,10 @@ List<String> _partsOf(Database db, String series) {
   return parts.isEmpty ? [series] : parts;
 }
 
+bool _sameValues(List<Object?> a, List<Object?> b) =>
+    a.length == b.length &&
+    [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((same) => same);
+
 bool _sameList(List<String> a, List<String> b) =>
     a.length == b.length &&
     [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((same) => same);
@@ -1623,7 +1832,9 @@ void _forgetIfEmpty(Database db, String series) {
       .select(
         '''SELECT 1 FROM series_file_corrections WHERE series_id = ?1
     AND removed = 0 UNION ALL
-    SELECT 1 FROM series_aliases WHERE target = ?1 LIMIT 1''',
+    SELECT 1 FROM series_aliases WHERE target = ?1
+    ${_keepsSplits(db) ? 'UNION ALL SELECT 1 FROM ($_splitMade) WHERE series_id = ?1 UNION ALL SELECT 1 FROM series_split_kept WHERE series_id = ?1' : ''}
+    LIMIT 1''',
         [series],
       )
       .isNotEmpty) {
@@ -1664,7 +1875,10 @@ final _positionsApplying =
   JOIN series_file_evidence e ON e.edition_id = m.edition_id
     AND e.file_key = m.file_key
   JOIN series_positions p ON p.file_key IN (m.file_key, e.hash_key)
-  WHERE ${_positionSeries('p')} = m.series_id
+  WHERE p.series_id NOT IN ($_protected)
+    AND coalesce((SELECT target FROM series_aliases WHERE identity = p.series_id),
+      p.series_id) NOT IN ($_protected)
+    AND (${_positionSeries('p')} = m.series_id
     OR (m.identity IS NOT NULL AND p.identity IS NOT NULL
       AND EXISTS (SELECT 1 FROM series_file_assertions s
         WHERE s.edition_id = m.edition_id AND s.file_key = m.file_key
@@ -1672,7 +1886,7 @@ final _positionsApplying =
           AND p.identity IN (s.identity, s.run_identity, s.volume_identity))
       AND NOT EXISTS (SELECT 1 FROM series_positions o
         WHERE o.file_key IN (m.file_key, e.hash_key)
-          AND ${_positionSeries('o')} = m.series_id))''';
+          AND ${_positionSeries('o')} = m.series_id)))''';
 
 /// Set [file]'s position in [series]: it replaces the positions set in that
 /// series, on every part they were set in, and is recorded on each of
@@ -1720,6 +1934,18 @@ void _clearPositions(Database db, String series, String file) => db.execute(
   [series, file],
 );
 
+/// Stores opened at schemas before 38 keep no splits.
+bool _keepsSplits(Database db) => db
+    .select("SELECT 1 FROM sqlite_schema WHERE name = 'series_splits'")
+    .isNotEmpty;
+
+/// Whether [series] is one a split that stands set apart.
+bool _splitAway(Database db, String series) =>
+    _keepsSplits(db) &&
+    db.select('SELECT 1 FROM ($_protected) WHERE value = ?', [
+      series,
+    ]).isNotEmpty;
+
 /// Stores opened at schemas before 37 keep no positions the reader set.
 bool _keepsPositions(Database db) => db
     .select("SELECT 1 FROM sqlite_schema WHERE name = 'series_positions'")
@@ -1755,7 +1981,8 @@ void seriesListingScanned(Database db, String locationId) {
       '''SELECT file_key FROM series_file_corrections
       WHERE file_key GLOB 'source:*'
       ${_keepsRejections(db) ? "UNION SELECT file_key FROM series_rejections WHERE file_key GLOB 'source:*'" : ''}
-      ${_keepsPositions(db) ? "UNION SELECT file_key FROM series_positions WHERE file_key GLOB 'source:*'" : ''}''',
+      ${_keepsPositions(db) ? "UNION SELECT file_key FROM series_positions WHERE file_key GLOB 'source:*'" : ''}
+      ${_keepsSplits(db) ? "UNION SELECT file_key FROM series_split_kept WHERE file_key GLOB 'source:*'" : ''}''',
     ))
       row.columnAt(0) as String,
   ];
@@ -1801,6 +2028,7 @@ void adoptSeriesDigest(
         '''SELECT 1 FROM series_file_corrections WHERE file_key = ?1
     ${_keepsRejections(db) ? 'UNION ALL SELECT 1 FROM series_rejections WHERE file_key = ?1' : ''}
     ${_keepsPositions(db) ? 'UNION ALL SELECT 1 FROM series_positions WHERE file_key = ?1' : ''}
+    ${_keepsSplits(db) ? 'UNION ALL SELECT 1 FROM series_split_kept WHERE file_key = ?1' : ''}
     LIMIT 1''',
         [key],
       )
@@ -1857,6 +2085,14 @@ void _adoptSourceCorrections(Database db, String sourceKey, String hash) {
       [sourceKey, key],
     );
     db.execute('DELETE FROM series_positions WHERE file_key = ?', [sourceKey]);
+  }
+  if (_keepsSplits(db)) {
+    // A placement a split recorded follows the bytes, once.
+    db.execute(
+      'UPDATE OR IGNORE series_split_kept SET file_key = ? WHERE file_key = ?',
+      [key, sourceKey],
+    );
+    db.execute('DELETE FROM series_split_kept WHERE file_key = ?', [sourceKey]);
   }
   final displaced = [
     for (final row in db.select(
@@ -1930,8 +2166,8 @@ SeriesSummary? _seriesSummary(
         '''WITH mine AS ($mine), names AS (
       SELECT * FROM ($_seriesNames) WHERE id IN (SELECT * FROM mine))
     SELECT n.id, n.name, count(*) AS members, sum(c.finished) AS finished,
-      (n.id IN (SELECT identity FROM series_accepted) OR n.id GLOB 'manual:*')
-        AND n.id NOT IN (SELECT target FROM series_aliases) AS accepted,
+      ${_acceptedSql(db, 'n.id')} AS accepted,
+      ${_splitSql(db, 'n.id')} AS split,
       n.id IN (SELECT series_id FROM series_parts) AS moved,
       $_runsMergedSql AS runs_merged, $_namedSql AS named,
       max(c.order_unresolved) AS order_unresolved
@@ -1950,6 +2186,7 @@ SeriesSummary? _seriesSummary(
     members,
     row['finished'] as int,
     accepted: row['accepted'] == 1,
+    split: row['split'] == 1,
     moved: row['moved'] == 1,
     runsMerged: row['runs_merged'] == 1,
     named: row['named'] == 1,
@@ -2368,6 +2605,63 @@ String _notRejected(String f, String source) =>
       WHERE x.file_key IN ($f.file_key, $f.hash_key) AND x.source = $source
         AND x.identity IN ($f.identity, $f.run_identity, $f.volume_identity))''';
 
+/// The identities the splits that stand protect (RFD 24): those each series
+/// the reader split held then.
+const _protected =
+    'SELECT j.value FROM series_splits t, json_each(t.identities) j';
+
+/// Whether no split keeps out the series_file_assertions row [f]: no split
+/// assigned its file by an assertion of its source naming one of its
+/// identities, and no placement a split recorded took the place of its
+/// ComicInfo assertion. Membership and a split's snapshot both read it.
+String _splitAllows(String f) =>
+    '''NOT EXISTS (SELECT 1 FROM series_split_members x
+        WHERE x.file_key IN ($f.file_key, $f.hash_key)
+          AND x.identity IN ($f.identity, $f.run_identity, $f.volume_identity)
+          AND $f.source IN (SELECT value FROM json_each(x.sources)))
+      AND NOT ($f.source = 'comicinfo' AND EXISTS (
+        SELECT 1 FROM series_split_kept k
+        WHERE k.file_key IN ($f.file_key, $f.hash_key)
+          AND k.identity = $f.identity))''';
+
+/// Bring the series projection current, first reading metadata changed
+/// since the shelf was last read in the scope it was read in: a correction
+/// made against stale evidence could erase what a split records when it
+/// reads the change, such as a placement it keeps.
+void _reconcileShown(Database db) {
+  _preparePages(db);
+  final scope =
+      db.select('SELECT scope FROM edition_page_state').single.columnAt(0)
+          as String;
+  if (scope.isNotEmpty) {
+    final [kind, values] = jsonDecode(scope) as List;
+    final keys = (values as List).cast<String>();
+    if (kind == 'lazy-files') {
+      _reconcilePages(db, keys.toSet(), null);
+    } else {
+      _reconcilePages(db, null, keys);
+    }
+  }
+  _reconcileSeries(db);
+}
+
+/// Whether series [id] is one the reader accepted or named, and only that
+/// forms it: no alias joins it and no split made it.
+String _acceptedSql(Database db, String id) =>
+    '''($id IN (SELECT identity FROM series_accepted) OR $id GLOB 'manual:*')
+    AND $id NOT IN (SELECT target FROM series_aliases)
+    AND NOT ${_splitSql(db, id)}''';
+
+/// Whether series [id] holds the books of a split that stands; never on a
+/// store opened at a schema before splits.
+String _splitSql(Database db, String id) =>
+    _keepsSplits(db) ? '$id IN ($_splitMade)' : '0';
+
+/// The series splits that stand made, and those their books were merged
+/// into since.
+const _splitMade = '''SELECT series_id FROM series_split_results
+    UNION SELECT series_id FROM series_split_members''';
+
 /// The identities series the reader corrected gain under RFD 24's reading of
 /// Volume. Each ComicInfo assertion that put a file in such a series under
 /// the earlier reading, where every Volume was a run, names an identity now,
@@ -2377,8 +2671,7 @@ String _notRejected(String f, String source) =>
 /// counts for nothing, and neither does an assertion a removal suppressed
 /// or one naming an identity it covers. Needs series_corrected and
 /// series_placed.
-const _gainsInsert = """INSERT INTO series_gains
-  WITH corrected AS (
+const _gainCandidates = """WITH corrected AS (
     SELECT target AS id FROM series_aliases
     UNION SELECT identity FROM series_accepted
     UNION SELECT series_id FROM series_given_names
@@ -2398,7 +2691,9 @@ const _gainsInsert = """INSERT INTO series_gains
         OR o.identity IS NOT NULL
         OR f.run_identity IN (SELECT target FROM series_aliases)
         OR f.run_identity IN (SELECT identity FROM series_accepted))
-  ) SELECT DISTINCT series_id, identity FROM earlier m
+  ) SELECT DISTINCT series_id, identity, edition_id, file_key, hash_key,
+    now_series
+  FROM earlier m
   WHERE series_id IN (SELECT id FROM corrected)
     AND series_id NOT IN (SELECT series_id FROM series_moves_undone)
     AND series_id != now_series
@@ -2413,6 +2708,59 @@ const _gainsInsert = """INSERT INTO series_gains
           WHERE value IN (m.run_identity, m.series_id))
         OR EXISTS (SELECT 1 FROM json_each(r.suppressed)
           WHERE value IN (m.identity, m.run_identity, m.volume_identity))))""";
+
+/// Whether a split keeps the [_gainCandidates] row [g] from being gained
+/// (RFD 24): the identity is protected, or a series a split protects or made
+/// holds it now, or a split made the series that would gain it.
+const _blockedBySplit =
+    '''(g.identity IN ($_protected) OR g.now_series IN ($_protected)
+    OR g.now_series IN ($_splitMade) OR g.series_id IN ($_splitMade))''';
+
+/// The identities series gain, as [_gainCandidates] reads them: none a split
+/// keeps from them, and none for a series a split set apart.
+const _gainsInsert =
+    '''INSERT INTO series_gains SELECT DISTINCT series_id, identity
+  FROM ($_gainCandidates) g
+  WHERE NOT $_blockedBySplit AND series_id NOT IN ($_protected)''';
+
+/// Record where a split keeps a series from a gain (RFD 24): the file stays
+/// there by a placement that takes the place of its ComicInfo assertion. It
+/// is recorded once, on the split that blocked the gain, and ends with it.
+const _keptInsert =
+    '''INSERT OR IGNORE INTO series_split_kept
+  SELECT coalesce(
+      (SELECT t.id FROM series_splits t, json_each(t.identities) j
+        WHERE j.value IN (g.identity, g.now_series)),
+      (SELECT r.split_id FROM series_split_results r
+        WHERE r.series_id IN (g.now_series, g.series_id)),
+      (SELECT x.split_id FROM series_split_members x
+        WHERE x.series_id IN (g.now_series, g.series_id))),
+    coalesce(g.hash_key, g.file_key), g.series_id, g.identity
+  FROM ($_gainCandidates) g
+  WHERE $_blockedBySplit AND g.series_id NOT IN ($_protected)''';
+
+/// A series a split's recorded placement keeps a book in keeps the name
+/// that book's ComicInfo gave it, as a series the reader's decisions target
+/// does: its books may name another identity now.
+void _nameKeptSeries(Database db) {
+  for (final row in db.select('''SELECT k.series_id, min(s.name)
+      FROM series_split_kept k JOIN series_file_assertions s
+        ON k.file_key IN (s.file_key, s.hash_key) AND s.source = 'comicinfo'
+          AND s.identity = k.identity
+      WHERE k.series_id NOT IN (SELECT id FROM series_names)
+        AND k.series_id NOT GLOB 'manual:*'
+      GROUP BY k.series_id''')) {
+    final series = row.columnAt(0) as String;
+    final name = row.columnAt(1) as String;
+    db.execute('INSERT INTO series_names VALUES (?, ?, ?, ?, ?)', [
+      series,
+      name,
+      _normalized(name),
+      DateTime.now().toUtc().toIso8601String(),
+      _seriesCreators(db, series) ?? '',
+    ]);
+  }
+}
 
 /// Joins each series that gained an identity with the series of that
 /// identity, transitively, into series_parts: every part maps to the part
@@ -2554,12 +2902,18 @@ void _reconcileSeries(Database db) {
     INSERT INTO series_placed SELECT edition_id, file_key, series_id FROM (
       SELECT edition_id, file_key, series_id, row_number() OVER (
         PARTITION BY edition_id, file_key ORDER BY decided DESC, series_id) AS rank
-      FROM series_corrected WHERE removed = 0) WHERE rank = 1;
+      FROM series_corrected c WHERE removed = 0
+        -- A split sets aside placements recorded in the series it split.
+        AND c.series_id NOT IN ($_protected) AND coalesce(
+          (SELECT target FROM series_aliases WHERE identity = c.series_id),
+          c.series_id) NOT IN ($_protected)) WHERE rank = 1;
     DELETE FROM series_gains;
     DELETE FROM series_parts;
     DELETE FROM series_moved_names;
     $_gainsInsert;
+    $_keptInsert;
   ''');
+  _nameKeptSeries(db);
   _joinMovedSeries(db);
   db.execute('''
     -- Each file's membership (RFD 24): where the reader placed it, else where
@@ -2580,6 +2934,12 @@ void _reconcileSeries(Database db) {
     LEFT JOIN series_parts j ON j.part_id = coalesce(a.target, f.identity)
     WHERE $_resolvedEvidence
       AND ${_assertionCounts('f')}
+      -- An identity a split protects places no file, and a file a split
+      -- assigned is placed by no assertion that made it a member, whatever
+      -- Volume reads as now.
+      AND f.identity NOT IN ($_protected)
+      AND coalesce(a.target, f.identity) NOT IN ($_protected)
+      AND ${_splitAllows('f')}
     UNION ALL
     -- A placed comic keeps its own Number and unit. EPUB positions belong
     -- only to the destination series, including its aliases and joined parts.
@@ -2607,7 +2967,52 @@ void _reconcileSeries(Database db) {
         (SELECT target FROM series_aliases WHERE identity = s.identity), s.identity)
         IN (SELECT part_id FROM series_parts
           WHERE series_id = coalesce(j.series_id, m.series_id)
-          UNION SELECT coalesce(j.series_id, m.series_id)));
+          UNION SELECT coalesce(j.series_id, m.series_id)))
+    -- Where a split assigned the file to that series, the assignment stands.
+    WHERE NOT EXISTS (SELECT 1 FROM series_split_members x
+      WHERE x.file_key IN (f.file_key, f.hash_key) AND x.series_id = m.series_id)
+    UNION ALL
+    -- A placement a split recorded keeps the book in its series, with its
+    -- ComicInfo assertion's unit and number (RFD 24), unless the reader
+    -- placed it elsewhere, removed it there or rejected that assertion.
+    SELECT coalesce(j.series_id, k.series_id), k.series_id, s.edition_id,
+      s.file_key, NULL, NULL, s.manga, s.unit, s.unit_position, s.unit_key,
+      s.position, s.position_key, p.title,
+      (SELECT max(v.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') v),
+      (SELECT coalesce(max((v.value ->> '\$[14][10]') >= 1), 0)
+        FROM json_each(p.payload, '\$[3]') v), s.position_kind
+    FROM series_split_kept k
+    JOIN series_file_assertions s ON k.file_key IN (s.file_key, s.hash_key)
+      AND s.source = 'comicinfo' AND s.identity = k.identity
+    JOIN edition_pages p ON p.id = s.edition_id
+    LEFT JOIN series_parts j ON j.part_id = k.series_id
+    WHERE ${_notRejected('s', "'comicinfo'")}
+      -- A later split of that series sets it aside, as it does placements.
+      AND k.series_id NOT IN ($_protected)
+      AND NOT EXISTS (SELECT 1 FROM series_placed q
+        WHERE q.edition_id = s.edition_id AND q.file_key = s.file_key)
+      AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
+        AND r.edition_id = s.edition_id AND r.file_key = s.file_key
+        AND r.series_id = k.series_id)
+    UNION ALL
+    -- While a split stands each of its files is in the new series the reader
+    -- assigned it to, with the position it showed in the series that was
+    -- split, unless the reader removed it from there.
+    SELECT coalesce(j.series_id, x.series_id), x.series_id, f.edition_id,
+      f.file_key, NULL, NULL,
+      x.manga, x.unit, x.unit_position, x.unit_key, x.position,
+      x.position_key, p.title,
+      (SELECT max(v.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') v),
+      (SELECT coalesce(max((v.value ->> '\$[14][10]') >= 1), 0)
+        FROM json_each(p.payload, '\$[3]') v), x.position_kind
+    FROM series_split_members x
+    JOIN series_file_evidence f ON x.file_key IN (f.file_key, f.hash_key)
+    JOIN edition_pages p ON p.id = f.edition_id
+    LEFT JOIN series_parts j ON j.part_id = x.series_id
+    WHERE x.series_id NOT IN ($_protected)
+      AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
+        AND r.edition_id = f.edition_id AND r.file_key = f.file_key
+        AND r.series_id = x.series_id);
 
     -- The positions the reader set stand over what metadata gives (RFD 24),
     -- each value once; where several differ for one file they all show. A
