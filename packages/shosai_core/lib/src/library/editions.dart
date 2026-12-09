@@ -832,9 +832,6 @@ final class LibraryEditions {
     db.execute('DELETE FROM series_file_corrections WHERE series_id = ?', [
       source,
     ]);
-    // Positions the reader set there apply through the alias; a series the
-    // reader named has none, so its positions move. Both stand where they
-    // differ, until the reader sets one.
     // A split's assignments to it follow it, and so do the placements a
     // split recorded there, once.
     db.execute(
@@ -846,13 +843,6 @@ final class LibraryEditions {
       [destination, source],
     );
     db.execute('DELETE FROM series_split_kept WHERE series_id = ?', [source]);
-    if (_readerNamed(source)) {
-      db.execute(
-        'UPDATE OR IGNORE series_positions SET series_id = ? WHERE series_id = ?',
-        [destination, source],
-      );
-      db.execute('DELETE FROM series_positions WHERE series_id = ?', [source]);
-    }
     _keepSeriesName(db, destination);
     _rederiveIdentities(db, joined);
     db.execute('UPDATE edition_page_state SET generation = generation + 1');

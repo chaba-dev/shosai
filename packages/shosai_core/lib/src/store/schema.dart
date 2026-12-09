@@ -1239,6 +1239,11 @@ CREATE TABLE series_split_results (
 ) STRICT;
 CREATE INDEX series_split_members_series ON series_split_members(series_id);
 '''),
+  Migration(39, 'drop series positions the reader set', '''
+-- The reader no longer sets a book's position in a series: its metadata
+-- gives it. No release or screen ever set one, so the table is empty.
+DROP TABLE series_positions;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.
