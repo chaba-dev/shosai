@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-09
+## [0.1.0] - 2026-12-11
 
 ### 🚀 Features
 
@@ -351,6 +351,10 @@ All notable changes to this project will be documented in this file.
 ### 🛡️ Security
 
 - *(build)* Fetch credentials with Secret Manager and OIDC (#320)
+
+### ◀️ Revert
+
+- *(library)* Drop the position a reader sets for a book in a series (#518)
 
 
 [Full history](https://github.com/chaba-dev/shosai/commits/v0.1.0)
