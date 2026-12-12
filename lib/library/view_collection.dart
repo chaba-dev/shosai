@@ -519,6 +519,7 @@ class LibraryCollection extends StatelessWidget {
     this.sortBooks,
     this.sortCollection,
     this.layoutBooks,
+    this.groupBooks,
     required this.openBook,
     this.openSourceFile,
     this.openEdition,
@@ -551,6 +552,9 @@ class LibraryCollection extends StatelessWidget {
 
   /// The section head's Grid / List control; null leaves it out.
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
+
+  /// The section head's *Group series* toggle; null leaves it out.
+  final ValueChanged<bool>? groupBooks;
   final ValueChanged<FlutterLibraryBook> openBook;
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
@@ -601,12 +605,16 @@ class LibraryCollection extends StatelessWidget {
       sortBooks: sortBooks,
       sortCollection: sortCollection,
       layoutBooks: layoutBooks,
+      groupBooks: groupBooks,
       retry: retry,
     ),
     LibraryCollectionState.empty ||
     LibraryCollectionState.noMatches => _LibraryEmptyCollection(
       model: model,
+      sortBooks: sortBooks,
       sortCollection: sortCollection,
+      layoutBooks: layoutBooks,
+      groupBooks: groupBooks,
       select: select,
       retry: retry,
       addFirstBooks: addFirstBooks,
@@ -626,6 +634,7 @@ class LibraryCollection extends StatelessWidget {
       sortBooks: sortBooks,
       sortCollection: sortCollection,
       layoutBooks: layoutBooks,
+      groupBooks: groupBooks,
       openBook: openBook,
       openSourceFile: openSourceFile,
       openEdition: openEdition,
@@ -663,6 +672,7 @@ class _CollectionSectionTitle extends StatelessWidget {
     required this.sortBooks,
     this.sortCollection,
     this.layoutBooks,
+    this.groupBooks,
     this.select,
   });
 
@@ -674,6 +684,9 @@ class _CollectionSectionTitle extends StatelessWidget {
   /// sort and its direction instead of the shelf's sort and Grid / List.
   final ValueChanged<CollectionSort>? sortCollection;
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
+
+  /// The section head's *Group series* toggle; null leaves it out.
+  final ValueChanged<bool>? groupBooks;
 
   /// Starts select mode from the head's **Select**; null leaves it out.
   final ValueChanged<LibraryMessage>? select;
@@ -826,13 +839,32 @@ class _CollectionSectionTitle extends StatelessWidget {
                   FlutterLibraryLayout.list: LucideIcons.layoutList,
                 },
               );
+        final groupBooks = this.groupBooks;
+        // *Group series* folds All books alone (RFD 24): not a series or
+        // collection page, nor the shelf Add from library chooses on.
+        final groupControl =
+            layoutControl == null ||
+                groupBooks == null ||
+                collection != null ||
+                model.activeSeries != null ||
+                model.addingTo != null
+            ? null
+            : _GroupSeriesToggle(
+                on: model.groupSeries,
+                touch: layout.touch,
+                onChanged: groupBooks,
+              );
         final sortOnlyWidth = ShellSegmentedControl.widthOf(
           context,
           segments.map((segment) => segment.label),
         );
         // Two square icon options in the control's 2 px inset and gap.
         final option = layout.touch ? ShosaiTokens.sizeTouchTarget : 28.0;
-        final layoutWidth = layoutControl == null ? 0.0 : 2 * option + 6;
+        final layoutWidth =
+            (layoutControl == null ? 0.0 : 2 * option + 6) +
+            (groupControl == null
+                ? 0.0
+                : 8 + (layout.touch ? ShosaiTokens.sizeTouchTarget : 32.0));
         final controlsWidth =
             sortOnlyWidth + (layoutControl == null ? 0 : 8 + layoutWidth);
         final fits =
@@ -851,15 +883,22 @@ class _CollectionSectionTitle extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: 8,
-                children: [sortControl, ?layoutControl],
+                children: [sortControl, ?layoutControl, ?groupControl],
               ),
             ],
           );
         }
         // On their own line the sort starts it and the layout control ends
         // it; where both do not fit, the layout control takes the next line.
+        final Widget? trailing = groupControl == null
+            ? layoutControl
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [?layoutControl, groupControl],
+              );
         final Widget controls;
-        if (layoutControl == null) {
+        if (trailing == null) {
           controls = Align(
             alignment: AlignmentDirectional.centerStart,
             child: sortControl,
@@ -867,7 +906,7 @@ class _CollectionSectionTitle extends StatelessWidget {
         } else if (controlsWidth <= constraints.maxWidth) {
           controls = Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [sortControl, layoutControl],
+            children: [sortControl, trailing],
           );
         } else {
           controls = Column(
@@ -877,10 +916,7 @@ class _CollectionSectionTitle extends StatelessWidget {
                 alignment: AlignmentDirectional.centerStart,
                 child: sortControl,
               ),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: layoutControl,
-              ),
+              Align(alignment: AlignmentDirectional.centerEnd, child: trailing),
             ],
           );
         }
@@ -890,6 +926,70 @@ class _CollectionSectionTitle extends StatelessWidget {
           children: [head(), controls],
         );
       },
+    );
+  }
+}
+
+/// *Group series* (RFD 24): an icon-only toggle after Grid / List that folds
+/// each series of All books into one card. On, it takes the `accent-soft`
+/// fill of a selected toggle; its name and tooltip say what it does, and it
+/// reads as toggled.
+class _GroupSeriesToggle extends StatelessWidget {
+  const _GroupSeriesToggle({
+    required this.on,
+    required this.touch,
+    required this.onChanged,
+  });
+
+  final bool on;
+  final bool touch;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final fill = palette.dark
+        ? ShosaiTokens.colorDarkAccentSoft
+        : ShosaiTokens.colorLightAccentSoft;
+    final ink = on
+        ? (palette.dark
+              ? ShosaiTokens.colorDarkOnAccentSoft
+              : ShosaiTokens.colorLightOnAccentSoft)
+        : palette.inkMuted;
+    // Matches a segmented option: 28 px, or a touch target on touch.
+    final box = touch ? ShosaiTokens.sizeTouchTarget : 32.0;
+    // One node: the button's own focus, enabled state and tap, with the
+    // toggle's name and state merged in; the tooltip repeats the name.
+    return MergeSemantics(
+      key: const ValueKey('library-group-series'),
+      child: Semantics(
+        toggled: on,
+        label: l10n.libraryGroupSeries,
+        child: Tooltip(
+          message: l10n.libraryGroupSeries,
+          excludeFromSemantics: true,
+          child: ShadButton.raw(
+            variant: ShadButtonVariant.ghost,
+            width: box,
+            height: box,
+            padding: EdgeInsets.zero,
+            backgroundColor: on ? fill : null,
+            hoverBackgroundColor: on ? fill : palette.hover,
+            pressedBackgroundColor: on ? fill : palette.hover,
+            foregroundColor: ink,
+            hoverForegroundColor: ink,
+            decoration: ShadDecoration(
+              border: ShadBorder.all(
+                radius: BorderRadius.circular(8),
+                width: 0,
+              ),
+            ),
+            onPressed: () => onChanged(!on),
+            child: Icon(LucideIcons.layers2, size: touch ? 20 : 16, color: ink),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1083,6 +1183,7 @@ class _LibraryGrid extends StatefulWidget {
     required this.sortBooks,
     required this.sortCollection,
     required this.layoutBooks,
+    required this.groupBooks,
     required this.openBook,
     required this.openSourceFile,
     required this.openEdition,
@@ -1105,6 +1206,9 @@ class _LibraryGrid extends StatefulWidget {
   final ValueChanged<FlutterLibrarySort>? sortBooks;
   final ValueChanged<CollectionSort>? sortCollection;
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
+
+  /// The section head's *Group series* toggle; null leaves it out.
+  final ValueChanged<bool>? groupBooks;
   final ValueChanged<FlutterLibraryBook> openBook;
   final ValueChanged<LibrarySourceFile>? openSourceFile;
   final void Function(BookEdition, bool choose)? openEdition;
@@ -1608,6 +1712,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                             sortBooks: widget.sortBooks,
                             sortCollection: widget.sortCollection,
                             layoutBooks: widget.layoutBooks,
+                            groupBooks: widget.groupBooks,
                             select: widget.model.activeCollection == null
                                 ? select
                                 : null,
@@ -1893,6 +1998,7 @@ class LibrarySkeletonGrid extends StatelessWidget {
     this.sortBooks,
     this.sortCollection,
     this.layoutBooks,
+    this.groupBooks,
     required this.retry,
   });
 
@@ -1906,6 +2012,9 @@ class LibrarySkeletonGrid extends StatelessWidget {
 
   /// The section head's Grid / List control; null leaves it out.
   final ValueChanged<FlutterLibraryLayout>? layoutBooks;
+
+  /// The section head's *Group series* toggle; null leaves it out.
+  final ValueChanged<bool>? groupBooks;
 
   /// The failure alert's recovery action.
   final VoidCallback retry;
@@ -1955,6 +2064,7 @@ class LibrarySkeletonGrid extends StatelessWidget {
                         sortBooks: sortBooks,
                         sortCollection: sortCollection,
                         layoutBooks: layoutBooks,
+                        groupBooks: groupBooks,
                       ),
                     ),
                   ),
@@ -2030,7 +2140,10 @@ class LibrarySkeletonCard extends StatelessWidget {
 class _LibraryEmptyCollection extends StatelessWidget {
   const _LibraryEmptyCollection({
     required this.model,
+    this.sortBooks,
     this.sortCollection,
+    this.layoutBooks,
+    this.groupBooks,
     this.select,
     required this.retry,
     required this.addFirstBooks,
@@ -2038,7 +2151,10 @@ class _LibraryEmptyCollection extends StatelessWidget {
   });
 
   final LibraryModel model;
+  final ValueChanged<FlutterLibrarySort>? sortBooks;
   final ValueChanged<CollectionSort>? sortCollection;
+  final ValueChanged<FlutterLibraryLayout>? layoutBooks;
+  final ValueChanged<bool>? groupBooks;
 
   /// Select mode's messages: a selection the shelf no longer shows keeps
   /// its head above the notice, so it can still be cancelled.
@@ -2060,14 +2176,26 @@ class _LibraryEmptyCollection extends StatelessWidget {
     final empty = model.collectionState == LibraryCollectionState.empty;
     // An empty collection is not an empty library: it offers no import.
     final inCollection = model.activeCollection != null;
-    final heading = empty
+    // All books holds books, but each folds into a series hidden by Hide
+    // 18+: the head keeps *Group series*, which unfolds them.
+    final folded =
+        empty &&
+        !inCollection &&
+        model.activeSeries == null &&
+        model.addingTo == null &&
+        model.seriesHidden;
+    final heading = folded
+        ? l10n.libraryFoldedHeading
+        : empty
         ? inCollection
               ? l10n.libraryCollectionNoBooks
               : l10n.libraryEmptyHeading
         : l10n.libraryNoMatchesHeading;
     final body =
         model.displayError ??
-        (empty
+        (folded
+            ? l10n.libraryFoldedBody
+            : empty
             ? inCollection
                   ? l10n.libraryCollectionEmptyBody
                   : l10n.libraryEmptyBody
@@ -2075,7 +2203,8 @@ class _LibraryEmptyCollection extends StatelessWidget {
     final layout = _layoutOf(context);
     final seriesTitle = _phoneSeriesTitle(context, model, layout);
     final showSort =
-        inCollection && sortCollection != null && model.selection == null;
+        (inCollection && sortCollection != null || folded) &&
+        model.selection == null;
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
@@ -2091,8 +2220,10 @@ class _LibraryEmptyCollection extends StatelessWidget {
                     child: _CollectionSectionTitle(
                       model: model,
                       layout: layout,
-                      sortBooks: null,
+                      sortBooks: folded ? sortBooks : null,
                       sortCollection: sortCollection,
+                      layoutBooks: folded ? layoutBooks : null,
+                      groupBooks: folded ? groupBooks : null,
                     ),
                   ),
               ],
@@ -2147,7 +2278,10 @@ class _LibraryEmptyCollection extends StatelessWidget {
                             : l10n.libraryRetry,
                       ),
                     ),
-                  if (empty && !inCollection && model.displayError == null)
+                  if (empty &&
+                      !inCollection &&
+                      !folded &&
+                      model.displayError == null)
                     ShadButton(
                       // The shared single-line control height would cut a
                       // scaled label, so the action is content-sized with a

@@ -1109,6 +1109,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get libraryLayoutList => 'リスト';
 
   @override
+  String get libraryFoldedHeading => '表示できる本はありません';
+
+  @override
+  String get libraryFoldedBody =>
+      'ここにある本はどれも、隠れた18歳以上向けの本を含むシリーズにあります。「シリーズをまとめる」をオフにすると表示されます。';
+
+  @override
+  String get libraryGroupSeries => 'シリーズをまとめる';
+
+  @override
   String get libraryListTitle => 'タイトル';
 
   @override

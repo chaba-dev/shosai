@@ -1981,6 +1981,24 @@ abstract class AppLocalizations {
   /// **'List'**
   String get libraryLayoutList;
 
+  /// All books' heading when it holds books but each is in a series a hidden 18+ book keeps off the shelf (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'No books to show'**
+  String get libraryFoldedHeading;
+
+  /// All books' body under libraryFoldedHeading; names the Group series toggle in the head above it.
+  ///
+  /// In en, this message translates to:
+  /// **'Each book here is in a series with a hidden 18+ book. Turn off Group series to see them.'**
+  String get libraryFoldedBody;
+
+  /// The All books toggle that folds each series into one card (RFD 24). Its tooltip and accessible name; the toggle shows only an icon.
+  ///
+  /// In en, this message translates to:
+  /// **'Group series'**
+  String get libraryGroupSeries;
+
   /// The library list's column label over each book's title and author.
   ///
   /// In en, this message translates to:
