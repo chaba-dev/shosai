@@ -139,10 +139,7 @@ Future<void> _importChapters(
 
 /// Alpha 1 and an 18+ Alpha 2, grouped as one series, with Hide 18+ on:
 /// All books holds one book and shows no card.
-Future<void> _hiddenSeries(
-  ShosaiCore data,
-  core.LibraryEditions shelf,
-) async {
+Future<void> _hiddenSeries(ShosaiCore data, core.LibraryEditions shelf) async {
   await data.store.transaction((db) {
     db.execute('DELETE FROM books');
     for (final (number, genres) in [
