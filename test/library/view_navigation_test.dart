@@ -503,6 +503,22 @@ void main() {
       );
     });
 
+    testWidgets('the stacked tablet header keeps the shelf margin', (
+      tester,
+    ) async {
+      await pumpLibrary(tester, const Size(900, 700));
+
+      // The capped search ends where the shelf does, under the title.
+      final header = tester.getRect(find.byType(LibraryHeader));
+      final search = tester.getRect(find.byType(ShadInput));
+      expect(
+        search.top,
+        greaterThan(tester.getRect(headerText('Library')).bottom),
+      );
+      expect(search.right, closeTo(header.right - 32, 1));
+      expect(tester.getRect(headerText('Library')).left, header.left + 32);
+    });
+
     testWidgets('the wide header carries the title and search only', (
       tester,
     ) async {
@@ -522,7 +538,21 @@ void main() {
       );
       final header = tester.getRect(find.byType(LibraryHeader));
       expect(search.left, greaterThan(header.left + 100));
-      expect(search.right, closeTo(header.right - 20, 1));
+      // The title, the formats and the search keep the shelf's 48 px margin,
+      // so the page reads as one column.
+      expect(search.right, closeTo(header.right - 48, 1));
+      expect(tester.getRect(headerText('Library')).left, header.left + 48);
+      expect(
+        tester
+            .getRect(
+              find.descendant(
+                of: find.byType(LibraryFilterRow),
+                matching: find.byType(Wrap),
+              ),
+            )
+            .left,
+        header.left + 48,
+      );
 
       // Add books lives in the sidebar beside a shelf, and the library rescans
       // on its own, so the header repeats neither (2026-11-03).
@@ -1238,6 +1268,29 @@ void main() {
       expect(headerAction('本を追加'), findsOneWidget);
       expect(headerAction('キャンセル'), findsNothing);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a wide load cancel sits before the search', (tester) async {
+      final bridge = _ControlledBridge();
+      bridge.pageCompleter = Completer<FlutterLibraryPage>();
+      await pumpControlledLibrary(
+        tester,
+        const Size(1280, 800),
+        bridge: bridge,
+        settle: false,
+      );
+
+      // The search keeps the shelf's trailing edge during the operation.
+      final header = tester.getRect(find.byType(LibraryHeader));
+      final search = tester.getRect(find.byType(ShadInput));
+      final cancel = tester.getRect(find.byTooltip('Cancel operation'));
+      expect(search.right, closeTo(header.right - 48, 1));
+      expect(cancel.right, lessThanOrEqualTo(search.left));
+
+      bridge.pageCompleter!.complete(
+        FlutterLibraryPage(books: bridge.books, hasMore: false),
+      );
+      await tester.pumpAndSettle();
+    });
 
     testWidgets('a load keeps its own cancel action', (tester) async {
       final bridge = _ControlledBridge();
