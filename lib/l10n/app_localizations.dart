@@ -537,6 +537,96 @@ abstract class AppLocalizations {
   /// **'Remove from series'**
   String get librarySeriesRemove;
 
+  /// A book menu action that opens Edit series: the series the book is in and what each source says about it (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'Edit series…'**
+  String get librarySeriesEditEllipsis;
+
+  /// No description provided for @librarySeriesEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit series'**
+  String get librarySeriesEditTitle;
+
+  /// No description provided for @librarySeriesEditNone.
+  ///
+  /// In en, this message translates to:
+  /// **'This book isn\'t in a series.'**
+  String get librarySeriesEditNone;
+
+  /// Shown under a series in Edit series when the book's sources disagree on its position; rejecting one source's assertion settles it.
+  ///
+  /// In en, this message translates to:
+  /// **'These sources give different positions. Reject one to settle it.'**
+  String get librarySeriesEditConflict;
+
+  /// A conflicting position given as every value, such as 6 or 7; values is the comma-separated list of all but the last.
+  ///
+  /// In en, this message translates to:
+  /// **'{values} or {last}'**
+  String librarySeriesEditEither(String values, String last);
+
+  /// No description provided for @librarySeriesEditSourceEpub3.
+  ///
+  /// In en, this message translates to:
+  /// **'EPUB 3 metadata'**
+  String get librarySeriesEditSourceEpub3;
+
+  /// calibre is the e-book manager's name and stays lower case.
+  ///
+  /// In en, this message translates to:
+  /// **'calibre metadata'**
+  String get librarySeriesEditSourceCalibre;
+
+  /// The ComicInfo.xml metadata file of a comic archive; the name stays Latin in every locale.
+  ///
+  /// In en, this message translates to:
+  /// **'ComicInfo'**
+  String get librarySeriesEditSourceComicInfo;
+
+  /// The free book catalog the book was downloaded from, which gave its series.
+  ///
+  /// In en, this message translates to:
+  /// **'Catalog acquisition'**
+  String get librarySeriesEditSourceCatalog;
+
+  /// Shown under a series in Edit series when a series split assigned the book there: its position, even a conflict, stays as it was when the split was made (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'A split keeps this position until the split is cleared.'**
+  String get librarySeriesEditKept;
+
+  /// Stops one source's series assertion from counting; other sources still count.
+  ///
+  /// In en, this message translates to:
+  /// **'Reject'**
+  String get librarySeriesEditReject;
+
+  /// Lets a rejected source's series assertion count again.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get librarySeriesEditRestore;
+
+  /// No description provided for @librarySeriesEditRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Rejected'**
+  String get librarySeriesEditRejected;
+
+  /// No description provided for @librarySeriesEditAddAnother.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to another series…'**
+  String get librarySeriesEditAddAnother;
+
+  /// No description provided for @librarySeriesEditDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get librarySeriesEditDone;
+
   /// No description provided for @librarySeriesOpen.
   ///
   /// In en, this message translates to:

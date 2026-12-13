@@ -12,6 +12,9 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesCandidate,
         SeriesUnit,
         SeriesLine,
+        SeriesAssertion,
+        SeriesEditLine,
+        SeriesEditRead,
         SeriesGaps,
         SeriesChoice,
         SeriesNaming,
@@ -68,6 +71,7 @@ class LibraryController implements Listenable {
     this._pickEdition,
     this._groupEdition,
     this._pickSeries,
+    this._seriesEditor,
     this._nameSeries,
     this._nameCollection,
     this._confirmCollectionDeletion,
@@ -113,6 +117,36 @@ class LibraryController implements Listenable {
   final LibraryEditionPicker? _pickEdition;
   final LibraryEditionGrouper? _groupEdition;
   final LibrarySeriesPicker? _pickSeries;
+  final LibrarySeriesEditor? _seriesEditor;
+
+  /// The open _Edit series_' book, the files its card shows, those files as
+  /// decisions name them, and the revision its reads and corrections answer
+  /// to.
+  String? _seriesEditEdition;
+  List<String>? _seriesEditShown;
+  List<String>? _seriesEditFiles;
+  int _seriesEditRevision = 0;
+
+  /// The open _Edit series_' cancellation: a cancel turns its corrections
+  /// away.
+  CancellationToken? _seriesEditCancellation;
+
+  /// The read, or correction and read, the open _Edit series_ last started.
+  /// The dialog's effect ends only after it has.
+  Future<void>? _seriesEditPending;
+
+  /// The reader dismissed the open _Edit series_; a correction failing after
+  /// that is reported on the shelf, as [_seriesEditLateError].
+  bool _seriesEditDismissed = false;
+  String? _seriesEditLateError;
+
+  /// _Add to series_ chosen from _Edit series_ while the shelf was busy: it
+  /// runs once nothing holds the shelf.
+  LibrarySeriesAddRequested? _queuedSeriesAdd;
+
+  /// A correction in the open _Edit series_ succeeded, so the shelf reads
+  /// again when it closes.
+  bool _seriesEditChanged = false;
   final LibrarySeriesNamer? _nameSeries;
   final LibraryCollectionNamer? _nameCollection;
   final LibraryCollectionDeleteConfirmer? _confirmCollectionDeletion;
@@ -309,6 +343,8 @@ class LibraryController implements Listenable {
         message is! _LibraryCollectionDecisionFinished &&
         message is! _LibraryCollectionSortSaved &&
         message is! _LibrarySeriesChoicesLoaded &&
+        message is! _LibrarySeriesEditRead &&
+        message is! _LibrarySeriesEditFinished &&
         message is! _LibrarySelectAllLoaded &&
         message is! _LibraryAdultConfirmed &&
         message is! _LibraryCleanupStatusChanged) {
@@ -898,6 +934,7 @@ class LibraryController implements Listenable {
         _loadSourceCover(message.locator);
       case LibraryOperationCancelled():
         _adapterRevision += 1;
+        _queuedSeriesAdd = null;
         _seriesPreparation?.cancel();
         _keepCancellation?.cancel();
         _sourceCancellation?.cancel();
@@ -1189,6 +1226,92 @@ class LibraryController implements Listenable {
           preparation.throwIfCancelled();
           await editions.removeFromSeries(series.id, keys);
         }, cancellation: preparation);
+      case LibrarySeriesEditRequested(:final edition, :final files):
+        _openSeriesEdit(edition, files);
+      case _LibrarySeriesEditPrepared(:final revision, :final editionId):
+        if (_closing || revision != _adapterRevision) break;
+        _seriesEditEdition = editionId;
+        _seriesEditShown = message.shown;
+        _seriesEditFiles = message.files;
+        _seriesEditChanged = false;
+        _seriesEditDismissed = false;
+        _seriesEditLateError = null;
+        _readSeriesEdit();
+      case LibrarySeriesEditAssertionToggled(:final assertion):
+        _correctSeriesEdit(
+          (editions, _) => assertion.rejected
+              ? editions.restoreAssertion(assertion)
+              : editions.rejectAssertion(assertion),
+        );
+      case LibrarySeriesEditRemoveRequested(:final seriesId):
+        _correctSeriesEdit(
+          (editions, files) => editions.removeFromSeries(seriesId, files),
+        );
+      case _LibrarySeriesEditRead(:final revision, :final error):
+        _activeEffects -= 1;
+        if (!_closing &&
+            revision == _seriesEditRevision &&
+            _model.seriesEdit != null) {
+          if (message.corrected) _seriesEditChanged = true;
+          if (_seriesEditDismissed && error != null) {
+            _seriesEditLateError = error;
+          }
+          _emit(
+            _model.copyWith(
+              seriesEdit: SeriesEditState(
+                lines: message.lines ?? _model.seriesEdit!.lines,
+                assertions: message.lines == null
+                    ? _model.seriesEdit!.assertions
+                    : message.assertions,
+                error: error,
+              ),
+            ),
+          );
+        }
+        _disposeBridgeIfIdle();
+      case _LibrarySeriesEditDismissed():
+        _seriesEditDismissed = true;
+      case _LibrarySeriesEditClosed():
+        _seriesEditRevision += 1;
+        _seriesEditDismissed = false;
+        _seriesEditEdition = null;
+        _seriesEditShown = null;
+        _seriesEditFiles = null;
+        _seriesEditCancellation = null;
+        _seriesEditPending = null;
+        if (!_closing) _emit(_model.copyWith(seriesEdit: null));
+      case _LibrarySeriesEditFinished(:final outcome):
+        final changed = _seriesEditChanged;
+        _seriesEditChanged = false;
+        final late = _seriesEditLateError;
+        _seriesEditLateError = null;
+        final owned = !_closing && _ownsAdapter(message.revision);
+        // A correction that failed after the dialog closed is the shelf's to
+        // report, as is the effect's own failure.
+        final error = (owned ? message.error : null) ?? late;
+        if (!_closing && error != null) {
+          // Retry reads the shelf again; no earlier decision is repeated.
+          _failedSeriesDecision = null;
+          _emit(_model.copyWith(error: error, failure: LibraryFailure.series));
+        }
+        if (owned &&
+            outcome == SeriesEditOutcome.addToAnother &&
+            error == null) {
+          // It decides about the files the card showed, which it checks
+          // again, and waits for anything holding the shelf, the reload
+          // below included.
+          _queuedSeriesAdd = LibrarySeriesAddRequested(
+            [message.edition.id],
+            {message.edition.id: message.files},
+          );
+        }
+        dispatch(const _LibraryEffectFinished());
+        if (_closing) break;
+        // The shelf shows every correction written, also after a cancel.
+        if (changed) {
+          if (_model.activeSeries != null) _leaveEmptySeries = true;
+          _load(preserveVisible: true);
+        }
       case LibrarySeriesMergeRequested(:final series):
         _pickThenDecide(
           message,
@@ -1661,6 +1784,10 @@ class LibraryController implements Listenable {
               savingReader: _model.savingReader && _activeBusyEffects > 0,
             ),
           );
+          if (_queuedSeriesAdd case final add? when !_model.busy) {
+            _queuedSeriesAdd = null;
+            dispatch(add);
+          }
         }
         _disposeBridgeIfIdle();
       case _LibraryCoverLoaded():
@@ -3366,6 +3493,156 @@ class LibraryController implements Listenable {
       ? await (_bridge as LibraryFoldersHost).folders.sourceLocations()
       : const [];
 
+  /// Opens _Edit series_ (RFD 24) for [edition]: reads the files the shelf
+  /// showed as decisions name them, then the book's series and assertions,
+  /// and keeps the dialog's busy effect until it closes.
+  void _openSeriesEdit(BookEdition edition, SeriesFiles files) {
+    final host = _bridge;
+    final editor = _seriesEditor;
+    if (_closing ||
+        _model.busy ||
+        editor == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    final preparation = _seriesPreparation = CancellationToken();
+    _seriesEditCancellation = preparation;
+    _emit(_model.copyWith(seriesEdit: const SeriesEditState()));
+    unawaited(() async {
+      SeriesEditOutcome? outcome;
+      String? error;
+      try {
+        try {
+          final keys = await _seriesFileKeys(
+            editions,
+            [edition.id],
+            {edition.id: files},
+            preparation,
+          );
+          dispatch(
+            _LibrarySeriesEditPrepared(revision, edition.id, [
+              for (final file in edition.files) file.key,
+            ], keys),
+          );
+          if (!preparation.isCancelled && _ownsAdapter(revision)) {
+            outcome = await editor(
+              SeriesEditRequest(
+                title: edition.displayFile.title,
+                changes: this,
+                current: () => _model.seriesEdit,
+                toggle: (assertion) =>
+                    dispatch(LibrarySeriesEditAssertionToggled(assertion)),
+                remove: (seriesId) =>
+                    dispatch(LibrarySeriesEditRemoveRequested(seriesId)),
+              ),
+            );
+          }
+        } finally {
+          // A correction still being written lands first, so the shelf
+          // reloads with it, and reports it if it fails.
+          dispatch(const _LibrarySeriesEditDismissed());
+          await _seriesEditPending;
+          dispatch(const _LibrarySeriesEditClosed());
+        }
+      } catch (failure) {
+        if (!preparation.isCancelled) error = _seriesError(failure);
+      }
+      if (identical(_seriesPreparation, preparation)) {
+        _seriesPreparation = null;
+      }
+      dispatch(
+        _LibrarySeriesEditFinished(revision, edition, files, outcome, error),
+      );
+    }());
+  }
+
+  /// Reads the open _Edit series_' book again: its series and assertions,
+  /// after [correct] when given. The dialog's actions wait meanwhile.
+  void _readSeriesEdit([
+    Future<void> Function(LibraryEditions editions, List<String> files)?
+    correct,
+  ]) {
+    final host = _bridge;
+    final edition = _seriesEditEdition;
+    final shown = _seriesEditShown;
+    final files = _seriesEditFiles;
+    final state = _model.seriesEdit;
+    if (_closing ||
+        edition == null ||
+        shown == null ||
+        files == null ||
+        state == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final revision = _seriesEditRevision;
+    _emit(
+      _model.copyWith(
+        seriesEdit: SeriesEditState(
+          lines: state.lines,
+          assertions: state.assertions,
+          working: true,
+        ),
+      ),
+    );
+    _activeEffects += 1;
+    final done = Completer<void>();
+    _seriesEditPending = done.future;
+    unawaited(() async {
+      try {
+        final editionsHost = host as LibraryEditionsHost;
+        final editions = editionsHost.editions;
+        String? error;
+        var corrected = false;
+        if (correct != null) {
+          try {
+            await correct(editions, files);
+            corrected = true;
+          } catch (failure) {
+            error = _seriesError(failure);
+          }
+        }
+        SeriesEditRead? read;
+        try {
+          read = await editions.seriesEdit(
+            edition,
+            shownFiles: shown,
+            files: files,
+            sourceLocations: await _sourceLocations(),
+            hideAdult: await editionsHost.hideAdultBooks(),
+          );
+        } catch (failure) {
+          error ??= safeError(failure, _localizations());
+        }
+        dispatch(
+          _LibrarySeriesEditRead(
+            revision,
+            read?.lines,
+            read?.assertions ?? const [],
+            error,
+            corrected: corrected,
+          ),
+        );
+      } finally {
+        done.complete();
+      }
+    }());
+  }
+
+  /// One correction in the open _Edit series_, then a read of the result;
+  /// ignored while the previous one is still being written.
+  void _correctSeriesEdit(
+    Future<void> Function(LibraryEditions editions, List<String> files) correct,
+  ) {
+    if (_seriesEditCancellation?.isCancelled ?? true) return;
+    if (_model.seriesEdit case final state? when !state.working) {
+      _readSeriesEdit(correct);
+    }
+  }
+
   /// Records the reader's grouping decision; the shelf then reloads.
   void _decideSeries(
     LibraryMessage decision,
@@ -3754,6 +4031,11 @@ class LibraryController implements Listenable {
             );
           case EditionAction.openSeries:
             if (series != null) next = LibrarySeriesSelected(series);
+          case EditionAction.editSeries:
+            next = LibrarySeriesEditRequested(
+              edition,
+              seriesFilesOf(edition, listings),
+            );
           case EditionAction.addToCollection:
             next = LibraryCollectionAddRequested(
               [edition.id],
