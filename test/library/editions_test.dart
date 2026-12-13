@@ -137,6 +137,38 @@ Future<void> _importChapters(
   }
 }
 
+/// Alpha 1 and an 18+ Alpha 2, grouped as one series, with Hide 18+ on:
+/// All books holds one book and shows no card.
+Future<void> _hiddenSeries(ShosaiCore data, core.LibraryEditions shelf) async {
+  await data.store.transaction((db) {
+    db.execute('DELETE FROM books');
+    for (final (number, genres) in [
+      ('1', <String>[]),
+      ('2', ['adult']),
+    ]) {
+      db.execute(
+        '''INSERT INTO books(title, format, file_path, storage_kind,
+        original_path, content_hash, file_size, publication_metadata)
+        VALUES (?, 'cbz', ?, 'referenced', ?, ?, 20, ?)''',
+        [
+          'Alpha $number',
+          '/books/alpha-$number.cbz',
+          '/books/alpha-$number.cbz',
+          (300 + int.parse(number)).toRadixString(16).padLeft(64, '0'),
+          core.PublicationMetadata(
+            comicSeries: 'Alpha',
+            comicNumber: number,
+            genres: (taxonomyVersion: 1, aliases: 'h', ids: genres),
+          ).encode(),
+        ],
+      );
+    }
+  });
+  final page = await shelf.page(sources: [], groupSeries: true);
+  await shelf.acceptSeries(page.seriesCandidates.single.id);
+  await data.librarySettings.saveHideAdult(true);
+}
+
 /// A series the reader named Mine, holding a book of Beta and Volume 1 of
 /// Alpha in two files read before the Manga field was kept, each Volume a
 /// run, now saying Manga yes; and two chapters of Alpha. Mine has moved and
@@ -369,6 +401,7 @@ final class _InterleavingBridge extends Fake
     required core.BookFormat? format,
     required core.LibrarySort sort,
     bool groupSeries = false,
+    bool? offerSeries,
     String? seriesId,
     List<String> offeredSeries = const [],
     required int limit,
@@ -382,6 +415,7 @@ final class _InterleavingBridge extends Fake
       format: format,
       sort: sort,
       groupSeries: groupSeries,
+      offerSeries: offerSeries,
       seriesId: seriesId,
       offeredSeries: offeredSeries,
       limit: limit,
@@ -1533,6 +1567,359 @@ void main() {
     );
     expect(offered(), [('Alpha', 3), ('Gamma', 5)]);
   });
+
+  test('Group series off shows each book on its own card, and is kept for '
+      'the next start', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _importChapters(data, directory, 'Alpha', ['1', '2', '3']);
+    var bridge = ApplicationBridge(data);
+    LibraryController start() => LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    var controller = start();
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    controller.dispatch(
+      LibrarySeriesAccepted(controller.model.seriesCandidates.single),
+    );
+    await _until(
+      () => !controller.model.busy && controller.model.series.isNotEmpty,
+    );
+    expect(controller.model.groupSeries, isTrue);
+    expect(controller.model.series.values.single.name, 'Alpha');
+    expect(controller.model.editions, hasLength(1));
+
+    controller.dispatch(const LibraryGroupSeriesChanged(false));
+    await _until(
+      () => !controller.model.busy && controller.model.series.isEmpty,
+    );
+    expect(controller.model.editions, hasLength(3));
+
+    // A new start reads the saved choice: the shelf opens unfolded.
+    controller.dispose();
+    await bridge.drain();
+    bridge = ApplicationBridge(data);
+    controller = start();
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(controller.model.groupSeries, isFalse);
+    expect(controller.model.series, isEmpty);
+    expect(controller.model.editions, hasLength(3));
+
+    controller.dispatch(const LibraryGroupSeriesChanged(true));
+    await _until(
+      () => !controller.model.busy && controller.model.series.isNotEmpty,
+    );
+    expect(controller.model.editions, hasLength(1));
+  });
+
+  test('Group series off still offers series to group', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _importChapters(data, directory, 'Alpha', ['1', '2', '3']);
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(controller.model.seriesCandidates.single.name, 'Alpha');
+
+    controller.dispatch(const LibraryGroupSeriesChanged(false));
+    await _until(
+      () => !controller.model.busy && controller.model.editions?.length == 3,
+    );
+    expect(controller.model.seriesCandidates.single.name, 'Alpha');
+  });
+
+  test('the hidden-series notice waits for an unfiltered page', () async {
+    await _hiddenSeries(data, shelf);
+    final bridge = ApplicationBridge(data);
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    Future<void> searched() async {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await _until(() => !controller.model.busy && !controller.model.loading);
+    }
+
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    expect(controller.model.seriesHidden, isTrue);
+
+    controller.dispatch(const LibraryQueryChanged('zzz'));
+    expect(controller.model.seriesHidden, isFalse);
+    await searched();
+    expect(controller.model.collectionState, LibraryCollectionState.noMatches);
+    expect(controller.model.seriesHidden, isFalse);
+
+    // Cleared, the search's empty page is still shown until All books is
+    // read again: it says nothing about hidden series.
+    controller.dispatch(const LibraryQueryChanged(''));
+    expect(controller.model.bookCount, 1);
+    expect(controller.model.seriesHidden, isFalse);
+    await searched();
+    expect(controller.model.seriesHidden, isTrue);
+
+    controller.dispatch(const LibraryGroupSeriesChanged(false));
+    expect(controller.model.seriesHidden, isFalse);
+    await _until(
+      () => !controller.model.busy && controller.model.editions?.length == 1,
+    );
+    expect(controller.model.seriesHidden, isFalse);
+  });
+
+  test(
+    'Select all on a search with no matches empties the selection',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importChapters(data, directory, 'Alpha', ['1', '2']);
+      final bridge = ApplicationBridge(data);
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      controller.dispatch(const LibrarySelectionStarted());
+      controller.dispatch(
+        LibrarySelectionToggled(controller.model.editions!.first.id),
+      );
+      expect(controller.model.selection, hasLength(1));
+
+      controller.dispatch(const LibraryQueryChanged('zzz'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await _until(() => !controller.model.busy && !controller.model.loading);
+      expect(
+        controller.model.collectionState,
+        LibraryCollectionState.noMatches,
+      );
+      controller.dispatch(const LibrarySelectAllRequested());
+      await _until(() => !controller.model.busy);
+      expect(controller.model.selection, isEmpty);
+    },
+  );
+
+  test(
+    'a cancelled Group series reload offers Retry, not the old cards',
+    () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importChapters(data, directory, 'Alpha', ['1', '2', '3']);
+      await shelf.acceptSeries(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.single.id,
+      );
+      final bridge = ApplicationBridge(data);
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      expect(controller.model.editions, hasLength(1));
+
+      controller.dispatch(const LibraryGroupSeriesChanged(false));
+      expect(controller.canCancel, isTrue);
+      controller.dispatch(const LibraryOperationCancelled());
+      await _until(() => !controller.model.busy);
+      expect(controller.model.editions, isEmpty);
+      expect(controller.model.series, isEmpty);
+      expect(controller.model.displayError, isNotNull);
+      expect(controller.model.collectionState, LibraryCollectionState.empty);
+
+      // Nothing is on the shelf to choose from.
+      controller.dispatch(const LibrarySelectionStarted());
+      controller.dispatch(const LibrarySelectAllRequested());
+      await _until(() => !controller.model.busy);
+      expect(controller.model.selection, isEmpty);
+
+      controller.dispatch(const LibrarySelectionCancelled());
+      controller.dispatch(const LibraryRetryRequested());
+      await _until(
+        () => !controller.model.busy && controller.model.editions?.length == 3,
+      );
+      expect(controller.model.displayError, isNull);
+    },
+  );
+
+  testWidgets('All books whose series are all hidden by Hide 18+ keeps the '
+      'Group series toggle', (tester) async {
+    HarnessView(size: const Size(1280, 900)).apply(tester);
+    await tester.runAsync(() async {
+      await _hiddenSeries(data, shelf);
+    });
+    final bridge = ApplicationBridge(data);
+    final toggle = find.byKey(const ValueKey('library-group-series'));
+    LibraryModel model() =>
+        tester.widget<LibraryCollection>(find.byType(LibraryCollection)).model;
+    await renderHarnessState(
+      tester,
+      productionApp(bridgeFactory: () => bridge),
+      ready: () => toggle.evaluate().isNotEmpty && !model().busy,
+    );
+    expect(model().bookCount, 1);
+    expect(model().editions, isEmpty);
+    expect(find.text('No books to show'), findsOneWidget);
+    expect(find.text('Add your first books'), findsNothing);
+    await captureHarnessArtifact(tester, 'group-series-hidden-1280-light');
+
+    await tester.runAsync(() async {
+      await tester.tap(toggle);
+      await tester.pump();
+    });
+    for (
+      var i = 0;
+      i < 30 && (model().busy || model().editions!.isEmpty);
+      i++
+    ) {
+      await tester.runAsync(() async {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      });
+    }
+    await pumpHarnessFrames(tester, frames: 8);
+    expect(model().editions, hasLength(1));
+    expect(find.text('No books to show'), findsNothing);
+    await tester.runAsync(bridge.drain);
+  });
+
+  for (final (width, dark) in [(1280.0, false), (390.0, true)]) {
+    testWidgets('the Group series toggle folds and unfolds All books '
+        '(${width.toInt()} dark=$dark)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        await _importChapters(data, directory, 'Alpha', ['1', '2', '3']);
+        final page = await shelf.page(sources: [], groupSeries: true);
+        await shelf.acceptSeries(page.seriesCandidates.single.id);
+      });
+      final bridge = ApplicationBridge(data);
+      final toggle = find.byKey(const ValueKey('library-group-series'));
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => toggle.evaluate().isNotEmpty && !model().busy,
+      );
+      expect(model().series, hasLength(1));
+      expect(
+        tester.getSemantics(toggle),
+        matchesSemantics(
+          label: 'Group series',
+          isButton: true,
+          hasToggledState: true,
+          isToggled: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+        ),
+      );
+      // Keyboard focus reaches the toggle's one node.
+      Focus.of(
+        tester.element(
+          find.descendant(of: toggle, matching: find.byType(Icon)),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      expect(
+        tester.getSemantics(toggle),
+        matchesSemantics(
+          label: 'Group series',
+          isButton: true,
+          hasToggledState: true,
+          isToggled: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+          isFocused: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+        ),
+      );
+      final suffix = '${width.toInt()}-${dark ? 'dark' : 'light'}';
+      await captureHarnessArtifact(tester, 'group-series-on-$suffix');
+      await tester.runAsync(() async {
+        await tester.tap(toggle);
+        await tester.pump();
+      });
+      for (
+        var i = 0;
+        i < 30 && (model().busy || model().series.isNotEmpty);
+        i++
+      ) {
+        await tester.runAsync(() async {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        });
+      }
+      await pumpHarnessFrames(tester, frames: 8);
+      expect(model().groupSeries, isFalse);
+      expect(model().series, isEmpty);
+      expect(model().editions, hasLength(3));
+      expect(
+        tester.getSemantics(toggle),
+        matchesSemantics(
+          label: 'Group series',
+          isButton: true,
+          hasToggledState: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+        ),
+      );
+      await captureHarnessArtifact(tester, 'group-series-off-$suffix');
+      await tester.runAsync(bridge.drain);
+    });
+  }
 
   String twoDigits(int n) => 'S${n.toString().padLeft(2, '0')}';
 

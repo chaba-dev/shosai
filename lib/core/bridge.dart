@@ -964,6 +964,9 @@ class FlutterReaderSettings {
   /// The Library's view, remembered on the device.
   final FlutterLibraryView libraryView;
 
+  /// Whether All books folds each series into one card (RFD 24).
+  final bool groupSeries;
+
   /// Show free books for adults only (RFD 25); set only after the reader
   /// confirms they are 18 or older.
   final bool showAdultBooks;
@@ -987,6 +990,7 @@ class FlutterReaderSettings {
     this.librarySort = FlutterLibrarySort.recent,
     this.libraryLayout = FlutterLibraryLayout.grid,
     this.libraryView = FlutterLibraryView.books,
+    this.groupSeries = true,
     this.showAdultBooks = false,
     this.hideAdultBooks = false,
   });
@@ -1009,6 +1013,7 @@ class FlutterReaderSettings {
     FlutterLibrarySort? librarySort,
     FlutterLibraryLayout? libraryLayout,
     FlutterLibraryView? libraryView,
+    bool? groupSeries,
     bool? showAdultBooks,
     bool? hideAdultBooks,
   }) => FlutterReaderSettings(
@@ -1028,6 +1033,7 @@ class FlutterReaderSettings {
     librarySort: librarySort ?? this.librarySort,
     libraryLayout: libraryLayout ?? this.libraryLayout,
     libraryView: libraryView ?? this.libraryView,
+    groupSeries: groupSeries ?? this.groupSeries,
     showAdultBooks: showAdultBooks ?? this.showAdultBooks,
     hideAdultBooks: hideAdultBooks ?? this.hideAdultBooks,
   );
@@ -1048,6 +1054,7 @@ class FlutterReaderSettings {
       librarySort.hashCode ^
       libraryLayout.hashCode ^
       (libraryView.hashCode * 17) ^
+      (groupSeries.hashCode * 13) ^
       showAdultBooks.hashCode ^
       (hideAdultBooks.hashCode * 31);
 
@@ -1070,6 +1077,7 @@ class FlutterReaderSettings {
           librarySort == other.librarySort &&
           libraryLayout == other.libraryLayout &&
           libraryView == other.libraryView &&
+          groupSeries == other.groupSeries &&
           showAdultBooks == other.showAdultBooks &&
           hideAdultBooks == other.hideAdultBooks;
 }

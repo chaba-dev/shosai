@@ -1468,6 +1468,7 @@ void main() {
       zonesHintDismissed: true,
       librarySort: FlutterLibrarySort.title,
       libraryLayout: FlutterLibraryLayout.list,
+      groupSeries: false,
     );
     await bridge.saveReaderSettings(value: settings);
     expect(

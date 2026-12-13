@@ -1185,6 +1185,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get libraryLayoutList => 'List';
 
   @override
+  String get libraryFoldedHeading => 'No books to show';
+
+  @override
+  String get libraryFoldedBody =>
+      'Each book here is in a series with a hidden 18+ book. Turn off Group series to see them.';
+
+  @override
+  String get libraryGroupSeries => 'Group series';
+
+  @override
   String get libraryListTitle => 'Title';
 
   @override

@@ -2030,6 +2030,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                         controller.dispatch(LibraryCollectionSortChanged(sort)),
                     layoutBooks: (layout) =>
                         controller.dispatch(LibraryLayoutChanged(layout)),
+                    groupBooks: _sessionBridge is LibraryEditionsHost
+                        ? (group) => controller.dispatch(
+                            LibraryGroupSeriesChanged(group),
+                          )
+                        : null,
                     openBook: (book) =>
                         controller.dispatch(LibraryBookOpened(book)),
                     openSourceFile: (file) =>

@@ -159,6 +159,8 @@ final class LibraryModel {
     this.format,
     this.sort = FlutterLibrarySort.recent,
     this.layout = FlutterLibraryLayout.grid,
+    this.groupSeries = true,
+    this.seriesHidden = false,
     this.bookCount,
     this.continueReading,
     this.continueReadingNotes,
@@ -272,6 +274,14 @@ final class LibraryModel {
 
   /// Whether the books show as a shelf of covers or as rows.
   final FlutterLibraryLayout layout;
+
+  /// Whether All books folds each series into one card (RFD 24).
+  final bool groupSeries;
+
+  /// Whether the shown first page of All books, read unfiltered with series
+  /// grouped and Hide 18+ on, had books but no cards: each folds into a
+  /// series an 18+ book hides.
+  final bool seriesHidden;
 
   /// How many books the whole library holds, as the last page reported it;
   /// null until a page has said.
@@ -420,6 +430,8 @@ final class LibraryModel {
     Object? format = _same,
     FlutterLibrarySort? sort,
     FlutterLibraryLayout? layout,
+    bool? groupSeries,
+    bool? seriesHidden,
     Object? bookCount = _same,
     Object? continueReading = _same,
     Object? continueReadingNotes = _same,
@@ -488,6 +500,8 @@ final class LibraryModel {
         : format as FlutterBookFormat?,
     sort: sort ?? this.sort,
     layout: layout ?? this.layout,
+    groupSeries: groupSeries ?? this.groupSeries,
+    seriesHidden: seriesHidden ?? this.seriesHidden,
     bookCount: identical(bookCount, _same) ? this.bookCount : bookCount as int?,
     continueReading: identical(continueReading, _same)
         ? this.continueReading

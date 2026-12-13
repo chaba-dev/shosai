@@ -223,6 +223,10 @@ class LibraryController implements Listenable {
   bool _sortChosen = false;
   bool _layoutChosen = false;
 
+  /// A *Group series* choice made before the saved settings arrived, which
+  /// outranks them.
+  bool _groupChosen = false;
+
   /// A view chosen before the saved settings arrived, which outranks them.
   bool _viewChosen = false;
 
@@ -429,6 +433,7 @@ class LibraryController implements Listenable {
         _emit(
           _model.copyWith(
             query: message.query,
+            seriesHidden: false,
             hasMore: false,
             provisional: const [],
             showingScanShelf: false,
@@ -442,7 +447,13 @@ class LibraryController implements Listenable {
           () => dispatch(_LibraryDebounceElapsed(revision)),
         );
       case LibraryFormatChanged():
-        _emit(_model.copyWith(format: message.format, hasMore: false));
+        _emit(
+          _model.copyWith(
+            format: message.format,
+            seriesHidden: false,
+            hasMore: false,
+          ),
+        );
         _loadRevision += 1;
         _load();
       case LibrarySortChanged():
@@ -453,6 +464,41 @@ class LibraryController implements Listenable {
           _model.copyWith(
             sort: message.sort,
             settings: settings ?? _model.settings,
+            hasMore: false,
+          ),
+        );
+        if (settings != null) _saveSettings();
+        _loadRevision += 1;
+        _load();
+      case LibraryGroupSeriesChanged(:final group):
+        if (group == _model.groupSeries &&
+            (_groupChosen || _model.settings != null)) {
+          return;
+        }
+        _groupChosen = true;
+        final settings = _model.settings?.copyWith(groupSeries: group);
+        // The cards on screen were folded the other way: until the new first
+        // page arrives none of them can be chosen, and a failed or cancelled
+        // read leaves Retry, not the old cards.
+        _chosenFiles.clear();
+        _selectionSnapshot = null;
+        _emit(
+          _model.copyWith(
+            groupSeries: group,
+            seriesHidden: false,
+            settings: settings ?? _model.settings,
+            selection: _model.selection == null ? null : <String>{},
+            selectionAnchor: null,
+            selectingThrough: false,
+            editions: const <BookEdition>[],
+            books: const [],
+            sourceFiles: const [],
+            series: const {},
+            chapterPositions: const {},
+            chapterUnits: const {},
+            seriesLines: const {},
+            seriesGaps: const {},
+            bookCount: null,
             hasMore: false,
           ),
         );
@@ -1223,11 +1269,13 @@ class LibraryController implements Listenable {
           final settings = message.settings.copyWith(
             libraryLayout: _layoutChosen ? _model.layout : null,
             libraryView: _viewChosen ? _model.view : null,
+            groupSeries: _groupChosen ? _model.groupSeries : null,
           );
           _emit(
             _model.copyWith(
               settings: settings,
               layout: settings.libraryLayout,
+              groupSeries: settings.groupSeries,
               // Only the production core keeps collections.
               view: _bridge is LibraryEditionsHost
                   ? settings.libraryView
@@ -1395,6 +1443,19 @@ class LibraryController implements Listenable {
                 librarySort: message.sort,
               ),
               sort: message.sort,
+              seriesHidden: message.append
+                  ? _model.seriesHidden
+                  : (message.editions?.isEmpty ?? false) &&
+                        (message.page.bookCount ?? 0) > 0 &&
+                        _model.query.isEmpty &&
+                        _model.format == null &&
+                        _model.activeCollection == null &&
+                        _model.activeSeries == null &&
+                        _model.addingTo == null &&
+                        _model.groupSeries &&
+                        ((_model.settings ?? message.settings)
+                                ?.hideAdultBooks ??
+                            false),
               bookCount: message.page.bookCount == null
                   ? null
                   : message.page.bookCount! +
@@ -2008,6 +2069,8 @@ class LibraryController implements Listenable {
     final addingTo = _model.addingTo;
     final view = _model.view;
     final viewChosen = _viewChosen;
+    final groupSeries = _model.groupSeries;
+    final groupChosen = _groupChosen;
     // The rows on screen stay in the core's bounded window while eligible,
     // and a series just ungrouped is offered again on the All books it
     // returns to. A cached publication of this load replaces them below.
@@ -2072,6 +2135,9 @@ class LibraryController implements Listenable {
         final pageSort = settings != null && !sortChosen
             ? settings.librarySort
             : sort;
+        final pageGroups = settings != null && !groupChosen
+            ? settings.groupSeries
+            : groupSeries;
         final host = _bridge;
         var sourceFiles = <LibrarySourceFile>[];
         var sourceLocations = <String>[];
@@ -2194,7 +2260,8 @@ class LibraryController implements Listenable {
                         format: pageFormat,
                         sort: LibrarySort.values.byName(pageSort.name),
                         // Add from library chooses among every book.
-                        groupSeries: addingTo == null,
+                        groupSeries: addingTo == null && pageGroups,
+                        offerSeries: addingTo == null,
                         seriesId: activeSeries?.id,
                         offeredSeries: offeredSeries,
                         limit: libraryPageSize,
@@ -2675,7 +2742,7 @@ class LibraryController implements Listenable {
     final collection = _model.activeCollection?.id;
     final series = _model.activeSeries?.id;
     final sort = LibrarySort.values.byName(_model.sort.name);
-    final groupSeries = _model.addingTo == null;
+    final groupSeries = _model.addingTo == null && _model.groupSeries;
     return (editions, sourceLocations) async {
       final hideAdult = await (_bridge as LibraryEditionsHost).hideAdultBooks();
       if (collection != null) {
@@ -2989,9 +3056,13 @@ class LibraryController implements Listenable {
   /// Every book the shelf lists, loaded or not, becomes the selection.
   void _selectAll() {
     final host = _bridge;
+    // A shelf whose first page failed or was cancelled has no cards to
+    // choose from; an empty result still replaces the selection.
     if (_closing ||
         _model.busy ||
         _model.selection == null ||
+        (_model.loadError != null &&
+            _model.collectionState != LibraryCollectionState.ready) ||
         host is! LibraryEditionsHost) {
       return;
     }
