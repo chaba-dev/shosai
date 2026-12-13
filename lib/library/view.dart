@@ -2131,8 +2131,12 @@ class LibraryBanner extends StatelessWidget {
               child: Text(actionLabel),
             ),
           );
+    // The banner spans the shelf's width, on the header's and shelf's edge.
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: EdgeInsets.symmetric(
+        horizontal: _collectionPadding(_layoutOf(context)).left,
+        vertical: 4,
+      ),
       child: alert,
     );
   }

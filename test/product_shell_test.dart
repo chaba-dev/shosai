@@ -83,6 +83,18 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Retry cleanup'), findsOneWidget);
+    // The banner starts on the tablet shelf's 32 px margin, under the title.
+    expect(
+      tester
+          .getRect(
+            find.descendant(
+              of: find.byType(LibraryBanner),
+              matching: find.byType(ShadAlert),
+            ),
+          )
+          .left,
+      tester.getRect(find.byType(LibraryHeader)).left + 32,
+    );
     if (Platform.isLinux) {
       await expectLater(
         find.byType(ProductShell),

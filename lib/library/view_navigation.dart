@@ -214,8 +214,9 @@ class _LibraryHeaderState extends State<LibraryHeader> {
             ],
           ),
           // Stretch would hand the search a tight width that its 380 px
-          // cap cannot narrow, so the capped search is aligned instead.
-          Align(alignment: AlignmentDirectional.centerStart, child: search),
+          // cap cannot narrow, so the capped search is aligned instead, at
+          // the end, where the shelf ends.
+          Align(alignment: AlignmentDirectional.centerEnd, child: search),
         ],
       );
     } else {
@@ -228,11 +229,14 @@ class _LibraryHeaderState extends State<LibraryHeader> {
         spacing: 16,
         children: [
           Expanded(flex: 3, child: title),
-          Flexible(flex: 2, child: search),
+          // The search keeps the trailing edge, where the shelf ends, while
+          // an operation shows its cancel action.
           ?cancelAction,
+          Flexible(flex: 2, child: search),
         ],
       );
     }
+    final inset = _collectionPadding(_layoutOf(context)).left;
     return Container(
       decoration: BoxDecoration(
         // The header surface is the mapped application surface: the pinned
@@ -250,15 +254,17 @@ class _LibraryHeaderState extends State<LibraryHeader> {
       ),
       child: Column(
         children: [
+          // The title, the view switch, the filter row and the shelf start on
+          // one edge: the shelf's margin.
           Padding(
             padding: oneRow
-                ? const EdgeInsetsDirectional.fromSTEB(20, 8, 12, 8)
-                : const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+                ? EdgeInsetsDirectional.fromSTEB(inset, 8, 12, 8)
+                : EdgeInsets.symmetric(vertical: 16, horizontal: inset),
             child: content,
           ),
           if (model.discoveryProgress case final progress?)
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 8,
@@ -453,8 +459,9 @@ class LibraryFilterRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final inset = _collectionPadding(_layoutOf(context));
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+      padding: EdgeInsets.fromLTRB(inset.left, 8, inset.right, 8),
       child: Wrap(
         spacing: 4,
         runSpacing: 4,
