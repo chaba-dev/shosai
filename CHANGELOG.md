@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-11
+## [0.1.0] - 2026-12-13
 
 ### 🚀 Features
 
@@ -145,6 +145,7 @@ All notable changes to this project will be documented in this file.
 - *(settings)* Export user data (#512)
 - *(library)* Name a book's series under its title (#513)
 - *(library)* Split a series (#517)
+- *(library)* Toggle Group series in the All books head (#519)
 
 ### 🐛 Bug Fixes
 
