@@ -8,6 +8,7 @@ import 'book.dart';
 const _sortKey = 'library.sort';
 const _layoutKey = 'library.layout';
 const _viewKey = 'library.view';
+const _groupSeriesKey = 'library.group_series';
 const _showAdultKey = 'catalog.show_adult';
 const _hideAdultKey = 'library.hide_adult';
 
@@ -49,6 +50,14 @@ final class LibrarySettingsStore {
 
   Future<void> saveView(LibraryView view) =>
       _preferences.set(_viewKey, view.name);
+
+  /// Whether All books folds each series into one card (RFD 24, *Group
+  /// series*). On unless the reader turned it off.
+  Future<bool> loadGroupSeries() async =>
+      await _preferences.get(_groupSeriesKey) != 'false';
+
+  Future<void> saveGroupSeries(bool group) =>
+      _preferences.set(_groupSeriesKey, '$group');
 
   /// Whether free books for adults only appear in Browse and Search (RFD
   /// 25). Off until the reader confirms they are 18 or older.

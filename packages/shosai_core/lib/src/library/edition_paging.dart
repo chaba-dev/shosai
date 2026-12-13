@@ -207,6 +207,7 @@ EditionPage _indexedPage(
   bool hideAdult,
   bool includePossibleMatches, {
   required bool groupSeries,
+  required bool offerSeries,
   required String? seriesId,
   required List<String> offeredSeries,
 }) {
@@ -219,6 +220,15 @@ EditionPage _indexedPage(
     groupSeries: groupSeries,
     seriesId: seriesId,
   );
+  // Offers name series to group, so the first unfiltered page of All books
+  // makes them whether or not it folds series into cards.
+  final offers =
+      offerSeries &&
+      seriesId == null &&
+      offset == 0 &&
+      _normalized(query).isEmpty &&
+      format == null;
+  if (offers && !folds) _reconcileSeries(db);
   const adultIds = _adultEditionIds;
   const notAdult = 'id NOT IN ($adultIds)';
   final order = switch (sort) {
@@ -324,7 +334,7 @@ EditionPage _indexedPage(
             ),
           )
         : const {},
-    seriesCandidates: folds && seriesId == null && offset == 0
+    seriesCandidates: offers
         ? List.unmodifiable(
             _seriesCandidates(
               db,

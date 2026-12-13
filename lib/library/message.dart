@@ -357,6 +357,13 @@ final class LibraryLayoutChanged extends LibraryMessage {
   final FlutterLibraryLayout layout;
 }
 
+/// All books folds each series into one card, or shows every book on its
+/// own (RFD 24, *Group series*); the choice is saved with the settings.
+final class LibraryGroupSeriesChanged extends LibraryMessage {
+  const LibraryGroupSeriesChanged(this.group);
+  final bool group;
+}
+
 /// The reader's Display panel changed settings the library saves: the
 /// theme, the EPUB text size and line spacing, or the Pages setting (two pages
 /// side by side, or one). Null fields are unchanged.

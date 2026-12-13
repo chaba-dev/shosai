@@ -766,6 +766,7 @@ final class CoreRecords implements ShosaiRecords {
       librarySort: FlutterLibrarySort.values.byName(sort.name),
       libraryLayout: FlutterLibraryLayout.values.byName(layout.name),
       libraryView: FlutterLibraryView.values.byName(view.name),
+      groupSeries: await _core.librarySettings.loadGroupSeries(),
       showAdultBooks: await _core.librarySettings.loadShowAdult(),
       hideAdultBooks: await _core.librarySettings.loadHideAdult(),
     );
@@ -808,6 +809,7 @@ final class CoreRecords implements ShosaiRecords {
         await _core.librarySettings.saveView(
           LibraryView.values.byName(value.libraryView.name),
         );
+        await _core.librarySettings.saveGroupSeries(value.groupSeries);
         await _core.librarySettings.saveShowAdult(value.showAdultBooks);
         await _core.librarySettings.saveHideAdult(value.hideAdultBooks);
       });
@@ -1691,6 +1693,7 @@ final class ApplicationBridge
     required BookFormat? format,
     required LibrarySort sort,
     bool groupSeries = false,
+    bool? offerSeries,
     String? seriesId,
     List<String> offeredSeries = const [],
     required int limit,
@@ -1706,6 +1709,7 @@ final class ApplicationBridge
         format: format,
         sort: sort,
         groupSeries: groupSeries,
+        offerSeries: offerSeries,
         seriesId: seriesId,
         offeredSeries: offeredSeries,
         limit: limit,

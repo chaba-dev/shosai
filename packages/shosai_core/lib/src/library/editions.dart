@@ -636,8 +636,9 @@ final class EditionPage {
   /// may be inside one. Empty in every other series and on later pages.
   final Map<SeriesUnit, SeriesGaps> seriesGaps;
 
-  /// Creator-less ComicInfo series the reader may accept, on the first page of
-  /// the folded shelf only. Accepting one is [LibraryEditions.acceptSeries].
+  /// Creator-less ComicInfo series the reader may accept, on the first
+  /// unfiltered page of All books when offers are requested, folded or not.
+  /// Accepting one is [LibraryEditions.acceptSeries].
   final List<SeriesCandidate> seriesCandidates;
 
   /// How many listing scans each connection had when this page was read;
@@ -744,6 +745,8 @@ final class LibraryEditions {
   /// resolve persisted visibility on the worker, without transferring all files.
   /// Shelves can omit suggestions and use [find] when an edition is opened.
   /// The default retains the detailed page contract for explicit callers.
+  /// [offerSeries], which defaults to [groupSeries], lists series candidates
+  /// on the first unfiltered page.
   Future<EditionPage> page({
     List<BookLocator>? sources,
     List<String>? sourceLocations,
@@ -751,6 +754,7 @@ final class LibraryEditions {
     BookFormat? format,
     LibrarySort sort = LibrarySort.recent,
     bool groupSeries = false,
+    bool? offerSeries,
     String? seriesId,
     int limit = 50,
     int offset = 0,
@@ -782,6 +786,7 @@ final class LibraryEditions {
         hideAdult,
         includePossibleMatches,
         groupSeries: groupSeries,
+        offerSeries: offerSeries ?? groupSeries,
         seriesId: seriesId,
         offeredSeries: offeredSeries,
       ),
