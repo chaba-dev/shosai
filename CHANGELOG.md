@@ -271,6 +271,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Keep sorting available on empty collection pages (#507)
 - *(library)* Enforce portable book filename rules (#510)
 - *(privacy)* Redact application failure diagnostics (#509)
+- *(library)* Align the Library header and filter row with the shelf (#520)
 
 ### 🚜 Refactor
 
