@@ -282,6 +282,53 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesRemove => 'シリーズから外す';
 
   @override
+  String get librarySeriesEditEllipsis => 'シリーズを編集…';
+
+  @override
+  String get librarySeriesEditTitle => 'シリーズを編集';
+
+  @override
+  String get librarySeriesEditNone => 'この本はシリーズに入っていません。';
+
+  @override
+  String get librarySeriesEditConflict => '情報源によって巻数が異なります。どちらかを却下すると決まります。';
+
+  @override
+  String librarySeriesEditEither(String values, String last) {
+    return '$valuesまたは$last';
+  }
+
+  @override
+  String get librarySeriesEditSourceEpub3 => 'EPUB 3 メタデータ';
+
+  @override
+  String get librarySeriesEditSourceCalibre => 'calibre メタデータ';
+
+  @override
+  String get librarySeriesEditSourceComicInfo => 'ComicInfo';
+
+  @override
+  String get librarySeriesEditSourceCatalog => 'カタログからの入手';
+
+  @override
+  String get librarySeriesEditKept => 'シリーズを分けたときの巻数を、分割を解除するまで保ちます。';
+
+  @override
+  String get librarySeriesEditReject => '却下';
+
+  @override
+  String get librarySeriesEditRestore => '元に戻す';
+
+  @override
+  String get librarySeriesEditRejected => '却下済み';
+
+  @override
+  String get librarySeriesEditAddAnother => '別のシリーズに追加…';
+
+  @override
+  String get librarySeriesEditDone => '完了';
+
+  @override
   String librarySeriesOpen(String name) {
     return '$nameを開く';
   }

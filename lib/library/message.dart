@@ -264,6 +264,89 @@ final class LibrarySeriesRemoveRequested extends LibraryMessage {
   final Map<String, SeriesFiles>? files;
 }
 
+/// Open _Edit series_ (RFD 24) for [edition], whose files the shelf showed
+/// as [files].
+final class LibrarySeriesEditRequested extends LibraryMessage {
+  const LibrarySeriesEditRequested(this.edition, this.files);
+  final BookEdition edition;
+  final SeriesFiles files;
+}
+
+/// In _Edit series_, reject [assertion], or restore it when it is rejected.
+final class LibrarySeriesEditAssertionToggled extends LibraryMessage {
+  const LibrarySeriesEditAssertionToggled(this.assertion);
+  final SeriesAssertion assertion;
+}
+
+/// In _Edit series_, take the book out of the series [seriesId].
+final class LibrarySeriesEditRemoveRequested extends LibraryMessage {
+  const LibrarySeriesEditRemoveRequested(this.seriesId);
+  final String seriesId;
+}
+
+/// The files _Edit series_ decides about, read as it opened.
+final class _LibrarySeriesEditPrepared extends LibraryMessage {
+  const _LibrarySeriesEditPrepared(
+    this.revision,
+    this.editionId,
+    this.shown,
+    this.files,
+  );
+  final int revision;
+  final String editionId;
+
+  /// The files the book's card showed, whose series the dialog reads.
+  final List<String> shown;
+  final List<String> files;
+}
+
+/// The book's series and assertions, read for the open _Edit series_;
+/// [error] is why the read, or the correction before it, failed.
+final class _LibrarySeriesEditRead extends LibraryMessage {
+  const _LibrarySeriesEditRead(
+    this.revision,
+    this.lines,
+    this.assertions,
+    this.error, {
+    this.corrected = false,
+  });
+  final int revision;
+  final List<SeriesEditLine>? lines;
+  final List<SeriesAssertion> assertions;
+  final String? error;
+
+  /// A correction succeeded before this read.
+  final bool corrected;
+}
+
+/// The reader left _Edit series_; a correction may still be written.
+final class _LibrarySeriesEditDismissed extends LibraryMessage {
+  const _LibrarySeriesEditDismissed();
+}
+
+/// _Edit series_ closed.
+final class _LibrarySeriesEditClosed extends LibraryMessage {
+  const _LibrarySeriesEditClosed();
+}
+
+/// The _Edit series_ effect ended with [outcome], or with [error].
+final class _LibrarySeriesEditFinished extends LibraryMessage {
+  const _LibrarySeriesEditFinished(
+    this.revision,
+    this.edition,
+    this.files,
+    this.outcome,
+    this.error,
+  );
+  final int revision;
+  final BookEdition edition;
+
+  /// The files the book's card showed when the dialog opened.
+  final SeriesFiles files;
+  final SeriesEditOutcome? outcome;
+  final String? error;
+}
+
 /// Merge [series] into another series the reader picks.
 final class LibrarySeriesMergeRequested extends LibraryMessage {
   const LibrarySeriesMergeRequested(this.series);

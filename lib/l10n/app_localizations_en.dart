@@ -311,6 +311,55 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesRemove => 'Remove from series';
 
   @override
+  String get librarySeriesEditEllipsis => 'Edit series…';
+
+  @override
+  String get librarySeriesEditTitle => 'Edit series';
+
+  @override
+  String get librarySeriesEditNone => 'This book isn\'t in a series.';
+
+  @override
+  String get librarySeriesEditConflict =>
+      'These sources give different positions. Reject one to settle it.';
+
+  @override
+  String librarySeriesEditEither(String values, String last) {
+    return '$values or $last';
+  }
+
+  @override
+  String get librarySeriesEditSourceEpub3 => 'EPUB 3 metadata';
+
+  @override
+  String get librarySeriesEditSourceCalibre => 'calibre metadata';
+
+  @override
+  String get librarySeriesEditSourceComicInfo => 'ComicInfo';
+
+  @override
+  String get librarySeriesEditSourceCatalog => 'Catalog acquisition';
+
+  @override
+  String get librarySeriesEditKept =>
+      'A split keeps this position until the split is cleared.';
+
+  @override
+  String get librarySeriesEditReject => 'Reject';
+
+  @override
+  String get librarySeriesEditRestore => 'Restore';
+
+  @override
+  String get librarySeriesEditRejected => 'Rejected';
+
+  @override
+  String get librarySeriesEditAddAnother => 'Add to another series…';
+
+  @override
+  String get librarySeriesEditDone => 'Done';
+
+  @override
   String librarySeriesOpen(String name) {
     return 'Open $name';
   }

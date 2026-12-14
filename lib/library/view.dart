@@ -21,6 +21,10 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesCandidate,
         SeriesUnit,
         SeriesLine,
+        SeriesAssertion,
+        SeriesEditLine,
+        SeriesPosition,
+        SeriesSource,
         SeriesGaps,
         seriesNameLimit,
         EditionFile,
@@ -247,6 +251,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     ),
     pickSeries: (request) => _showOwnedDialog<SeriesPick>(
       (context) => _SeriesPicker(request: request),
+    ),
+    seriesEditor: (request) => _showOwnedDialog<SeriesEditOutcome>(
+      (context) => _SeriesEditDialog(request: request),
     ),
     nameSeries: (current, offers) => _showOwnedDialog<String>(
       (context) => _SeriesNameDialog(current: current, offers: offers),
