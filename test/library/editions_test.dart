@@ -66,6 +66,7 @@ Future<void> _importSeriesEpub(
   String position, {
   bool components = false,
   String? calibrePosition,
+  (String, String)? alsoIn,
 }) async {
   var assertion = components
       ? '<meta property="belongs-to-collection" id="s">$series</meta>'
@@ -77,6 +78,12 @@ Future<void> _importSeriesEpub(
     assertion +=
         '<meta name="calibre:series" content="$series"/>'
         '<meta name="calibre:series_index" content="$calibrePosition"/>';
+  }
+  if (alsoIn case (final name, final position)) {
+    assertion +=
+        '<meta property="belongs-to-collection" id="s2">$name</meta>'
+        '<meta refines="#s2" property="collection-type">series</meta>'
+        '<meta refines="#s2" property="group-position">$position</meta>';
   }
   final archive = Archive();
   for (final file
@@ -2982,6 +2989,486 @@ void main() {
     expect(controller.canCancel, isFalse);
     expect(controller.model.error, isNull);
     expect((await bridge.editions.seriesOf(chapter))?.memberCount, 2);
+  });
+
+  for (final (dark, width) in [(false, 1280.0), (true, 390.0)]) {
+    testWidgets('Edit series shows each source and settles a conflict '
+        '(dark=$dark, width=$width)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      if (width < 600) {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      }
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        await _importSeriesEpub(
+          data,
+          directory,
+          'House',
+          'Barset',
+          '6',
+          components: true,
+          calibrePosition: '7',
+          alsoIn: ('Classics', '12'),
+        );
+      });
+      final bridge = ApplicationBridge(data);
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitFor(bool Function() ready) async {
+        for (var i = 0; i < 40 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      Future<void> tap(Finder finder) async {
+        await tester.runAsync(() async {
+          await tester.tap(finder);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        });
+      }
+
+      Future<void> settle() => tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            model().seriesLines.isNotEmpty,
+      );
+      final house = model().editions!.single;
+      await tap(find.byKey(ValueKey('edition-read-as-${house.id}')));
+      await _waitForPicker(tester);
+      await tap(find.byKey(const ValueKey('edition-edit-series')));
+      final barset = model().seriesLines[house.id]!.series.id;
+      final card = find.byKey(ValueKey('series-edit-$barset'));
+      await waitFor(() => card.evaluate().isNotEmpty);
+      await settle();
+      expect(find.text('Edit series'), findsOneWidget);
+      expect(
+        find.descendant(of: card, matching: find.text('Book 6 or 7')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('series-edit-conflict')),
+        findsOneWidget,
+      );
+      expect(find.text('Book 12'), findsOneWidget);
+      expect(find.text('Reject'), findsNWidgets(3));
+      expect(find.text('Remove from series'), findsNWidgets(2));
+      // Series names are headings; each action is an enabled button.
+      expect(
+        tester.getSemantics(
+          find.descendant(of: card, matching: find.text('Barset')),
+        ),
+        isSemantics(label: 'Barset', isHeader: true),
+      );
+      final reject = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith(
+              'series-edit-reject-calibre-',
+            ),
+      );
+      // A ShadButton's role sits on the node above its label's.
+      var button = tester.getSemantics(
+        find.descendant(of: reject, matching: find.text('Reject')),
+      );
+      while (!button.getSemanticsData().flagsCollection.isButton) {
+        button = button.parent!;
+      }
+      expect(
+        button.getSemanticsData().flagsCollection.isEnabled,
+        ui.Tristate.isTrue,
+      );
+      expect(tester.takeException(), isNull);
+      final theme = dark ? 'dark' : 'light';
+      await captureHarnessArtifact(
+        tester,
+        'series-edit-$theme-${width.toInt()}',
+      );
+      await tap(reject);
+      await waitFor(
+        () => find
+            .descendant(of: card, matching: find.text('Book 6'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.byKey(const ValueKey('series-edit-conflict')), findsNothing);
+      // Rejecting Classics' one source takes the book out of it; its card
+      // stays so the reader can restore it, with nothing left to remove.
+      final classics = find.ancestor(
+        of: find.text('Classics'),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('series-edit-'),
+        ),
+      );
+      await tap(
+        find.descendant(of: classics.first, matching: find.text('Reject')),
+      );
+      await waitFor(
+        () => find
+            .descendant(of: classics.first, matching: find.text('Restore'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await settle();
+      expect(
+        find.descendant(of: classics.first, matching: find.text('Book 12')),
+        findsNothing,
+      );
+      expect(find.text('Restore'), findsNWidgets(2));
+      expect(find.text('Remove from series'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-edit-rejected-$theme-${width.toInt()}',
+      );
+      await tap(find.byKey(const ValueKey('series-edit-done')));
+      await waitFor(
+        () =>
+            find.byKey(const ValueKey('series-edit-done')).evaluate().isEmpty &&
+            !model().busy &&
+            model().seriesLines[house.id]?.position == '6',
+      );
+      expect(model().error, isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  testWidgets('Edit series shows a position a split keeps, without '
+      'offering to settle it', (tester) async {
+    HarnessView(size: const Size(1280, 900)).apply(tester);
+    final bridge = ApplicationBridge(data);
+    final one = (await tester.runAsync(() async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importSeriesEpub(
+        data,
+        directory,
+        'House',
+        'Barset',
+        '6',
+        components: true,
+        calibrePosition: '7',
+      );
+      await _importSeriesEpub(data, directory, 'Towers', 'Barset', '2');
+      await core.LibrarySettingsStore(data.store).saveGroupSeries(false);
+      final page = await bridge.editions.page(sources: []);
+      List<String> key(String title) => core
+          .seriesFilesOf(
+            page.editions.singleWhere((e) => e.displayFile.title == title),
+            page.listings,
+          )
+          .keys;
+      final barset = (await bridge.editions.seriesChoices()).single.id;
+      final [one, _] = await bridge.editions.splitSeries(barset, [
+        (name: 'One', files: key('House')),
+        (name: 'Two', files: key('Towers')),
+      ]);
+      return one;
+    }))!;
+    LibraryModel model() =>
+        tester.widget<LibraryCollection>(find.byType(LibraryCollection)).model;
+    await renderHarnessState(
+      tester,
+      productionApp(bridgeFactory: () => bridge),
+      ready: () =>
+          find.byType(LibraryCollection).evaluate().isNotEmpty &&
+          (model().editions?.length ?? 0) == 2,
+    );
+    final house = model().editions!.singleWhere(
+      (e) => e.displayFile.title == 'House',
+    );
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(ValueKey('edition-read-as-${house.id}')));
+      await tester.pump();
+    });
+    await _waitForPicker(tester);
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('edition-edit-series')));
+      await tester.pump();
+    });
+    final card = find.byKey(ValueKey('series-edit-$one'));
+    for (var i = 0; i < 40 && card.evaluate().isEmpty; i++) {
+      await tester.runAsync(() async {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      });
+    }
+    await tester.runAsync(() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    });
+    expect(
+      find.descendant(of: card, matching: find.text('Book 6 or 7')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('series-edit-kept')), findsOneWidget);
+    expect(find.byKey(const ValueKey('series-edit-conflict')), findsNothing);
+    // Both sources show, with nothing to reject: the split holds them.
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.textContaining(RegExp('^(EPUB 3|calibre) metadata')),
+      ),
+      findsNWidgets(2),
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('Reject')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('Remove from series')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await captureHarnessArtifact(tester, 'series-edit-kept-light-1280');
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const SizedBox());
+      await bridge.drain();
+      await data.close();
+      dataClosed = true;
+    });
+  });
+
+  test('Edit series rejects, restores and removes, then reloads the shelf '
+      'or goes on to Add to series', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _importSeriesEpub(
+      data,
+      directory,
+      'House',
+      'Barset',
+      '6',
+      components: true,
+      calibrePosition: '7',
+    );
+    await _importSeriesEpub(data, directory, 'Towers', 'Barset', '2');
+    final bridge = ApplicationBridge(data);
+    late LibraryController controller;
+    // What the reader does in the open dialog.
+    late Future<SeriesEditOutcome> Function(SeriesEditRequest request) act;
+    var picks = 0;
+    controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      pickEdition: (_, _, {series}) async =>
+          const EditionChoice(EditionAction.editSeries),
+      pickSeries: (_) async {
+        picks += 1;
+        return (id: null, name: 'Mine', part: null);
+      },
+      seriesEditor: (request) => act(request),
+      nameSeries: (_, _) async => 'Other name',
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    Future<SeriesEditState> settled(SeriesEditRequest request) async {
+      await _until(() {
+        final state = request.current();
+        return state?.lines != null && !state!.working;
+      });
+      expect(request.current()!.error, isNull);
+      return request.current()!;
+    }
+
+    String positions(SeriesEditState state) => [
+      for (final line in state.lines!)
+        '${line.series.name} ${line.positions.map((p) => p.value).join(' | ')}',
+    ].join('; ');
+    core.SeriesAssertion calibre(SeriesEditState state) => state.assertions
+        .singleWhere((a) => a.source == core.SeriesSource.calibre);
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    // Each book on its own card, with the series line the dialog corrects.
+    controller.dispatch(const LibraryGroupSeriesChanged(false));
+    await _until(
+      () => !controller.model.busy && controller.model.editions?.length == 2,
+    );
+    core.BookEdition house() => controller.model.editions!.singleWhere(
+      (e) => e.displayFile.title == 'House',
+    );
+    Future<void> edit() async {
+      controller.dispatch(LibraryEditionOpened(house(), choose: true));
+      await _until(
+        () =>
+            !controller.model.busy &&
+            controller.model.seriesEdit == null &&
+            controller.model.seriesPicker == null &&
+            !controller.model.loading,
+      );
+      expect(controller.model.error, isNull);
+    }
+
+    String? line() {
+      final line = controller.model.seriesLines[house().id];
+      return line == null ? null : '${line.series.name} ${line.position}';
+    }
+
+    expect(line(), 'Barset null');
+
+    // Rejecting calibre settles the conflict on EPUB 3's position; restoring
+    // it brings the conflict back.
+    act = (request) async {
+      expect(request.title, 'House');
+      var state = await settled(request);
+      expect(positions(state), 'Barset 6 | 7');
+      expect(
+        state.assertions.map((a) => (a.source, a.position, a.rejected)),
+        unorderedEquals([
+          (core.SeriesSource.epub3, '6', false),
+          (core.SeriesSource.calibre, '7', false),
+        ]),
+      );
+      request.toggle(calibre(state));
+      state = await settled(request);
+      expect(positions(state), 'Barset 6');
+      expect(calibre(state).rejected, isTrue);
+      request.toggle(calibre(state));
+      state = await settled(request);
+      expect(positions(state), 'Barset 6 | 7');
+      return SeriesEditOutcome.done;
+    };
+    await edit();
+
+    // A reject that fails after the dialog closed is reported on the shelf.
+    await data.store.transaction(
+      (db) => db.execute('''CREATE TRIGGER refuse_rejection
+        BEFORE INSERT ON series_rejections
+        BEGIN SELECT RAISE(ABORT, 'refused'); END'''),
+    );
+    act = (request) async {
+      request.toggle(calibre(await settled(request)));
+      return SeriesEditOutcome.done;
+    };
+    controller.dispatch(LibraryEditionOpened(house(), choose: true));
+    await _until(
+      () =>
+          !controller.model.busy &&
+          controller.model.seriesEdit == null &&
+          controller.model.error != null,
+    );
+    expect(controller.model.failure, LibraryFailure.series);
+    expect(line(), 'Barset null');
+    await data.store.transaction(
+      (db) => db.execute('DROP TRIGGER refuse_rejection'),
+    );
+    // The alert's Retry clears it, with nothing to repeat.
+    controller.dispatch(const LibraryRetryRequested());
+    await _until(
+      () => !controller.model.busy && controller.model.error == null,
+    );
+
+    // Nor does it repeat an earlier failed decision, such as a rename.
+    await data.store.transaction(
+      (db) => db.execute('''CREATE TRIGGER refuse_name
+        BEFORE INSERT ON series_given_names
+        BEGIN SELECT RAISE(ABORT, 'refused'); END'''),
+    );
+    final barset = (await bridge.editions.seriesOf(house().id))!;
+    controller.dispatch(LibrarySeriesRenameRequested(barset));
+    await _until(
+      () => !controller.model.busy && controller.model.error != null,
+    );
+    await data.store.transaction(
+      (db) => db.execute('''CREATE TRIGGER refuse_rejection
+        BEFORE INSERT ON series_rejections
+        BEGIN SELECT RAISE(ABORT, 'refused'); END'''),
+    );
+    var closed = false;
+    act = (request) async {
+      request.toggle(calibre(await settled(request)));
+      closed = true;
+      return SeriesEditOutcome.done;
+    };
+    controller.dispatch(LibraryEditionOpened(house(), choose: true));
+    await _until(
+      () =>
+          closed &&
+          !controller.model.busy &&
+          controller.model.seriesEdit == null,
+    );
+    await data.store.transaction((db) {
+      db.execute('DROP TRIGGER refuse_name');
+      db.execute('DROP TRIGGER refuse_rejection');
+    });
+    controller.dispatch(const LibraryRetryRequested());
+    await _until(
+      () => !controller.model.busy && controller.model.error == null,
+    );
+    expect((await bridge.editions.seriesOf(house().id))?.name, 'Barset');
+    expect(line(), 'Barset null');
+
+    // Closing at once after a reject still reloads the shelf with it.
+    act = (request) async {
+      request.toggle(calibre(await settled(request)));
+      return SeriesEditOutcome.done;
+    };
+    await edit();
+    await _until(() => line() == 'Barset 6');
+
+    // A cancel after a correction landed still reloads the shelf, and turns
+    // away corrections made after it.
+    act = (request) async {
+      request.toggle(calibre(await settled(request)));
+      final state = await settled(request);
+      controller.dispatch(const LibraryOperationCancelled());
+      request.toggle(calibre(state));
+      expect(request.current()!.working, isFalse);
+      return SeriesEditOutcome.done;
+    };
+    await edit();
+    // Accepted, the late reject would have settled the shelf on Book 6.
+    await _until(() => line() == 'Barset null');
+
+    // Removal leaves the book in no series.
+    act = (request) async {
+      request.remove((await settled(request)).lines!.single.series.id);
+      expect(positions(await settled(request)), '');
+      return SeriesEditOutcome.done;
+    };
+    await edit();
+    await _until(() => line() == null);
+
+    // After a correction, Add to another series still opens the picker.
+    act = (request) async {
+      final epub3 = (await settled(request)).assertions
+          .firstWhere((a) => a.source == core.SeriesSource.epub3);
+      request.toggle(epub3);
+      await settled(request);
+      // A refresh loading meanwhile holds the shelf; Add waits for it.
+      controller.dispatch(const LibraryRefreshed());
+      return SeriesEditOutcome.addToAnother;
+    };
+    await edit();
+    expect(picks, 1);
+    await _until(() => line() == 'Mine null');
   });
 
   test('a book menu choice is refused after a rescan replaces it', () async {

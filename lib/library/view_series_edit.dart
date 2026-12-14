@@ -891,3 +891,435 @@ class _SeriesNameDialogState extends State<_SeriesNameDialog> {
     );
   }
 }
+
+/// _Edit series_ (RFD 24): one card per series the book is in, with its
+/// position and what each source says about it. A reader rejects or
+/// restores one source's assertion, or takes the book out of a series; the
+/// controller runs each and the dialog shows its latest read. A series the
+/// book left keeps its card while one of its assertions is rejected, so the
+/// reader can restore it.
+class _SeriesEditDialog extends StatelessWidget {
+  const _SeriesEditDialog({required this.request});
+
+  final SeriesEditRequest request;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: request.changes,
+    builder: (context, _) => _content(context),
+  );
+
+  Widget _content(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final state = request.current();
+    final lines = state?.lines;
+    final enabled = lines != null && !(state?.working ?? true);
+    final muted = shellInterfaceStyle(13, 19).copyWith(color: palette.inkMuted);
+    final assertions = state?.assertions ?? const <SeriesAssertion>[];
+    final shown = {
+      for (final line in lines ?? const <SeriesEditLine>[]) line.series.id,
+    };
+    // A series the book left, by a rejection, still lists what was rejected.
+    final left = <String, List<SeriesAssertion>>{};
+    for (final assertion in assertions) {
+      if (assertion.rejected && !shown.contains(assertion.seriesId)) {
+        (left[assertion.seriesId] ??= []).add(assertion);
+      }
+    }
+    final leftIds = left.keys.toList()
+      ..sort((a, b) => left[a]!.first.name.compareTo(left[b]!.first.name));
+    final error = state?.error;
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          request.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: shosaiInterfaceStyleForText(
+            shellInterfaceStyle(13, 19),
+            request.title,
+          ).copyWith(color: palette.inkMuted),
+        ),
+        const SizedBox(height: 12),
+        if (error != null)
+          Padding(
+            key: const ValueKey('series-edit-error'),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(error, style: muted.copyWith(color: palette.ink)),
+          ),
+        Flexible(
+          child: lines == null
+              ? const SizedBox(height: 96)
+              : lines.isEmpty && leftIds.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(l10n.librarySeriesEditNone, style: muted),
+                )
+              : ListView(
+                  padding: EdgeInsets.zero,
+                  shrinkWrap: true,
+                  children: [
+                    for (final line in lines)
+                      _SeriesEditCard(
+                        key: ValueKey('series-edit-${line.series.id}'),
+                        name: line.series.name,
+                        positions: line.positions,
+                        unit: line.unit,
+                        kept: line.kept,
+                        assertions: [
+                          for (final assertion in assertions)
+                            if (assertion.seriesId == line.series.id) assertion,
+                        ],
+                        onToggle: enabled ? request.toggle : null,
+                        member: true,
+                        onRemove: enabled
+                            ? () => request.remove(line.series.id)
+                            : null,
+                      ),
+                    for (final id in leftIds)
+                      _SeriesEditCard(
+                        key: ValueKey('series-edit-$id'),
+                        name: left[id]!.first.name,
+                        positions: const [],
+                        unit: null,
+                        kept: false,
+                        assertions: left[id]!,
+                        onToggle: enabled ? request.toggle : null,
+                        member: false,
+                        onRemove: null,
+                      ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ShadButton.ghost(
+                  key: const ValueKey('series-edit-add'),
+                  height: shosaiShadButtonHeight(context),
+                  // Its text starts where the cards do.
+                  padding: EdgeInsets.zero,
+                  foregroundColor: palette.accent,
+                  hoverForegroundColor: palette.accent,
+                  leading: Icon(
+                    LucideIcons.plus,
+                    size: 16,
+                    color: palette.accent,
+                  ),
+                  onPressed: enabled
+                      ? () => Navigator.pop<SeriesEditOutcome>(
+                          context,
+                          SeriesEditOutcome.addToAnother,
+                        )
+                      : null,
+                  child: Text(
+                    lines?.isEmpty ?? true
+                        ? l10n.librarySeriesAddEllipsis
+                        : l10n.librarySeriesEditAddAnother,
+                  ),
+                ),
+              ),
+            ),
+            ShadButton(
+              key: const ValueKey('series-edit-done'),
+              height: shosaiShadButtonHeight(context),
+              onPressed: () => Navigator.pop<SeriesEditOutcome>(
+                context,
+                SeriesEditOutcome.done,
+              ),
+              child: Text(l10n.librarySeriesEditDone),
+            ),
+          ],
+        ),
+      ],
+    );
+    return _pickerSurface(context, l10n.librarySeriesEditTitle, content);
+  }
+}
+
+/// One series in _Edit series_: its name and the book's position in it, a
+/// warning where its sources disagree on the position, each source's
+/// assertion with **Reject** or **Restore**, and **Remove from series**
+/// while the book is in it.
+class _SeriesEditCard extends StatelessWidget {
+  const _SeriesEditCard({
+    super.key,
+    required this.name,
+    required this.positions,
+    required this.unit,
+    required this.kept,
+    required this.assertions,
+    required this.onToggle,
+    required this.member,
+    required this.onRemove,
+  });
+
+  final String name;
+
+  /// Each value of the book's position there: two or more in a conflict.
+  final List<SeriesPosition> positions;
+  final SeriesUnit? unit;
+
+  /// A split keeps [positions] until it is cleared.
+  final bool kept;
+  final List<SeriesAssertion> assertions;
+
+  /// Null while a correction is written.
+  final void Function(SeriesAssertion assertion)? onToggle;
+
+  /// The book is in the series, which it can be removed from; false for a
+  /// series it left.
+  final bool member;
+
+  /// Null while a correction is written.
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final theme = ShadTheme.of(context);
+    final danger = theme.colorScheme.destructive;
+    final warning = palette.dark
+        ? ShosaiTokens.colorDarkWarning
+        : ShosaiTokens.colorLightWarning;
+    final conflict = positions.length > 1;
+    final body = shellInterfaceStyle(14, 20);
+    final rule = Divider(height: 1, thickness: 1, color: palette.line);
+    return Semantics(
+      container: true,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        decoration: BoxDecoration(
+          color: palette.surface,
+          border: Border.all(color: palette.line),
+          borderRadius: BorderRadius.circular(ShosaiTokens.radiusMd),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              spacing: 12,
+              children: [
+                Expanded(
+                  child: Semantics(
+                    container: true,
+                    header: true,
+                    child: Text(
+                      name,
+                      style: shellEditorialStyle(
+                        17,
+                        24,
+                      ).copyWith(color: palette.ink),
+                    ),
+                  ),
+                ),
+                if (positions.isNotEmpty)
+                  Text(
+                    _seriesEditPositions(l10n, positions),
+                    style: body.copyWith(color: palette.ink),
+                  ),
+              ],
+            ),
+            if (kept)
+              Padding(
+                key: const ValueKey('series-edit-kept'),
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  l10n.librarySeriesEditKept,
+                  style: shellInterfaceStyle(
+                    13,
+                    19,
+                  ).copyWith(color: palette.inkMuted),
+                ),
+              )
+            else if (conflict)
+              Padding(
+                key: const ValueKey('series-edit-conflict'),
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        LucideIcons.triangleAlert,
+                        size: 15,
+                        color: warning,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        l10n.librarySeriesEditConflict,
+                        style: shellInterfaceStyle(
+                          13,
+                          19,
+                        ).copyWith(color: palette.ink),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 8),
+            for (final assertion in assertions) ...[
+              rule,
+              _SeriesEditSourceRow(assertion: assertion, onToggle: onToggle),
+            ],
+            if (member) ...[
+              if (assertions.isNotEmpty) rule,
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ShadButton.ghost(
+                    key: const ValueKey('series-edit-remove'),
+                    height: shosaiShadButtonHeight(context),
+                    // Its text starts where the sources' names do.
+                    padding: EdgeInsets.zero,
+                    foregroundColor: danger,
+                    hoverForegroundColor: danger,
+                    hoverBackgroundColor: danger.withValues(alpha: .08),
+                    onPressed: onRemove,
+                    child: Text(l10n.librarySeriesRemove),
+                  ),
+                ),
+              ),
+            ] else
+              const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SeriesEditSourceRow extends StatelessWidget {
+  const _SeriesEditSourceRow({required this.assertion, required this.onToggle});
+
+  final SeriesAssertion assertion;
+  final void Function(SeriesAssertion assertion)? onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final source = switch (assertion.source) {
+      SeriesSource.epub3 => l10n.librarySeriesEditSourceEpub3,
+      SeriesSource.calibre => l10n.librarySeriesEditSourceCalibre,
+      SeriesSource.comicinfo => l10n.librarySeriesEditSourceComicInfo,
+      SeriesSource.catalog => l10n.librarySeriesEditSourceCatalog,
+    };
+    final rejected = assertion.rejected;
+    final position = assertion.position;
+    final detail = [
+      // Each source's value as its file spells it, in its own unit.
+      if (position != null) _seriesEditPosition(l10n, assertion.unit, position),
+      if (rejected) l10n.librarySeriesEditRejected,
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: ConstrainedBox(
+        // A row a split holds has no button, and keeps the same height.
+        constraints: BoxConstraints(minHeight: shosaiShadButtonHeight(context)),
+        child: Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: source,
+                      style: shellInterfaceStyle(14, 20).copyWith(
+                        color: rejected ? palette.inkMuted : palette.ink,
+                        decoration: rejected
+                            ? TextDecoration.lineThrough
+                            : null,
+                      ),
+                    ),
+                    if (detail.isNotEmpty)
+                      TextSpan(
+                        text: '  $detail',
+                        style: shellInterfaceStyle(
+                          13,
+                          20,
+                        ).copyWith(color: palette.inkMuted),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            // A split holds this source; clearing the split is what changes it.
+            if (!assertion.kept)
+              ShadButton.ghost(
+                key: ValueKey(
+                  'series-edit-${rejected ? 'restore' : 'reject'}-'
+                  '${assertion.source.name}-${assertion.fileKey}',
+                ),
+                height: shosaiShadButtonHeight(context),
+                // Its text ends where the series' position does.
+                padding: EdgeInsets.zero,
+                onPressed: switch (onToggle) {
+                  final toggle? => () => toggle(assertion),
+                  null => null,
+                },
+                child: Text(
+                  rejected
+                      ? l10n.librarySeriesEditRestore
+                      : l10n.librarySeriesEditReject,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// [value] as a position in [unit]: _Volume 3_ or _Chapter 21_ in a manga
+/// series, the value alone where the card has no single unit, _Book 3_ in
+/// every other series.
+String _seriesEditPosition(
+  AppLocalizations l10n,
+  SeriesUnit? unit,
+  String value,
+) => switch (unit) {
+  SeriesUnit.volume => l10n.librarySeriesVolumePosition(value),
+  SeriesUnit.chapter => l10n.librarySeriesChapterPosition(value),
+  SeriesUnit.other => value,
+  _ => l10n.librarySeriesPosition(value),
+};
+
+/// [positions] as one label: _Book 6 or 7_ where they share a unit, _Book 2
+/// or Chapter 2_ where they do not.
+String _seriesEditPositions(
+  AppLocalizations l10n,
+  List<SeriesPosition> positions,
+) {
+  String either(List<String> values) => values.length < 2
+      ? values.single
+      : l10n.librarySeriesEditEither(
+          values.sublist(0, values.length - 1).join(', '),
+          values.last,
+        );
+  final unit = positions.first.unit;
+  return positions.every((p) => p.unit == unit)
+      ? _seriesEditPosition(
+          l10n,
+          unit,
+          either([for (final p in positions) p.value]),
+        )
+      : either([
+          for (final p in positions) _seriesEditPosition(l10n, p.unit, p.value),
+        ]);
+}

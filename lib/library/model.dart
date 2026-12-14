@@ -188,6 +188,7 @@ final class LibraryModel {
     this.selectionAnchor,
     this.selectingThrough = false,
     this.seriesPicker,
+    this.seriesEdit,
   });
 
   final List<FlutterLibraryBook> books;
@@ -375,6 +376,9 @@ final class LibraryModel {
   /// The open series picker's search; null while no picker is open.
   final SeriesPickerState? seriesPicker;
 
+  /// The open _Edit series_ dialog's book, as last read; null when closed.
+  final SeriesEditState? seriesEdit;
+
   /// Which composition the collection column shows.
   LibraryCollectionState get collectionState {
     // Closing refreshes progress behind the existing cards: replacing them
@@ -459,6 +463,7 @@ final class LibraryModel {
     Object? selectionAnchor = _same,
     bool? selectingThrough,
     Object? seriesPicker = _same,
+    Object? seriesEdit = _same,
   }) => LibraryModel(
     books: books ?? this.books,
     sourceFiles: sourceFiles ?? this.sourceFiles,
@@ -554,6 +559,9 @@ final class LibraryModel {
     seriesPicker: identical(seriesPicker, _same)
         ? this.seriesPicker
         : seriesPicker as SeriesPickerState?,
+    seriesEdit: identical(seriesEdit, _same)
+        ? this.seriesEdit
+        : seriesEdit as SeriesEditState?,
   );
 }
 

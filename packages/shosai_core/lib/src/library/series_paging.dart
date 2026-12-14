@@ -70,6 +70,8 @@ final class SeriesAssertion {
     required this.name,
     required this.position,
     required this.rejected,
+    this.unit,
+    this.kept = false,
     required String? runIdentity,
     required String? volumeIdentity,
   }) : _runIdentity = runIdentity,
@@ -90,6 +92,15 @@ final class SeriesAssertion {
   final String name;
   final String? position;
   final bool rejected;
+
+  /// The unit [position] counts in a manga series; null in every other
+  /// series, whose positions are _Book N_.
+  final SeriesUnit? unit;
+
+  /// A split holds the assertion: its file stays where the split assigned
+  /// it, at the position it showed then, until the split is cleared, and
+  /// [seriesId] is that series.
+  final bool kept;
 
   /// The other identities the assertion read as when listed, under which a
   /// rejection made before Volume was read again is recorded.
@@ -112,6 +123,42 @@ final class SeriesLine {
   final String? position;
   final SeriesUnit? unit;
 }
+
+/// One series a book is in, as _Edit series_ shows it (RFD 24): the book's
+/// position there, every value of a conflict, and whether a split keeps it.
+final class SeriesEditLine {
+  const SeriesEditLine(
+    this.series, {
+    this.positions = const [],
+    this.unit,
+    this.kept = false,
+  });
+
+  final SeriesSummary series;
+
+  /// Each value the position takes, as the files spell it, with the unit it
+  /// counts in: none when unknown, two or more in a conflict. Values the
+  /// files spell differently but number alike, such as 6 and 6.0, are one.
+  /// A unit is null outside a manga series, whose positions are _Book N_.
+  final List<SeriesPosition> positions;
+
+  /// The unit the card stands with in a manga series, as on its series
+  /// page: [SeriesUnit.other] where its files' units disagree.
+  final SeriesUnit? unit;
+
+  /// A split assigned the book here: [positions] stay as they were when it
+  /// was made, a conflict included, until the split is cleared.
+  final bool kept;
+}
+
+/// One value of a book's position in a series and the unit it counts in.
+typedef SeriesPosition = ({SeriesUnit? unit, String value});
+
+/// What _Edit series_ reads for one book, in one transaction.
+typedef SeriesEditRead = ({
+  List<SeriesEditLine> lines,
+  List<SeriesAssertion> assertions,
+});
 
 /// The [SeriesLine] of each of [editionIds] in a series, read as
 /// [SeriesCorrections.seriesOf] picks the series: by size across the whole
@@ -782,40 +829,7 @@ extension SeriesCorrections on LibraryEditions {
   }) => _store.transaction((db) {
     _reconcilePages(db, null, sourceLocations.toSet().toList()..sort());
     _reconcileSeries(db);
-    final keys = jsonEncode(files);
-    return [
-      for (final row in db.select(
-        '''SELECT DISTINCT coalesce(a.hash_key, a.file_key) AS file_key,
-              a.source, a.identity, a.run_identity, a.volume_identity, a.name,
-              -- A collected volume's number is its unit's value.
-              coalesce(a.unit_position, a.position) AS position,
-              coalesce(j.series_id, t.target, a.identity) AS series_id,
-              EXISTS (SELECT 1 FROM series_rejections x
-                WHERE x.file_key IN (a.file_key, a.hash_key)
-                  AND x.source = a.source AND x.identity IN
-                    (a.identity, a.run_identity, a.volume_identity)) AS rejected
-            FROM series_file_assertions a
-            LEFT JOIN series_aliases t ON t.identity = a.identity
-            -- The series the shelf shows a part of a joined series as.
-            LEFT JOIN series_parts j
-              ON j.part_id = coalesce(t.target, a.identity)
-            WHERE a.file_key IN (SELECT value FROM json_each(?1))
-              OR a.hash_key IN (SELECT value FROM json_each(?1))
-            ORDER BY a.name, a.source, a.identity''',
-        [keys],
-      ))
-        SeriesAssertion._(
-          fileKey: row['file_key'] as String,
-          source: SeriesSource.values.byName(row['source'] as String),
-          identity: row['identity'] as String,
-          seriesId: row['series_id'] as String,
-          name: row['name'] as String,
-          position: row['position'] as String?,
-          rejected: row['rejected'] == 1,
-          runIdentity: row['run_identity'] as String?,
-          volumeIdentity: row['volume_identity'] as String?,
-        ),
-    ];
+    return _seriesAssertions(db, files);
   });
 
   /// Reject one source's assertion (RFD 24): [assertion], from
@@ -1187,6 +1201,131 @@ extension SeriesCorrections on LibraryEditions {
           hideAdult: hideAdult,
         );
       });
+
+  /// What _Edit series_ shows for [editionId] (RFD 24), read in one
+  /// transaction after the shelf's [sourceLocations] are reconciled: every
+  /// series the card's [shownFiles] are in, by name, and what each source
+  /// says about [files], those files as decisions name them. A series
+  /// [hideAdult] hides is left out of both.
+  Future<SeriesEditRead> seriesEdit(
+    String editionId, {
+    required Iterable<String> shownFiles,
+    required List<String> files,
+    List<String> sourceLocations = const [],
+    bool hideAdult = false,
+  }) => _store.transaction((db) {
+    _reconcilePages(db, null, sourceLocations.toSet().toList()..sort());
+    _reconcileSeries(db);
+    final hidden = hideAdult
+        ? '''(SELECT series_id FROM series_chapters
+            WHERE edition_id IN ($_adultEditionIds))'''
+        : '(SELECT NULL WHERE 0)';
+    final shown = jsonEncode([
+      for (final file in shownFiles) [editionId, file],
+    ]);
+    // The card's place in each series, from the files it shows alone.
+    const members = '''(SELECT x.* FROM series_file_members x
+      JOIN json_each(?1) p ON x.edition_id = json_extract(p.value, '\$[0]')
+        AND x.file_key = json_extract(p.value, '\$[1]'))''';
+    const mangaSeries = '''(SELECT max(s.manga) FROM series_file_members s
+      WHERE s.series_id = chapters.series_id)''';
+    // Each distinct value the card's files give, by unit in a manga series.
+    final values = <String, List<(String?, String)>>{};
+    for (final row in db.select(
+      '''SELECT series_id, u, min(value) AS value FROM (
+          SELECT m.series_id, CASE WHEN series_manga THEN m.unit END AS u,
+            CASE WHEN series_manga THEN m.unit_position
+              ELSE m.position END AS value,
+            CASE WHEN series_manga THEN m.unit_key
+              ELSE m.position_key END AS k
+          -- A series is a manga series when any of its files says so.
+          FROM (SELECT x.*, (SELECT max(s.manga) FROM series_file_members s
+            WHERE s.series_id = x.series_id) AS series_manga
+            FROM $members x) m)
+        WHERE value IS NOT NULL
+        GROUP BY series_id, u, coalesce(k, value)
+        ORDER BY series_id, min(k) IS NULL, min(k), 3''',
+      [shown],
+    )) {
+      (values[row['series_id'] as String] ??= []).add((
+        row['u'] as String?,
+        row['value'] as String,
+      ));
+    }
+    final lines = [
+      for (final row in db.select(
+        '''SELECT c.series_id, n.name, k.members, k.finished, c.position,
+            c.unit, EXISTS (SELECT 1 FROM series_split_members x
+              JOIN json_each(?1) p ON x.file_key IN (
+                SELECT f.file_key FROM series_file_evidence f
+                WHERE f.edition_id = json_extract(p.value, '\$[0]')
+                  AND f.file_key = json_extract(p.value, '\$[1]')
+                UNION SELECT f.hash_key FROM series_file_evidence f
+                WHERE f.edition_id = json_extract(p.value, '\$[0]')
+                  AND f.file_key = json_extract(p.value, '\$[1]'))
+              WHERE x.series_id NOT IN ($_protected) AND coalesce(
+                (SELECT j.series_id FROM series_parts j
+                  WHERE j.part_id = x.series_id), x.series_id) = c.series_id)
+              AS kept
+          FROM (${_chapterSelect(members, mangaSeries)}) c
+          JOIN (SELECT series_id, count(*) AS members,
+              sum(finished) AS finished FROM series_chapters
+            WHERE series_id IN (SELECT series_id FROM $members m)
+            GROUP BY series_id) k USING (series_id)
+          JOIN (SELECT * FROM ($_seriesNames)
+            WHERE id IN (SELECT series_id FROM $members m)) n
+            ON n.id = c.series_id
+          WHERE c.series_id NOT IN $hidden
+          ORDER BY n.name, n.id''',
+        [shown],
+      ))
+        () {
+          final id = row['series_id'] as String;
+          final position = row['position'] as String?;
+          final unit = switch (row['unit']) {
+            final String unit => SeriesUnit.values.byName(unit),
+            _ => null,
+          };
+          // A card with one unit shows that unit's values, as its series
+          // page reads them; one whose units disagree shows every value in
+          // its own unit.
+          final spelled = <SeriesPosition>[
+            for (final (valueUnit, value)
+                in values[id] ?? const <(String?, String)>[])
+              if (unit == null || unit == SeriesUnit.other)
+                (
+                  unit: unit == null
+                      ? null
+                      : SeriesUnit.values.byName(valueUnit ?? 'other'),
+                  value: value,
+                )
+              else if (valueUnit == unit.name)
+                (unit: unit, value: value),
+          ];
+          final members = row['members'] as int;
+          return SeriesEditLine(
+            SeriesSummary(
+              id,
+              row['name'] as String,
+              members,
+              members,
+              row['finished'] as int,
+            ),
+            positions: switch (position) {
+              null => const [],
+              _ when spelled.isEmpty => [(unit: unit, value: position)],
+              _ => spelled,
+            },
+            unit: unit,
+            kept: row['kept'] == 1,
+          );
+        }(),
+    ];
+    return (
+      lines: lines,
+      assertions: _seriesAssertions(db, files, hidden: hidden),
+    );
+  });
 
   /// Every edition one shelf lists, unbounded by paging, for Select all,
   /// with its files as decisions name them now, in the order the shelf
@@ -2393,6 +2532,72 @@ String _assertionCounts(String f, {String? source}) =>
 /// assertion of [source] (RFD 24): a rejection names the file by its own key
 /// or its content's, and the identity the assertion named then, which may
 /// be its run or its collected volume now.
+/// What each of [files] asserts about its series, as
+/// [SeriesCorrections.seriesAssertions] lists it. An assertion a split holds
+/// names the series the split assigned its file to. None names a series in
+/// [hidden], a subquery of series ids.
+List<SeriesAssertion> _seriesAssertions(
+  Database db,
+  List<String> files, {
+  String hidden = '(SELECT NULL WHERE 0)',
+}) => [
+  for (final row in db.select(
+    '''WITH listed AS (
+        SELECT a.*, coalesce(sj.series_id, x.series_id, j.series_id,
+            t.target, a.identity) AS series_id,
+          x.split_id IS NOT NULL AS kept
+        FROM series_file_assertions a
+        LEFT JOIN series_aliases t ON t.identity = a.identity
+        -- The series the shelf shows a part of a joined series as.
+        LEFT JOIN series_parts j
+          ON j.part_id = coalesce(t.target, a.identity)
+        -- A split keeps the file where it assigned it while it stands.
+        LEFT JOIN series_split_members x
+          ON x.file_key IN (a.file_key, a.hash_key)
+            AND x.identity IN (a.identity, a.run_identity, a.volume_identity)
+            AND a.source IN (SELECT value FROM json_each(x.sources))
+            AND x.series_id NOT IN ($_protected)
+        LEFT JOIN series_parts sj ON sj.part_id = x.series_id
+        WHERE a.file_key IN (SELECT value FROM json_each(?1))
+          OR a.hash_key IN (SELECT value FROM json_each(?1)))
+      SELECT DISTINCT coalesce(a.hash_key, a.file_key) AS file_key,
+          a.source, a.identity, a.run_identity, a.volume_identity, a.name,
+          a.series_id, a.kept, m.manga,
+          -- A manga series counts each file in its unit; any other, in Books.
+          -- A file rejected out of every series counts by its own evidence.
+          CASE WHEN coalesce(m.manga, 0) OR a.manga
+            THEN coalesce(a.unit_position, a.position)
+            ELSE a.position END AS position,
+          CASE WHEN coalesce(m.manga, 0) OR a.manga THEN a.unit END AS unit,
+          EXISTS (SELECT 1 FROM series_rejections x
+            WHERE x.file_key IN (a.file_key, a.hash_key)
+              AND x.source = a.source AND x.identity IN
+                (a.identity, a.run_identity, a.volume_identity)) AS rejected
+        FROM listed a
+        LEFT JOIN (SELECT series_id, max(manga) AS manga
+          FROM series_file_members GROUP BY 1) m USING (series_id)
+        WHERE a.series_id NOT IN $hidden
+        ORDER BY a.name, a.source, a.identity''',
+    [jsonEncode(files)],
+  ))
+    SeriesAssertion._(
+      fileKey: row['file_key'] as String,
+      source: SeriesSource.values.byName(row['source'] as String),
+      identity: row['identity'] as String,
+      seriesId: row['series_id'] as String,
+      name: row['name'] as String,
+      position: row['position'] as String?,
+      rejected: row['rejected'] == 1,
+      unit: switch (row['unit']) {
+        final String unit => SeriesUnit.values.byName(unit),
+        _ => null,
+      },
+      kept: row['kept'] == 1,
+      runIdentity: row['run_identity'] as String?,
+      volumeIdentity: row['volume_identity'] as String?,
+    ),
+];
+
 String _notRejected(String f, String source) =>
     '''NOT EXISTS (SELECT 1 FROM series_rejections x
       WHERE x.file_key IN ($f.file_key, $f.hash_key) AND x.source = $source

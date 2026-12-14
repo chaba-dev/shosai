@@ -57,6 +57,9 @@ enum EditionAction {
   /// Open the series the edition belongs to.
   openSeries,
 
+  /// Correct the edition's series: _Edit series_ (RFD 24).
+  editSeries,
+
   /// Add the edition to a collection the reader picks.
   addToCollection,
 
@@ -120,6 +123,55 @@ final class SeriesPickerRequest {
 
 typedef LibrarySeriesPicker = Future<SeriesPick?> Function(
   SeriesPickerRequest request,
+);
+
+/// The open _Edit series_ dialog's book, as the controller last read it:
+/// every series it is in, with what each source says about it.
+final class SeriesEditState {
+  const SeriesEditState({
+    this.lines,
+    this.assertions = const [],
+    this.working = false,
+    this.error,
+  });
+
+  /// The series the book is in, or null before the first read ends.
+  final List<SeriesEditLine>? lines;
+
+  /// Every source's assertion about the book's series, rejected included.
+  final List<SeriesAssertion> assertions;
+
+  /// A correction is being written; the dialog's actions wait for it.
+  final bool working;
+
+  /// Why the last correction or read failed.
+  final String? error;
+}
+
+/// What the reader left _Edit series_ for.
+enum SeriesEditOutcome { done, addToAnother }
+
+/// One _Edit series_ dialog for the book titled [title]. It shows [current]
+/// and rebuilds on [changes]; [toggle] rejects an assertion, or restores a
+/// rejected one, and [remove] takes the book out of a series, each run by
+/// the controller.
+final class SeriesEditRequest {
+  const SeriesEditRequest({
+    required this.title,
+    required this.changes,
+    required this.current,
+    required this.toggle,
+    required this.remove,
+  });
+  final String title;
+  final Listenable changes;
+  final SeriesEditState? Function() current;
+  final void Function(SeriesAssertion assertion) toggle;
+  final void Function(String seriesId) remove;
+}
+
+typedef LibrarySeriesEditor = Future<SeriesEditOutcome?> Function(
+  SeriesEditRequest request,
 );
 
 /// Asks the reader for a series' name, starting from [current] and offering

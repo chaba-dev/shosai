@@ -1155,8 +1155,27 @@ void main() {
     );
     SeriesAssertion find(String name, SeriesSource source) =>
         assertions.singleWhere((a) => a.name == name && a.source == source);
+    // Edit series lists every series the book is in, by name.
+    final houseEdition = (await shelf.page(
+      sources: [],
+    )).editions.singleWhere((e) => e.displayFile.title == 'House');
+    final houseId = houseEdition.id;
+    // Each series by name, with every value of its position.
+    Future<List<(String, String)>> bookSeries() async => [
+      for (final line in (await shelf.seriesEdit(
+        houseId,
+        shownFiles: [for (final f in houseEdition.files) f.key],
+        files: [key],
+      )).lines)
+        (line.series.name, line.positions.map((p) => p.value).join(' | ')),
+    ];
+    final [barsetLine, classicsLine] = await bookSeries();
+    expect(barsetLine.$1, 'Barset');
+    expect(barsetLine.$2, anyOf('6 | 7', '7 | 6'));
+    expect(classicsLine, ('Classics', '12'));
     await shelf.rejectAssertion(find('Barset', SeriesSource.calibre));
     expect((await positions(barset))['House'], '6');
+    expect(await bookSeries(), [('Barset', '6'), ('Classics', '12')]);
     // Only that assertion: calibre's other series still counts.
     expect((await positions(classics))['House'], '12');
     expect(
@@ -1178,10 +1197,160 @@ void main() {
     // Rejecting the book's only assertion of a series takes it out.
     await shelf.rejectAssertion(find('Classics', SeriesSource.calibre));
     expect((await positions(classics)).keys, ['Other']);
+    expect(await bookSeries(), [('Barset', '6')]);
 
     await shelf.restoreAssertion(find('Barset', SeriesSource.calibre));
     expect((await positions(barset))['House'], anyOf('6,7', '7,6'));
     expect((await positions(classics)).keys, ['Other']);
+  });
+
+  test('Edit series reads the files a card shows, keeps hidden series out '
+      'and spells each position whole', () async {
+    EpubSeriesAssertion series(
+      String name,
+      String raw, [
+      EpubSeriesSource source = EpubSeriesSource.epub3,
+    ]) => (source: source, name: name, position: raw, identifier: null);
+    final mixed = await book(
+      title: 'Mixed one',
+      epubSeries: [
+        series('Mixed', '1'),
+        series('Mixed', '2', EpubSeriesSource.calibre),
+      ],
+    );
+    await book(
+      title: 'Mixed two',
+      genres: ['adult'],
+      epubSeries: [series('Mixed', '3')],
+    );
+    final annual = await book(
+      title: 'Annual',
+      epubSeries: [series('Saga', 'Annual, Part II')],
+    );
+    // One edition of an EPUB in a series and a PDF in none.
+    final paired = await book(title: 'Pair', epubSeries: [series('Only', '4')]);
+    await book(title: 'Pair', format: 'pdf');
+    final page = await shelf.page(sources: []);
+    BookEdition edition(String title) =>
+        page.editions.singleWhere((e) => e.displayFile.title == title);
+    Future<SeriesEditRead> read(
+      String title,
+      Book file, {
+      bool hideAdult = false,
+      Iterable<String>? shown,
+    }) => shelf.seriesEdit(
+      edition(title).id,
+      shownFiles: shown ?? [for (final f in edition(title).files) f.key],
+      files: [contentEditionKey(file.contentHash)],
+      hideAdult: hideAdult,
+    );
+
+    // A rejected assertion of a series Hide 18+ hides is left out with it.
+    final [_, calibre] = (await read('Mixed one', mixed)).assertions;
+    await shelf.rejectAssertion(calibre);
+    final shownMixed = await read('Mixed one', mixed);
+    expect(shownMixed.lines.single.series.name, 'Mixed');
+    expect(shownMixed.assertions.map((a) => a.rejected), [false, true]);
+    final hidden = await read('Mixed one', mixed, hideAdult: true);
+    expect(hidden.lines, isEmpty);
+    expect(hidden.assertions, isEmpty);
+
+    // A comma in one value is not a conflict.
+    final saga = (await read('Annual', annual)).lines.single;
+    expect(saga.positions.map((p) => p.value), ['Annual, Part II']);
+    // A manga volume rejected out of its only series keeps its own unit.
+    final volume = await book(
+      title: 'Volume three',
+      format: 'cbz',
+      comicSeries: 'Lone',
+      volume: '3',
+      manga: true,
+    );
+    final volumeKey = contentEditionKey(volume.contentHash);
+    final [listed] = await shelf.seriesAssertions([volumeKey]);
+    expect((listed.unit, listed.position), (SeriesUnit.volume, '3'));
+    await shelf.rejectAssertion(listed);
+    final [restorable] = await shelf.seriesAssertions([volumeKey]);
+    expect(
+      (restorable.unit, restorable.position, restorable.rejected),
+      (SeriesUnit.volume, '3', true),
+    );
+
+    // So does one rejected out of a series whose other books are not manga.
+    final shared = await book(
+      title: 'Shared three',
+      format: 'cbz',
+      comicSeries: 'Shared',
+      volume: '3',
+      manga: true,
+    );
+    await book(title: 'Shared four', epubSeries: [series('Shared', '4')]);
+    final sharedKey = contentEditionKey(shared.contentHash);
+    final [sharedVolume] = await shelf.seriesAssertions([sharedKey]);
+    expect(
+      (sharedVolume.unit, sharedVolume.position),
+      (SeriesUnit.volume, '3'),
+    );
+    await shelf.rejectAssertion(sharedVolume);
+    final [sharedRejected] = await shelf.seriesAssertions([sharedKey]);
+    expect(
+      (sharedRejected.unit, sharedRejected.position, sharedRejected.rejected),
+      (SeriesUnit.volume, '3', true),
+    );
+
+    // An EPUB's Book 2 beside a manga file's Chapter 2 is a conflict of
+    // units, each value labelled by its own.
+    await book(title: 'Mixed units', epubSeries: [series('Units', '2')]);
+    await book(
+      title: 'Mixed units',
+      format: 'cbz',
+      comicSeries: 'Units',
+      comicNumber: '2',
+      manga: true,
+    );
+    final unitsPage = await shelf.page(sources: []);
+    final units = unitsPage.editions.singleWhere(
+      (e) => e.displayFile.title == 'Mixed units',
+    );
+    expect(units.files, hasLength(2));
+    final unitsLine = (await shelf.seriesEdit(
+      units.id,
+      shownFiles: [for (final f in units.files) f.key],
+      files: [],
+    )).lines.single;
+    expect(unitsLine.unit, SeriesUnit.other);
+    expect(
+      unitsLine.positions.map((p) => (p.unit, p.value)),
+      unorderedEquals([(SeriesUnit.book, '2'), (SeriesUnit.chapter, '2')]),
+    );
+
+    // Two spellings of one number are one position.
+    final same = await book(
+      title: 'Same',
+      epubSeries: [
+        series('Same', '6'),
+        series('Same', '6.0', EpubSeriesSource.calibre),
+      ],
+    );
+    final samePage = await shelf.page(sources: []);
+    final sameEdition = samePage.editions.singleWhere(
+      (e) => e.displayFile.title == 'Same',
+    );
+    expect(
+      (await shelf.seriesEdit(
+        sameEdition.id,
+        shownFiles: [for (final f in sameEdition.files) f.key],
+        files: [contentEditionKey(same.contentHash)],
+      )).lines.single.positions,
+      hasLength(1),
+    );
+
+    // A card showing only the PDF shows none of the EPUB's series.
+    final pdf = edition(
+      'Pair',
+    ).files.singleWhere((f) => f.book?.format == BookFormat.pdf);
+    expect((await read('Pair', paired)).lines.single.series.name, 'Only');
+    expect((await read('Pair', paired, shown: [pdf.key])).lines, isEmpty);
   });
 
   test(
@@ -1786,6 +1955,34 @@ void main() {
       ]);
       expect((await positions(one))['House'], anyOf('6,7', '7,6'));
       expect((await positions(one))['Placed'], '');
+      // Edit series shows the position the split keeps, and the sources it
+      // holds, in the series it assigned the book to.
+      final houseEdition = (await shelf.page(
+        sources: [],
+      )).editions.singleWhere((e) => e.displayFile.title == 'House');
+      final kept = await shelf.seriesEdit(
+        houseEdition.id,
+        shownFiles: [for (final f in houseEdition.files) f.key],
+        files: [keyOf(house)],
+      );
+      final keptLine = kept.lines.singleWhere((l) => l.series.id == one);
+      expect(keptLine.kept, isTrue);
+      expect(
+        keptLine.positions.map((p) => p.value),
+        unorderedEquals(['6', '7']),
+      );
+      expect(
+        kept.lines.singleWhere((l) => l.series.id == classics).kept,
+        isFalse,
+      );
+      expect(
+        kept.assertions.map((a) => (a.source, a.seriesId == one, a.kept)),
+        unorderedEquals([
+          (SeriesSource.epub3, true, true),
+          (SeriesSource.calibre, true, true),
+          (SeriesSource.calibre, false, false),
+        ]),
+      );
       // House's other series stands.
       expect((await positions(classics))['House'], '12');
       // A removal from a new series holds.
