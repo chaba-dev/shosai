@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-13
+## [0.1.0] - 2026-12-14
 
 ### 🚀 Features
 
@@ -146,6 +146,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Name a book's series under its title (#513)
 - *(library)* Split a series (#517)
 - *(library)* Toggle Group series in the All books head (#519)
+- *(library)* Edit a book's series from its menu (#521)
 
 ### 🐛 Bug Fixes
 
