@@ -29,7 +29,6 @@ final class SourcePreview {
     this.hasCover = false,
     this.comicPreview = 0,
     this.protection = BookProtection.none,
-    this.mangaPending = false,
   });
 
   final BookProtection protection;
@@ -39,15 +38,8 @@ final class SourcePreview {
   // 0: legacy/other format, 1: ComicInfo read, 2: cover attempted too.
   final int comicPreview;
 
-  /// A ZIP comic previewed before ComicInfo's Manga field was kept, whose
-  /// saved ComicInfo has Volume: only there can Manga change its series
-  /// (RFD 24), so its directory and ComicInfo are read again, without the
-  /// cover. A RAR preview fetches the whole archive and is never read again
-  /// for this.
-  final bool mangaPending;
-
   static const _columns = '''title, author, cover IS NOT NULL AS has_cover,
-    protection, comic_preview, ($_mangaPendingOf) AS manga_pending''';
+    protection, comic_preview''';
 
   factory SourcePreview._fromRow(Row row) => SourcePreview(
     title: row['title'] as String?,
@@ -55,7 +47,6 @@ final class SourcePreview {
     hasCover: row['has_cover'] == 1,
     protection: BookProtection.values.byName(row['protection'] as String),
     comicPreview: row['comic_preview'] as int,
-    mangaPending: row['manga_pending'] == 1,
   );
 
   bool get coverPending =>
@@ -173,8 +164,7 @@ final class LibraryLocations {
           WHERE p.location_id = f.location_id AND p.locator_key = f.locator_key
             AND p.size IS f.size AND p.revision IS f.revision
             AND (p.comic_preview != 0 OR (lower(f.name) NOT LIKE '%.cbz'
-              AND lower(f.name) NOT LIKE '%.cbr'))
-            AND NOT ($_mangaPendingOf))
+              AND lower(f.name) NOT LIKE '%.cbr')))
         ${after == null ? '' : 'AND (f.location_id, f.locator_key) > (?, ?)'}
       ORDER BY f.location_id, f.locator_key LIMIT 50''',
         [
@@ -468,17 +458,6 @@ final class LibraryLocations {
           content_hash = excluded.content_hash, size = excluded.size, revision = excluded.revision''',
       [id, entry.key, hash, entry.size, entry.revision],
     );
-    // A file read before the Manga field was kept stays one once it is
-    // known by its content (RFD 24), where its listed revision shows the
-    // admitted bytes are the ones read.
-    if (inheritPreview && entry.revision != null) {
-      db.execute(
-        '''INSERT OR IGNORE INTO series_premove_files SELECT 'hash:' || ?
-         WHERE EXISTS (SELECT 1 FROM series_premove_files
-           WHERE file_key = 'source:' || json_array(?, ?, ?, ?))''',
-        [hash, id, entry.key, entry.size, entry.revision],
-      );
-    }
     db.execute(
       'DELETE FROM library_source_files WHERE location_id = ? AND locator_key = ?',
       [id, entry.key],
@@ -917,8 +896,7 @@ final class LibraryLocations {
           'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections
             ${_hasTable(db, 'collection_members') ? 'UNION ALL SELECT file_key FROM collection_members' : ''}
             ${_hasTable(db, 'series_rejections') ? 'UNION ALL SELECT file_key FROM series_rejections' : ''}
-            ${_hasTable(db, 'series_split_members') ? 'UNION ALL SELECT file_key FROM series_split_members' : ''}
-            ${_hasTable(db, 'series_split_kept') ? 'UNION ALL SELECT file_key FROM series_split_kept' : ''})''',
+            ${_hasTable(db, 'series_split_members') ? 'UNION ALL SELECT file_key FROM series_split_members' : ''})''',
           [id],
         );
       }
@@ -1517,14 +1495,6 @@ void _connectionFailure(
     );
   }
 }
-
-/// [SourcePreview.mangaPending] of the library_source_previews row `p`.
-const _mangaPendingOf = '''p.comic_preview != 0
-  AND p.publication_metadata ->> '\$.volume' IS NOT NULL
-  AND p.publication_metadata ->> '\$.comic_manga' IS NULL
-  AND EXISTS (SELECT 1 FROM library_source_files z
-    WHERE z.location_id = p.location_id AND z.locator_key = p.locator_key
-      AND lower(z.name) LIKE '%.cbz')''';
 
 bool _hasGeneration(Database db, String id, int generation) => db
     .select(

@@ -374,9 +374,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesRenameTitle => 'Rename series';
 
   @override
-  String get librarySeriesRenameEarlier => 'Names given earlier';
-
-  @override
   String get librarySeriesRenameSave => 'Save';
 
   @override
@@ -443,18 +440,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get librarySeriesPickerCreate => 'Create series';
-
-  @override
-  String librarySeriesPickerPartTitle(String series) {
-    return 'Add to which part of $series?';
-  }
-
-  @override
-  String get librarySeriesPickerPartHint =>
-      'This series joins several. The one you choose keeps the books, also if the join is undone.';
-
-  @override
-  String get librarySeriesPickerBack => 'Back';
 
   @override
   String librarySeriesBooks(int count) {

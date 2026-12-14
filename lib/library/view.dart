@@ -16,7 +16,6 @@ import 'package:shosai_core/shosai_core.dart'
         CollectionSort,
         LibrarySort,
         collectionNameLimit,
-        SeriesChoice,
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,
@@ -255,8 +254,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     seriesEditor: (request) => _showOwnedDialog<SeriesEditOutcome>(
       (context) => _SeriesEditDialog(request: request),
     ),
-    nameSeries: (current, offers) => _showOwnedDialog<String>(
-      (context) => _SeriesNameDialog(current: current, offers: offers),
+    nameSeries: (current) => _showOwnedDialog<String>(
+      (context) => _SeriesNameDialog(current: current),
     ),
     nameCollection: (current, {required creating, refusal}) =>
         _showOwnedDialog<String>(
@@ -1848,7 +1847,7 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               value: LibrarySeriesMergeRequested(series),
               child: Text(l10n.librarySeriesMerge),
             ),
-            if (series.moved || series.runsMerged)
+            if (series.runsMerged)
               PopupMenuItem(
                 key: const ValueKey('library-series-source'),
                 value: LibrarySeriesSourceRestored(series),
