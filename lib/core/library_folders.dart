@@ -69,8 +69,7 @@ final class LibrarySourceFile {
   bool get previewable =>
       failure == null &&
       format != null &&
-      (preview == null ||
-          (_comic && (preview!.comicPreview == 0 || preview!.mangaPending)));
+      (preview == null || (_comic && preview!.comicPreview == 0));
 
   bool get _comic => format == BookFormat.cbz || format == BookFormat.cbr;
 
@@ -1275,10 +1274,7 @@ final class LibraryFolders {
         final previewer = _previewers[file.format]!;
         metadata =
             await (previewer is CbzPreviewer && !coverOnly
-                    ? CbzPreviewer(
-                        includeCover: false,
-                        pinned: file.preview?.mangaPending ?? false,
-                      )
+                    ? const CbzPreviewer(includeCover: false)
                     : previewer)
                 .preview(location, file.entry, cancellation: token);
       } on CoreException catch (error) {

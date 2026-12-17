@@ -798,60 +798,52 @@ final class LibraryEditions {
   /// so refreshes and later imports resolve directly to the chosen series. A
   /// series the reader named is folded into [target] and forgotten. Where
   /// both series hold a decision about one file, the later stands.
-  Future<void> aliasSeries(
-    String identity,
-    String target,
-  ) => _store.transaction((db) {
-    _reconcileShown(db);
-    final source = _canonicalSeries(db, identity);
-    final destination = _canonicalSeries(db, target);
-    if (source == destination) return;
-    for (final key in [source, destination]) {
-      if (!_seriesExists(db, key) || _splitAway(db, key)) {
-        throw const CoreException.notFound('Series not found.');
-      }
-    }
-    // Runs of one name and creators merged by hand read Volume as the
-    // collected volume, recorded by identity so a later merge of the
-    // result elsewhere keeps the reading (RFD 24).
-    final joined = _recordJoinedRuns(db, source, destination);
-    db.execute('UPDATE series_aliases SET target = ? WHERE target = ?', [
-      destination,
-      source,
-    ]);
-    if (!_readerNamed(source)) {
-      db.execute('INSERT INTO series_aliases VALUES (?, ?)', [
-        source,
-        destination,
-      ]);
-    }
-    db.execute('DELETE FROM series_names WHERE id = ?', [source]);
-    db.execute('DELETE FROM series_given_names WHERE series_id = ?', [source]);
-    // A file's decisions about the merged series follow it to [target].
-    db.execute(
-      '''INSERT INTO series_file_corrections
-          SELECT file_key, ?1, removed, decided, covers, suppressed
-          FROM series_file_corrections WHERE series_id = ?2 $_keepLater''',
-      [destination, source],
-    );
-    db.execute('DELETE FROM series_file_corrections WHERE series_id = ?', [
-      source,
-    ]);
-    // A split's assignments to it follow it, and so do the placements a
-    // split recorded there, once.
-    db.execute(
-      'UPDATE series_split_members SET series_id = ? WHERE series_id = ?',
-      [destination, source],
-    );
-    db.execute(
-      'UPDATE OR IGNORE series_split_kept SET series_id = ? WHERE series_id = ?',
-      [destination, source],
-    );
-    db.execute('DELETE FROM series_split_kept WHERE series_id = ?', [source]);
-    _keepSeriesName(db, destination);
-    _rederiveIdentities(db, joined);
-    db.execute('UPDATE edition_page_state SET generation = generation + 1');
-  });
+  Future<void> aliasSeries(String identity, String target) =>
+      _store.transaction((db) {
+        _reconcileShown(db);
+        final source = _canonicalSeries(db, identity);
+        final destination = _canonicalSeries(db, target);
+        if (source == destination) return;
+        for (final key in [source, destination]) {
+          if (!_seriesExists(db, key) || _splitAway(db, key)) {
+            throw const CoreException.notFound('Series not found.');
+          }
+        }
+        // Runs of one name and creators merged by hand read Volume as the
+        // collected volume, recorded by identity so a later merge of the
+        // result elsewhere keeps the reading (RFD 24).
+        final joined = _recordJoinedRuns(db, source, destination);
+        db.execute('UPDATE series_aliases SET target = ? WHERE target = ?', [
+          destination,
+          source,
+        ]);
+        if (!_readerNamed(source)) {
+          db.execute('INSERT INTO series_aliases VALUES (?, ?)', [
+            source,
+            destination,
+          ]);
+        }
+        db.execute('DELETE FROM series_names WHERE id = ?', [source]);
+        db.execute('DELETE FROM series_given_names WHERE series_id = ?', [
+          source,
+        ]);
+        // A file's decisions about the merged series follow it to [target].
+        db.execute(_copyDecisions(db, 'file_key', '?1', 'series_id = ?2'), [
+          destination,
+          source,
+        ]);
+        db.execute('DELETE FROM series_file_corrections WHERE series_id = ?', [
+          source,
+        ]);
+        // A split's assignments to it follow it.
+        db.execute(
+          'UPDATE series_split_members SET series_id = ? WHERE series_id = ?',
+          [destination, source],
+        );
+        _keepSeriesName(db, destination);
+        _rederiveIdentities(db, joined);
+        db.execute('UPDATE edition_page_state SET generation = generation + 1');
+      });
 
   /// Group the books asserting candidate [identity] into one series. Their
   /// files and annotations are unchanged; later books asserting the same name

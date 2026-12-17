@@ -162,8 +162,6 @@
   "librarySeriesRename": "Rename series…",
   "@librarySeriesRename": {"description": "Series menu item that opens a dialog to name the open series."},
   "librarySeriesRenameTitle": "Rename series",
-  "librarySeriesRenameEarlier": "Names given earlier",
-  "@librarySeriesRenameEarlier": {"description": "Heading over names the reader gave this series, or the series it joined, before it became what it is now; tapping one fills the name field."},
   "librarySeriesRenameSave": "Save",
   "librarySeriesClearName": "Use original name",
   "@librarySeriesClearName": {"description": "Series menu item that removes the name the reader gave the open series; it shows the name its files give, or the one it was made with, again. Other corrections stay."},
@@ -198,11 +196,6 @@
   "librarySeriesPickerFailed": "Couldn’t load series. Try again.",
   "librarySeriesPickerName": "Series name",
   "librarySeriesPickerCreate": "Create series",
-  "librarySeriesPickerPartTitle": "Add to which part of {series}?",
-  "@librarySeriesPickerPartTitle": {"description": "Series picker step after choosing a series that joins several series: which of them keeps the books.", "placeholders": {"series": {"type": "String"}}},
-  "librarySeriesPickerPartHint": "This series joins several. The one you choose keeps the books, also if the join is undone.",
-  "librarySeriesPickerBack": "Back",
-  "@librarySeriesPickerBack": {"description": "Returns from choosing a part to the list of series."},
   "librarySeriesBooks": "{count, plural, =1{1 book} other{{count} books}}",
   "@librarySeriesBooks": {
     "placeholders": {"count": {"type": "int"}}

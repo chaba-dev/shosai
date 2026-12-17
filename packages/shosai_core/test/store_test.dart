@@ -86,8 +86,7 @@ void main() {
     );
   });
 
-  test('the schema 30 upgrade keeps which files and removals predate the '
-      'Manga reading, from the books and previews themselves', () async {
+  test('the schema 30 upgrade keeps the runs merged by hand', () async {
     final directory = tempDataDirectory();
     final path = '${directory.path}/library.sqlite3';
     final old = await Store.open(
@@ -119,7 +118,7 @@ void main() {
       return h;
     }
 
-    final volume = await book('Star v1', meta(volume: '1'));
+    await book('Star v1', meta(volume: '1'));
     final removed = await book('Star v1 removed', meta(volume: '1'));
     final companion = await book(
       'Companion',
@@ -130,7 +129,7 @@ void main() {
     // Run 3: one of its files the reader placed in runless Star and then
     // took out of it again.
     final run3 = await book('Star v3', meta(volume: '3'));
-    final run3b = await book('Star v3 b', meta(volume: '3'));
+    await book('Star v3 b', meta(volume: '3'));
     // Two unopened files of run 1 in connected storage, one whose digest is
     // known and which the reader removed by it. The shelf was never built
     // for the connection: the cache is out of date and out of scope.
@@ -219,23 +218,6 @@ void main() {
 
     final store = await Store.open(path);
     addTearDown(store.close);
-    final premove = await store.read(
-      (db) => {
-        for (final row in db.select(
-          'SELECT file_key FROM series_premove_files',
-        ))
-          row.columnAt(0) as String,
-      },
-    );
-    expect(premove, {
-      'hash:$volume',
-      'hash:$removed',
-      'hash:$removedSource',
-      'hash:$run3',
-      'hash:$run3b',
-      'source:${jsonEncode(['cloud', 'id:a', 30, 'r1'])}',
-      'source:${jsonEncode(['cloud', 'id:b', 31, 'r1'])}',
-    });
     final shelf = LibraryEditions(store);
     Future<List<int>> counts() async => [
       for (final s in (await shelf.page(
@@ -256,60 +238,104 @@ void main() {
       ),
       {moon('1'), moon('2')},
     );
-
-    // Every Volume file says Manga yes now: the corrected run moves onto
-    // the chapters, and neither removed file comes back.
-    await store.transaction((db) {
-      db.execute('''UPDATE books SET publication_metadata = json_set(
-          publication_metadata, '\$.comic_manga', json('true'))
-        WHERE publication_metadata ->> '\$.volume' IS NOT NULL''');
-      db.execute('''UPDATE library_source_previews SET publication_metadata =
-          json_set(publication_metadata, '\$.comic_manga', json('true'))''');
-    });
-    final page = await shelf.page(
-      sourceLocations: ['cloud'],
-      groupSeries: true,
-    );
-    // The run 3 file whose removal from runless Star suppressed nothing it
-    // then asserted names runless Star now, which that removal covers.
-    expect(page.series.values.map((s) => (s.memberCount, s.moved)), [
-      (7, true),
+    // Removing the run 3 file from runless Star again keeps it in run 3:
+    // the earlier removal kept ComicInfo out of runless Star by the run
+    // only, never out of the run.
+    final run3Series = jsonEncode([
+      'comicinfo',
+      'star',
+      ['ada lee'],
+      '3',
     ]);
+    Future<int> inRun3() async => (await shelf.page(
+      sourceLocations: ['cloud'],
+      seriesId: run3Series,
+    )).editions.length;
+    expect(await inRun3(), 2);
+    await shelf.removeFromSeries(runless, ['hash:$run3']);
+    expect(await inRun3(), 2);
+  });
 
-    // A digest learned later for the listed bytes keeps the file one that
-    // predates the reading.
-    final learned = hash();
-    await store.transaction(
-      (db) => db.execute(
-        "UPDATE library_source_files SET content_hash = ? WHERE locator_key = 'id:a'",
-        [learned],
-      ),
+  test('the schema 40 upgrade drops series moves and keeps names given to '
+      'each part of a joined series', () async {
+    final directory = tempDataDirectory();
+    final path = '${directory.path}/library.sqlite3';
+    final old = await Store.open(
+      path,
+      migrations: schemaMigrations.where((m) => m.version <= 39).toList(),
     );
+    await old.transaction((db) {
+      for (final (title, number) in [('Star 1', '1'), ('Star 2', '2')]) {
+        final h = number.padLeft(64, '0');
+        db.execute(
+          '''INSERT INTO books(title, author, format, file_path, storage_kind,
+          original_path, content_hash, file_size, publication_metadata)
+          VALUES (?, 'Ada Lee', 'cbz', ?, 'referenced', ?, ?, 20, ?)''',
+          [
+            title,
+            '/b/$h.cbz',
+            '/b/$h.cbz',
+            h,
+            PublicationMetadata(
+              title: title,
+              contributors: const ['Ada Lee'],
+              comicSeries: 'Star',
+              comicNumber: number,
+              comicInspected: true,
+            ).encode(),
+          ],
+        );
+      }
+      final star = jsonEncode([
+        'comicinfo',
+        'star',
+        ['ada lee'],
+        '',
+      ]);
+      // A name given to a series joined of two parts, on each of them.
+      for (final part in [star, 'manual:m']) {
+        db.execute(
+          '''INSERT INTO series_given_names VALUES (?, 'North', 'north', ?,
+          '2026-12-01T00:00:00.000Z')''',
+          [
+            part,
+            jsonEncode(['manual:m', star]),
+          ],
+        );
+      }
+      db.execute('INSERT INTO series_parts VALUES (?, ?)', ['manual:m', star]);
+      db.execute("INSERT INTO series_premove_files VALUES ('hash:x')");
+    });
+    await old.close();
+
+    final store = await Store.open(path);
+    addTearDown(store.close);
+    final names = await store.read(
+      (db) => {
+        for (final row in db.select(
+          '''SELECT name FROM sqlite_schema WHERE name IN ('series_premove_files',
+          'series_premove_digest', 'series_premove_digest_insert',
+          'series_moves_undone', 'series_gains', 'series_parts',
+          'series_moved_names', 'series_split_kept')''',
+        ))
+          row.columnAt(0) as String,
+      },
+    );
+    expect(names, isEmpty);
+    final shelf = LibraryEditions(store);
+    final series = (await shelf.page(
+      sources: [],
+      groupSeries: true,
+    )).series.values.single;
+    expect((series.name, series.named, series.memberCount), ('North', true, 2));
+    // A name written now is the series' own.
+    await shelf.renameSeries(await shelf.seriesNaming(series.id), 'South');
     expect(
-      await store.read(
-        (db) => db.select(
-          'SELECT 1 FROM series_premove_files WHERE file_key = ?',
-          ['hash:$learned'],
-        ),
-      ),
-      hasLength(1),
-    );
-    // Not for a file listed without a revision: other bytes may be there.
-    final replaced = hash();
-    await store.transaction(
-      (db) => db.execute(
-        "UPDATE library_source_files SET content_hash = ? WHERE locator_key = 'id:c'",
-        [replaced],
-      ),
-    );
-    expect(
-      await store.read(
-        (db) => db.select(
-          'SELECT 1 FROM series_premove_files WHERE file_key = ?',
-          ['hash:$replaced'],
-        ),
-      ),
-      isEmpty,
+      (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.single.name,
+      'South',
     );
   });
 

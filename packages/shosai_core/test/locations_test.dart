@@ -8,6 +8,40 @@ import 'support/library_fixtures.dart';
 import 'support/temp_store.dart';
 
 void main() {
+  test('a previewed comic whose Manga field is unknown is not read again '
+      'until its listing changes', () async {
+    final t = await TempLibrary.create();
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('cloud', 'Cloud');
+    LocationEntry volume(String revision) => LocationEntry(
+      key: 'id:v',
+      name: 'Star v1.cbz',
+      isDirectory: false,
+      size: 30,
+      revision: revision,
+    );
+    await locations.scan('cloud', generation, [volume('r1')]);
+    await locations.savePreview(
+      'cloud',
+      generation,
+      volume('r1'),
+      const BookMetadata(
+        publication: PublicationMetadata(
+          comicSeries: 'Star',
+          volume: '1',
+          comicInspected: true,
+        ),
+      ),
+      comicPreview: 2,
+    );
+    expect(await locations.unpreviewedFiles(['cloud']), isEmpty);
+    // Other bytes listed at the key are previewed as any new file is.
+    await locations.scan('cloud', generation, [volume('r2')]);
+    expect(await locations.unpreviewedFiles(['cloud']), [
+      (locationId: 'cloud', key: 'id:v'),
+    ]);
+  });
+
   test(
     'unpreviewed batches respect scope and advance past unread failures',
     () async {

@@ -353,12 +353,9 @@ class _SeriesPicker extends StatefulWidget {
 class _SeriesPickerState extends State<_SeriesPicker> {
   Timer? _debounce;
   bool _naming = false;
-
-  /// The joined series whose parts the reader is choosing among.
-  SeriesChoice? _joined;
   final _name = TextEditingController();
 
-  /// The search, kept while the reader chooses a part and comes back.
+  /// The search, kept while the reader names a new series and comes back.
   final _query = TextEditingController();
 
   @override
@@ -380,7 +377,7 @@ class _SeriesPickerState extends State<_SeriesPicker> {
   void _create() {
     final name = _name.text.trim();
     if (name.isEmpty) return;
-    Navigator.pop<SeriesPick>(context, (id: null, name: name, part: null));
+    Navigator.pop<SeriesPick>(context, (id: null, name: name));
   }
 
   // The controller runs each search; the picker shows its latest state.
@@ -395,84 +392,17 @@ class _SeriesPickerState extends State<_SeriesPicker> {
     final palette = ShellPalette.of(context);
     final request = widget.request;
     final merging = request.merging;
-    final joined = _joined;
     final title = merging != null
         ? l10n.librarySeriesPickerMergeTitle(merging)
-        : joined != null
-        ? l10n.librarySeriesPickerPartTitle(joined.name)
         : l10n.librarySeriesPickerAddTitle(request.books);
     final hint = merging != null
         ? l10n.librarySeriesPickerMergeHint
-        : joined != null
-        ? l10n.librarySeriesPickerPartHint
         : l10n.librarySeriesPickerAddHint;
     final muted = shellInterfaceStyle(13, 19).copyWith(color: palette.inkMuted);
     final state = request.current();
     final choices = state?.choices;
     final List<Widget> body;
-    if (joined != null) {
-      // Where the parts share several identities, the one the reader picks
-      // alone holds the books (RFD 24).
-      body = [
-        // The parts scroll; Back stays under them.
-        Flexible(
-          child: ListView(
-            padding: EdgeInsets.zero,
-            shrinkWrap: true,
-            children: [
-              for (final part in joined.parts)
-                _SeriesPickerRow(
-                  key: ValueKey('series-picker-part-${part.id}'),
-                  leading: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: palette.surfaceSunken,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: Icon(
-                      LucideIcons.layers,
-                      size: 16,
-                      color: palette.inkMuted,
-                    ),
-                  ),
-                  title: part.name,
-                  editorial: true,
-                  subtitle: [
-                    if (part.author case final author?
-                        when joined.parts.any(
-                          (other) => other != part && other.name == part.name,
-                        ))
-                      author,
-                    switch (part.run) {
-                      final run? => l10n.librarySeriesCandidateRunBooks(
-                        run,
-                        part.memberCount,
-                      ),
-                      null => l10n.librarySeriesBooks(part.memberCount),
-                    },
-                  ].join(' · '),
-                  onTap: () => Navigator.pop<SeriesPick>(context, (
-                    id: joined.id,
-                    name: null,
-                    part: part.id,
-                  )),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            ShadButton.outline(
-              key: const ValueKey('series-picker-part-back'),
-              height: shosaiShadButtonHeight(context),
-              onPressed: () => setState(() => _joined = null),
-              child: Text(l10n.librarySeriesPickerBack),
-            ),
-          ],
-        ),
-      ];
-    } else if (_naming) {
+    if (_naming) {
       body = [
         ShadInput(
           key: const ValueKey('series-picker-name'),
@@ -595,14 +525,10 @@ class _SeriesPickerState extends State<_SeriesPicker> {
                           null => l10n.librarySeriesBooks(choice.memberCount),
                         },
                       ].join(' · '),
-                      // Adding to a series that offers parts asks which.
-                      onTap: merging == null && choice.parts.length > 1
-                          ? () => setState(() => _joined = choice)
-                          : () => Navigator.pop<SeriesPick>(context, (
-                              id: choice.id,
-                              name: null,
-                              part: null,
-                            )),
+                      onTap: () => Navigator.pop<SeriesPick>(context, (
+                        id: choice.id,
+                        name: null,
+                      )),
                     );
                   },
                 ),
@@ -778,13 +704,11 @@ class _SeriesPickerRow extends StatelessWidget {
   }
 }
 
-/// _Rename series…_ (RFD 24): the series' name to edit, and the names its
-/// parts carry that it does not show, which a tap puts in the field.
+/// _Rename series…_ (RFD 24): the series' name to edit.
 class _SeriesNameDialog extends StatefulWidget {
-  const _SeriesNameDialog({required this.current, required this.offers});
+  const _SeriesNameDialog({required this.current});
 
   final String current;
-  final List<String> offers;
 
   @override
   State<_SeriesNameDialog> createState() => _SeriesNameDialogState();
@@ -799,7 +723,7 @@ class _SeriesNameDialogState extends State<_SeriesNameDialog> {
     super.dispose();
   }
 
-  // The name it shows is a name too: saving it records it on every part.
+  // The name it shows is a name too: saving it records it as given.
   bool get _canSave => _name.text.trim().isNotEmpty;
 
   void _save() {
@@ -809,7 +733,6 @@ class _SeriesNameDialogState extends State<_SeriesNameDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final palette = ShellPalette.of(context);
     return ShadDialog(
       constraints: const BoxConstraints(maxWidth: 520),
       title: Text(l10n.librarySeriesRenameTitle),
@@ -843,47 +766,6 @@ class _SeriesNameDialogState extends State<_SeriesNameDialog> {
                 onChanged: (_) => setState(() {}),
                 onSubmitted: (_) => _save(),
               ),
-              if (widget.offers.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
-                  child: Text(
-                    l10n.librarySeriesRenameEarlier.toUpperCase(),
-                    style: shellInterfaceStyle(
-                      11,
-                      16,
-                      weight: FontWeight.w600,
-                    ).copyWith(color: palette.inkMuted, letterSpacing: .6),
-                  ),
-                ),
-                for (final name in widget.offers)
-                  InkWell(
-                    key: ValueKey('series-name-offer-$name'),
-                    onTap: () => setState(
-                      () => _name.value = TextEditingValue(
-                        text: name,
-                        selection: TextSelection.collapsed(offset: name.length),
-                      ),
-                    ),
-                    borderRadius: BorderRadius.circular(
-                      ShosaiTokens.radiusSmall,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 10,
-                      ),
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: shellEditorialStyle(
-                          15,
-                          20,
-                        ).copyWith(color: palette.ink),
-                      ),
-                    ),
-                  ),
-              ],
             ],
           ),
         ),

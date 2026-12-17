@@ -343,9 +343,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesRenameTitle => 'シリーズ名を変更';
 
   @override
-  String get librarySeriesRenameEarlier => '以前につけた名前';
-
-  @override
   String get librarySeriesRenameSave => '保存';
 
   @override
@@ -404,18 +401,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get librarySeriesPickerCreate => 'シリーズを作成';
-
-  @override
-  String librarySeriesPickerPartTitle(String series) {
-    return '$seriesのどのシリーズに追加しますか？';
-  }
-
-  @override
-  String get librarySeriesPickerPartHint =>
-      'このシリーズは複数のシリーズをまとめています。選んだシリーズに本が入り、まとめを元に戻してもそのまま残ります。';
-
-  @override
-  String get librarySeriesPickerBack => '戻る';
 
   @override
   String librarySeriesBooks(int count) {
