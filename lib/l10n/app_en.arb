@@ -200,6 +200,21 @@
   "@librarySeriesBooks": {
     "placeholders": {"count": {"type": "int"}}
   },
+  "librarySeriesSplitOff": "Split off…",
+  "@librarySeriesSplitOff": {"description": "Select mode in a series: moves the chosen books into a series of their own and the other books into another (RFD 24)."},
+  "librarySeriesSplitTitle": "Split into two series",
+  "librarySeriesSplitHint": "Your files are not changed. You can undo the split later.",
+  "librarySeriesSplitChosen": "{count, plural, =1{The book you selected} other{The {count} books you selected}}",
+  "@librarySeriesSplitChosen": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "librarySeriesSplitRest": "{count, plural, =1{The other book} other{The other {count} books}}",
+  "@librarySeriesSplitRest": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "librarySeriesSplitAction": "Split",
+  "librarySeriesSplitUndo": "Undo split",
+  "@librarySeriesSplitUndo": {"description": "Series menu: puts the books of a split series back in the series it was split from."},
   "libraryTitle": "Library",
   "@libraryTitle": {
     "description": "Iced reference key: library (crates/shosai-app/locales/en-US/main.ftl)."

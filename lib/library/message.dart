@@ -263,6 +263,28 @@ final class LibrarySeriesRemoveRequested extends LibraryMessage {
   final Map<String, SeriesFiles>? files;
 }
 
+/// Split the open series in two (RFD 24): [editionIds], or the selection
+/// when null, go to one new series and its other books to another.
+final class LibrarySeriesSplitRequested extends LibraryMessage {
+  const LibrarySeriesSplitRequested([this.editionIds]);
+  final List<String>? editionIds;
+}
+
+/// The split the reader named: [seriesId] into [groups], each the new
+/// series' name and the member files it takes, as a Retry repeats it.
+final class LibrarySeriesSplit extends LibraryMessage {
+  const LibrarySeriesSplit(this.seriesId, this.groups);
+  final String seriesId;
+  final List<({String name, List<String> files})> groups;
+}
+
+/// The reader clears the split that made [series] (RFD 24): its books go
+/// back to the series it split.
+final class LibrarySeriesSplitCleared extends LibraryMessage {
+  const LibrarySeriesSplitCleared(this.series);
+  final SeriesSummary series;
+}
+
 /// Open _Edit series_ (RFD 24) for [edition], whose files the shelf showed
 /// as [files].
 final class LibrarySeriesEditRequested extends LibraryMessage {

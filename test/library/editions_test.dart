@@ -2243,6 +2243,346 @@ void main() {
     });
   }
 
+  for (final (dark, width) in [(false, 390.0), (true, 1024.0)]) {
+    testWidgets('selected books split off into their own series and the '
+        'split is undone (dark=$dark, width=$width)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      if (width < 600) {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      }
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        await _importChapters(data, directory, 'Alpha', ['1', '2', '3', '4']);
+        final editions = core.LibraryEditions(data.store);
+        await editions.acceptSeries(
+          (await editions.page(
+            sources: [],
+            groupSeries: true,
+          )).seriesCandidates.single.id,
+        );
+      });
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => find.text('Alpha').evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitForModel(bool Function() ready) async {
+        for (var i = 0; i < 30 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      Future<void> tap(Finder finder, {bool long = false}) async {
+        if (long) await tester.longPress(finder);
+        await tester.runAsync(() async {
+          if (!long) await tester.tap(finder);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        });
+      }
+
+      await tap(find.text('Alpha'));
+      await waitForModel(
+        () =>
+            model().activeSeries?.name == 'Alpha' &&
+            model().editions?.length == 4 &&
+            !model().busy,
+      );
+      final books = [for (final e in model().editions!) e.id];
+      Finder card(String id) => find.byKey(ValueKey('edition-$id'));
+      final split = find.byKey(const ValueKey('library-selection-split'));
+      bool splitEnabled() => switch (tester.widget(split)) {
+        ShadIconButton(:final onPressed) => onPressed != null,
+        InkWell(:final onTap) => onTap != null,
+        _ => throw StateError('Split off is not a button'),
+      };
+      if (width < 600) {
+        await tap(card(books[0]), long: true);
+      } else {
+        await tap(find.byKey(const ValueKey('library-series-select')));
+        await tap(card(books[0]));
+      }
+      await tap(card(books[2]));
+      expect(model().selection, {books[0], books[2]});
+      final theme = dark ? 'dark' : 'light';
+      final size = width.toInt();
+      await captureHarnessArtifact(tester, 'series-split-select-$theme-$size');
+
+      // Every book chosen leaves none for the other series.
+      await tap(find.byKey(const ValueKey('library-select-all')));
+      await waitForModel(() => model().selection?.length == 4);
+      expect(splitEnabled(), isFalse);
+      for (final id in [books[1], books[3]]) {
+        // The capsule floats over the middle of the last row on a phone.
+        await tester.runAsync(() async {
+          await tester.tapAt(
+            tester.getTopLeft(card(id)) + const Offset(20, 20),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        });
+      }
+      expect(model().selection, {books[0], books[2]});
+      expect(splitEnabled(), isTrue);
+      final search = find.descendant(
+        of: find.byType(LibraryHeader),
+        matching: find.byType(EditableText),
+      );
+      Future<void> query(String text) async {
+        await tester.runAsync(() async {
+          await tester.enterText(search, text);
+          await tester.pump();
+        });
+        await waitForModel(() => model().query == text && !model().busy);
+      }
+
+      // A search that hides the other books leaves them in the split.
+      if (width >= 600) {
+        await query('Alpha 3');
+        await waitForModel(() => model().editions?.length == 1);
+        expect(model().selection, {books[0], books[2]});
+      }
+
+      await tap(split);
+      final chosen = find.descendant(
+        of: find.byKey(const ValueKey('series-split-chosen')),
+        matching: find.byType(EditableText),
+      );
+      await waitForModel(() => chosen.evaluate().isNotEmpty);
+      expect(find.text('The 2 books you selected'), findsOneWidget);
+      expect(find.text('The other 2 books'), findsOneWidget);
+      // The other books keep the series' name until the reader changes it.
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byKey(const ValueKey('series-split-rest')),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .controller
+            .text,
+        'Alpha',
+      );
+      await tester.runAsync(() async {
+        await tester.enterText(chosen, 'Alpha Odd');
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+      await captureHarnessArtifact(tester, 'series-split-names-$theme-$size');
+      await tap(find.byKey(const ValueKey('series-split-save')));
+      await waitForModel(
+        () =>
+            !model().busy &&
+            model().activeSeries == null &&
+            model().selection == null,
+      );
+      expect(model().error, isNull);
+      if (width >= 600) await query('');
+      await waitForModel(
+        () => model().series.values.any((s) => s.name == 'Alpha Odd'),
+      );
+      final made = {
+        for (final s in model().series.values) s.name: (s.memberCount, s.split),
+      };
+      expect(made, {'Alpha Odd': (2, true), 'Alpha': (2, true)});
+
+      await tap(find.text('Alpha Odd'));
+      await waitForModel(
+        () =>
+            model().activeSeries?.name == 'Alpha Odd' &&
+            model().editions?.length == 2 &&
+            !model().busy,
+      );
+      expect({for (final e in model().editions!) e.id}, {books[0], books[2]});
+      await tap(find.byKey(const ValueKey('library-series-actions')));
+      await captureHarnessArtifact(tester, 'series-split-menu-$theme-$size');
+      await tap(find.byKey(const ValueKey('library-series-split-undo')));
+      await waitForModel(
+        () =>
+            !model().busy &&
+            model().activeSeries == null &&
+            model().series.length == 1,
+      );
+      final restored = model().series.values.single;
+      expect(
+        (restored.name, restored.memberCount, restored.split),
+        ('Alpha', 4, false),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  test('a split Retry names the files first split, so a book that joined '
+      'since refuses it', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await _namedSeries(data, directory, 'Alpha');
+    final bridge = ApplicationBridge(data);
+    final asked = <(int, int)>[];
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      nameSplit: ({required current, required chosen, required rest}) async {
+        asked.add((chosen, rest));
+        return (chosen: 'Odd', rest: 'Even');
+      },
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    controller.dispatch(
+      LibrarySeriesSelected(controller.model.series.values.single),
+    );
+    await _until(
+      () => controller.model.editions?.length == 2 && !controller.model.busy,
+    );
+    controller.dispatch(
+      LibrarySelectionStarted(controller.model.editions!.first.id),
+    );
+    // The first write fails.
+    await data.store.transaction(
+      (db) => db.execute('''CREATE TRIGGER refuse BEFORE INSERT ON series_splits
+        BEGIN SELECT RAISE(ABORT, 'refused'); END'''),
+    );
+    controller.dispatch(const LibrarySeriesSplitRequested());
+    await _until(
+      () => controller.model.error != null && !controller.model.busy,
+    );
+    await data.store.transaction((db) => db.execute('DROP TRIGGER refuse'));
+    // A third chapter joins the series before Retry.
+    await _importChapters(data, directory, 'Alpha', ['3']);
+    controller.dispatch(const LibraryRetryRequested());
+    await _until(
+      () =>
+          controller.model.error == 'This series changed. Look at it again.' &&
+          !controller.model.busy,
+    );
+    expect(asked, [(1, 1)]);
+    final series = await bridge.editions.seriesChoices();
+    expect([for (final s in series) (s.name, s.memberCount)], [('Alpha', 3)]);
+  });
+
+  test('a split refuses a chosen book whose file another chosen book now '
+      'copies', () async {
+    await data.store.transaction((db) => db.execute('DELETE FROM books'));
+    await data.folders.add(
+      LibraryConnection('cached', 'Cached', 'folder', {
+        'kind': 'path',
+        'grant': '${directory.path}/offline',
+      }),
+    );
+    final generation = await data.store.read(
+      (db) =>
+          db
+                  .select(
+                    "SELECT generation FROM library_locations WHERE id = 'cached'",
+                  )
+                  .single
+                  .columnAt(0)
+              as int,
+    );
+    core.LocationEntry entry(int n, String digit) => core.LocationEntry(
+      key: 'moon$n.cbz',
+      name: 'moon$n.cbz',
+      isDirectory: false,
+      size: 30,
+      sha256: digit * 64,
+    );
+    final listed = [entry(1, 'a'), entry(2, 'b'), entry(3, 'c')];
+    await data.locations.scan('cached', generation, listed);
+    for (final file in listed) {
+      await data.locations.savePreview(
+        'cached',
+        generation,
+        file,
+        const core.BookMetadata(
+          author: 'Ada',
+          publication: core.PublicationMetadata(
+            contributors: ['Ada'],
+            comicSeries: 'Moon',
+            comicInspected: true,
+          ),
+        ),
+      );
+    }
+    final bridge = ApplicationBridge(data);
+    final asked = <(int, int)>[];
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => false,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      nameSplit: ({required current, required chosen, required rest}) async {
+        asked.add((chosen, rest));
+        return (chosen: 'Chosen', rest: 'Rest');
+      },
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await bridge.drain();
+    });
+    controller.dispatch(const LibraryStarted());
+    await _until(() => controller.model.loaded && !controller.model.busy);
+    controller.dispatch(
+      LibrarySeriesSelected(
+        controller.model.series.values.singleWhere((s) => s.name == 'Moon'),
+      ),
+    );
+    await _until(
+      () => controller.model.editions?.length == 3 && !controller.model.busy,
+    );
+    String idOf(int n) => controller.model.editions!
+        .singleWhere((e) => e.displayFile.name == 'moon$n.cbz')
+        .id;
+    controller.dispatch(LibrarySelectionStarted(idOf(1)));
+    controller.dispatch(LibrarySelectionToggled(idOf(2)));
+    // The first file is overwritten with a copy of the second.
+    await data.locations.scan('cached', generation, [
+      entry(1, 'b'),
+      listed[1],
+      listed[2],
+    ]);
+    controller.dispatch(const LibrarySeriesSplitRequested());
+    await _until(
+      () =>
+          controller.model.error == 'This series changed. Look at it again.' &&
+          !controller.model.busy,
+    );
+    expect(asked, isEmpty);
+    expect(
+      await data.store.read(
+        (db) => db.select('SELECT 1 FROM series_splits').isEmpty,
+      ),
+      isTrue,
+    );
+  });
+
   test('a rename typed for a series merged since asks again', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
     await _namedSeries(data, directory, 'Alpha');

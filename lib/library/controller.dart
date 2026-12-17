@@ -73,6 +73,7 @@ class LibraryController implements Listenable {
     this._pickSeries,
     this._seriesEditor,
     this._nameSeries,
+    this._nameSplit,
     this._nameCollection,
     this._confirmCollectionDeletion,
     this._pickCollection,
@@ -148,6 +149,7 @@ class LibraryController implements Listenable {
   /// again when it closes.
   bool _seriesEditChanged = false;
   final LibrarySeriesNamer? _nameSeries;
+  final LibrarySeriesSplitNamer? _nameSplit;
   final LibraryCollectionNamer? _nameCollection;
   final LibraryCollectionDeleteConfirmer? _confirmCollectionDeletion;
   final LibraryCollectionPicker? _pickCollection;
@@ -988,8 +990,17 @@ class LibraryController implements Listenable {
           ),
         );
       case _LibrarySeriesDecisionFinished(:final decision, :final error):
-        // A superseded decision only releases its effect.
+        // A superseded decision only releases its effect. A split written
+        // past its cancellation is shown: the shelf leaves the series it
+        // split, or reads again.
         if (!_ownsAdapter(message.revision)) {
+          if (!_closing && error == null && decision is LibrarySeriesSplit) {
+            if (_model.activeSeries?.id == decision.seriesId) {
+              _showSeries(null);
+            } else {
+              _load(preserveVisible: true);
+            }
+          }
           dispatch(const _LibraryEffectFinished());
           break;
         }
@@ -1033,6 +1044,14 @@ class LibraryController implements Listenable {
             _showSeries(null);
           // Its parts separate again, so the open view returns to All books.
           case LibrarySeriesSourceRestored(:final series)
+              when error == null && active?.id == series.id:
+            _showSeries(null);
+          // A split series no longer exists, nor, once the split is cleared,
+          // may the one it made.
+          case LibrarySeriesSplit(:final seriesId)
+              when error == null && active?.id == seriesId:
+            _showSeries(null);
+          case LibrarySeriesSplitCleared(:final series)
               when error == null && active?.id == series.id:
             _showSeries(null);
           case LibrarySeriesRemoveRequested() || LibrarySeriesAddRequested()
@@ -1224,6 +1243,36 @@ class LibraryController implements Listenable {
           preparation.throwIfCancelled();
           await editions.removeFromSeries(series.id, keys);
         }, cancellation: preparation);
+      case LibrarySeriesSplitRequested(:final editionIds):
+        final ids = editionIds ?? _model.selection?.toList() ?? const [];
+        if (ids.isEmpty) break;
+        _splitSeries(ids);
+      // A Retry reads the digests of the files it names again, as the
+      // split first did, and names the same files.
+      case LibrarySeriesSplit(:final seriesId, :final groups):
+        if (_closing || _model.busy) break;
+        final preparation = _seriesPreparation = CancellationToken();
+        _decideSeries(message, (editions) async {
+          final locations = await _sourceLocations();
+          await _readSourceDigests([
+            for (final group in groups) ...group.files,
+          ], preparation);
+          // Cancellable until the write starts, not after.
+          preparation.throwIfCancelled();
+          if (identical(_seriesPreparation, preparation)) {
+            _seriesPreparation = null;
+          }
+          await editions.splitSeries(
+            seriesId,
+            groups,
+            sourceLocations: locations,
+          );
+        }, cancellation: preparation);
+      case LibrarySeriesSplitCleared(:final series):
+        _decideSeries(
+          message,
+          (editions) => editions.clearSeriesSplit(series.id),
+        );
       case LibrarySeriesEditRequested(:final edition, :final files):
         _openSeriesEdit(edition, files);
       case _LibrarySeriesEditPrepared(:final revision, :final editionId):
@@ -3045,6 +3094,16 @@ class LibraryController implements Listenable {
       shown,
       cancellation,
     );
+    await _readSourceDigests(keys, cancellation);
+    return keys;
+  }
+
+  /// Reads the digests of the files of [keys] that only a listed revision
+  /// names, since a decision about content names them by it.
+  Future<void> _readSourceDigests(
+    List<String> keys,
+    CancellationToken cancellation,
+  ) async {
     final listed = [for (final key in keys) ?sourceEditionLocator(key)];
     final host = _bridge;
     if (listed.isNotEmpty && host is LibraryFoldersHost) {
@@ -3054,7 +3113,6 @@ class LibraryController implements Listenable {
       );
       cancellation.throwIfCancelled();
     }
-    return keys;
   }
 
   /// Records [change] to [collection] while its page is open; the
@@ -3481,6 +3539,142 @@ class LibraryController implements Listenable {
       } catch (failure) {
         error = _seriesError(failure);
       }
+      dispatch(_LibrarySeriesDecisionFinished(revision, decision, error));
+    }());
+  }
+
+  /// Splits the open series in two (RFD 24): reads every book of the
+  /// series with its files in it, whatever the shelf's filter shows, checks
+  /// [ids] still hold the files the selection showed, asks the reader to
+  /// name one series for them and one for the other books, reads the
+  /// content of files not yet known by it, and splits. The
+  /// split itself is a [LibrarySeriesSplit] of the files read here, which a
+  /// Retry repeats, so a series that changed since is refused rather than
+  /// split anew.
+  void _splitSeries(List<String> ids) {
+    final host = _bridge;
+    final nameSplit = _nameSplit;
+    final series = _model.activeSeries;
+    if (_closing ||
+        _model.busy ||
+        series == null ||
+        nameSplit == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final editions = (host as LibraryEditionsHost).editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    final preparation = _seriesPreparation = CancellationToken();
+    // Cancelling the selection cancels [preparation]; a later intent takes
+    // the adapter.
+    bool live() => !preparation.isCancelled && _ownsAdapter(revision);
+    void release() {
+      if (identical(_seriesPreparation, preparation)) {
+        _seriesPreparation = null;
+      }
+    }
+
+    unawaited(() async {
+      LibraryMessage decision = LibrarySeriesSplitRequested(ids);
+      var writing = false;
+      String? error;
+      try {
+        final locations = await _sourceLocations();
+        final books = await editions.seriesSplitFiles(
+          series.id,
+          sourceLocations: locations,
+        );
+        // Each chosen book is in the series with files the selection
+        // showed, so the split names what the reader chose. A file shown
+        // by its revision, or unread, that is still listed as it was names
+        // the content read for it since.
+        final shown = _shownFiles(ids);
+        if (ids.any((id) => books[id] == null || shown[id] == null)) {
+          throw const CoreException.conflict(seriesChangedMessage);
+        }
+        // Per book: one book's files never vouch for another's.
+        final shownKeys = [
+          for (final id in ids)
+            for (final key in shown[id]!.keys) (id, key),
+        ];
+        final proven = {
+          for (final id in ids) id: <String>{...shown[id]!.keys},
+        };
+        final contents = await editions.contentKeys([
+          for (final (_, key) in shownKeys) key,
+        ]);
+        for (final (i, (id, _)) in shownKeys.indexed) {
+          if (contents[i] case final content?) proven[id]!.add(content);
+        }
+        for (final id in ids) {
+          for (final file in shown[id]!.unread) {
+            try {
+              proven[id]!.addAll((await editions.resolveUnread([file])).keys);
+            } on CoreException catch (failure) {
+              if (failure.kind != CoreErrorKind.conflict) rethrow;
+            }
+          }
+        }
+        if (!ids.every(
+          (id) =>
+              books[id]!.keys.every(proven[id]!.contains) &&
+              books[id]!.unread.every(shown[id]!.unread.contains),
+        )) {
+          throw const CoreException.conflict(seriesChangedMessage);
+        }
+        final chosen = ids.toSet();
+        final rest = [
+          for (final id in books.keys)
+            if (!chosen.contains(id)) id,
+        ];
+        final names = rest.isEmpty || !live()
+            ? null
+            : await nameSplit(
+                current: series.name,
+                chosen: ids.length,
+                rest: rest.length,
+              );
+        if (names == null || !live()) {
+          release();
+          dispatch(const _LibraryEffectFinished());
+          return;
+        }
+        Future<List<String>> keysOf(List<String> side) => _collectionFileKeys(
+          editions,
+          side,
+          {for (final id in side) id: books[id]!},
+          preparation,
+        );
+        final picked = await keysOf(ids);
+        final others = await keysOf(rest);
+        if (!live()) {
+          release();
+          dispatch(const _LibraryEffectFinished());
+          return;
+        }
+        // From here the write is not cancelled; its outcome is shown.
+        release();
+        final split = LibrarySeriesSplit(series.id, [
+          (name: names.chosen, files: picked),
+          (name: names.rest, files: others),
+        ]);
+        decision = split;
+        writing = true;
+        await editions.splitSeries(
+          split.seriesId,
+          split.groups,
+          sourceLocations: locations,
+        );
+      } catch (failure) {
+        if (!writing && preparation.isCancelled) {
+          release();
+          dispatch(const _LibraryEffectFinished());
+          return;
+        }
+        error = _seriesError(failure);
+      }
+      release();
       dispatch(_LibrarySeriesDecisionFinished(revision, decision, error));
     }());
   }
