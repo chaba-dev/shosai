@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-14
+## [0.1.0] - 2026-12-17
 
 ### 🚀 Features
 
@@ -279,6 +279,7 @@ All notable changes to this project will be documented in this file.
 - Make the repository root a Flutter project (#228)
 - *(connections)* Separate configuration from provider access (#245)
 - *(library)* Add a selection to a collection without ordering it (#495)
+- *(series)* [**breaking**] Drop series moves, joins and the Manga re-read (#522)
 
 ### 📚 Documentation
 
