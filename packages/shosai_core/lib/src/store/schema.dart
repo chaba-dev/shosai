@@ -1244,6 +1244,32 @@ CREATE INDEX series_split_members_series ON series_split_members(series_id);
 -- gives it. No release or screen ever set one, so the table is empty.
 DROP TABLE series_positions;
 '''),
+  Migration(40, 'drop series moves', '''
+-- RFD 24 no longer moves series the reader corrected onto the Manga reading
+-- of Volume, joins them, or reads comics again to learn their Manga field:
+-- a comic's series is what its metadata says now. Series that were joined
+-- come apart; names given to a joined series stay on each of its parts.
+-- What the moves recorded goes, and the shelf is derived again.
+DROP TRIGGER series_premove_digest;
+DROP TRIGGER series_premove_digest_insert;
+DROP TABLE series_premove_files;
+DROP TABLE series_moves_undone;
+DROP TABLE series_gains;
+DROP TABLE series_parts;
+DROP TABLE series_moved_names;
+DROP TABLE series_split_kept;
+ALTER TABLE series_given_names DROP COLUMN parts;
+ALTER TABLE series_file_members DROP COLUMN part_id;
+-- Of the identities a removal suppressed, those the file's own ComicInfo
+-- assertion put it in the series under: only these keep that assertion out
+-- under the other reading of its Volume later, so another source's
+-- assertion of the series never keeps ComicInfo out of a run. NULL for a
+-- removal made before, whose suppressed identities each match either
+-- reading.
+ALTER TABLE series_file_corrections ADD COLUMN suppressed_comicinfo TEXT;
+ALTER TABLE series_corrected ADD COLUMN suppressed_comicinfo TEXT;
+UPDATE series_generation SET value = -1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

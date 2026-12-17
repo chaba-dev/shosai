@@ -258,7 +258,6 @@ EditionPage _indexedPage(
         s.assigned_count, s.member_count, s.finished,
         ${_acceptedSql(db, 's.id')} AS accepted,
         ${_splitSql(db, 's.id')} AS split,
-        s.id IN (SELECT series_id FROM series_parts) AS moved,
         ${_runsMergedSql.replaceAll('n.id', 's.id')} AS runs_merged,
         ${_namedSql.replaceAll('n.id', 's.id')} AS named
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
@@ -282,7 +281,6 @@ EditionPage _indexedPage(
         row['finished'] as int,
         accepted: row['accepted'] == 1,
         split: row['split'] == 1,
-        moved: row['moved'] == 1,
         runsMerged: row['runs_merged'] == 1,
         named: row['named'] == 1,
       );

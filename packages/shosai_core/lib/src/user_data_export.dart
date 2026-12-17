@@ -52,10 +52,14 @@ Map<String, Object?> _portableRecord(Map<String, Object?> row) => {
     key: switch ((key, value)) {
       ('publication', final String encoded) => _publication(encoded),
       ('series_id', final String id) => _seriesId(id),
-      ('series_ids' || 'covers' || 'suppressed', final String encoded) => [
-        for (final id in (jsonDecode(encoded) as List).cast<String>())
-          _seriesId(id),
-      ],
+      (
+        'series_ids' || 'covers' || 'suppressed' || 'suppressed_comicinfo',
+        final String encoded,
+      ) =>
+        [
+          for (final id in (jsonDecode(encoded) as List).cast<String>())
+            _seriesId(id),
+        ],
       ('creators', final String encoded) => jsonDecode(encoded),
       _ => value,
     },
@@ -105,11 +109,11 @@ const _sections = {
   'seriesNames': '''
     SELECT id AS series_id, name, created_at FROM series_names ORDER BY id''',
   'seriesGivenNames': '''
-    SELECT series_id, name, parts AS series_ids, given_at
+    SELECT series_id, name, json_array(series_id) AS series_ids, given_at
     FROM series_given_names ORDER BY series_id''',
   'seriesFileCorrections': '''
     SELECT substr(file_key, 6) AS content_hash, series_id, removed, decided,
-           covers, suppressed FROM series_file_corrections
+           covers, suppressed, suppressed_comicinfo FROM series_file_corrections
     WHERE length(file_key) = 69 AND file_key GLOB 'hash:*'
       AND substr(file_key, 6) NOT GLOB '*[^0-9a-f]*'
     ORDER BY file_key, series_id''',
@@ -122,8 +126,6 @@ const _sections = {
     SELECT identity AS series_id, joined_at FROM series_runs_joined ORDER BY identity''',
   'seriesRunsMerged': '''
     SELECT name, creators, accepted FROM series_runs_merged ORDER BY name, creators''',
-  'seriesMovesUndone': '''
-    SELECT series_id, undone_at FROM series_moves_undone ORDER BY series_id''',
   'collections': '''
     SELECT id, name, created_at, sort, sort_descending
     FROM collections ORDER BY id''',

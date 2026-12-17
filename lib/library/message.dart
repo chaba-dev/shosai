@@ -27,22 +27,21 @@ final class LibrarySeriesRunsMerged extends LibraryMessage {
   final SeriesCandidate candidate;
 }
 
-/// The reader undoes a series' move onto the Manga reading of Volume, or
-/// _Treat as one series_, with _Use source metadata_ (RFD 24).
+/// The reader undoes _Treat as one series_, or runs they merged by hand,
+/// with _Use source metadata_ (RFD 24).
 final class LibrarySeriesSourceRestored extends LibraryMessage {
   const LibrarySeriesSourceRestored(this.series);
   final SeriesSummary series;
 }
 
-/// The reader asks to name a series: one they made or named, or one that
-/// moved (RFD 24). The namer offers the names its parts carry.
+/// The reader asks to name a series (RFD 24).
 final class LibrarySeriesRenameRequested extends LibraryMessage {
   const LibrarySeriesRenameRequested(this.series);
   final SeriesSummary series;
 }
 
 /// The reader named [series] [name] as [naming] showed it; the decision its
-/// Retry repeats, against the same parts.
+/// Retry repeats, against the same series.
 final class LibrarySeriesRenamed extends LibraryMessage {
   const LibrarySeriesRenamed(this.series, this.name, this.naming);
   final SeriesSummary series;

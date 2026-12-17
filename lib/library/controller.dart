@@ -981,7 +981,6 @@ class LibraryController implements Listenable {
           message,
           (editions) async => editions.clearSeriesName(
             series.id,
-            series.parts,
             sourceLocations: _bridge is LibraryFoldersHost
                 ? await (_bridge as LibraryFoldersHost).folders
                       .sourceLocations()
@@ -1197,13 +1196,12 @@ class LibraryController implements Listenable {
             books: ids.length,
           ),
           (editions, pick, files, locations) => switch (pick) {
-            (id: final String id, name: _, :final part) => editions.addToSeries(
+            (id: final String id, name: _) => editions.addToSeries(
               id,
               files,
-              part: part,
               sourceLocations: locations,
             ),
-            (id: _, name: final String name, part: _) => editions.createSeries(
+            (id: _, name: final String name) => editions.createSeries(
               name,
               files,
             ),
@@ -1322,7 +1320,7 @@ class LibraryController implements Listenable {
             merging: series.name,
           ),
           (editions, pick, _, _) => switch (pick) {
-            (id: final String id, name: _, part: _) => editions.aliasSeries(
+            (id: final String id, name: _) => editions.aliasSeries(
               series.id,
               id,
             ),
@@ -3430,11 +3428,10 @@ class LibraryController implements Listenable {
     }());
   }
 
-  /// Asks for [series]' name, offering the names its parts carry, then
-  /// records it as [LibrarySeriesRenamed], which a Retry repeats. A [name]
-  /// already given is written against [naming], the parts the reader saw;
-  /// when the series changed since, the reader is asked again with its
-  /// names as they are now.
+  /// Asks for [series]' name, then records it as [LibrarySeriesRenamed],
+  /// which a Retry repeats. A [name] already given is written against
+  /// [naming], the series the reader saw; when it changed since, the reader
+  /// is asked again with its name as it is now.
   void _renameSeries(
     SeriesSummary series, {
     String? name,
@@ -3465,7 +3462,7 @@ class LibraryController implements Listenable {
                   : const [],
             );
             pending = _ownsAdapter(revision)
-                ? await nameSeries(target.name, target.offers)
+                ? await nameSeries(target.name)
                 : null;
             if (pending == null || !_ownsAdapter(revision)) {
               dispatch(const _LibraryEffectFinished());

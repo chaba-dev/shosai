@@ -52,11 +52,10 @@ void main() {
       book.id,
     ]);
     final series = jsonEncode(['identifier', privateIdentifier, [], '']);
-    await t.execute('INSERT INTO series_given_names VALUES (?, ?, ?, ?, ?)', [
+    await t.execute('INSERT INTO series_given_names VALUES (?, ?, ?, ?)', [
       series,
       'My series name',
       'my series name',
-      jsonEncode([series]),
       date,
     ]);
     await t.execute(
