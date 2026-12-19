@@ -102,8 +102,8 @@ CatalogDocument? readCatalogDocument(List<int> bytes, Uri address) {
   final metadata = json['metadata'];
   final links = json['links'];
   if (metadata is! Map || links is! List) return null;
-  final title = metadata['title'];
-  if (title is! String || title.trim().isEmpty) return null;
+  final title = _title(metadata['title']);
+  if (title == null) return null;
   final conformsTo = switch (metadata['conformsTo']) {
     final String profile => [profile],
     final List profiles => profiles,
@@ -112,23 +112,81 @@ CatalogDocument? readCatalogDocument(List<int> bytes, Uri address) {
   if (conformsTo.contains(catalogProfile)) {
     for (final link in links) {
       if (link case {'rel': final Object rel, 'href': final String href}
-          when rel == CatalogProfileField.manifest ||
-              (rel is List && rel.contains(CatalogProfileField.manifest))) {
-        final manifest = Uri.tryParse(href);
-        if (manifest == null) return null;
-        return CatalogDescriptor(title, address.resolveUri(manifest));
+          when href.trim().isNotEmpty &&
+              _hasRel(rel, CatalogProfileField.manifest)) {
+        final manifest = Uri.tryParse(href.trim());
+        if (manifest != null) {
+          return CatalogDescriptor(title, address.resolveUri(manifest));
+        }
       }
     }
     return null;
   }
-  // The OPDS 2.0 feed schema requires metadata with a title, links, and
-  // publications, navigation or groups.
-  if (!const [
-    'publications',
-    'navigation',
-    'groups',
-  ].any((key) => json[key] is List)) {
+  // The OPDS 2.0 feed schema: metadata with a title, links with one to
+  // itself, and publications, navigation or groups, each holding at least
+  // one item of its own shape.
+  final collections = [
+    for (final key in const ['publications', 'navigation', 'groups'])
+      if (json.containsKey(key)) key,
+  ];
+  if (links.isEmpty ||
+      !links.every(_isLink) ||
+      !links.any((link) => _hasRel((link as Map)['rel'], 'self')) ||
+      collections.isEmpty ||
+      !collections.every((key) => _isCollection(key, json[key]))) {
     return null;
   }
   return CatalogFeed(title);
 }
+
+/// A title as the feed metadata schema allows it: a string, a map of
+/// languages to strings, or a list of either. The first non-blank string
+/// stands for it until the interface chooses by language.
+String? _title(Object? value) => switch (value) {
+  final String text when text.trim().isNotEmpty => text.trim(),
+  final Map languages => languages.values.map(_title).nonNulls.firstOrNull,
+  final List titles => titles.map(_title).nonNulls.firstOrNull,
+  _ => null,
+};
+
+bool _hasRel(Object? rel, String name) =>
+    rel == name || (rel is List && rel.contains(name));
+
+bool _isLink(Object? link) =>
+    link is Map && link['href'] is String && link['href'] != '';
+
+/// Whether [value] is a non-empty [key] collection of a feed or a group.
+bool _isCollection(String key, Object? value) =>
+    value is List &&
+    value.isNotEmpty &&
+    value.every(
+      (item) => switch (key) {
+        // Each navigation link has a title.
+        'navigation' => _isLink(item) && _title((item as Map)['title']) != null,
+        'publications' =>
+          item is Map &&
+              item['metadata'] is Map &&
+              _title((item['metadata'] as Map)['title']) != null &&
+              item['links'] is List &&
+              (item['links'] as List).every(_isLink),
+        // A group has metadata with a title, and what it holds is valid.
+        _ =>
+          item is Map &&
+              item['metadata'] is Map &&
+              _title((item['metadata'] as Map)['title']) != null &&
+              [
+                for (final inner in const [
+                  'links',
+                  'publications',
+                  'navigation',
+                ])
+                  if (item.containsKey(inner)) inner,
+              ].every(
+                (inner) => inner == 'links'
+                    ? item[inner] is List &&
+                          (item[inner] as List).isNotEmpty &&
+                          (item[inner] as List).every(_isLink)
+                    : _isCollection(inner, item[inner]),
+              ),
+      },
+    );

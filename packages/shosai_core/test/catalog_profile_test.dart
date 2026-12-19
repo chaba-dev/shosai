@@ -41,6 +41,76 @@ void main() {
     expect(document!.title, 'My books');
   });
 
+  test('a navigation feed with a localized title opens as live', () {
+    final document = readCatalogDocument(
+      _fixture('navigation_feed'),
+      Uri.parse('https://books.example/opds/'),
+    );
+    expect(document, isA<CatalogFeed>());
+    expect(document!.title, 'Shelf');
+  });
+
+  test('a feed the OPDS feed schema refuses does not open', () {
+    // A plain title, so each case is refused for its own reason alone.
+    final feed = {
+      ...jsonDecode(utf8.decode(_fixture('navigation_feed')))
+          as Map<String, Object?>,
+      'metadata': {'title': 'Shelf'},
+    };
+    expect(readCatalogDocument(_json(feed), address), isA<CatalogFeed>());
+    final self = (feed['links'] as List).first;
+    for (final (reason, change) in <(String, Map<String, Object?>)>[
+      (
+        'no link to itself',
+        {'links': (feed['links'] as List).skip(1).toList()},
+      ),
+      ('no links', {'links': <Object>[]}),
+      (
+        'a link without an address',
+        {
+          'links': [
+            self,
+            <String, Object>{'rel': 'search'},
+          ],
+        },
+      ),
+      (
+        'an untitled navigation link',
+        {
+          'navigation': [<String, Object>{}],
+        },
+      ),
+      ('an empty collection beside a valid one', {'publications': <Object>[]}),
+      (
+        'only an empty collection',
+        {'navigation': null, 'publications': <Object>[]},
+      ),
+      (
+        'a group without metadata',
+        {
+          'groups': [
+            {'navigation': feed['navigation']},
+          ],
+        },
+      ),
+      (
+        'no title',
+        {
+          'metadata': {
+            'title': {'en': ' '},
+          },
+        },
+      ),
+    ]) {
+      final changed = {...feed, ...change}..removeWhere((_, v) => v == null);
+      expect(
+        readCatalogDocument(_json(changed), address),
+        isNull,
+        reason: reason,
+      );
+    }
+  });
+
   test('the profile may be one of several, and the manifest one of its '
       'link\'s relations', () {
     final document = readCatalogDocument(
@@ -73,6 +143,13 @@ void main() {
         'metadata': {'title': 'No manifest', 'conformsTo': catalogProfile},
         'links': <Object>[],
         'publications': <Object>[],
+      }),
+      // A blank address names the descriptor itself, not a manifest.
+      _json({
+        'metadata': {'title': 'Blank manifest', 'conformsTo': catalogProfile},
+        'links': [
+          {'rel': CatalogProfileField.manifest, 'href': ' '},
+        ],
       }),
       // Valid JSON, but no publications, navigation or groups.
       _json({
