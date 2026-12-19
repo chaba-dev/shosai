@@ -591,6 +591,38 @@ void main() {
     },
   );
 
+  test('a source the application has never heard of saves under its catalog name, with no other source\'s mirror', () async {
+    final db = sqlite3.open('${root.path}/catalog/catalog.sqlite3');
+    try {
+      db.execute(
+        "INSERT INTO sources VALUES ('wikisource', 'Wikisource', "
+        "'https://wikisource.org', NULL, NULL)",
+      );
+      db.execute(
+        "UPDATE editions SET source_id = 'wikisource' "
+        "WHERE source_edition_id = '0:0'",
+      );
+    } finally {
+      db.close();
+    }
+    // Shaped like a Gutenberg link that has a mirror, from another source.
+    acquisitionUrl('https://www.gutenberg.org/ebooks/1342.epub.noimages');
+    primaryCode = 503;
+    final target = await connect();
+    await expectLater(
+      add(sourceId: 'wikisource', location: 'folder'),
+      throwsA(isA<LocationException>()),
+    );
+    expect(requests, hasLength(1));
+    primaryCode = null;
+    await add(sourceId: 'wikisource', location: 'folder');
+    expect(
+      File('${target.path}/Wikisource/Pride and Prejudice - Jane Austen.epub')
+          .readAsBytesSync(),
+      bytes,
+    );
+  });
+
   test('matching preferred filename is adopted without rewriting; a differing collision gets the lowest free suffix', () async {
     final target = await connect();
     final source = Directory('${target.path}/Project Gutenberg')..createSync();
