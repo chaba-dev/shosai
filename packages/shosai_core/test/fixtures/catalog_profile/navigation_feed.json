@@ -6,6 +6,6 @@
   ],
   "navigation": [
     {"href": "https://books.example/opds/new", "title": "New books", "type": "application/opds+json"},
-    {"href": "https://books.example/opds/series", "title": {"en": "Series", "ja": "シリーズ"}, "type": "application/opds+json"}
+    {"href": "https://books.example/opds/series", "title": "Series", "type": "application/opds+json"}
   ]
 }

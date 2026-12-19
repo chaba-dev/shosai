@@ -9,6 +9,11 @@ List<int> _fixture(String name) =>
 
 List<int> _json(Object value) => utf8.encode(jsonEncode(value));
 
+Map<String, Object> _publication(List<Object> links) => {
+  'metadata': {'title': 'A volume'},
+  'links': links,
+};
+
 void main() {
   final address = Uri.parse('https://resources.shosai.dev/aozora/');
 
@@ -101,11 +106,117 @@ void main() {
           },
         },
       ),
+      (
+        'a navigation link titled by a language map',
+        {
+          'navigation': [
+            {
+              'href': 'https://books.example/opds/new',
+              'title': {'en': 'New'},
+            },
+          ],
+        },
+      ),
+      (
+        'a navigation link with a blank address',
+        {
+          'navigation': [
+            {'href': ' ', 'title': 'New'},
+          ],
+        },
+      ),
+      (
+        'a publication with no links',
+        {
+          'publications': [_publication(<Object>[])],
+        },
+      ),
+      (
+        'a publication linking only to itself',
+        {
+          'publications': [
+            _publication([
+              {'rel': 'self', 'href': 'https://books.example/opds/1'},
+            ]),
+          ],
+        },
+      ),
+      // A title is read from a language map, not from deeper structure.
+      (
+        'a title nested past a language map',
+        {
+          'metadata': {
+            'title': [
+              {
+                'en': {'text': 'Shelf'},
+              },
+            ],
+          },
+        },
+      ),
     ]) {
       final changed = {...feed, ...change}..removeWhere((_, v) => v == null);
       expect(
         readCatalogDocument(_json(changed), address),
         isNull,
+        reason: reason,
+      );
+    }
+  });
+
+  test('a feed the schema allows opens, whatever Shōsai can download', () {
+    final feed = {
+      ...jsonDecode(utf8.decode(_fixture('navigation_feed')))
+          as Map<String, Object?>,
+      'metadata': {'title': 'Shelf'},
+    };
+    for (final (reason, change) in <(String, Map<String, Object?>)>[
+      ('empty groups', {'groups': <Object>[]}),
+      (
+        'a publication for sale only',
+        {
+          'publications': [
+            _publication([
+              {'rel': 'http://opds-spec.org/acquisition/buy', 'href': '/buy/1'},
+            ]),
+          ],
+        },
+      ),
+      (
+        'an acquisition among a link\'s relations',
+        {
+          'publications': [
+            _publication([
+              {
+                'rel': [
+                  'alternate',
+                  'http://opds-spec.org/acquisition/open-access',
+                ],
+                'href': '/1.epub',
+              },
+            ]),
+          ],
+        },
+      ),
+      (
+        'a Readium web publication with a reading order',
+        {
+          'publications': [
+            {
+              ..._publication([
+                {'rel': 'self', 'href': '/1/manifest.json'},
+              ]),
+              'readingOrder': [
+                {'href': '/1/chapter1.html', 'type': 'text/html'},
+              ],
+            },
+          ],
+        },
+      ),
+    ]) {
+      expect(
+        readCatalogDocument(_json({...feed, ...change}), address),
+        isA<CatalogFeed>(),
         reason: reason,
       );
     }

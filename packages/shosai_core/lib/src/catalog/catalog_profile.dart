@@ -123,8 +123,7 @@ CatalogDocument? readCatalogDocument(List<int> bytes, Uri address) {
     return null;
   }
   // The OPDS 2.0 feed schema: metadata with a title, links with one to
-  // itself, and publications, navigation or groups, each holding at least
-  // one item of its own shape.
+  // itself, and publications, navigation or groups, each of its own shape.
   final collections = [
     for (final key in const ['publications', 'navigation', 'groups'])
       if (json.containsKey(key)) key,
@@ -141,52 +140,95 @@ CatalogDocument? readCatalogDocument(List<int> bytes, Uri address) {
 
 /// A title as the feed metadata schema allows it: a string, a map of
 /// languages to strings, or a list of either. The first non-blank string
-/// stands for it until the interface chooses by language.
-String? _title(Object? value) => switch (value) {
-  final String text when text.trim().isNotEmpty => text.trim(),
-  final Map languages => languages.values.map(_title).nonNulls.firstOrNull,
-  final List titles => titles.map(_title).nonNulls.firstOrNull,
-  _ => null,
-};
+/// stands for it until the interface chooses by language. Only these
+/// shapes are read, so no nesting is followed.
+String? _title(Object? value) {
+  String? text(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value.trim() : null;
+  String? languages(Object? value) =>
+      value is Map ? value.values.map(text).nonNulls.firstOrNull : null;
+  return switch (value) {
+    final String _ => text(value),
+    final Map _ => languages(value),
+    final List titles =>
+      titles
+          .map((title) => text(title) ?? languages(title))
+          .nonNulls
+          .firstOrNull,
+    _ => null,
+  };
+}
 
 bool _hasRel(Object? rel, String name) =>
     rel == name || (rel is List && rel.contains(name));
 
+/// A Readium link: an address that is not blank, and a title, when it has
+/// one, that is a string.
 bool _isLink(Object? link) =>
-    link is Map && link['href'] is String && link['href'] != '';
+    link is Map &&
+    link['href'] is String &&
+    (link['href'] as String).trim().isNotEmpty &&
+    (!link.containsKey('title') || link['title'] is String);
 
-/// Whether [value] is a non-empty [key] collection of a feed or a group.
-bool _isCollection(String key, Object? value) =>
+bool _isLinks(Object? links) =>
+    links is List && links.isNotEmpty && links.every(_isLink);
+
+/// The relations OPDS 2.0 counts as acquiring a publication, whether or
+/// not Shōsai can follow them.
+const _acquisitions = {
+  'acquisition',
+  'borrow',
+  'buy',
+  'preview',
+  'subscribe',
+  'http://opds-spec.org/acquisition',
+  'http://opds-spec.org/acquisition/buy',
+  'http://opds-spec.org/acquisition/open-access',
+  'http://opds-spec.org/acquisition/borrow',
+  'http://opds-spec.org/acquisition/sample',
+  'http://opds-spec.org/acquisition/subscribe',
+};
+
+/// An OPDS publication, with an acquisition link, or a Readium web
+/// publication, with a reading order, which an OPDS feed may list too.
+bool _isPublication(Object? item) {
+  if (item is! Map ||
+      item['metadata'] is! Map ||
+      _title((item['metadata'] as Map)['title']) == null) {
+    return false;
+  }
+  final links = item['links'];
+  if (links is! List || !links.every(_isLink)) return false;
+  return links.any((link) {
+        final rel = (link as Map)['rel'];
+        return _acquisitions.contains(rel) ||
+            (rel is List && rel.any(_acquisitions.contains));
+      }) ||
+      _isLinks(item['readingOrder']);
+}
+
+/// Whether [value] is a valid [key] collection of a feed or a group.
+/// Navigation and publications hold at least one item; a feed's groups
+/// may be empty.
+bool _isCollection(String key, Object? value, {bool inGroup = false}) =>
     value is List &&
-    value.isNotEmpty &&
+    (value.isNotEmpty || (key == 'groups' && !inGroup)) &&
     value.every(
       (item) => switch (key) {
         // Each navigation link has a title.
-        'navigation' => _isLink(item) && _title((item as Map)['title']) != null,
-        'publications' =>
-          item is Map &&
-              item['metadata'] is Map &&
-              _title((item['metadata'] as Map)['title']) != null &&
-              item['links'] is List &&
-              (item['links'] as List).every(_isLink),
+        'navigation' => _isLink(item) && (item as Map)['title'] is String,
+        'publications' => _isPublication(item),
         // A group has metadata with a title, and what it holds is valid.
         _ =>
           item is Map &&
               item['metadata'] is Map &&
               _title((item['metadata'] as Map)['title']) != null &&
+              (!item.containsKey('links') || _isLinks(item['links'])) &&
               [
-                for (final inner in const [
-                  'links',
-                  'publications',
-                  'navigation',
-                ])
+                for (final inner in const ['publications', 'navigation'])
                   if (item.containsKey(inner)) inner,
               ].every(
-                (inner) => inner == 'links'
-                    ? item[inner] is List &&
-                          (item[inner] as List).isNotEmpty &&
-                          (item[inner] as List).every(_isLink)
-                    : _isCollection(inner, item[inner]),
+                (inner) => _isCollection(inner, item[inner], inGroup: true),
               ),
       },
     );
