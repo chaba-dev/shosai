@@ -140,6 +140,15 @@ void main() {
     expect(inspectEpubBytes(oebps).identifiers, [
       'http://www.gutenberg.org/11',
     ]);
+    // A wrapper of that name in another namespace is not the package's.
+    final foreign = _epub(
+      metadata:
+          '<dc:identifier>urn:uuid:own</dc:identifier>'
+          '<ext:dc-metadata xmlns:ext="urn:example:ext">'
+          '<dc:identifier>http://www.gutenberg.org/1342</dc:identifier>'
+          '</ext:dc-metadata>',
+    );
+    expect(inspectEpubBytes(foreign).identifiers, ['urn:uuid:own']);
   });
 
   test('opens and inspects a book with image and XHTML entries over 8 MiB', () {

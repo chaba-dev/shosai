@@ -541,7 +541,10 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
     identifiers: List.unmodifiable([
       for (final parent in [
         ?metadata,
-        ...?metadata?.childElements.where((e) => e.name.local == 'dc-metadata'),
+        ...?metadata?.childElements.where(
+          (e) =>
+              e.name.local == 'dc-metadata' && e.name.namespaceUri == namespace,
+        ),
       ])
         for (final e in parent.childElements)
           if (e.name.local == 'identifier' &&
