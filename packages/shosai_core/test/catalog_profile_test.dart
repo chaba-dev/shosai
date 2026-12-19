@@ -156,6 +156,20 @@ void main() {
           ],
         },
       ),
+      (
+        'a Readium publication whose links are null',
+        {
+          'publications': [
+            {
+              'metadata': {'title': 'A volume'},
+              'links': null,
+              'readingOrder': [
+                {'href': '/1/chapter1.html', 'type': 'text/html'},
+              ],
+            },
+          ],
+        },
+      ),
       // A title is read from a language map, not from deeper structure.
       (
         'a title nested past a language map',

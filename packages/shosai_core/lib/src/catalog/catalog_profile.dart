@@ -199,7 +199,7 @@ bool _isPublication(Object? item) {
     return false;
   }
   // Links are optional for a Readium publication, and valid when present.
-  final links = item['links'] ?? const [];
+  final links = item.containsKey('links') ? item['links'] : const [];
   if (links is! List || !links.every(_isLink)) return false;
   final readingOrder = item['readingOrder'];
   return links.any((link) {
