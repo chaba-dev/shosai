@@ -190,21 +190,26 @@ const _acquisitions = {
 };
 
 /// An OPDS publication, with an acquisition link, or a Readium web
-/// publication, with a reading order, which an OPDS feed may list too.
+/// publication, with a reading order whose resources have media types,
+/// which an OPDS feed may list too.
 bool _isPublication(Object? item) {
   if (item is! Map ||
       item['metadata'] is! Map ||
       _title((item['metadata'] as Map)['title']) == null) {
     return false;
   }
-  final links = item['links'];
+  // Links are optional for a Readium publication, and valid when present.
+  final links = item['links'] ?? const [];
   if (links is! List || !links.every(_isLink)) return false;
+  final readingOrder = item['readingOrder'];
   return links.any((link) {
         final rel = (link as Map)['rel'];
         return _acquisitions.contains(rel) ||
             (rel is List && rel.any(_acquisitions.contains));
       }) ||
-      _isLinks(item['readingOrder']);
+      // Each resource of a Readium reading order names its media type.
+      (_isLinks(readingOrder) &&
+          (readingOrder as List).every((link) => link['type'] is String));
 }
 
 /// Whether [value] is a valid [key] collection of a feed or a group.

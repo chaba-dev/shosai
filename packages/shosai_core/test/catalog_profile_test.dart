@@ -141,6 +141,21 @@ void main() {
           ],
         },
       ),
+      (
+        'a Readium reading order without a media type',
+        {
+          'publications': [
+            {
+              ..._publication([
+                {'rel': 'self', 'href': '/1/manifest.json'},
+              ]),
+              'readingOrder': [
+                {'href': '/1/chapter1.html'},
+              ],
+            },
+          ],
+        },
+      ),
       // A title is read from a language map, not from deeper structure.
       (
         'a title nested past a language map',
@@ -206,6 +221,19 @@ void main() {
               ..._publication([
                 {'rel': 'self', 'href': '/1/manifest.json'},
               ]),
+              'readingOrder': [
+                {'href': '/1/chapter1.html', 'type': 'text/html'},
+              ],
+            },
+          ],
+        },
+      ),
+      (
+        'a Readium web publication without links of its own',
+        {
+          'publications': [
+            {
+              'metadata': {'title': 'A volume'},
               'readingOrder': [
                 {'href': '/1/chapter1.html', 'type': 'text/html'},
               ],
