@@ -176,3 +176,16 @@ typedef LibrarySeriesEditor = Future<SeriesEditOutcome?> Function(
 /// Asks the reader for a series' name, starting from [current]. Null when
 /// the reader cancels.
 typedef LibrarySeriesNamer = Future<String?> Function(String current);
+
+/// The names a split gives: [chosen] for the books the reader selected and
+/// [rest] for the other books of the series.
+typedef SeriesSplitNames = ({String chosen, String rest});
+
+/// Asks the reader to name the two series a split makes of the series
+/// named [current]: one for the [chosen] books they selected and one for
+/// the [rest]. Null when the reader cancels.
+typedef LibrarySeriesSplitNamer = Future<SeriesSplitNames?> Function({
+  required String current,
+  required int chosen,
+  required int rest,
+});

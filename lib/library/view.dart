@@ -257,6 +257,11 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     nameSeries: (current) => _showOwnedDialog<String>(
       (context) => _SeriesNameDialog(current: current),
     ),
+    nameSplit: ({required current, required chosen, required rest}) =>
+        _showOwnedDialog<SeriesSplitNames>(
+          (context) =>
+              _SeriesSplitDialog(current: current, chosen: chosen, rest: rest),
+        ),
     nameCollection: (current, {required creating, refusal}) =>
         _showOwnedDialog<String>(
           (context) => _CollectionNameDialog(
@@ -1847,6 +1852,12 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               value: LibrarySeriesMergeRequested(series),
               child: Text(l10n.librarySeriesMerge),
             ),
+            if (series.split)
+              PopupMenuItem(
+                key: const ValueKey('library-series-split-undo'),
+                value: LibrarySeriesSplitCleared(series),
+                child: Text(l10n.librarySeriesSplitUndo),
+              ),
             if (series.runsMerged)
               PopupMenuItem(
                 key: const ValueKey('library-series-source'),
