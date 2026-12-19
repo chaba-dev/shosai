@@ -132,6 +132,9 @@ const _sections = {
   'collectionMembers': '''
     SELECT collection_id, substr(file_key, 6) AS content_hash, position
     FROM collection_members ORDER BY collection_id, position, file_key''',
+  'catalogAcquisitions': '''
+    SELECT content_hash, source_id, source_edition_id, book_id, acquired_at
+    FROM catalog_acquisitions ORDER BY content_hash''',
   'bookmarks': '''
     SELECT id, content_hash, unit, location_offset, title, color, created_at
     FROM bookmarks ORDER BY id''',

@@ -146,6 +146,17 @@ final class Library {
   /// The library file owning these verified bytes, if still admitted.
   Future<Book?> withContent(String hash) => _records.bookWithContent(hash);
 
+  /// Records that the bytes [hash] were downloaded from a catalog edition
+  /// (RFD 25). Kept by content, so it outlives removing the book.
+  Future<void> recordCatalogAcquisition(
+    String hash,
+    CatalogAcquisition acquisition,
+  ) => _records.recordCatalogAcquisition(hash, acquisition);
+
+  /// The catalog edition the bytes [hash] were downloaded from, or null.
+  Future<CatalogAcquisition?> catalogAcquisition(String hash) =>
+      _records.catalogAcquisition(hash);
+
   /// The stored cover thumbnail (PNG) of book [id], or null.
   Future<Uint8List?> cover(int id) => _records.cover(id);
 

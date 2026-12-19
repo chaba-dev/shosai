@@ -362,6 +362,7 @@ final class LibraryFolders {
     required String? author,
     required BookFormat format,
     required ({int generation, String? directory})? destination,
+    required CatalogAcquisition acquisition,
     CancellationToken? cancellation,
   }) => _serial(() async {
     await _load(cancellation: cancellation);
@@ -372,7 +373,7 @@ final class LibraryFolders {
             _grant(locationId).directory != destination.directory)) {
       throw const CatalogDestinationChanged();
     }
-    return _saveNewBook(
+    final saved = await _saveNewBook(
       path,
       locationId: locationId,
       source: source,
@@ -381,6 +382,12 @@ final class LibraryFolders {
       format: format,
       cancellation: cancellation,
     );
+    // Bytes the library already held came from this edition too.
+    await _library.recordCatalogAcquisition(
+      saved.book.contentHash,
+      acquisition,
+    );
+    return saved;
   });
 
   /// Books handed to Shōsai, by Choose files on a phone or tablet or by

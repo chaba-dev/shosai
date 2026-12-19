@@ -14,6 +14,34 @@ import 'package:test/test.dart';
 import 'support/library_fixtures.dart';
 
 void main() {
+  test(
+    'a catalog acquisition is kept by content, the latest standing',
+    () async {
+      final t = await TempLibrary.create();
+      final book = await t.importBook(t.copyFixture('sample.epub', 'a.epub'));
+      final hash = book.contentHash;
+      expect(await t.library.catalogAcquisition(hash), isNull);
+      await t.library.recordCatalogAcquisition(hash, (
+        sourceId: 'gutenberg',
+        editionId: '1342:epub.noimages',
+        bookId: 'gutenberg:1342',
+      ));
+      await t.library.recordCatalogAcquisition(hash, (
+        sourceId: 'standardebooks',
+        editionId: 'jane-austen/pride-and-prejudice',
+        bookId: 'gutenberg:1342',
+      ));
+      await t.library.remove(book.id);
+      expect(await t.library.withContent(hash), isNull);
+      expect(await t.library.catalogAcquisition(hash), (
+        sourceId: 'standardebooks',
+        editionId: 'jane-austen/pride-and-prejudice',
+        bookId: 'gutenberg:1342',
+      ));
+      expect(await t.library.catalogAcquisition('b' * 64), isNull);
+    },
+  );
+
   test('imports EPUB without OPF metadata and leaves it pending', () async {
     final t = await TempLibrary.create();
     final archive = Archive()

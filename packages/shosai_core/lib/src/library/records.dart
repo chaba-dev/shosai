@@ -32,6 +32,43 @@ final class LibraryRecords {
   Future<Book?> bookWithContent(String hash) =>
       _store.read((db) => _bookByHash(db, hash));
 
+  /// Records that the bytes [hash] were downloaded from [acquisition]. The
+  /// latest acquisition of the same bytes stands.
+  Future<void> recordCatalogAcquisition(
+    String hash,
+    CatalogAcquisition acquisition,
+  ) => _store.transaction(
+    (db) => db.execute(
+      '''INSERT INTO catalog_acquisitions
+         (content_hash, source_id, source_edition_id, book_id)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (content_hash) DO UPDATE SET
+           source_id = excluded.source_id,
+           source_edition_id = excluded.source_edition_id,
+           book_id = excluded.book_id,
+           acquired_at = excluded.acquired_at''',
+      [hash, acquisition.sourceId, acquisition.editionId, acquisition.bookId],
+    ),
+  );
+
+  /// The catalog edition the bytes [hash] were downloaded from, or null.
+  Future<CatalogAcquisition?> catalogAcquisition(String hash) => _store.read(
+    (db) => db
+        .select(
+          '''SELECT source_id, source_edition_id, book_id
+             FROM catalog_acquisitions WHERE content_hash = ?''',
+          [hash],
+        )
+        .map(
+          (row) => (
+            sourceId: row['source_id'] as String,
+            editionId: row['source_edition_id'] as String,
+            bookId: row['book_id'] as String,
+          ),
+        )
+        .firstOrNull,
+  );
+
   Future<void> updateProtection(
     int id,
     String hash,
