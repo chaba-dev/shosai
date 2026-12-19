@@ -75,7 +75,7 @@ final class CatalogDownloads {
 
   Future<({Book book, bool existing})> add({
     required String bookId,
-    required String sourceId,
+    required String catalogId,
     required String editionId,
     required String? locationId,
     required ({int generation, String? directory})? destination,
@@ -84,7 +84,7 @@ final class CatalogDownloads {
   }) async {
     final details = await catalog.book(bookId, cancellation: cancellation);
     final edition = details?.editions
-        .where((e) => e.sourceId == sourceId && e.editionId == editionId)
+        .where((e) => e.catalogId == catalogId && e.editionId == editionId)
         .firstOrNull;
     final rules = edition == null ? null : _mergedSnapshotRules(edition);
     final aozora = rules?.conversion == _aozoraXhtml;
@@ -142,12 +142,12 @@ final class CatalogDownloads {
         file.path,
         locationId: locationId,
         destination: destination,
-        source: edition.sourceName,
+        catalog: edition.catalogName,
         title: details.book.title,
         author: details.book.authors.firstOrNull,
         format: format,
         acquisition: (
-          sourceId: sourceId,
+          sourceId: edition.sourceId,
           editionId: editionId,
           bookId: details.book.id,
         ),

@@ -357,7 +357,7 @@ final class LibraryFolders {
   Future<({Book book, bool existing})> saveDownloadedBook(
     String path, {
     required String? locationId,
-    required String source,
+    required String catalog,
     required String title,
     required String? author,
     required BookFormat format,
@@ -376,7 +376,7 @@ final class LibraryFolders {
     return _saveNewBook(
       path,
       locationId: locationId,
-      source: source,
+      catalog: catalog,
       title: title,
       author: author,
       format: format,
@@ -436,7 +436,7 @@ final class LibraryFolders {
             final saved = await _saveNewBook(
               staged,
               locationId: await _saveLocation(),
-              source: null,
+              catalog: null,
               title: title,
               author: null,
               format: format,
@@ -477,13 +477,13 @@ final class LibraryFolders {
   }
 
   /// Save [path] to [locationId], or to the private library when it is null.
-  /// A catalog download goes into its [source]'s folder; a null [source]
-  /// writes at the top of the location. The [acquisition] a catalog
-  /// download records commits with the book. Runs inside [_serial].
+  /// A catalog download goes into a folder named for its [catalog]; a null
+  /// [catalog] writes at the top of the location. The [acquisition] a
+  /// catalog download records commits with the book. Runs inside [_serial].
   Future<({Book book, bool existing})> _saveNewBook(
     String path, {
     required String? locationId,
-    required String? source,
+    required String? catalog,
     required String title,
     required String? author,
     required BookFormat format,
@@ -554,12 +554,12 @@ final class LibraryFolders {
     if (!await fingerprint.unchangedSince(path)) {
       throw const CoreException.conflict('The downloaded file changed.');
     }
-    final directory = source == null
+    final directory = catalog == null
         ? grant.directory
         : (await _saveFolder(
             adapter,
             grant.directory,
-            source,
+            catalog,
             cancellation,
           )).key;
     final plain = bookFileName(title, author, format.name);

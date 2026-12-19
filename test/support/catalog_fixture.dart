@@ -184,7 +184,7 @@ class CatalogHarnessBridge extends HarnessBridge
   @override
   Future<CatalogAddedBook> addCatalogBook({
     required String bookId,
-    required String sourceId,
+    required String catalogId,
     required String editionId,
     required String? locationId,
     required ({int generation, String? directory})? destination,
