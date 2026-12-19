@@ -60,7 +60,7 @@ Map<String, Object?> _portableRecord(Map<String, Object?> row) => {
           for (final id in (jsonDecode(encoded) as List).cast<String>())
             _seriesId(id),
         ],
-      ('creators', final String encoded) => jsonDecode(encoded),
+      ('creators' || 'ids', final String encoded) => jsonDecode(encoded),
       _ => value,
     },
 };
@@ -135,6 +135,9 @@ const _sections = {
   'catalogAcquisitions': '''
     SELECT content_hash, source_id, source_edition_id, book_id, acquired_at
     FROM catalog_acquisitions ORDER BY content_hash''',
+  'genreCorrections': '''
+    SELECT substr(file_key, 6) AS content_hash, kind, ids, decided_at
+    FROM genre_corrections ORDER BY file_key, kind''',
   'bookmarks': '''
     SELECT id, content_hash, unit, location_offset, title, color, created_at
     FROM bookmarks ORDER BY id''',

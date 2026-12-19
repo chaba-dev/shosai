@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../annotations/records.dart';
 import '../errors.dart';
 import '../store/store.dart';
+import '../genres/genre_search.dart' show BookGenres, adultFileSql;
 import 'book.dart';
 import 'editions.dart' show PublicationMetadata, publicationOf;
 import 'files.dart';
@@ -59,6 +60,225 @@ final class LibraryRecords {
     [hash, acquisition.sourceId, acquisition.editionId, acquisition.bookId],
   );
 
+  /// The next books after [after], in id order, at most 50, with their
+  /// stored publication facts and catalog acquisition (RFD 25); null when
+  /// none are left.
+  Future<
+    ({
+      int through,
+      List<
+        ({
+          Book book,
+          String? encoded,
+          PublicationMetadata publication,
+          CatalogAcquisition? acquisition,
+        })
+      >
+      books,
+    })?
+  >
+  catalogGenreWindow(int after, {int limit = 50}) => _store.read((db) {
+    final rows = db.select(
+      '''SELECT $bookColumns, publication_metadata,
+           (SELECT json_array(source_id, source_edition_id, book_id)
+            FROM catalog_acquisitions a
+            WHERE a.content_hash = books.content_hash) AS acquisition
+         FROM books WHERE id > ? ORDER BY id LIMIT ?''',
+      [after, limit],
+    );
+    if (rows.isEmpty) return null;
+    return (
+      through: rows.last['id'] as int,
+      books: [
+        for (final row in rows)
+          if (bookFromRow(row) case final book)
+            (
+              book: book,
+              encoded: row['publication_metadata'] as String?,
+              publication: publicationOf(
+                row['publication_metadata'] as String?,
+                book,
+              ),
+              acquisition: _acquisitionOf(row['acquisition']),
+            ),
+      ],
+    );
+  });
+
+  /// The content [hash]'s genres as each source gives them (RFD 25): an
+  /// opened book's publication, else an unopened source file's preview
+  /// with that verified digest.
+  Future<BookGenres> bookGenres(String hash) => _store.read((db) {
+    final encoded =
+        (db.select(
+                  'SELECT publication_metadata FROM books WHERE content_hash = ?',
+                  [hash],
+                ).firstOrNull ??
+                db
+                    .select(
+                      '''SELECT p.publication_metadata FROM library_source_files f
+                     JOIN library_source_previews p
+                       ON p.location_id = f.location_id
+                      AND p.locator_key = f.locator_key
+                      AND p.size IS f.size AND p.revision IS f.revision
+                     WHERE f.content_hash = ? LIMIT 1''',
+                      [hash],
+                    )
+                    .firstOrNull)?['publication_metadata']
+            as String?;
+    final publication = PublicationMetadata.decode(encoded);
+    return BookGenres(
+      file: publication.genres?.ids ?? const [],
+      catalog: publication.catalogGenres,
+      corrections: {
+        for (final row in db.select(
+          'SELECT kind, ids FROM genre_corrections WHERE file_key = ?',
+          ['hash:$hash'],
+        ))
+          row['kind'] as String: (jsonDecode(row['ids'] as String) as List)
+              .cast<String>(),
+      },
+    );
+  });
+
+  /// Sets the reader's values for each kind in [corrections] on every
+  /// content in [hashes], in one transaction; a null value drops that
+  /// correction, so the catalog's and the file's values stand again. A
+  /// changed audience can change which books Hide 18+ leaves out, so it
+  /// tells every cached shelf to read again.
+  Future<void> setGenreCorrections(
+    List<String> hashes,
+    Map<String, List<String>?> corrections,
+  ) => _store.transaction((db) {
+    for (final hash in hashes) {
+      for (final MapEntry(key: kind, value: ids) in corrections.entries) {
+        if (ids == null) {
+          db.execute(
+            'DELETE FROM genre_corrections WHERE file_key = ? AND kind = ?',
+            ['hash:$hash', kind],
+          );
+        } else {
+          db.execute(
+            '''INSERT INTO genre_corrections (file_key, kind, ids)
+               VALUES (?, ?, ?)
+               ON CONFLICT (file_key, kind) DO UPDATE SET
+                 ids = excluded.ids, decided_at = excluded.decided_at''',
+            ['hash:$hash', kind, jsonEncode(ids)],
+          );
+        }
+      }
+      // A digest read from a file with no revision is forgotten on each
+      // scan, so the file is read again while a correction names it.
+      db.execute(
+        '''INSERT OR IGNORE INTO series_read_sources
+        SELECT location_id, locator_key, content_hash FROM library_source_files
+        WHERE content_hash = ? AND revision IS NULL''',
+        [hash],
+      );
+    }
+    if (corrections.containsKey('audience')) {
+      db.execute('UPDATE edition_page_state SET generation = generation + 1');
+    }
+  });
+
+  /// Up to 50 unopened source files' previews after rowid [after] whose
+  /// publication could name a catalog work or holds a catalog assertion,
+  /// for [Library.refreshCatalogGenres]; null when none are left.
+  Future<
+    ({
+      int through,
+      List<
+        ({
+          String location,
+          String locator,
+          int? size,
+          String? revision,
+          String encoded,
+          PublicationMetadata publication,
+          CatalogAcquisition? acquisition,
+          bool comic,
+        })
+      >
+      previews,
+    })?
+  >
+  catalogPreviewWindow(int after) => _store.read((db) {
+    final rows = db.select(
+      '''SELECT p.rowid AS row, p.location_id, p.locator_key, p.size,
+           p.revision, p.publication_metadata, p.comic_preview != 0 AS comic,
+           (SELECT json_array(a.source_id, a.source_edition_id, a.book_id)
+            FROM library_source_files f JOIN catalog_acquisitions a
+              ON a.content_hash = f.content_hash
+            WHERE f.location_id = p.location_id
+              AND f.locator_key = p.locator_key
+              AND f.size IS p.size AND f.revision IS p.revision) AS acquisition
+         FROM library_source_previews p WHERE p.rowid > ?
+         ORDER BY p.rowid LIMIT 50''',
+      [after],
+    );
+    if (rows.isEmpty) return null;
+    return (
+      through: rows.last['row'] as int,
+      previews: [
+        for (final row in rows)
+          if (row['publication_metadata'] case final String encoded)
+            (
+              location: row['location_id'] as String,
+              locator: row['locator_key'] as String,
+              size: row['size'] as int?,
+              revision: row['revision'] as String?,
+              encoded: encoded,
+              publication: PublicationMetadata.decode(encoded),
+              acquisition: _acquisitionOf(row['acquisition']),
+              comic: row['comic'] == 1,
+            ),
+      ],
+    );
+  });
+
+  /// The unopened files of [location], or only those of [keys], that have
+  /// a preview and whose verified bytes were downloaded from the catalog
+  /// (RFD 25), each as its location, locator and digest. When one first
+  /// appears a catalog match is due: the work the bytes are now is the
+  /// catalog's to say, not the one they were downloaded as.
+  Future<Set<String>> acquiredPreviews(String location, {List<String>? keys}) =>
+      _store.read(
+        (db) => {
+          for (final row in db.select(
+            '''SELECT f.locator_key, f.content_hash
+            FROM library_source_previews p
+            JOIN library_source_files f ON f.location_id = p.location_id
+              AND f.locator_key = p.locator_key AND f.size IS p.size
+              AND f.revision IS p.revision
+            JOIN catalog_acquisitions a ON a.content_hash = f.content_hash
+            WHERE p.location_id = ?1
+              ${keys == null ? '' : 'AND p.locator_key IN (SELECT value FROM json_each(?2))'}''',
+            [location, if (keys != null) jsonEncode(keys)],
+          ))
+            jsonEncode([location, row.columnAt(0), row.columnAt(1)]),
+        },
+      );
+
+  /// Store [publication] for the preview of [locator] in [location] while
+  /// it still describes the listing at [size] and [revision] with
+  /// [encoded]; false when a rescan or another writer changed it.
+  Future<bool> updatePreviewPublication(
+    String location,
+    String locator,
+    int? size,
+    String? revision,
+    String encoded,
+    PublicationMetadata publication,
+  ) => _store.transaction((db) {
+    db.execute(
+      '''UPDATE library_source_previews SET publication_metadata = ?
+         WHERE location_id = ? AND locator_key = ? AND size IS ?
+           AND revision IS ? AND publication_metadata IS ?''',
+      [publication.encode(), location, locator, size, revision, encoded],
+    );
+    return db.updatedRows != 0;
+  });
+
   /// The catalog edition the bytes [hash] were downloaded from, or null.
   Future<CatalogAcquisition?> catalogAcquisition(String hash) => _store.read(
     (db) => db
@@ -89,9 +309,27 @@ final class LibraryRecords {
     ),
   );
 
+  /// Replaces the file's facts about book [id] while it holds [hash]. The
+  /// catalog's assertion (RFD 25) is about the same content, so it is kept.
   Future<void> updateMetadata(int id, String hash, BookMetadata metadata) =>
-      _store.transaction(
-        (db) => db.execute(
+      _store.transaction((db) {
+        final stored = db
+            .select(
+              '''SELECT publication_metadata FROM books
+               WHERE id = ? AND content_hash = ?''',
+              [id, hash],
+            )
+            .firstOrNull;
+        final catalog = stored == null
+            ? null
+            : PublicationMetadata.decode(
+                stored.columnAt(0) as String?,
+              ).catalogGenres;
+        final publication = catalog == null
+            ? metadata.publication
+            : metadata.publication.withCatalogGenres(catalog) ??
+                  metadata.publication;
+        db.execute(
           '''UPDATE books SET title = ?, author = ?, cover = ?,
              publication_metadata = ?, protection = ?, protection_checked = 1
            WHERE id = ? AND content_hash = ?''',
@@ -99,13 +337,13 @@ final class LibraryRecords {
             metadata.title,
             metadata.author,
             metadata.cover,
-            metadata.publication.encode(),
+            publication.encode(),
             metadata.protection.name,
             id,
             hash,
           ],
-        ),
-      );
+        );
+      });
 
   /// Scan up to 50 books after [after] before filtering for EPUBs and comics
   /// still pending for [aliases]. Advance even across an empty candidate list.
@@ -602,7 +840,7 @@ LibraryPage _page(
   bool hideAdult,
   Set<int>? bookIds,
 ) {
-  const notAdult = _notAdultBook;
+  final notAdult = _notAdultBook;
   final where = <String>[
     if (hideAdult) notAdult,
     if (bookIds != null) 'id IN (SELECT value FROM json_each(?))',
@@ -643,11 +881,9 @@ LibraryPage _page(
   );
 }
 
-// Only the file's own mapped genres say a personal book is adult.
-const _notAdultBook =
-    '''NOT EXISTS (SELECT 1 FROM json_each(publication_metadata, '\$.genres') g,
-      json_each(g.value, '\$.ids') i
-      WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+// The audience that stands for a personal book decides whether it is adult.
+final _notAdultBook =
+    'NOT ${adultFileSql("'hash:' || books.content_hash", 'books.publication_metadata')}';
 
 Book? _continueReading(Database db, {bool hideAdult = false}) => db
     .select('''SELECT $bookColumns FROM books
@@ -966,3 +1202,16 @@ String bookContentHash(Database db, int bookId) {
   }
   return row.columnAt(0) as String;
 }
+
+/// A catalog acquisition stored as `[source, edition, book]` JSON.
+CatalogAcquisition? _acquisitionOf(Object? stored) => switch (stored) {
+  final String encoded => switch (jsonDecode(encoded)) {
+    [final String source, final String edition, final String id] => (
+      sourceId: source,
+      editionId: edition,
+      bookId: id,
+    ),
+    _ => null,
+  },
+  _ => null,
+};

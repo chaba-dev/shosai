@@ -135,15 +135,21 @@ BigInt? _wholePosition(String raw) {
   return match[1] == '-' && value != BigInt.zero ? null : value;
 }
 
-// An edition is adult when any of its files, opened or not, maps to adult
-// through its own genre metadata (each file's publication is element 8).
-// Series tables carry no payload, so every shelf filters by edition id. A
-// series is hidden whole when any of its chapters is adult.
-const _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
-    SELECT 1 FROM json_each(payload, '\$[3]') f,
-    json_each(json(f.value ->> '\$[8]'), '\$.genres') g,
-    json_each(g.value, '\$.ids') i
-    WHERE g.value ->> 'source' = 'file' AND i.value = 'adult')''';
+// An edition is adult when the audience that stands for any of its files,
+// opened or not, is adult. A file is known by its content as
+// [EditionFile.contentHash] knows it: the opened book's hash (element 7 of
+// the book at element 14), else a hash key (element 0), else the verified
+// digest (element 15); its publication is element 8, an unopened file's
+// preview. Series tables carry no payload, so every shelf filters by
+// edition id. A series is hidden whole when any of its chapters is adult.
+final _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
+    SELECT 1 FROM json_each(payload, '\$[3]') f
+    WHERE ${adultFileSql(_fileContentKeySql, "json(f.value ->> '\$[8]')")})''';
+
+const _fileContentKeySql = '''('hash:' || coalesce(f.value ->> '\$[14][7]',
+      CASE WHEN f.value ->> '\$[0]' GLOB 'hash:*'
+        THEN substr(f.value ->> '\$[0]', 6) END,
+      f.value ->> '\$[15]'))''';
 
 /// The WHERE terms one shelf applies to its editions, and whether it folds
 /// series into cards. Pages and [SeriesCorrections.shelfBooks] share it.
@@ -156,7 +162,7 @@ const _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
   required String? seriesId,
 }) {
   final needle = _normalized(query);
-  const notAdult = 'id NOT IN ($_adultEditionIds)';
+  final notAdult = 'id NOT IN ($_adultEditionIds)';
   final conditions = <String>[if (hideAdult) notAdult];
   final arguments = <Object?>[];
   if (format != null) {
@@ -229,8 +235,8 @@ EditionPage _indexedPage(
       _normalized(query).isEmpty &&
       format == null;
   if (offers && !folds) _reconcileSeries(db);
-  const adultIds = _adultEditionIds;
-  const notAdult = 'id NOT IN ($adultIds)';
+  final adultIds = _adultEditionIds;
+  final notAdult = 'id NOT IN ($adultIds)';
   final order = switch (sort) {
     LibrarySort.recent => 'recent DESC, title, id',
     LibrarySort.author => 'missing_author, author, title, id',

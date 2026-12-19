@@ -672,6 +672,43 @@ void main() {
       'split',
     ]);
     expect(await client.works(const []), isEmpty);
+    // Genres first with the primary first, then audiences, then the form.
+    final genres = await client.workGenres([
+      ids(['http://www.gutenberg.org/1342']),
+      ids(['http://www.aozora.gr.jp/cards/000148/card789.html']),
+      ids(['urn:isbn:0']),
+    ]);
+    expect(genres!.first?.bookId, 'pride');
+    expect(genres.first?.ids, [
+      'romance',
+      'literary',
+      'humor',
+      'children',
+      'novel',
+    ]);
+    expect(genres.first?.kinds, [
+      'genre',
+      'genre',
+      'genre',
+      'audience',
+      'form',
+    ]);
+    expect(genres.first?.primary, 'romance');
+    // A work with no values, and a book that is no work, have none.
+    expect(genres.skip(1), [null, null]);
+    // A catalog that names no primary genre has none: the genres keep
+    // taxonomy order and none is promoted.
+    final unranked = (await client.workGenres([books[12]]))!.single!;
+    expect(
+      [unranked.bookId, unranked.ids, unranked.primary],
+      [
+        'kept',
+        ['literary', 'humor'],
+        null,
+      ],
+    );
+    File('${root.path}/device/catalog/catalog.sqlite3').deleteSync();
+    expect(await client.workGenres([ids([])]), isNull);
   });
 
   test('a version 4 catalog installed before genres stays readable', () async {
@@ -985,7 +1022,16 @@ void _worksFixture(String path) {
       ('standardebooks', 'S', 'https://standardebooks.org', NULL, NULL),
       ('aozora', 'A', 'https://www.aozora.gr.jp', NULL, NULL);
       INSERT INTO books VALUES ('pride', 'P'), ('other', 'P'), ('moved', 'M'),
-        ('kept', 'K'), ('cat', 'C'), ('split', 'S');''');
+        ('kept', 'K'), ('cat', 'C'), ('split', 'S');
+      INSERT INTO genres VALUES ('novel', 'form', 'Novel', '長編小説', 0),
+        ('children', 'audience', 'Children', '児童', 1),
+        ('literary', 'genre', 'Literary', '純文学', 2),
+        ('romance', 'genre', 'Romance', '恋愛', 3),
+        ('humor', 'genre', 'Humor', 'ユーモア', 4);
+      INSERT INTO book_genres VALUES ('pride', 'novel', 0),
+        ('pride', 'children', 0), ('pride', 'literary', 0),
+        ('pride', 'romance', 1), ('pride', 'humor', 0),
+        ('kept', 'humor', 0), ('kept', 'literary', 0);''');
     for (final row in [
       edition(
         'gutenberg',

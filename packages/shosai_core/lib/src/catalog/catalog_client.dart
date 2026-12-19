@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../catalog.dart';
 import '../cancellation.dart';
 import '../worker.dart';
+import '../library/editions.dart' show CatalogGenres;
 import 'catalog_database.dart';
 
 export 'catalog_database.dart'
@@ -41,9 +42,14 @@ final class CatalogClient {
     required this.userAgent,
     Uri? snapshot,
     DateTime Function()? clock,
+    this.onInstalled,
   }) : snapshot =
            snapshot ?? Uri.parse('https://resources.shosai.dev/current/'),
        _clock = clock ?? DateTime.now;
+
+  /// Called after [refresh] installs a new snapshot, so what derives from
+  /// the catalog can follow it.
+  final void Function()? onInstalled;
 
   final String directory;
   final String userAgent;
@@ -149,6 +155,7 @@ final class CatalogClient {
       // on the same filesystem is the sole publication point. Readers already
       // holding the old inode finish against it; later readers see the new one.
       await File('$staging/catalog.sqlite3').rename(database);
+      onInstalled?.call();
       return CatalogRefresh.installed;
     } finally {
       await stage.delete(recursive: true);
@@ -304,6 +311,20 @@ final class CatalogClient {
     final database = _database;
     return runCancellable(
       () => catalogWorks(database, books),
+      cancellation: cancellation,
+    );
+  }
+
+  /// The catalog work each of [books] is, with its genres, audiences and
+  /// form, or null when no catalog is installed: see [catalogWorkGenres].
+  Future<List<CatalogGenres?>?> workGenres(
+    List<CatalogIdentity> books, {
+    CancellationToken? cancellation,
+  }) {
+    _checkOpen();
+    final database = _database;
+    return runCancellable(
+      () => catalogWorkGenres(database, books),
       cancellation: cancellation,
     );
   }

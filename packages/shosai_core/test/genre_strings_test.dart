@@ -677,6 +677,69 @@ void main() {
     expect((await mapping.page()).bookCount, 2);
   });
 
+  test('a catalog assertion has its own room beside the file\'s facts, and '
+      'an obsolete one is dropped when the new one is too large', () {
+    const old = (
+      bookId: 'gutenberg:1',
+      ids: ['adult'],
+      kinds: ['audience'],
+      primary: null,
+    );
+    const adult = (
+      bookId: 'gutenberg:2',
+      ids: ['romance', 'adult'],
+      kinds: ['genre', 'audience'],
+      primary: 'romance',
+    );
+    final huge = (
+      bookId: 'gutenberg:1',
+      ids: [for (var i = 0; i < 400; i++) 'value_$i'],
+      kinds: List.filled(400, 'genre'),
+      primary: null,
+    );
+    // Facts that leave [room] bytes of the file's limit, with EPUB series.
+    PublicationMetadata near(int room, {CatalogGenres? catalog}) {
+      var title = '';
+      PublicationMetadata facts() => PublicationMetadata(
+        title: title,
+        epubSeries: [
+          (
+            source: EpubSeriesSource.epub3,
+            name: 'S' * 1500,
+            position: '1',
+            identifier: null,
+          ),
+        ],
+        epubSeriesComplete: true,
+        catalogGenres: catalog,
+      );
+      title = 'x' * (16384 - utf8.encode(facts().encode()).length - room);
+      return facts().withCatalogGenres(catalog)!;
+    }
+
+    // At the file's limit a new adult audience is still stored, and the
+    // file's facts and series are kept whole.
+    final full = near(8);
+    final assessed = full.withCatalogGenres(adult)!;
+    expect(assessed.catalogGenres, adult);
+    expect(assessed.epubSeries, full.epubSeries);
+    expect(assessed.title, full.title);
+    final stored = PublicationMetadata.decode(assessed.encode());
+    expect(stored.catalogGenres?.ids, adult.ids);
+    expect(stored.catalogGenres?.kinds, adult.kinds);
+    expect(stored.title, full.title);
+    // Replacing an assertion that is already stored keeps everything else.
+    final replaced = near(8, catalog: old).withCatalogGenres(adult)!;
+    expect(replaced.catalogGenres, adult);
+    expect(replaced.epubSeries, full.epubSeries);
+    // An assertion too large for its room is not stored, and the old adult
+    // audience is not kept as if current.
+    final dropped = near(8, catalog: old).withCatalogGenres(huge)!;
+    expect(dropped.catalogGenres, isNull);
+    expect(dropped.epubSeries, full.epubSeries);
+    expect(utf8.encode(dropped.encode()).length, lessThanOrEqualTo(16384));
+  });
+
   test('keeps genre assertions from other sources', () {
     final stored = jsonEncode({
       'title': 'T',

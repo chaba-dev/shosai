@@ -680,6 +680,7 @@ final class LibraryFolders {
       matches,
       acquisition: acquisition,
     );
+    if (!item.existing) _library.onCatalogMatchNeeded?.call();
     final book = item.book;
     await _cache.withFile(book, () => File(path).openRead(), (_) async {});
     return (book: (await _library.get(book.id))!, existing: item.existing);
@@ -942,12 +943,16 @@ final class LibraryFolders {
       if (grant == null || generation == null || !_scans(grant)) continue;
       try {
         final location = await _provider(grant.provider).open(grant);
-        await _locations.readSeriesDigests(
-          location,
-          generation,
-          keys: keys,
-          cancellation: cancellation,
-        );
+        try {
+          await _locations.readSeriesDigests(
+            location,
+            generation,
+            keys: keys,
+            cancellation: cancellation,
+          );
+        } finally {
+          await _matchAcquired(id, keys);
+        }
       } on LocationException {
         // The caller reports the file that could not be read.
       } on CoreException catch (error) {
@@ -1175,18 +1180,23 @@ final class LibraryFolders {
           report();
         }
         cancellation.throwIfCancelled();
-        await _locations.scan(grant.id, generation, entries.values.toList());
-        await _locations.hideRemovedCopies(
-          location,
-          generation,
-          cancellation: cancellation,
-        );
-        // Series decisions name such files by bytes this scan forgot.
-        await _locations.readSeriesDigests(
-          location,
-          generation,
-          cancellation: cancellation,
-        );
+        try {
+          await _locations.scan(grant.id, generation, entries.values.toList());
+          await _locations.hideRemovedCopies(
+            location,
+            generation,
+            cancellation: cancellation,
+          );
+          // Series decisions name such files by bytes this scan forgot.
+          await _locations.readSeriesDigests(
+            location,
+            generation,
+            cancellation: cancellation,
+          );
+        } finally {
+          // A scan may learn digests anywhere in the location.
+          await _matchAcquired(grant.id);
+        }
       } on LocationException catch (error) {
         onBatch?.call(grant.id, const [], const []);
         failures[grant.id] = error.failure;
@@ -1272,6 +1282,8 @@ final class LibraryFolders {
       return token;
     });
 
+    var matchable = false;
+    final savedKeys = <String, List<String>>{};
     Future<void> preview(LibrarySourceFile file) async {
       final id = file.locationId;
       final generation = _generations[id];
@@ -1304,14 +1316,31 @@ final class LibraryFolders {
       }
       if (token.isCancelled) return;
       onAttempted?.call(file);
+      // Genre strings are mapped as an import maps them (RFD 25), so the
+      // filter and Edit genres see the file's assertion.
+      final mapped = BookMetadata(
+        title: metadata.title,
+        author: metadata.author,
+        cover: metadata.cover,
+        protection: metadata.protection,
+        publication: _library.mapFileGenres(
+          metadata.publication,
+          comic: file._comic,
+        ),
+      );
       final saved = await _locations.savePreview(
         id,
         generation,
         file.entry,
-        metadata,
+        mapped,
         comicPreview: file._comic ? (coverOnly ? 2 : 1) : 0,
       );
       if (saved == null) return;
+      // A new or replaced preview has not met any bytes yet, even ones a
+      // match was asked for before the file left and came back.
+      _matchedAcquisitions.remove((id, file.entry.key));
+      if (metadata.publication.identifiers.isNotEmpty) matchable = true;
+      (savedKeys[id] ??= []).add(file.entry.key);
       final previewed = file._withSource(_grant(id).label)._withPreview(saved);
       if (!token.isCancelled) onPreviewed(previewed);
     }
@@ -1333,6 +1362,58 @@ final class LibraryFolders {
           _previewCancellations.remove(id);
         }
       }
+      // Previews naming a work by identifier, or of bytes downloaded from
+      // the catalog, are matched once per batch.
+      var due = matchable;
+      for (final MapEntry(key: id, value: keys) in savedKeys.entries) {
+        if (await _acquiredSinceMatch(id, keys)) due = true;
+      }
+      if (due) _library.onCatalogMatchNeeded?.call();
+    }
+  }
+
+  /// Files a catalog match was asked for this session because their
+  /// preview and verified bytes of a catalog download met, by location and
+  /// locator, with the digest they met. A new session's start runs a full
+  /// match anyway.
+  final _matchedAcquisitions = <(String, String), String>{};
+
+  /// Asks for a catalog match (RFD 25) when a file of [location], or of its
+  /// [keys], has a preview and verified bytes of a catalog download that
+  /// had not met before, whichever came second and whatever work the
+  /// preview names. Runs after previews, scans and digest reads, also ones
+  /// cancelled part way, since each file's write commits on its own.
+  Future<void> _matchAcquired(String location, [Iterable<String>? keys]) async {
+    if (await _acquiredSinceMatch(location, keys)) {
+      _library.onCatalogMatchNeeded?.call();
+    }
+  }
+
+  /// Whether a file of [location], or of its [keys], has had its preview
+  /// and catalog-download bytes meet since a match was last asked for it.
+  Future<bool> _acquiredSinceMatch(
+    String location, [
+    Iterable<String>? keys,
+  ]) async {
+    if (_library.onCatalogMatchNeeded == null) return false;
+    try {
+      final found = await _library.acquiredPreviews(
+        location,
+        keys: keys?.toList(),
+      );
+      var fresh = false;
+      for (final file in found) {
+        final [location, locator, digest] = (jsonDecode(file) as List)
+            .cast<String>();
+        if (_matchedAcquisitions[(location, locator)] != digest) {
+          _matchedAcquisitions[(location, locator)] = digest;
+          fresh = true;
+        }
+      }
+      return fresh;
+    } on Object {
+      // The next start's full match covers a check that could not run.
+      return false;
     }
   }
 

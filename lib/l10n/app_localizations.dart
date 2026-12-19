@@ -627,6 +627,72 @@ abstract class AppLocalizations {
   /// **'Done'**
   String get librarySeriesEditDone;
 
+  /// A book menu action that opens Edit genres: the book's genres, audiences and form, which the reader can correct (RFD 25).
+  ///
+  /// In en, this message translates to:
+  /// **'Edit genres…'**
+  String get libraryGenreEditEllipsis;
+
+  /// No description provided for @libraryGenreEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit genres'**
+  String get libraryGenreEditTitle;
+
+  /// Beside a kind in Edit genres: its values come from the free book catalog's record of this book.
+  ///
+  /// In en, this message translates to:
+  /// **'From the catalog'**
+  String get libraryGenreEditSourceCatalog;
+
+  /// Beside a kind in Edit genres: its values come from the book file's own metadata.
+  ///
+  /// In en, this message translates to:
+  /// **'From the file'**
+  String get libraryGenreEditSourceFile;
+
+  /// Beside a kind in Edit genres: the reader chose its values, which stand over the catalog's and the file's.
+  ///
+  /// In en, this message translates to:
+  /// **'Set by you'**
+  String get libraryGenreEditSourceReader;
+
+  /// Beside a kind in Edit genres: no source gives the book a value of this kind.
+  ///
+  /// In en, this message translates to:
+  /// **'Not set'**
+  String get libraryGenreEditSourceNone;
+
+  /// Beside a kind in Edit genres: the book's files have different values of this kind; the shown file's values are listed.
+  ///
+  /// In en, this message translates to:
+  /// **'Varies by file'**
+  String get libraryGenreEditSourceMixed;
+
+  /// No description provided for @libraryGenreEditPrimaryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The first genre you choose is the primary one.'**
+  String get libraryGenreEditPrimaryHint;
+
+  /// Read by screen readers on the genre chip that is the book's primary genre.
+  ///
+  /// In en, this message translates to:
+  /// **'Primary'**
+  String get libraryGenreEditPrimaryLabel;
+
+  /// Drops the reader's correction of one kind in Edit genres, so the catalog's or the file's values stand again.
+  ///
+  /// In en, this message translates to:
+  /// **'Use source metadata'**
+  String get libraryGenreEditUseSource;
+
+  /// No description provided for @libraryGenreEditSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get libraryGenreEditSave;
+
   /// No description provided for @librarySeriesOpen.
   ///
   /// In en, this message translates to:

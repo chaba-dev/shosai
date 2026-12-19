@@ -10,6 +10,7 @@ import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import '../annotations/quote.dart';
 import '../annotations/records.dart' show newUuid, checkAnnotationSnapshot;
 import '../errors.dart';
+import '../genres/genre_search.dart' show adultFileSql;
 import '../search/case_fold.dart';
 import '../store/store.dart';
 import 'book.dart';
@@ -39,6 +40,7 @@ final class PublicationMetadata {
     this.epubSeriesComplete = true,
     this.genreStrings,
     this.genres,
+    this.catalogGenres,
     this.otherGenres = const [],
   });
 
@@ -92,6 +94,7 @@ final class PublicationMetadata {
       epubSeriesComplete: epubSeriesComplete,
       genreStrings: genreStrings,
       genres: genres,
+      catalogGenres: catalogGenres,
       otherGenres: otherGenres,
     );
     return candidate.fitsWhole ? candidate : null;
@@ -119,6 +122,7 @@ final class PublicationMetadata {
           epubSeriesComplete: epubSeriesComplete,
           genreStrings: genreStrings,
           genres: genres,
+          catalogGenres: catalogGenres,
           otherGenres: otherGenres,
         );
     final seriesOnly = withEvidence(comicSeries, null);
@@ -135,7 +139,46 @@ final class PublicationMetadata {
   /// mapped.
   final FileGenres? genres;
 
-  /// Genre assertions from sources other than the file, kept as stored.
+  /// The genres, audiences and form the acquisition catalog gives this
+  /// book's work (RFD 25), or null when no catalog work is known.
+  final CatalogGenres? catalogGenres;
+
+  /// These facts with [catalog] as the catalog's assertion, in its own room
+  /// beside the file's facts (see [fitsWhole]). An assertion too large for
+  /// that room drops the old one, so an obsolete audience never stays. Null
+  /// only when the file's facts do not fit even then.
+  PublicationMetadata? withCatalogGenres(CatalogGenres? catalog) {
+    for (final candidate in [_withCatalog(catalog), _withCatalog(null)]) {
+      if (candidate.fitsWhole) return candidate;
+      if (candidate.epubSeries case final series? when candidate._fits) {
+        return candidate.withEpubSeries(series);
+      }
+    }
+    return null;
+  }
+
+  PublicationMetadata _withCatalog(CatalogGenres? catalog) =>
+      PublicationMetadata(
+        title: title,
+        contributors: contributors,
+        identifiers: identifiers,
+        language: language,
+        edition: edition,
+        volume: volume,
+        comicSeries: comicSeries,
+        comicNumber: comicNumber,
+        comicManga: comicManga,
+        comicInspected: comicInspected,
+        epubSeries: epubSeries,
+        epubSeriesComplete: epubSeriesComplete,
+        genreStrings: genreStrings,
+        genres: genres,
+        catalogGenres: catalog,
+        otherGenres: otherGenres,
+      );
+
+  /// Genre assertions from sources other than the file and the catalog,
+  /// kept as stored.
   final List<Object?> otherGenres;
 
   /// These facts with [strings] and the values [assign] maps them to, as the
@@ -193,6 +236,7 @@ final class PublicationMetadata {
     epubSeriesComplete: epubSeriesComplete,
     genreStrings: genreStrings,
     genres: genres,
+    catalogGenres: catalogGenres,
     otherGenres: otherGenres,
   );
 
@@ -214,6 +258,7 @@ final class PublicationMetadata {
     epubSeriesComplete: complete,
     genreStrings: genreStrings,
     genres: genres,
+    catalogGenres: catalogGenres,
     otherGenres: otherGenres,
   );
 
@@ -223,7 +268,13 @@ final class PublicationMetadata {
   bool get _fits => _withSeries(null).fitsWhole;
 
   /// Whether the library can store these facts without dropping any of them.
-  bool get fitsWhole => utf8.encode(_json()).length <= _maxEncodedBytes;
+  /// The catalog's assertion has its own allowance beside the file's facts,
+  /// so a catalog audience never crowds out file facts or is lost to them.
+  bool get fitsWhole => catalogGenres == null
+      ? utf8.encode(_json()).length <= _maxEncodedBytes
+      : _withCatalog(null).fitsWhole &&
+            utf8.encode(jsonEncode(_catalogJson(catalogGenres!))).length <=
+                _maxCatalogBytes;
 
   /// Backfill all series assertions or leave the existing record pending.
   PublicationMetadata? withWholeEpubSeries(List<EpubSeriesAssertion> series) {
@@ -273,9 +324,10 @@ final class PublicationMetadata {
       'genre_strings': [
         for (final s in strings) {'field': s.field.name, 'value': s.value},
       ],
-    if (genres != null || otherGenres.isNotEmpty)
+    if (genres != null || catalogGenres != null || otherGenres.isNotEmpty)
       'genres': [
         ...otherGenres,
+        if (catalogGenres case final catalog?) _catalogJson(catalog),
         if (genres case final genres?)
           {
             'source': 'file',
@@ -285,6 +337,15 @@ final class PublicationMetadata {
           },
       ],
   });
+
+  static Map<String, Object?> _catalogJson(CatalogGenres catalog) => {
+    'source': 'catalog',
+    'taxonomy_version': catalogTaxonomyVersion,
+    'book_id': catalog.bookId,
+    'ids': catalog.ids,
+    'kinds': catalog.kinds,
+    'primary': ?catalog.primary,
+  };
 
   /// The JSON the library stores. Unmapped genre strings, as a source
   /// preview or an import without a table keeps them, are dropped from the
@@ -306,7 +367,7 @@ final class PublicationMetadata {
       fitted = fitted.withEpubSeries(series);
     }
     final encoded = fitted._json();
-    if (utf8.encode(encoded).length > _maxEncodedBytes) {
+    if (!fitted.fitsWhole) {
       throw const CoreException.limitExceeded(
         'Publication metadata is too large.',
       );
@@ -315,6 +376,9 @@ final class PublicationMetadata {
   }
 
   static const _maxEncodedBytes = 16384;
+
+  /// The most the catalog's assertion takes beyond [_maxEncodedBytes].
+  static const _maxCatalogBytes = 4096;
 
   static PublicationMetadata decode(String? encoded) {
     if (encoded == null) return const PublicationMetadata();
@@ -363,13 +427,43 @@ final class PublicationMetadata {
               ids: (g['ids'] as List).cast<String>(),
             ),
       ].firstOrNull,
+      catalogGenres: assertions.map(storedCatalogGenres).nonNulls.firstOrNull,
       otherGenres: [
         for (final g in assertions)
-          if (g is! Map || g['source'] != 'file') g,
+          if ((g is! Map || g['source'] != 'file') &&
+              storedCatalogGenres(g) == null)
+            g,
       ],
     );
   }
 }
+
+/// A stored catalog genre assertion, or null for anything else, such as an
+/// assertion in a shape this version does not know, which is kept as is.
+CatalogGenres? storedCatalogGenres(Object? stored) => switch (stored) {
+  {
+    'source': 'catalog',
+    'taxonomy_version': catalogTaxonomyVersion,
+    'book_id': final String bookId,
+    'ids': final List ids,
+    'kinds': final List kinds,
+  }
+      when ids.length == kinds.length &&
+          ids.every((id) => id is String) &&
+          kinds.every((kind) => kind is String) &&
+          switch ((stored as Map)['primary']) {
+            null => true,
+            final String primary => ids.contains(primary),
+            _ => false,
+          } =>
+    (
+      bookId: bookId,
+      ids: ids.cast<String>(),
+      kinds: kinds.cast<String>(),
+      primary: (stored as Map)['primary'] as String?,
+    ),
+  _ => null,
+};
 
 /// One series an EPUB's own metadata names (RFD 24): its source, the name,
 /// and the raw position and identifier, unparsed.
@@ -397,6 +491,25 @@ typedef GenreString = ({GenreField field, String value});
 /// whose hash is [aliases]: genres first, the primary first, then
 /// audiences, then the form (RFD 25).
 typedef FileGenres = ({int taxonomyVersion, String aliases, List<String> ids});
+
+/// The values a catalog work has (RFD 25), as the catalog published them:
+/// genres first, the [primary] first when it names one, then audiences,
+/// then the form. [kinds]
+/// gives each value's kind, `genre`, `audience` or `form`, in step with
+/// [ids], so a value the bundled taxonomy does not know yet still counts
+/// for its kind. [bookId] is the catalog work.
+typedef CatalogGenres = ({
+  String bookId,
+  List<String> ids,
+  List<String> kinds,
+
+  /// The genre the catalog names primary, or null when it names none.
+  String? primary,
+});
+
+/// The taxonomy version (RFD 25) a profile-1 catalog's values are in, which
+/// a stored catalog assertion records.
+const catalogTaxonomyVersion = 1;
 
 /// Most genre strings a book keeps.
 const maxGenreStrings = 32;
@@ -511,6 +624,13 @@ final class EditionFile {
 
   /// An unopened file's provider-verified or read SHA-256, when known.
   final String? digest;
+
+  /// The content this file is known by, which the reader's genre
+  /// corrections (RFD 25) are kept under: an opened book's hash, else a
+  /// verified digest; null while neither is known.
+  String? get contentHash =>
+      book?.contentHash ??
+      (key.startsWith('hash:') ? key.substring('hash:'.length) : digest);
   final String key;
   final String title;
   final String? author;

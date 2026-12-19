@@ -536,6 +536,14 @@ class LibraryQuickPicker extends StatelessWidget {
                 ),
                 child: Text(l10n.librarySeriesEditEllipsis),
               ),
+              ShadButton.ghost(
+                key: const ValueKey('edition-edit-genres'),
+                onPressed: () => Navigator.pop(
+                  context,
+                  const EditionChoice(EditionAction.editGenres),
+                ),
+                child: Text(l10n.libraryGenreEditEllipsis),
+              ),
               if (series case final series? when !inSeries)
                 ShadButton.ghost(
                   key: const ValueKey('edition-open-series'),

@@ -13,6 +13,7 @@ import '../errors.dart';
 import '../genres/genre_aliases.dart';
 import '../genres/genre_search.dart';
 import '../library/book.dart';
+import '../library/editions.dart' show storedCatalogGenres;
 import '../library/records.dart';
 import '../store/store.dart';
 import '../unit_text.dart';
@@ -228,12 +229,14 @@ final class LibrarySearch {
     cancellation.throwIfCancelled();
     final books = await _records.genreBooks(notesOnly: notesOnly);
     cancellation.throwIfCancelled();
+    final kindOf = {for (final value in taxonomy) value.id: value.kind};
     return LibraryGenreIndex(
       taxonomy: taxonomy,
       books: Map.unmodifiable({
         for (final entry in books.entries)
-          if (!hideAdult || !entry.value.contains('adult'))
-            entry.key: entry.value,
+          if (!hideAdult ||
+              !entry.value.values('audience', kindOf).contains('adult'))
+            entry.key: entry.value.ids(kindOf),
       }),
     );
   }
@@ -603,15 +606,21 @@ final class LibrarySearchRecords {
     );
   }
 
-  Future<Map<int, List<String>>> genreBooks({bool notesOnly = false}) =>
-      _store.read(
-        (db) => {
-          for (final row in db.select(
-            '''SELECT id,
+  Future<Map<int, BookGenres>> genreBooks({
+    bool notesOnly = false,
+  }) => _store.read(
+    (db) => {
+      for (final row in db.select(
+        '''SELECT id,
           (SELECT json_group_array(DISTINCT i.value)
            FROM json_each(publication_metadata, '\$.genres') g,
                 json_each(g.value, '\$.ids') i
-           WHERE g.value ->> 'source' = 'file') AS genres
+           WHERE g.value ->> 'source' = 'file') AS genres,
+          (SELECT g.value FROM json_each(publication_metadata, '\$.genres') g
+           WHERE g.value ->> 'source' = 'catalog'
+             AND json_type(g.value, '\$.kinds') = 'array' LIMIT 1) AS catalog,
+          (SELECT json_group_object(kind, json(ids)) FROM genre_corrections
+           WHERE file_key = 'hash:' || books.content_hash) AS corrections
           FROM books
           WHERE NOT ? OR EXISTS (
             SELECT 1 FROM annotation_document_versions v
@@ -622,12 +631,22 @@ final class LibrarySearchRecords {
                 JOIN annotation_document_versions nv ON nv.id = a.version_id
                 WHERE nv.document_id = v.document_id AND a.deleted_at IS NULL)
           )''',
-            [notesOnly ? 1 : 0],
-          ))
-            row['id'] as int: (jsonDecode(row['genres'] as String) as List)
-                .cast<String>(),
-        },
-      );
+        [notesOnly ? 1 : 0],
+      ))
+        row['id'] as int: BookGenres(
+          file: (jsonDecode(row['genres'] as String) as List).cast<String>(),
+          catalog: switch (row['catalog']) {
+            final String encoded => storedCatalogGenres(jsonDecode(encoded)),
+            _ => null,
+          },
+          corrections: {
+            for (final MapEntry(:key, :value)
+                in (jsonDecode(row['corrections'] as String) as Map).entries)
+              key as String: (value as List).cast<String>(),
+          },
+        ),
+    },
+  );
 
   /// Searchable books, or book [bookId], most recently read first.
   Future<List<Book>> books(int? bookId, List<BookFormat> formats) =>

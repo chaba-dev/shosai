@@ -8,9 +8,14 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shosai_core/catalog.dart' show catalogAdultAudience;
 import 'package:shosai_core/shosai_core.dart'
     show
         BookLocator,
+        BookGenres,
+        GenreSource,
+        GenreTaxonomyValue,
+        genreKinds,
         BookEdition,
         CollectionSummary,
         CollectionSort,
@@ -75,6 +80,7 @@ part 'view_collection.dart';
 part 'view_collections.dart';
 part 'view_dialogs.dart';
 part 'view_editions.dart';
+part 'view_genre_edit.dart';
 part 'view_list.dart';
 part 'view_navigation.dart';
 part 'view_series_edit.dart';
@@ -220,7 +226,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     pickImport: _pickImport,
     openBook: _openBook,
     onBookRemoved: (id) => _shell.dispatch(ShellBookClosed(id)),
-    onHideAdultSaved: () => _browse.dispatch(const BrowseLibraryChanged()),
+    onSearchLibraryChanged: () =>
+        _browse.dispatch(const BrowseLibraryChanged()),
     passwordPrompt: (request) =>
         _showOwnedDialog<String>((_) => PdfPasswordDialog(request: request)),
     showLockedBook: () async {
@@ -253,6 +260,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
     ),
     seriesEditor: (request) => _showOwnedDialog<SeriesEditOutcome>(
       (context) => _SeriesEditDialog(request: request),
+    ),
+    genreEditor: (request) => _showOwnedDialog<Map<String, List<String>?>>(
+      (context) => _GenreEditDialog(request: request),
     ),
     nameSeries: (current) => _showOwnedDialog<String>(
       (context) => _SeriesNameDialog(current: current),

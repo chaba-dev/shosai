@@ -3379,6 +3379,351 @@ void main() {
     });
   });
 
+  for (final dark in [false, true]) {
+    testWidgets('Edit genres corrects a book over its sources, and Hide 18+ '
+        'follows the correction (dark=$dark)', (tester) async {
+      HarnessView(size: Size(dark ? 390 : 1280, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final suffix = dark ? 'dark-390' : 'light-1280';
+      // Genres map through the bundled taxonomy, as the application opens
+      // its core.
+      await tester.runAsync(() async {
+        await data.close();
+        data = await ShosaiCore.open(
+          directory.path,
+          pdfEngine: _UnusedPdf(),
+          genreAliases: core.GenreAliasTable.parse(
+            File('assets/genres/aliases.json').readAsStringSync(),
+            File('assets/genres/taxonomy.json').readAsStringSync(),
+          ),
+        );
+      });
+      final bridge = ApplicationBridge(data);
+      final hash = (await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final archive = Archive();
+        for (final file
+            in ZipDecoder()
+                .decodeBytes(File('fixtures/sample.epub').readAsBytesSync())
+                .files) {
+          archive.addFile(
+            file.name == 'OEBPS/content.opf'
+                ? ArchiveFile.string(
+                    file.name,
+                    utf8
+                        .decode(file.content)
+                        .replaceFirst('Sample Book', 'House')
+                        .replaceFirst(
+                          '<meta name="cover"',
+                          '<dc:subject>Mystery</dc:subject>'
+                              '<dc:subject>Young adult</dc:subject>'
+                              '<meta name="cover"',
+                        ),
+                  )
+                : file,
+          );
+        }
+        final epub = File('${directory.path}/House.epub')
+          ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+        final imported = await data.library.importFile(
+          epub.path,
+          managed: false,
+        );
+        expect(imported.error, isNull);
+        // The catalog says only what form it is.
+        await data.library.refreshCatalogGenres(
+          (books) async => [
+            for (final _ in books)
+              (
+                bookId: 'gutenberg:1',
+                ids: ['novel'],
+                kinds: ['form'],
+                primary: null,
+              ),
+          ],
+        );
+        await core.LibrarySettingsStore(data.store).saveHideAdult(true);
+        return imported.book!.contentHash;
+      }))!;
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      Future<void> waitFor(bool Function() ready) async {
+        for (var i = 0; i < 60 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      Future<void> tap(Finder finder) async {
+        await tester.runAsync(() async {
+          await tester.ensureVisible(finder);
+          await tester.pump();
+          await tester.tap(finder);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        });
+      }
+
+      Future<void> settle() => tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            (model().editions?.length ?? 0) == 1,
+      );
+      final house = model().editions!.single;
+      await tap(find.byKey(ValueKey('edition-read-as-${house.id}')));
+      await _waitForPicker(tester);
+      await settle();
+      expect(find.byKey(const ValueKey('edition-edit-genres')), findsOneWidget);
+      await captureHarnessArtifact(tester, 'genre-edit-menu-$suffix');
+      await tap(find.byKey(const ValueKey('edition-edit-genres')));
+      await waitFor(
+        () =>
+            find.byKey(const ValueKey('genre-edit-save')).evaluate().isNotEmpty,
+      );
+      await settle();
+      String source(String kind) => tester
+          .widget<Text>(find.byKey(ValueKey('genre-edit-$kind-source')))
+          .data!;
+      bool chosen(String id) => tester
+          .widget<FilterChip>(find.byKey(ValueKey('genre-edit-$id')))
+          .selected;
+      // Each kind shows the source that stands for it.
+      expect(source('genre'), 'From the file');
+      expect(source('audience'), 'From the file');
+      expect(source('form'), 'From the catalog');
+      expect(
+        [chosen('mystery'), chosen('young_adult'), chosen('novel')],
+        [true, true, true],
+      );
+      expect(find.text('Use source metadata'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(tester, 'genre-edit-sources-$suffix');
+
+      await tap(find.byKey(const ValueKey('genre-edit-humor')));
+      await tap(find.byKey(const ValueKey('genre-edit-young_adult')));
+      await tap(find.byKey(const ValueKey('genre-edit-adult')));
+      expect(source('genre'), 'Set by you');
+      expect(source('audience'), 'Set by you');
+      expect(source('form'), 'From the catalog');
+      expect(find.text('Use source metadata'), findsNWidgets(2));
+      // The first genre chosen stays the primary one.
+      expect(
+        find.bySemanticsLabel('Mystery & detective, Primary'),
+        findsOneWidget,
+      );
+      await tester.runAsync(() async {
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('genre-edit-genre')),
+        );
+        await tester.pump();
+      });
+      await settle();
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(tester, 'genre-edit-corrected-$suffix');
+      await tester.runAsync(() async {
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('genre-edit-form')),
+        );
+        await tester.pump();
+      });
+      await settle();
+      await captureHarnessArtifact(
+        tester,
+        'genre-edit-corrected-audience-$suffix',
+      );
+
+      // Using the source metadata again leaves the form as it was.
+      await tap(find.byKey(const ValueKey('genre-edit-form')));
+      await tap(find.byKey(const ValueKey('genre-edit-comic')));
+      expect(source('form'), 'Set by you');
+      await tap(find.byKey(const ValueKey('genre-edit-form-use-source')));
+      expect(source('form'), 'From the catalog');
+      expect(chosen('novel'), isTrue);
+
+      await tap(find.byKey(const ValueKey('genre-edit-save')));
+      // The book is now 18+ by the reader's word, so Hide 18+ takes it off
+      // the shelf.
+      await waitFor(() => model().editions?.isEmpty ?? false);
+      final genres = (await tester.runAsync(
+        () => data.library.bookGenres(hash),
+      ))!;
+      expect(genres.corrections, {
+        'genre': ['mystery', 'humor'],
+        'audience': ['adult'],
+      });
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  testWidgets('Edit genres says where a book\'s files disagree, and saves a '
+      'change to every file', (tester) async {
+    HarnessView(size: const Size(1280, 900)).apply(tester);
+    await tester.runAsync(() async {
+      await data.close();
+      data = await ShosaiCore.open(
+        directory.path,
+        pdfEngine: _UnusedPdf(),
+        genreAliases: core.GenreAliasTable.parse(
+          File('assets/genres/aliases.json').readAsStringSync(),
+          File('assets/genres/taxonomy.json').readAsStringSync(),
+        ),
+      );
+    });
+    final bridge = ApplicationBridge(data);
+    final hashes = (await tester.runAsync(() async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      final hashes = <String>[];
+      for (final (name, subjects) in [
+        (
+          'House',
+          '<dc:subject>Mystery</dc:subject>'
+              '<dc:subject>Young adult</dc:subject>',
+        ),
+        ('House copy', '<dc:subject>Mystery</dc:subject>'),
+      ]) {
+        final archive = Archive();
+        for (final file
+            in ZipDecoder()
+                .decodeBytes(File('fixtures/sample.epub').readAsBytesSync())
+                .files) {
+          archive.addFile(
+            file.name == 'OEBPS/content.opf'
+                ? ArchiveFile.string(
+                    file.name,
+                    utf8
+                        .decode(file.content)
+                        .replaceFirst('Sample Book', 'House')
+                        .replaceFirst(
+                          '<meta name="cover"',
+                          '$subjects<meta name="cover"',
+                        ),
+                  )
+                : file,
+          );
+        }
+        final epub = File('${directory.path}/$name.epub')
+          ..writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+        final imported = await data.library.importFile(
+          epub.path,
+          managed: false,
+        );
+        expect(imported.error, isNull);
+        hashes.add(imported.book!.contentHash);
+      }
+      // One file's genre is corrected to the values the other's file
+      // gives: the same values from different sources still disagree.
+      await data.library.setGenreCorrection(hashes.first, 'genre', ['mystery']);
+      return hashes;
+    }))!;
+    LibraryModel model() =>
+        tester.widget<LibraryCollection>(find.byType(LibraryCollection)).model;
+    Future<void> waitFor(bool Function() ready) async {
+      for (var i = 0; i < 60 && !ready(); i++) {
+        await tester.runAsync(() async {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        });
+      }
+      expect(ready(), isTrue);
+    }
+
+    Future<void> tap(Finder finder) async {
+      await tester.runAsync(() async {
+        await tester.ensureVisible(finder);
+        await tester.pump();
+        await tester.tap(finder);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      });
+    }
+
+    await renderHarnessState(
+      tester,
+      productionApp(bridgeFactory: () => bridge),
+      ready: () =>
+          find.byType(LibraryCollection).evaluate().isNotEmpty &&
+          (model().editions?.length ?? 0) == 1,
+    );
+    final house = model().editions!.single;
+    expect(house.files, hasLength(2));
+    await tap(find.byKey(ValueKey('edition-read-as-${house.id}')));
+    await _waitForPicker(tester);
+    await tap(find.byKey(const ValueKey('edition-edit-genres')));
+    await waitFor(
+      () => find.byKey(const ValueKey('genre-edit-save')).evaluate().isNotEmpty,
+    );
+    String source(String kind) => tester
+        .widget<Text>(find.byKey(ValueKey('genre-edit-$kind-source')))
+        .data!;
+    expect(source('genre'), 'Varies by file');
+    expect(source('audience'), 'Varies by file');
+    // Files that disagree name no primary.
+    expect(find.bySemanticsLabel(RegExp('Primary')), findsNothing);
+    await tester.runAsync(() async {
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('genre-edit-audience')),
+      );
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    });
+    await captureHarnessArtifact(tester, 'genre-edit-mixed-light-1280');
+    await tap(find.byKey(const ValueKey('genre-edit-children')));
+    expect(source('audience'), 'Set by you');
+    await tap(find.byKey(const ValueKey('genre-edit-save')));
+    await waitFor(
+      () => find.byKey(const ValueKey('genre-edit-save')).evaluate().isEmpty,
+    );
+    Future<List<core.BookGenres>> stored() async => (await tester.runAsync(
+      () => Future.wait([
+        for (final hash in hashes) data.library.bookGenres(hash),
+      ]),
+    ))!;
+    var genres = await stored();
+    for (
+      var i = 0;
+      i < 40 && !genres.first.corrections.containsKey('audience');
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      genres = await stored();
+    }
+    // Both files take the same audience in one write; the genre the reader
+    // left alone stays as each file had it.
+    final [first, second] = genres;
+    expect(first.corrections.keys, unorderedEquals(['genre', 'audience']));
+    expect(first.corrections['genre'], ['mystery']);
+    expect(first.corrections['audience'], contains('children'));
+    expect(second.corrections, {'audience': first.corrections['audience']});
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const SizedBox());
+      await bridge.drain();
+      await data.close();
+      dataClosed = true;
+    });
+  });
+
   test('Edit series rejects, restores and removes, then reloads the shelf '
       'or goes on to Add to series', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
