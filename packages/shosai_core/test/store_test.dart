@@ -256,6 +256,91 @@ void main() {
     expect(await inRun3(), 2);
   });
 
+  test(
+    'the schema 41 upgrade writes earlier removals in the current form',
+    () async {
+      final directory = tempDataDirectory();
+      final path = '${directory.path}/library.sqlite3';
+      final old = await Store.open(
+        path,
+        migrations: schemaMigrations.where((m) => m.version <= 40).toList(),
+      );
+      String comic(String name, String run) => jsonEncode([
+        'comicinfo',
+        name,
+        ['ada lee'],
+        run,
+      ]);
+      final star1 = comic('star', '1');
+      final moon2 = comic('moon', '2');
+      final runless = comic('star', '');
+      await old.transaction((db) {
+        final insert = db.prepare(
+          '''INSERT INTO series_file_corrections (file_key, series_id, removed,
+        decided, covers, suppressed, suppressed_comicinfo)
+        VALUES (?, ?, ?, ?, ?, ?, NULL)''',
+        );
+        // Before schema 30: covers only. Of what it covered, the ComicInfo
+        // runs were kept out, by ComicInfo.
+        insert.execute([
+          'hash:a',
+          'manual:m',
+          1,
+          1,
+          jsonEncode(['epub3:x', 'manual:m', moon2, runless, star1]),
+          null,
+        ]);
+        // Schemas 30 to 39: what it suppressed, with no source.
+        insert.execute([
+          'hash:b',
+          runless,
+          1,
+          2,
+          jsonEncode([runless]),
+          jsonEncode([runless, 'epub3:y']),
+        ]);
+        // A placement records neither.
+        insert.execute(['hash:c', star1, 0, 3, null, null]);
+        // No covers recorded: it covers its own series, a ComicInfo run.
+        insert.execute(['hash:d', star1, 1, 4, null, null]);
+        insert.close();
+        // Schema 40: its source is kept as it is.
+        db.execute(
+          '''INSERT INTO series_file_corrections VALUES
+          ('hash:e', ?, 1, 5, ?, ?, '[]')''',
+          [
+            runless,
+            jsonEncode([runless]),
+            jsonEncode([runless]),
+          ],
+        );
+      });
+      await old.close();
+
+      final store = await Store.open(path);
+      addTearDown(store.close);
+      final rows = await store.read(
+        (db) => {
+          for (final row in db.select(
+            '''SELECT file_key, suppressed, suppressed_comicinfo
+          FROM series_file_corrections''',
+          ))
+            row.columnAt(0) as String: (row.columnAt(1), row.columnAt(2)),
+        },
+      );
+      expect(rows, {
+        'hash:a': (jsonEncode([moon2, star1]), jsonEncode([moon2, star1])),
+        'hash:b': (
+          jsonEncode([runless, 'epub3:y']),
+          jsonEncode([runless, 'epub3:y']),
+        ),
+        'hash:c': (null, null),
+        'hash:d': (jsonEncode([star1]), jsonEncode([star1])),
+        'hash:e': (jsonEncode([runless]), '[]'),
+      });
+    },
+  );
+
   test('the schema 40 upgrade drops series moves and keeps names given to '
       'each part of a joined series', () async {
     final directory = tempDataDirectory();

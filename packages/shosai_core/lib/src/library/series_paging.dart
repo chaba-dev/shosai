@@ -763,11 +763,7 @@ extension SeriesCorrections on LibraryEditions {
                 row.columnAt(0) as String,
             };
             // Removing a file again extends its removal: what the earlier
-            // one covered and suppressed stays kept out. One made at schemas
-            // 30 to 39 kept no source, so each identity it suppressed keeps
-            // ComicInfo out under either reading of Volume. One made before
-            // RFD 24's reading kept ComicInfo out by its run alone: only the
-            // covered ComicInfo runs carry over to the other reading.
+            // one covered and suppressed stays kept out.
             if (removed.select([key, series]).firstOrNull case final row?) {
               List<String> list(Object? encoded) => encoded == null
                   ? const []
@@ -777,14 +773,7 @@ extension SeriesCorrections on LibraryEditions {
               ];
               covered.addAll(list(before));
               suppressed.addAll(list(held));
-              comicInfo.addAll(switch ((fromSource, held)) {
-                (final String sources, _) => list(sources),
-                (null, final String legacy) => list(legacy),
-                _ => [
-                  for (final id in list(before))
-                    if (_isComicInfoRun(id)) id,
-                ],
-              });
+              comicInfo.addAll(list(fromSource));
             }
             decide.execute([
               key,
@@ -1496,14 +1485,6 @@ bool _seriesExists(Database db, String id) => db
     .isNotEmpty;
 
 bool _readerNamed(String series) => series.startsWith('manual:');
-
-/// Whether series identity [id] is a ComicInfo identity with a run.
-bool _isComicInfoRun(String id) =>
-    id.startsWith('[') &&
-    switch (jsonDecode(id)) {
-      ['comicinfo', _, _, final String run] => run.isNotEmpty,
-      _ => false,
-    };
 
 /// Refuses a decision about series [id] as the reader saw it: not found
 /// when it has no books, a conflict when it was merged into another since.
@@ -2439,12 +2420,10 @@ void _saveSeriesEvidence(
 /// still counts: the reader placed the file nowhere, and no removal of the
 /// file keeps it out. A removal keeps out an assertion that names an
 /// identity it covers, and the assertions it suppressed under whatever
-/// identity they name now; one made before RFD 24's reading of Volume
-/// (suppressed NULL) suppressed the assertion as that reading named it.
-/// A suppressed identity matches an assertion naming it; it matches the
-/// other reading of a ComicInfo assertion's Volume only where that
-/// assertion put the file there (suppressed_comicinfo), or, for a removal
-/// made before schema 40, which kept no source, always.
+/// identity they name now. A suppressed identity matches an assertion
+/// naming it; it matches the other reading of a ComicInfo assertion's
+/// Volume only where that assertion put the file there
+/// (suppressed_comicinfo).
 /// [source] is the assertion's source, a column of [f] or a literal, and
 /// the reader rejected no assertion of that source about the file's content
 /// under any identity it names under either reading of Volume.
@@ -2455,14 +2434,10 @@ String _assertionCounts(String f, {String? source}) =>
     AND NOT EXISTS (SELECT 1 FROM series_corrected r WHERE r.removed = 1
       AND r.edition_id = $f.edition_id AND r.file_key = $f.file_key AND (
         EXISTS (SELECT 1 FROM json_each(r.covers) WHERE value = $f.identity)
-        OR (r.suppressed IS NULL AND EXISTS (SELECT 1 FROM json_each(r.covers)
-          WHERE value = coalesce($f.run_identity, $f.identity)))
         OR EXISTS (SELECT 1 FROM json_each(r.suppressed)
           WHERE value = $f.identity)
-        OR ((r.suppressed_comicinfo IS NULL
-            OR (${source ?? '$f.source'}) = 'comicinfo')
-          AND EXISTS (SELECT 1 FROM json_each(
-              coalesce(r.suppressed_comicinfo, r.suppressed))
+        OR ((${source ?? '$f.source'}) = 'comicinfo'
+          AND EXISTS (SELECT 1 FROM json_each(r.suppressed_comicinfo)
             WHERE value IN ($f.run_identity, $f.volume_identity)))))''';
 
 /// Whether the reader rejected none of the series_file_* row [f]'s
