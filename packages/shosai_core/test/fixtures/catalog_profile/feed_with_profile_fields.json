@@ -1,0 +1,26 @@
+{
+  "metadata": {"title": "My books"},
+  "links": [
+    {"rel": "self", "href": "https://books.example/opds/", "type": "application/opds+json"}
+  ],
+  "publications": [
+    {
+      "metadata": {
+        "@type": "http://schema.org/Book",
+        "identifier": "urn:uuid:6f2b7a40-3c1e-4f9a-9d47-0b5c1e2f8a91",
+        "title": "A collected volume",
+        "language": "en",
+        "https://shosai.dev/ns/catalog/1#genre": ["literary"],
+        "https://shosai.dev/ns/catalog/1#wordCount": 81234
+      },
+      "links": [
+        {
+          "rel": "http://opds-spec.org/acquisition/open-access",
+          "href": "https://books.example/files/collected.epub",
+          "type": "application/epub+zip",
+          "properties": {"https://shosai.dev/ns/catalog/1#sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+        }
+      ]
+    }
+  ]
+}
