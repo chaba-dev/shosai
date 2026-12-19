@@ -373,21 +373,16 @@ final class LibraryFolders {
             _grant(locationId).directory != destination.directory)) {
       throw const CatalogDestinationChanged();
     }
-    final saved = await _saveNewBook(
+    return _saveNewBook(
       path,
       locationId: locationId,
       source: source,
       title: title,
       author: author,
       format: format,
+      acquisition: acquisition,
       cancellation: cancellation,
     );
-    // Bytes the library already held came from this edition too.
-    await _library.recordCatalogAcquisition(
-      saved.book.contentHash,
-      acquisition,
-    );
-    return saved;
   });
 
   /// Books handed to Shōsai, by Choose files on a phone or tablet or by
@@ -483,7 +478,8 @@ final class LibraryFolders {
 
   /// Save [path] to [locationId], or to the private library when it is null.
   /// A catalog download goes into its [source]'s folder; a null [source]
-  /// writes at the top of the location. Runs inside [_serial].
+  /// writes at the top of the location. The [acquisition] a catalog
+  /// download records commits with the book. Runs inside [_serial].
   Future<({Book book, bool existing})> _saveNewBook(
     String path, {
     required String? locationId,
@@ -491,22 +487,31 @@ final class LibraryFolders {
     required String title,
     required String? author,
     required BookFormat format,
+    CatalogAcquisition? acquisition,
     CancellationToken? cancellation,
   }) async {
     final fingerprint = await fingerprintFile(path, cancellation: cancellation);
     final known = await _library.withContent(fingerprint.hash);
+    // Verified bytes the library already holds came from this edition too.
+    Future<({Book book, bool existing})> reuse(Book book) async {
+      if (acquisition != null) {
+        await _library.recordCatalogAcquisition(book.contentHash, acquisition);
+      }
+      return (book: book, existing: true);
+    }
+
     if (known != null) {
       if (known.located) {
         // Reuse a copy only when it still reads with these bytes; a missing
         // one is saved again below and joins the same book by its hash.
         try {
           await _withBookFile(known, (_) async {}, cancellation: cancellation);
-          return (book: known, existing: true);
+          return await reuse(known);
         } on LocationException {
           cancellation.throwIfCancelled();
         }
       } else if (await fileHasFingerprint(known.path, fingerprint)) {
-        return (book: known, existing: true);
+        return reuse(known);
       } else if (known.managed) {
         // A damaged private copy is repaired where it is, never moved.
         locationId = null;
@@ -521,6 +526,7 @@ final class LibraryFolders {
         path,
         managed: true,
         replaceCopies: known != null && known.located,
+        acquisition: acquisition,
         cancellation: cancellation,
       );
       if (item.book == null) {
@@ -672,6 +678,7 @@ final class LibraryFolders {
       locationId,
       _generations[locationId]!,
       matches,
+      acquisition: acquisition,
     );
     final book = item.book;
     await _cache.withFile(book, () => File(path).openRead(), (_) async {});

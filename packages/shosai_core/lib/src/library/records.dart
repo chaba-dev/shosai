@@ -38,17 +38,25 @@ final class LibraryRecords {
     String hash,
     CatalogAcquisition acquisition,
   ) => _store.transaction(
-    (db) => db.execute(
-      '''INSERT INTO catalog_acquisitions
-         (content_hash, source_id, source_edition_id, book_id)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT (content_hash) DO UPDATE SET
-           source_id = excluded.source_id,
-           source_edition_id = excluded.source_edition_id,
-           book_id = excluded.book_id,
-           acquired_at = excluded.acquired_at''',
-      [hash, acquisition.sourceId, acquisition.editionId, acquisition.bookId],
-    ),
+    (db) => recordCatalogAcquisitionInTransaction(db, hash, acquisition),
+  );
+
+  /// [recordCatalogAcquisition] inside the caller's transaction, so the
+  /// record commits with the book it belongs to.
+  static void recordCatalogAcquisitionInTransaction(
+    Database db,
+    String hash,
+    CatalogAcquisition acquisition,
+  ) => db.execute(
+    '''INSERT INTO catalog_acquisitions
+       (content_hash, source_id, source_edition_id, book_id)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (content_hash) DO UPDATE SET
+         source_id = excluded.source_id,
+         source_edition_id = excluded.source_edition_id,
+         book_id = excluded.book_id,
+         acquired_at = excluded.acquired_at''',
+    [hash, acquisition.sourceId, acquisition.editionId, acquisition.bookId],
   );
 
   /// The catalog edition the bytes [hash] were downloaded from, or null.
@@ -284,6 +292,7 @@ final class LibraryRecords {
     FileFingerprint fingerprint,
     BookMetadata? metadata, {
     bool replaceCopies = false,
+    CatalogAcquisition? acquisition,
   }) => _store.transaction((db) {
     final outcome = _commitManaged(
       db,
@@ -293,6 +302,9 @@ final class LibraryRecords {
       fingerprint,
       metadata,
     );
+    if (acquisition != null && outcome is Committed) {
+      recordCatalogAcquisitionInTransaction(db, fingerprint.hash, acquisition);
+    }
     if (replaceCopies && outcome is Committed) {
       _dropCopies(db, fingerprint.hash);
       return Committed(

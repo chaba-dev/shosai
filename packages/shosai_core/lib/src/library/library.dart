@@ -369,15 +369,20 @@ final class Library {
   /// the book opens from: the book's recorded copies in other locations are
   /// dropped in the same commit. Use it only when those copies failed to
   /// read; the book's identity and its source admissions stay.
+  ///
+  /// With [acquisition], a private copy also records the catalog edition its
+  /// bytes were downloaded from, in the same commit (RFD 25).
   Future<ImportItem> importFile(
     String selected, {
     required bool managed,
     bool replaceCopies = false,
+    CatalogAcquisition? acquisition,
     CancellationToken? cancellation,
   }) => _importFile(
     selected,
     managed: managed,
     replaceCopies: replaceCopies,
+    acquisition: acquisition,
     cancellation: cancellation,
   );
 
@@ -388,6 +393,7 @@ final class Library {
     String selected, {
     required bool managed,
     bool replaceCopies = false,
+    CatalogAcquisition? acquisition,
     CancellationToken? cancellation,
     String? within,
   }) async {
@@ -418,7 +424,13 @@ final class Library {
       }
       cancellation.throwIfCancelled();
       final (book, duplicate) = managed
-          ? await _importManaged(path, format, cancellation, replaceCopies)
+          ? await _importManaged(
+              path,
+              format,
+              cancellation,
+              replaceCopies,
+              acquisition,
+            )
           : await _importReferenced(path, format, cancellation);
       return ImportItem.imported(selected, book, duplicate: duplicate);
     } on CoreException catch (error) {
@@ -467,6 +479,7 @@ final class Library {
     BookFormat format,
     CancellationToken? cancellation, [
     bool replaceCopies = false,
+    CatalogAcquisition? acquisition,
   ]) async {
     // Stage and publish only under the validated root: never under a fresh
     // resolution that a symlink may have pointed somewhere else.
@@ -500,6 +513,13 @@ final class Library {
         if (current != null &&
             current.managed &&
             await fileHasFingerprint(current.path, fingerprint)) {
+          // Verified bytes already in the library came from this edition too.
+          if (acquisition != null) {
+            await _records.recordCatalogAcquisition(
+              fingerprint.hash,
+              acquisition,
+            );
+          }
           if (!replaceCopies || !current.located) return (current, true);
           // The intact private copy stays; only the copies that failed go.
           return (await _records.replaceCopies(fingerprint.hash), true);
@@ -516,6 +536,7 @@ final class Library {
             fingerprint,
             metadata,
             replaceCopies: replaceCopies,
+            acquisition: acquisition,
           );
           switch (outcome) {
             case Committed(:final book, :final duplicate):

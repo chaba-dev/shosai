@@ -793,7 +793,7 @@ List<String?> catalogWorks(String path, List<CatalogIdentity> books) {
       }
       return [
         for (final (index, book) in books.indexed)
-          _acquiredWork(edition, work, book.acquisition) ??
+          _acquiredWork(edition, work, gutenberg, book.acquisition) ??
               switch ({
                 for (final (source, key) in keys[index])
                   ...source == 'gutenberg'
@@ -817,13 +817,28 @@ List<String?> catalogWorks(String path, List<CatalogIdentity> books) {
 String? _acquiredWork(
   PreparedStatement edition,
   PreparedStatement work,
+  PreparedStatement gutenberg,
   CatalogAcquisition? acquisition,
 ) {
   if (acquisition == null) return null;
   final filed = edition.select([acquisition.sourceId, acquisition.editionId]);
   if (filed.isNotEmpty) return filed.first['book_id'] as String;
+  // A Gutenberg variant the catalog dropped is still its ebook number, which
+  // the catalog may now file under another work.
+  final number = acquisition.sourceId == 'gutenberg'
+      ? _gutenbergEdition.firstMatch(acquisition.editionId)?.group(1)
+      : null;
+  if (number != null) {
+    final works = {
+      for (final row in gutenberg.select(['$number:', '$number;']))
+        row['book_id'] as String,
+    };
+    if (works.length == 1) return works.single;
+  }
   return work.select([acquisition.bookId]).isEmpty ? null : acquisition.bookId;
 }
+
+final _gutenbergEdition = RegExp(r'^([1-9][0-9]{0,8}):');
 
 /// The source an identifier names an edition of, and the key it is found
 /// by: a Gutenberg ebook number, or the edition's source URL.

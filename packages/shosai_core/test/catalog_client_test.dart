@@ -638,6 +638,12 @@ void main() {
       acquired('gutenberg', '1342:epub.images', 'pride', [
         'https://standardebooks.org/ebooks/jane-austen/emma',
       ]),
+      // A dropped Gutenberg variant is its ebook number's work now, as the
+      // same package imported is.
+      acquired('gutenberg', '77:images', 'pride', [
+        'http://www.gutenberg.org/77',
+      ]),
+      ids(['http://www.gutenberg.org/77']),
     ];
     expect(await client.works(books), List.filled(books.length, null));
     _worksFixture('${root.path}/device/catalog/catalog.sqlite3');
@@ -657,6 +663,8 @@ void main() {
       'kept',
       'other',
       'pride',
+      'split',
+      'split',
     ]);
     expect(await client.works(const []), isEmpty);
   });
@@ -972,7 +980,7 @@ void _worksFixture(String path) {
       ('standardebooks', 'S', 'https://standardebooks.org', NULL, NULL),
       ('aozora', 'A', 'https://www.aozora.gr.jp', NULL, NULL);
       INSERT INTO books VALUES ('pride', 'P'), ('other', 'P'), ('moved', 'M'),
-        ('kept', 'K'), ('cat', 'C');''');
+        ('kept', 'K'), ('cat', 'C'), ('split', 'S');''');
     for (final row in [
       edition(
         'gutenberg',
@@ -1028,6 +1036,13 @@ void _worksFixture(String path) {
         '5:epub.images',
         'moved',
         'https://www.gutenberg.org/ebooks/5',
+      ),
+      // A record split off its work keeps one variant under its own.
+      edition(
+        'gutenberg',
+        '77:noimages',
+        'split',
+        'https://www.gutenberg.org/ebooks/77',
       ),
     ]) {
       db.execute('INSERT INTO editions VALUES $row');

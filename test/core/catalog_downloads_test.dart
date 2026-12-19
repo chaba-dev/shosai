@@ -573,6 +573,24 @@ void main() {
     ));
   });
 
+  test(
+    'the acquisition commits with the saved book, even when caching it fails',
+    () async {
+      await connect();
+      // A file where the cache directory goes fails the copy kept on this
+      // device, after the book is saved and admitted.
+      File('${root.path}/cache').writeAsStringSync('');
+      await expectLater(add(location: 'folder'), throwsA(anything));
+      final books = (await library.page()).books;
+      expect(books, hasLength(1));
+      expect(await library.catalogAcquisition(books.single.contentHash), (
+        sourceId: 'gutenberg',
+        editionId: '0:0',
+        bookId: '0',
+      ));
+    },
+  );
+
   test('matching preferred filename is adopted without rewriting; a differing collision gets the lowest free suffix', () async {
     final target = await connect();
     final source = Directory('${target.path}/Project Gutenberg')..createSync();

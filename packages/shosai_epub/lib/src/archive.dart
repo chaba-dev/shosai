@@ -535,12 +535,20 @@ EpubPackageInspection inspectEpubPackage(List<int> opf, String opfPath) {
           .map((e) => e.innerText.trim())
           .where((e) => e.isNotEmpty),
     ),
-    identifiers: List.unmodifiable(
-      fields
-          .where((e) => e.name.local == 'identifier')
-          .map((e) => e.innerText.trim())
-          .where((e) => e.isNotEmpty),
-    ),
+    // Only the package's own Dublin Core identifiers name this publication:
+    // one nested under another element, such as a related work, does not.
+    // OEBPS 1 packages hold theirs in a dc-metadata element.
+    identifiers: List.unmodifiable([
+      for (final parent in [
+        ?metadata,
+        ...?metadata?.childElements.where((e) => e.name.local == 'dc-metadata'),
+      ])
+        for (final e in parent.childElements)
+          if (e.name.local == 'identifier' &&
+              e.name.namespaceUri == 'http://purl.org/dc/elements/1.1/' &&
+              e.innerText.trim().isNotEmpty)
+            e.innerText.trim(),
+    ]),
     subjects: List.unmodifiable(
       fields
           .where(
