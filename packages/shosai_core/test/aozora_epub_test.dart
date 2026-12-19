@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:shosai_core/catalog.dart';
 import 'package:shosai_core/shosai_core.dart';
 import 'package:shosai_core/src/catalog/aozora_epub.dart' show decodeCp932;
@@ -110,6 +111,30 @@ void main() {
     expect(opf, contains('<dc:creator>芥川竜之介</dc:creator>'));
     // The colophon's 2004年10月31日作成 dates the package.
     expect(opf, contains('2004-10-31T00:00:00Z'));
+  });
+
+  test('a page gives the same bytes under one conversion version', () async {
+    // A book is known by its content hash, so these bytes are pinned to the
+    // version: a change to either digest must change the version with it.
+    final illustrated = _page(
+      '<div class="main_text">Torokko<br />'
+      '<img src="fig1.png" alt="A trolley" class="illustration" /></div>',
+    );
+    final [plain, pictured] = [
+      for (final epub in [
+        await _convert(_xhtml),
+        await _convert(illustrated, images: {_url.resolve('fig1.png'): _png}),
+      ])
+        sha256.convert(epub).toString(),
+    ];
+    expect(
+      (aozoraXhtmlConversion, plain, pictured),
+      (
+        'aozora-xhtml-v1',
+        'bb8b90bcbd19cb3673c8c374aabc5c7849d19b3a04fd7e4a89c7688603e2ef6b',
+        'c69376045db4771420fc8651a41cd88b3712a45c5963dd8cd7cc871decb78f53',
+      ),
+    );
   });
 
   test('lines, illustrations and gaiji read as Aozora shows them', () async {

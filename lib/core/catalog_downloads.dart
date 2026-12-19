@@ -10,10 +10,6 @@ import 'package:shosai_core/shosai_core.dart';
 import 'catalog.dart';
 import 'library_folders.dart';
 
-/// Aozora Bunko's XHTML page, packed into an EPUB on the device (RFD 23).
-/// A change to the bytes the conversion writes changes its version.
-const _aozoraXhtml = 'aozora-xhtml-v1';
-
 /// What the merged snapshot leaves for the download path to infer by
 /// source: the conversion [edition] needs, if any, and the other addresses
 /// that serve its bytes. The Shōsai catalog profile states both on the
@@ -23,7 +19,7 @@ const _aozoraXhtml = 'aozora-xhtml-v1';
   CatalogEdition edition,
 ) {
   if (edition.sourceId == 'aozora' && edition.format == 'xhtml') {
-    return (conversion: _aozoraXhtml, otherAddresses: const []);
+    return (conversion: aozoraXhtmlConversion, otherAddresses: const []);
   }
   // Gutenberg's website rewrites these links; its static mirrors do not.
   // Keep the exact EPUB variant using the source's documented mapping:
@@ -87,7 +83,7 @@ final class CatalogDownloads {
         .where((e) => e.catalogId == catalogId && e.editionId == editionId)
         .firstOrNull;
     final rules = edition == null ? null : _mergedSnapshotRules(edition);
-    final aozora = rules?.conversion == _aozoraXhtml;
+    final aozora = rules?.conversion == aozoraXhtmlConversion;
     final format = aozora
         ? BookFormat.epub
         : rules?.conversion == null

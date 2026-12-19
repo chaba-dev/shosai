@@ -8,6 +8,7 @@ export 'src/catalog/aozora_epub.dart'
     show
         aozoraEpub,
         aozoraImages,
+        aozoraXhtmlConversion,
         maxAozoraImageBytes,
         maxAozoraImages,
         maxAozoraPageBytes;
