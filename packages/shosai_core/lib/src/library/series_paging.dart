@@ -513,6 +513,39 @@ extension SeriesCorrections on LibraryEditions {
     });
   }
 
+  /// [files], from [seriesFiles] or [resolveUnread], each named by its
+  /// content where that is now known, in their order, so files named before
+  /// and after their digest was read compare; null for a file no longer
+  /// listed as it was.
+  Future<List<String?>> contentKeys(List<String> files) => _store.read((db) {
+    final keys = <String?>[];
+    for (final key in files) {
+      if (!_isCurrentFile(db, key)) {
+        keys.add(null);
+        continue;
+      }
+      if (!key.startsWith('source:')) {
+        keys.add(key);
+        continue;
+      }
+      final [location, locator, size, revision] =
+          jsonDecode(key.substring('source:'.length)) as List;
+      final hash =
+          db
+                  .select(
+                    '''SELECT content_hash FROM library_source_files
+            WHERE location_id = ? AND locator_key = ? AND size IS ?
+              AND revision IS ? AND content_hash IS NOT NULL''',
+                    [location, locator, size, revision],
+                  )
+                  .firstOrNull
+                  ?.columnAt(0)
+              as String?;
+      keys.add(hash == null ? key : contentEditionKey(hash));
+    }
+    return keys;
+  });
+
   /// The digests now read for [files], which [seriesFiles] or
   /// [seriesFilesOf] reported unread; those still unread stay so. A file
   /// whose connection was listed again since it was shown may be other bytes
@@ -835,6 +868,61 @@ extension SeriesCorrections on LibraryEditions {
         );
         db.execute('UPDATE edition_page_state SET generation = generation + 1');
       });
+
+  /// Every book of [seriesId] with those of its files that are in the
+  /// series, named as [seriesFiles] names them, in the series' order and
+  /// whatever a shelf's filter shows: what [splitSeries] assigns, read in
+  /// one transaction. An edition's other formats may be in no series and
+  /// are left out. [sourceLocations] are as [splitSeries] takes them.
+  Future<Map<String, SeriesFiles>> seriesSplitFiles(
+    String seriesId, {
+    List<String> sourceLocations = const [],
+  }) {
+    final locations = sourceLocations.toSet().toList()..sort();
+    return _store.transaction((db) {
+      _reconcilePages(db, null, locations);
+      _reconcileSeries(db);
+      final series = _canonicalSeries(db, seriesId);
+      final books = [
+        for (final row in db.select(
+          '''SELECT edition_id FROM series_chapters WHERE series_id = ?
+          ORDER BY unit_rank, missing_position, position_key, title,
+            content_key, edition_id''',
+          [series],
+        ))
+          row.columnAt(0) as String,
+      ];
+      final members = <String>{
+        for (final row in db.select(
+          '''SELECT f.file_key, f.hash_key FROM series_file_members m
+          JOIN series_file_evidence f
+            ON f.edition_id = m.edition_id AND f.file_key = m.file_key
+          WHERE m.series_id = ?''',
+          [series],
+        )) ...[row.columnAt(0) as String, ?row.columnAt(1) as String?],
+      };
+      return {
+        for (final MapEntry(:key, :value) in _filesOf(db, books).entries)
+          key: (
+            keys: [
+              for (final file in value.keys)
+                if (members.contains(file)) file,
+            ],
+            unread: [
+              for (final file in value.unread)
+                if (members.contains(
+                  sourceEditionKey(
+                    (locationId: file.locationId, key: file.key),
+                    file.size,
+                    null,
+                  ),
+                ))
+                  file,
+            ],
+          ),
+      };
+    });
+  }
 
   /// Split [seriesId] into new series (RFD 24): each of [groups] names one,
   /// with the files, from [seriesFiles], the reader assigned to it. Every

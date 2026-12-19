@@ -1931,6 +1931,49 @@ void main() {
       });
     });
 
+    test('names only the files in the series of a book with another '
+        'format', () async {
+      final epub = await book(title: 'Pair', epubSeries: [series('Only', '4')]);
+      final pdf = await book(title: 'Pair', format: 'pdf');
+      final other = await book(
+        title: 'Solo',
+        epubSeries: [series('Only', '5')],
+      );
+      final only = (await seriesNamed('Only'))!;
+      final page = await shelf.page(sources: []);
+      String edition(String title) =>
+          page.editions.singleWhere((e) => e.displayFile.title == title).id;
+      expect(
+        page.editions.singleWhere((e) => e.displayFile.title == 'Pair').files,
+        hasLength(2),
+      );
+      final files = await shelf.seriesSplitFiles(only);
+      // In the series' order, the PDF left out.
+      expect(files.keys, [edition('Pair'), edition('Solo')]);
+      expect(
+        [for (final f in files.values) f.keys],
+        [
+          [keyOf(epub)],
+          [keyOf(other)],
+        ],
+      );
+      expect(files.values.expand((f) => f.unread), isEmpty);
+      // The PDF would refuse the split; the series' own files make it.
+      await expectLater(
+        shelf.splitSeries(only, [
+          (name: 'A', files: [keyOf(epub), keyOf(pdf)]),
+          (name: 'B', files: [keyOf(other)]),
+        ]),
+        throwsCoreError(CoreErrorKind.conflict),
+      );
+      final [a, b] = await shelf.splitSeries(only, [
+        (name: 'A', files: files[edition('Pair')]!.keys),
+        (name: 'B', files: files[edition('Solo')]!.keys),
+      ]);
+      expect(await positions(a), {'Pair': '4'});
+      expect(await positions(b), {'Solo': '5'});
+    });
+
     test('carries the positions shown, and keeps other series and '
         'removals', () async {
       final house = await book(

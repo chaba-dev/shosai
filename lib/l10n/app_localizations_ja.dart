@@ -408,6 +408,31 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get librarySeriesSplitOff => '分割…';
+
+  @override
+  String get librarySeriesSplitTitle => '2つのシリーズに分ける';
+
+  @override
+  String get librarySeriesSplitHint => 'ファイルは変更されません。分割はあとで元に戻せます。';
+
+  @override
+  String librarySeriesSplitChosen(int count) {
+    return '選んだ$count冊';
+  }
+
+  @override
+  String librarySeriesSplitRest(int count) {
+    return '残りの$count冊';
+  }
+
+  @override
+  String get librarySeriesSplitAction => '分ける';
+
+  @override
+  String get librarySeriesSplitUndo => '分割を元に戻す';
+
+  @override
   String get libraryTitle => 'ライブラリ';
 
   @override
