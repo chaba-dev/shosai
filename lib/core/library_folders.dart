@@ -728,10 +728,11 @@ final class LibraryFolders {
     String source,
     CancellationToken? cancellation,
   ) async {
+    final folder = bookFolderName(source);
     for (var attempt = 0; attempt < 8; attempt++) {
       final entries = await _saveEntries(location, parent, cancellation);
       for (var number = 1; number <= _maxSaveEntries + 1; number++) {
-        final name = number == 1 ? source : '$source ($number)';
+        final name = number == 1 ? folder : '$folder ($number)';
         final matches = entries
             .where((e) => bookNameKey(e.name) == bookNameKey(name))
             .toList();

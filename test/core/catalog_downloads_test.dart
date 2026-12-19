@@ -591,15 +591,15 @@ void main() {
     },
   );
 
-  test('a source the application has never heard of saves under its catalog name, with no other source\'s mirror', () async {
+  test('a source the application has never heard of saves under its catalog name made portable, with no other source\'s mirror', () async {
     final db = sqlite3.open('${root.path}/catalog/catalog.sqlite3');
     try {
       db.execute(
-        "INSERT INTO sources VALUES ('wikisource', 'Wikisource', "
-        "'https://wikisource.org', NULL, NULL)",
+        "INSERT INTO sources VALUES ('poetry', 'Poetry / 詩歌', "
+        "'https://poetry.example', NULL, NULL)",
       );
       db.execute(
-        "UPDATE editions SET source_id = 'wikisource' "
+        "UPDATE editions SET source_id = 'poetry' "
         "WHERE source_edition_id = '0:0'",
       );
     } finally {
@@ -610,14 +610,14 @@ void main() {
     primaryCode = 503;
     final target = await connect();
     await expectLater(
-      add(sourceId: 'wikisource', location: 'folder'),
+      add(sourceId: 'poetry', location: 'folder'),
       throwsA(isA<LocationException>()),
     );
     expect(requests, hasLength(1));
     primaryCode = null;
-    await add(sourceId: 'wikisource', location: 'folder');
+    await add(sourceId: 'poetry', location: 'folder');
     expect(
-      File('${target.path}/Wikisource/Pride and Prejudice - Jane Austen.epub')
+      File('${target.path}/Poetry 詩歌/Pride and Prejudice - Jane Austen.epub')
           .readAsBytesSync(),
       bytes,
     );
