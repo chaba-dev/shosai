@@ -25,7 +25,8 @@ export 'catalog_database.dart'
         CatalogAuthor,
         catalogMoreByAuthorLimit,
         catalogAdultAudience,
-        CatalogFilters;
+        CatalogFilters,
+        CatalogIdentity;
 
 enum CatalogRefresh { notDue, unchanged, installed }
 
@@ -289,6 +290,20 @@ final class CatalogClient {
     final database = _database;
     return runCancellable(
       () => catalogFilters(database),
+      cancellation: cancellation,
+    );
+  }
+
+  /// The catalog work each of [books] is, in order, or null when the
+  /// installed catalog lists none (RFD 25): see [catalogWorks].
+  Future<List<String?>> works(
+    List<CatalogIdentity> books, {
+    CancellationToken? cancellation,
+  }) {
+    _checkOpen();
+    final database = _database;
+    return runCancellable(
+      () => catalogWorks(database, books),
       cancellation: cancellation,
     );
   }

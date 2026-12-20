@@ -1291,6 +1291,21 @@ UPDATE series_file_corrections SET suppressed_comicinfo = suppressed
   WHERE removed = 1 AND suppressed_comicinfo IS NULL;
 UPDATE series_generation SET value = -1;
 '''),
+  Migration(42, 'catalog acquisitions', '''
+-- The catalog edition a book's bytes were downloaded from (RFD 25): the
+-- verified acquisition identity. Keyed by content like the reading state, so
+-- it survives removing and adding the book again, and the replaceable
+-- catalog database never holds it. book_id is the catalog's work when the
+-- book was added; a later snapshot may file the edition under another work.
+CREATE TABLE catalog_acquisitions (
+    content_hash      TEXT PRIMARY KEY NOT NULL
+                      CHECK (length(content_hash) = 64 AND content_hash NOT GLOB '*[^0-9a-f]*'),
+    source_id         TEXT NOT NULL CHECK (length(source_id) BETWEEN 1 AND 64),
+    source_edition_id TEXT NOT NULL CHECK (length(source_edition_id) BETWEEN 1 AND 1024),
+    book_id           TEXT NOT NULL CHECK (length(book_id) BETWEEN 1 AND 1024),
+    acquired_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT, WITHOUT ROWID;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

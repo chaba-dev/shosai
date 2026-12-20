@@ -127,6 +127,11 @@ final class CatalogDownloads {
         title: details.book.title,
         author: details.book.authors.firstOrNull,
         format: format,
+        acquisition: (
+          sourceId: sourceId,
+          editionId: editionId,
+          bookId: details.book.id,
+        ),
         cancellation: cancellation,
       );
     } finally {

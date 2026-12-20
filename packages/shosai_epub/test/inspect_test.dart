@@ -106,6 +106,51 @@ void main() {
     },
   );
 
+  test('only the package\'s own Dublin Core identifiers name it', () async {
+    final bytes = _epub(
+      metadata:
+          '<dc:identifier id="id"> http://www.gutenberg.org/1342 </dc:identifier>'
+          '<dc:identifier>urn:uuid:own</dc:identifier><dc:identifier> </dc:identifier>'
+          '<ext:related-work xmlns:ext="urn:example:ext">'
+          '<dc:identifier>http://www.gutenberg.org/84</dc:identifier>'
+          '</ext:related-work>'
+          '<ext:identifier xmlns:ext="urn:example:ext">urn:uuid:foreign</ext:identifier>'
+          '<identifier>urn:uuid:no-namespace</identifier>',
+    );
+    final preview = await inspectEpubRanges(
+      (start, end) async => Uint8List.sublistView(bytes, start, end),
+      bytes.length,
+    );
+    for (final result in [inspectEpubBytes(bytes), preview]) {
+      expect(result.identifiers, [
+        'http://www.gutenberg.org/1342',
+        'urn:uuid:own',
+      ]);
+    }
+    // OEBPS 1 packages keep their Dublin Core fields in dc-metadata.
+    final oebps = _epub(
+      packageXml:
+          '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
+          '<metadata><dc-metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+          '<dc:identifier>http://www.gutenberg.org/11</dc:identifier>'
+          '</dc-metadata></metadata>'
+          '<manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+          '<spine><itemref idref="ch1"/></spine></package>',
+    );
+    expect(inspectEpubBytes(oebps).identifiers, [
+      'http://www.gutenberg.org/11',
+    ]);
+    // A wrapper of that name in another namespace is not the package's.
+    final foreign = _epub(
+      metadata:
+          '<dc:identifier>urn:uuid:own</dc:identifier>'
+          '<ext:dc-metadata xmlns:ext="urn:example:ext">'
+          '<dc:identifier>http://www.gutenberg.org/1342</dc:identifier>'
+          '</ext:dc-metadata>',
+    );
+    expect(inspectEpubBytes(foreign).identifiers, ['urn:uuid:own']);
+  });
+
   test('opens and inspects a book with image and XHTML entries over 8 MiB', () {
     final bytes = largeEntriesEpub(compressImage: true);
     final entries = ZipDecoder().decodeBytes(bytes);

@@ -403,8 +403,9 @@ final class LibraryLocations {
     BookMetadata metadata,
     String id,
     int generation,
-    List<LocationEntry> entries,
-  ) => _store.transaction((db) {
+    List<LocationEntry> entries, {
+    CatalogAcquisition? acquisition,
+  }) => _store.transaction((db) {
     if (entries.isEmpty) {
       throw const CoreException.invalidRequest('A published file is required.');
     }
@@ -421,6 +422,13 @@ final class LibraryLocations {
         key: entry.key,
       ), generation);
       _admit(db, id, generation, entry, fingerprint.hash, false);
+    }
+    if (acquisition != null) {
+      LibraryRecords.recordCatalogAcquisitionInTransaction(
+        db,
+        fingerprint.hash,
+        acquisition,
+      );
     }
     return (book: result.book, existing: result.duplicate);
   });
