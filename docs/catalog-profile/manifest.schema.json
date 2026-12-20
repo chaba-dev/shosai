@@ -63,8 +63,8 @@
     "relative": {
       "description": "A path under the manifest's directory, by the snapshot's file rule: segments of letters, digits, '_', '-' and '.', none starting with '.'.",
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$"
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*(?![\\s\\S])"
     },
-    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"}
   }
 }

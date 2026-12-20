@@ -335,6 +335,61 @@ class InvalidDocumentsTest(unittest.TestCase):
             with self.subTest(tag):
                 self.assertEqual(list(schema.iter_errors(document)), [])
 
+    def test_every_pattern_is_valid_in_unicode_mode(self):
+        """JSON Schema 2020-12 §6.4 recommends ECMA-262 regexes with the `u`
+        flag, which refuses an escape of a character that is not syntax,
+        such as `\\-` outside a class."""
+        syntax = set("^$\\.*+?()[]{}|/")
+        escapes = set("dDsSwWbBfnrtv0123456789cuxkpP")
+
+        def patterns(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if key == "pattern" and isinstance(item, str):
+                        yield item
+                    else:
+                        yield from patterns(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from patterns(item)
+
+        for path in sorted((REPOSITORY / "docs" / "catalog-profile").glob("*.schema.json")):
+            for pattern in patterns(json.loads(path.read_text("utf-8"))):
+                in_class, index = False, 0
+                while index < len(pattern):
+                    char = pattern[index]
+                    if char == "\\":
+                        escaped = pattern[index + 1]
+                        allowed = syntax | escapes | ({"-"} if in_class else set())
+                        with self.subTest(path.name, pattern=pattern[:40]):
+                            self.assertIn(escaped, allowed)
+                        index += 2
+                        continue
+                    if char == "[":
+                        in_class = True
+                    elif char == "]":
+                        in_class = False
+                    index += 1
+
+    def test_a_trailing_line_feed_is_not_part_of_a_value(self):
+        base = json.loads(
+            (SNAPSHOTS / "gutenberg" / "revisions" / "1" / "publications" / "0.json")
+            .read_text("utf-8")
+        )
+        schema = validator.VALIDATORS["publications"]
+
+        def language(p):
+            p["metadata"]["language"] = "en\n"
+
+        def identifier(p):
+            p["metadata"]["identifier"] = "urn:example:a\n"
+
+        for change in (language, identifier):
+            document = json.loads(json.dumps(base))
+            change(document["publications"][0])
+            with self.subTest(change.__name__):
+                self.assertNotEqual(list(schema.iter_errors(document)), [])
+
     def test_an_image_over_the_file_limit_fails(self):
         document = json.loads(
             (SNAPSHOTS / "standardebooks" / "revisions" / "1" / "manifest.json").read_text("utf-8")

@@ -186,7 +186,7 @@
         "https://shosai.dev/ns/catalog/1#released": {
           "type": "string",
           "format": "date",
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(?![\\s\\S])"
         },
         "https://shosai.dev/ns/catalog/1#releasedBy": {
           "$ref": "#/$defs/id"
@@ -260,11 +260,11 @@
             },
             "https://shosai.dev/ns/catalog/1#sha256": {
               "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
             },
             "https://shosai.dev/ns/catalog/1#conversion": {
               "type": "string",
-              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"
             },
             "https://shosai.dev/ns/catalog/1#alternate": {
               "type": "array",
@@ -413,7 +413,7 @@
       "description": "A URI that names one work, edition or author and stays the same from one revision to the next. A catalog key that is not a URI, such as `gutenberg:A lady`, is written with the rest after its prefix percent-encoded as UTF-8 wherever RFC 3986 does not allow the character in a path, so that percent-decoding gives the key back.",
       "type": "string",
       "format": "uri",
-      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$"
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+(?![\\s\\S])"
     },
     "id": {
       "type": "string",
@@ -432,12 +432,12 @@
     },
     "url": {
       "type": "string",
-      "pattern": "^https?://\\S+$"
+      "pattern": "^https?://\\S+(?![\\s\\S])"
     },
     "address": {
       "description": "An absolute URL, or a path relative to the file that names it.",
       "type": "string",
-      "pattern": "^\\S+$"
+      "pattern": "^\\S+(?![\\s\\S])"
     },
     "language": {
       "description": "One BCP 47 tag, or a list of them for a text in several languages; never several tags joined in one string.",
@@ -458,7 +458,7 @@
     "languageTag": {
       "description": "A well-formed BCP 47 tag by RFC 5646's grammar, including private-use and grandfathered tags.",
       "type": "string",
-      "pattern": "^(?:(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4}|[A-Za-z]{5,8})(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*(?:-[0-9A-WY-Za-wy-z](?:-[A-Za-z0-9]{2,8})+)*(?:-[xX](?:-[A-Za-z0-9]{1,8})+)?|[xX](?:-[A-Za-z0-9]{1,8})+|[eE][nN]\\-[gG][bB]\\-[oO][eE][dD]|[iI]\\-[aA][mM][iI]|[iI]\\-[bB][nN][nN]|[iI]\\-[dD][eE][fF][aA][uU][lL][tT]|[iI]\\-[eE][nN][oO][cC][hH][iI][aA][nN]|[iI]\\-[hH][aA][kK]|[iI]\\-[kK][lL][iI][nN][gG][oO][nN]|[iI]\\-[lL][uU][xX]|[iI]\\-[mM][iI][nN][gG][oO]|[iI]\\-[nN][aA][vV][aA][jJ][oO]|[iI]\\-[pP][wW][nN]|[iI]\\-[tT][aA][oO]|[iI]\\-[tT][aA][yY]|[iI]\\-[tT][sS][uU]|[sS][gG][nN]\\-[bB][eE]\\-[fF][rR]|[sS][gG][nN]\\-[bB][eE]\\-[nN][lL]|[sS][gG][nN]\\-[cC][hH]\\-[dD][eE]|[aA][rR][tT]\\-[lL][oO][jJ][bB][aA][nN]|[cC][eE][lL]\\-[gG][aA][uU][lL][iI][sS][hH]|[nN][oO]\\-[bB][oO][kK]|[nN][oO]\\-[nN][yY][nN]|[zZ][hH]\\-[gG][uU][oO][yY][uU]|[zZ][hH]\\-[hH][aA][kK][kK][aA]|[zZ][hH]\\-[mM][iI][nN]|[zZ][hH]\\-[mM][iI][nN]\\-[nN][aA][nN]|[zZ][hH]\\-[xX][iI][aA][nN][gG])$"
+      "pattern": "^(?:(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4}|[A-Za-z]{5,8})(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*(?:-[0-9A-WY-Za-wy-z](?:-[A-Za-z0-9]{2,8})+)*(?:-[xX](?:-[A-Za-z0-9]{1,8})+)?|[xX](?:-[A-Za-z0-9]{1,8})+|[eE][nN]-[gG][bB]-[oO][eE][dD]|[iI]-[aA][mM][iI]|[iI]-[bB][nN][nN]|[iI]-[dD][eE][fF][aA][uU][lL][tT]|[iI]-[eE][nN][oO][cC][hH][iI][aA][nN]|[iI]-[hH][aA][kK]|[iI]-[kK][lL][iI][nN][gG][oO][nN]|[iI]-[lL][uU][xX]|[iI]-[mM][iI][nN][gG][oO]|[iI]-[nN][aA][vV][aA][jJ][oO]|[iI]-[pP][wW][nN]|[iI]-[tT][aA][oO]|[iI]-[tT][aA][yY]|[iI]-[tT][sS][uU]|[sS][gG][nN]-[bB][eE]-[fF][rR]|[sS][gG][nN]-[bB][eE]-[nN][lL]|[sS][gG][nN]-[cC][hH]-[dD][eE]|[aA][rR][tT]-[lL][oO][jJ][bB][aA][nN]|[cC][eE][lL]-[gG][aA][uU][lL][iI][sS][hH]|[nN][oO]-[bB][oO][kK]|[nN][oO]-[nN][yY][nN]|[zZ][hH]-[gG][uU][oO][yY][uU]|[zZ][hH]-[hH][aA][kK][kK][aA]|[zZ][hH]-[mM][iI][nN]|[zZ][hH]-[mM][iI][nN]-[nN][aA][nN]|[zZ][hH]-[xX][iI][aA][nN][gG])(?![\\s\\S])"
     }
   }
 }
