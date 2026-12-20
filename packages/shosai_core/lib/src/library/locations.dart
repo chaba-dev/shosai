@@ -205,11 +205,13 @@ final class LibraryLocations {
   /// Whether the file listed at [key] is New before any digest of it is
   /// known, so only reading it tells whether it holds bytes just opened.
   Future<bool> newUnread(String id, String key) => _store.read(
-    (db) => db.select(
-      '''SELECT 1 FROM library_source_files
+    (db) => db
+        .select(
+          '''SELECT 1 FROM library_source_files
          WHERE location_id = ? AND locator_key = ? AND is_new = 1''',
-      [id, key],
-    ).isNotEmpty,
+          [id, key],
+        )
+        .isNotEmpty,
   );
 
   /// The bytes [contentHash] names are New no longer, under any name the
