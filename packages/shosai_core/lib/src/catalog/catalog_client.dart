@@ -43,6 +43,7 @@ final class CatalogClient {
     Uri? snapshot,
     DateTime Function()? clock,
     this.onInstalled,
+    this.profile,
   }) : snapshot =
            snapshot ?? Uri.parse('https://resources.shosai.dev/current/'),
        _clock = clock ?? DateTime.now;
@@ -54,6 +55,11 @@ final class CatalogClient {
   final String directory;
   final String userAgent;
   final Uri snapshot;
+
+  /// The address of an indexed catalog in the Shōsai catalog profile (RFD
+  /// 30). When given, [refresh] installs that catalog in place of the
+  /// merged [snapshot].
+  final Uri? profile;
   final DateTime Function() _clock;
   Future<CatalogRefresh>? _refreshing;
   CancellationToken? _refreshCancellation;
@@ -144,9 +150,12 @@ final class CatalogClient {
     final root = snapshot.toString();
     final agent = userAgent;
     final staging = stage.path;
+    final profile = this.profile;
     try {
       final changed = await runCancellable(
-        () => _download(root, agent, database, staging),
+        () => profile == null
+            ? _download(root, agent, database, staging)
+            : _downloadProfile(profile, agent, database, staging),
         cancellation: cancellation,
       );
       cancellation.throwIfCancelled();
@@ -388,6 +397,66 @@ Future<bool> _download(
     // Every listed file is checked before importing. Thumbnails are not
     // listed here; covers load them when shown.
     importCatalog(stage, text, origin);
+    return true;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// Fetches the profile catalog at [address] into [stage] and builds its
+/// database there, or returns false when the installed one is current. The
+/// descriptor and the manifest are each bounded like a file, and the
+/// manifest's sizes are checked against both limits before any file is
+/// fetched.
+Future<bool> _downloadProfile(
+  Uri address,
+  String agent,
+  String database,
+  String stage,
+) async {
+  final client = HttpClient()
+    ..userAgent = agent
+    ..connectionTimeout = const Duration(seconds: 30)
+    ..idleTimeout = const Duration(seconds: 30);
+  try {
+    final descriptorFile = File('$stage/descriptor.json');
+    await _fetch(client, address, descriptorFile, maxCatalogDocumentBytes);
+    final descriptor = readCatalogDocument(
+      await descriptorFile.readAsBytes(),
+      address,
+    );
+    if (descriptor is! CatalogDescriptor ||
+        !const {'https', 'http'}.contains(descriptor.manifest.scheme)) {
+      throw const FormatException('Not a Shōsai catalog profile descriptor');
+    }
+    final manifestFile = File('$stage/files/manifest.json');
+    await manifestFile.parent.create(recursive: true);
+    await _fetch(
+      client,
+      descriptor.manifest,
+      manifestFile,
+      maxCatalogDocumentBytes,
+    );
+    final text = await manifestFile.readAsString();
+    final manifest = CatalogProfileManifest.parse(text);
+    if (catalogProfileMatches(database, manifest)) return false;
+    for (final entry in manifest.files) {
+      final file = File('$stage/files/${entry.href}');
+      await file.parent.create(recursive: true);
+      await _fetch(
+        client,
+        descriptor.manifest.resolve(entry.href),
+        file,
+        entry.sizeBytes,
+      );
+    }
+    importCatalogProfile(
+      stage,
+      text,
+      descriptor.manifest,
+      title: descriptor.title,
+      address: address,
+    );
     return true;
   } finally {
     client.close(force: true);

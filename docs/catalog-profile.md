@@ -17,6 +17,16 @@ To check a snapshot before publishing it:
 Pass `--other` for every catalog an `alsoIn` pointer names. The script
 prints one line for each problem and exits 1 when there is one.
 
+To export a catalog database to the profile, import it back and compare
+every row, from `packages/shosai_core`:
+
+```sh
+../../.agents/dev dart run tool/catalog_profile_round_trip.dart catalog.sqlite3 work-directory
+```
+
+Author keys that are not URIs come back as their encoded identifiers, which
+the comparison decodes.
+
 ## Four documents make a catalog
 
 ```text

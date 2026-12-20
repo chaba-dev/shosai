@@ -235,99 +235,109 @@ void importCatalog(String stage, String manifestText, Uri root) {
         stmt.close();
       }
     }
-    db.execute('CREATE INDEX catalog_editions_book ON editions(book_id)');
-    db.execute(
-      'CREATE INDEX catalog_book_authors_author ON book_authors(author_id)',
-    );
-    final counts = {
-      for (final row in db.select(
-        'SELECT source_id, COUNT(*) AS n FROM editions GROUP BY source_id',
-      ))
-        row['source_id'] as String: row['n'] as int,
-    };
-    if (counts.isEmpty ||
-        counts.length != manifest.sourceCounts.length ||
-        !counts.entries.every((e) => manifest.sourceCounts[e.key] == e.value) ||
-        db.select('PRAGMA foreign_key_check').isNotEmpty ||
-        // Only a genre can be primary, and a work has at most one form.
-        db.select(
-          '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
-          WHERE bg.is_primary=1 AND g.kind<>'genre' LIMIT 1''',
-        ).isNotEmpty ||
-        db.select(
-          '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
-          WHERE g.kind='form' GROUP BY bg.book_id HAVING COUNT(*)>1
-          LIMIT 1''',
-        ).isNotEmpty ||
-        db.select(
-          '''SELECT 1 FROM books b WHERE NOT EXISTS
-          (SELECT 1 FROM editions e WHERE e.book_id=b.id) LIMIT 1''',
-        ).isNotEmpty) {
-      throw const FormatException('Incomplete catalog relationships');
-    }
-    db.execute('''CREATE VIRTUAL TABLE catalog_search USING fts5(
-      title, authors, tokenize='trigram case_sensitive 1')''');
-    final insert = db.prepare(
-      'INSERT INTO catalog_search(rowid, title, authors) VALUES (?, ?, ?)',
-    );
-    // Contributors credited only in an edition's label, such as the
-    // translator of one of several translations, are searchable with the
-    // work; they stay off its byline and its Authors.
-    final credited = <String, Set<String>>{};
-    for (final row in db.select(
-      "SELECT book_id, variant_label FROM editions "
-      "WHERE instr(variant_label, ' · ') > 0",
-    )) {
-      final parts = (row['variant_label'] as String).split(' · ');
-      // The last part names the format, such as “EPUB3 with images”.
-      for (final part in parts.take(parts.length - 1)) {
-        final names = _credit.firstMatch(part)?.namedGroup('names');
-        if (names != null) {
-          (credited[row['book_id'] as String] ??= {}).add(names);
-        }
-      }
-    }
-    try {
-      // Editions titled apart from their work, such as an older spelling
-      // (トロツコ for トロッコ) or a translation, find it too.
-      for (final row in db.select('''SELECT b.rowid, b.id, b.title,
-        (SELECT group_concat(title, char(10)) FROM
-          (SELECT DISTINCT e.title FROM editions e
-           WHERE e.book_id=b.id AND e.title<>b.title)) AS editions,
-        (SELECT group_concat(name, char(10)) FROM
-          (SELECT a.name FROM book_authors ba JOIN authors a ON a.id=ba.author_id
-           WHERE ba.book_id=b.id
-           UNION ALL
-           SELECT d.display_name FROM book_authors ba
-           JOIN author_details d ON d.author_id=ba.author_id
-           WHERE ba.book_id=b.id)) AS authors FROM books b''')) {
-        insert.execute([
-          row['rowid'],
-          caseFold(
-            [row['title'] as String, ?row['editions'] as String?].join('\n'),
-          ),
-          caseFold(
-            [?row['authors'] as String?, ...?credited[row['id']]].join('\n'),
-          ),
-        ]);
-      }
-    } finally {
-      insert.close();
-    }
-    db.execute(
-      "INSERT INTO catalog_search(catalog_search) VALUES ('optimize')",
-    );
-    db.execute(
-      "INSERT INTO catalog_search(catalog_search) VALUES ('integrity-check')",
-    );
-    db.execute('CREATE TABLE catalog_metadata(manifest TEXT NOT NULL) STRICT');
-    db.execute('INSERT INTO catalog_metadata VALUES (?)', [manifestText]);
-    db.execute('COMMIT');
-    if (db.select('PRAGMA integrity_check').single.values.single != 'ok') {
-      throw const FormatException('Invalid catalog database');
-    }
+    finishCatalogImport(db, manifestText, manifest.sourceCounts);
   } finally {
     db.close();
+  }
+}
+
+/// Indexes and checks the rows inserted into [db] inside its open
+/// transaction, records [manifestText] and commits. Editions are counted
+/// against [sourceCounts] when the snapshot gives them.
+void finishCatalogImport(
+  Database db,
+  String manifestText,
+  Map<String, int>? sourceCounts,
+) {
+  db.execute('CREATE INDEX catalog_editions_book ON editions(book_id)');
+  db.execute(
+    'CREATE INDEX catalog_book_authors_author ON book_authors(author_id)',
+  );
+  final counts = {
+    for (final row in db.select(
+      'SELECT source_id, COUNT(*) AS n FROM editions GROUP BY source_id',
+    ))
+      row['source_id'] as String: row['n'] as int,
+  };
+  if (counts.isEmpty ||
+      (sourceCounts != null &&
+          (counts.length != sourceCounts.length ||
+              !counts.entries.every((e) => sourceCounts[e.key] == e.value))) ||
+      db.select('PRAGMA foreign_key_check').isNotEmpty ||
+      // Only a genre can be primary, and a work has at most one form.
+      db.select(
+        '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+        WHERE bg.is_primary=1 AND g.kind<>'genre' LIMIT 1''',
+      ).isNotEmpty ||
+      db.select(
+        '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+        WHERE g.kind='form' GROUP BY bg.book_id HAVING COUNT(*)>1
+        LIMIT 1''',
+      ).isNotEmpty ||
+      db.select(
+        '''SELECT 1 FROM books b WHERE NOT EXISTS
+        (SELECT 1 FROM editions e WHERE e.book_id=b.id) LIMIT 1''',
+      ).isNotEmpty) {
+    throw const FormatException('Incomplete catalog relationships');
+  }
+  db.execute('''CREATE VIRTUAL TABLE catalog_search USING fts5(
+    title, authors, tokenize='trigram case_sensitive 1')''');
+  final insert = db.prepare(
+    'INSERT INTO catalog_search(rowid, title, authors) VALUES (?, ?, ?)',
+  );
+  // Contributors credited only in an edition's label, such as the
+  // translator of one of several translations, are searchable with the
+  // work; they stay off its byline and its Authors.
+  final credited = <String, Set<String>>{};
+  for (final row in db.select(
+    "SELECT book_id, variant_label FROM editions "
+    "WHERE instr(variant_label, ' · ') > 0",
+  )) {
+    final parts = (row['variant_label'] as String).split(' · ');
+    // The last part names the format, such as “EPUB3 with images”.
+    for (final part in parts.take(parts.length - 1)) {
+      final names = _credit.firstMatch(part)?.namedGroup('names');
+      if (names != null) {
+        (credited[row['book_id'] as String] ??= {}).add(names);
+      }
+    }
+  }
+  try {
+    // Editions titled apart from their work, such as an older spelling
+    // (トロツコ for トロッコ) or a translation, find it too.
+    for (final row in db.select('''SELECT b.rowid, b.id, b.title,
+      (SELECT group_concat(title, char(10)) FROM
+        (SELECT DISTINCT e.title FROM editions e
+         WHERE e.book_id=b.id AND e.title<>b.title)) AS editions,
+      (SELECT group_concat(name, char(10)) FROM
+        (SELECT a.name FROM book_authors ba JOIN authors a ON a.id=ba.author_id
+         WHERE ba.book_id=b.id
+         UNION ALL
+         SELECT d.display_name FROM book_authors ba
+         JOIN author_details d ON d.author_id=ba.author_id
+         WHERE ba.book_id=b.id)) AS authors FROM books b''')) {
+      insert.execute([
+        row['rowid'],
+        caseFold(
+          [row['title'] as String, ?row['editions'] as String?].join('\n'),
+        ),
+        caseFold(
+          [?row['authors'] as String?, ...?credited[row['id']]].join('\n'),
+        ),
+      ]);
+    }
+  } finally {
+    insert.close();
+  }
+  db.execute("INSERT INTO catalog_search(catalog_search) VALUES ('optimize')");
+  db.execute(
+    "INSERT INTO catalog_search(catalog_search) VALUES ('integrity-check')",
+  );
+  db.execute('CREATE TABLE catalog_metadata(manifest TEXT NOT NULL) STRICT');
+  db.execute('INSERT INTO catalog_metadata VALUES (?)', [manifestText]);
+  db.execute('COMMIT');
+  if (db.select('PRAGMA integrity_check').single.values.single != 'ok') {
+    throw const FormatException('Invalid catalog database');
   }
 }
 
