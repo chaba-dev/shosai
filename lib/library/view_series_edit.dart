@@ -1304,7 +1304,7 @@ class _SeriesEditSourceRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: ConstrainedBox(
-        // A row a split holds has no button, and keeps the same height.
+        // Every row keeps the height of its button.
         constraints: BoxConstraints(minHeight: shosaiShadButtonHeight(context)),
         child: Row(
           spacing: 8,
@@ -1334,26 +1334,26 @@ class _SeriesEditSourceRow extends StatelessWidget {
                 ),
               ),
             ),
-            // A split holds this source; clearing the split is what changes it.
-            if (!assertion.kept)
-              ShadButton.ghost(
-                key: ValueKey(
-                  'series-edit-${rejected ? 'restore' : 'reject'}-'
-                  '${assertion.source.name}-${assertion.fileKey}',
-                ),
-                height: shosaiShadButtonHeight(context),
-                // Its text ends where the series' position does.
-                padding: EdgeInsets.zero,
-                onPressed: switch (onToggle) {
-                  final toggle? => () => toggle(assertion),
-                  null => null,
-                },
-                child: Text(
-                  rejected
-                      ? l10n.librarySeriesEditRestore
-                      : l10n.librarySeriesEditReject,
-                ),
+            // A source a split holds can be rejected too: the split keeps the
+            // position it shows, and the rejection counts once it is cleared.
+            ShadButton.ghost(
+              key: ValueKey(
+                'series-edit-${rejected ? 'restore' : 'reject'}-'
+                '${assertion.source.name}-${assertion.fileKey}',
               ),
+              height: shosaiShadButtonHeight(context),
+              // Its text ends where the series' position does.
+              padding: EdgeInsets.zero,
+              onPressed: switch (onToggle) {
+                final toggle? => () => toggle(assertion),
+                null => null,
+              },
+              child: Text(
+                rejected
+                    ? l10n.librarySeriesEditRestore
+                    : l10n.librarySeriesEditReject,
+              ),
+            ),
           ],
         ),
       ),
