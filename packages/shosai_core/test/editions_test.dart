@@ -121,6 +121,45 @@ void main() {
       BookFormat.epub,
       BookFormat.pdf,
     });
+    // Each connection remembers what Hide 18+ leaves out; a correction
+    // written through another connection still reaches this shelf, as does
+    // a book added through it.
+    final second = await Store.open('${t.directory.path}/library.sqlite3');
+    addTearDown(second.close);
+    await Library(
+      second,
+      managedDirectory: t.managedDirectory,
+      genreAliases: corrected.genreAliases,
+    ).setGenreCorrection(other.contentHash, 'audience', null);
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 2);
+    await LibraryEditions(second).page(sources: [], hideAdult: true);
+    await second.transaction(
+      (db) => db.execute(
+        '''UPDATE books SET publication_metadata = ? WHERE id = ?''',
+        [
+          PublicationMetadata(
+            title: other.title,
+            genres: (taxonomyVersion: 1, aliases: 'h', ids: ['adult']),
+          ).encode(),
+          other.id,
+        ],
+      ),
+    );
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 1);
+    // Corrections written straight to the table, not through the Library,
+    // reach the remembered set too.
+    Future<void> correctDirectly(String sql) => second.transaction(
+      (db) => db.execute(sql, ['hash:${adultPdf.contentHash}']),
+    );
+    await correctDirectly('''UPDATE genre_corrections SET ids = '["adult"]'
+         WHERE kind = 'audience' AND file_key = ?''');
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 0);
+    await correctDirectly(
+      '''DELETE FROM genre_corrections WHERE file_key = ?''',
+    );
+    await correctDirectly('''INSERT INTO genre_corrections (file_key, kind, ids)
+         VALUES (?, 'audience', '[]')''');
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 1);
   });
 
   test('hiding adult books hides a series with an adult chapter', () async {
