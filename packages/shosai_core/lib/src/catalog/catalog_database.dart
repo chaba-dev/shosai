@@ -30,7 +30,9 @@ typedef CatalogCategory = ({String id, String label, int books});
 /// the catalog it is read from, which the book page's actions and the
 /// library's folder use (RFD 30); [sourceId] names who published it. In the
 /// merged snapshot each source is a Shōsai catalog of its own, whose
-/// identity is the source's ID.
+/// identity is the source's ID. [rules] are what a profile catalog states
+/// about the edition and the merged snapshot leaves to be inferred: null
+/// there.
 typedef CatalogEdition = ({
   String catalogId,
   String catalogName,
@@ -48,6 +50,17 @@ typedef CatalogEdition = ({
   String format,
   int? sizeBytes,
   String? coverUrl,
+  CatalogEditionRules? rules,
+});
+
+/// What a profile catalog states about an edition (RFD 30): whether its
+/// link hands over the file rather than selling or lending it, the
+/// conversion it needs before it reads, and other addresses that serve the
+/// same bytes, in the order to try them.
+typedef CatalogEditionRules = ({
+  bool direct,
+  String? conversion,
+  List<Uri> otherAddresses,
 });
 
 /// A work's author as the details page names them: the reading-order name
@@ -967,20 +980,34 @@ CatalogBookDetails? catalogBook(String path, String id, {required bool adult}) {
           "SELECT 1 FROM sqlite_master WHERE type='table' AND name='book_series'",
         )
         .isNotEmpty;
+    // A profile catalog names itself; in the merged snapshot each source
+    // is a catalog.
+    final profile =
+        db
+            .select(
+              "SELECT 1 FROM sqlite_master WHERE type='table' "
+              "AND name='profile_catalog'",
+            )
+            .isEmpty
+        ? null
+        : db.select('SELECT id, title FROM profile_catalog').single;
     return (
       book: _book(db, rows.single),
       editions: List<CatalogEdition>.unmodifiable(
         db
             .select(
               '''SELECT e.*, s.name,
-        s.website, s.catalog_credit, s.support_url FROM editions e
-        JOIN sources s ON s.id=e.source_id WHERE e.book_id=? ORDER BY e.display_order''',
+        s.website, s.catalog_credit, s.support_url${profile == null ? '' : ', p.direct, p.conversion, p.alternates'}
+        FROM editions e JOIN sources s ON s.id=e.source_id${profile == null ? '' : '''
+        JOIN profile_editions p ON p.source_id=e.source_id
+          AND p.source_edition_id=e.source_edition_id'''}
+        WHERE e.book_id=? ORDER BY e.display_order''',
               [id],
             )
             .map(
               (row) => (
-                catalogId: row['source_id'] as String,
-                catalogName: row['name'] as String,
+                catalogId: (profile?['id'] ?? row['source_id']) as String,
+                catalogName: (profile?['title'] ?? row['name']) as String,
                 sourceId: row['source_id'] as String,
                 editionId: row['source_edition_id'] as String,
                 sourceName: row['name'] as String,
@@ -995,6 +1022,18 @@ CatalogBookDetails? catalogBook(String path, String id, {required bool adult}) {
                 format: row['acquisition_format'] as String,
                 sizeBytes: row['size_bytes'] as int?,
                 coverUrl: row['cover_url'] as String?,
+                rules: profile == null
+                    ? null
+                    : (
+                        direct: row['direct'] == 1,
+                        conversion: row['conversion'] as String?,
+                        otherAddresses: List<Uri>.unmodifiable([
+                          for (final url
+                              in jsonDecode(row['alternates'] as String)
+                                  as List)
+                            Uri.parse(url as String),
+                        ]),
+                      ),
               ),
             ),
       ),

@@ -67,6 +67,130 @@ List<Map<String, Object?>> _rows(Directory stage, String sql) {
 }
 
 void main() {
+  test('an edition keeps its rules, and the catalog its own name', () async {
+    final (stage, manifest) = _stage('gutenberg');
+    _import(stage, manifest, 'gutenberg');
+    // The client reads the database a refresh would have renamed in.
+    Directory('${stage.path}/device').createSync();
+    File(
+      '${stage.path}/catalog.sqlite3',
+    ).renameSync('${stage.path}/device/catalog.sqlite3');
+    final device = CatalogClient(
+      '${stage.path}/device',
+      userAgent: 'Shosai-test',
+    );
+    addTearDown(device.close);
+    final editions = (await device.book(
+      'gutenberg:102',
+      adult: true,
+    ))!.editions;
+    final first = editions.first;
+    expect(
+      first.catalogId,
+      catalogProfileId(Uri.parse('https://resources.shosai.dev/gutenberg/')),
+    );
+    expect(first.catalogId.length, lessThanOrEqualTo(64));
+    expect(first.catalogId, isNot(contains('resources.shosai.dev')));
+    expect(first.catalogName, 'gutenberg');
+    expect(first.sourceName, 'Project Gutenberg');
+    expect(first.rules!.direct, isTrue);
+    expect(first.rules!.conversion, isNull);
+    expect(first.rules!.otherAddresses, [
+      Uri.parse(
+        'https://gutenberg.pglaf.org/cache/epub/102/pg102-images-3.epub',
+      ),
+    ]);
+    expect(editions.last.rules!.otherAddresses, isEmpty);
+  });
+
+  test('a catalog titled apart from its source keeps both names', () async {
+    final (stage, _) = _stage('aozora');
+    final manifest = _edit(stage, 'vocabulary.json', (json) {
+      (json['sources'] as List).single['name'] = 'The Press';
+    });
+    importCatalogProfile(
+      stage.path,
+      manifest,
+      Uri.parse('https://example.org/list/revisions/1/manifest.json'),
+      title: 'Reading List',
+      address: Uri.parse('https://example.org/list/?key=secret'),
+    );
+    expect(_rows(stage, 'SELECT id, title FROM profile_catalog'), [
+      {
+        'id': catalogProfileId(
+          Uri.parse('https://example.org/list/?key=secret'),
+        ),
+        'title': 'Reading List',
+      },
+    ]);
+    expect(_rows(stage, 'SELECT name FROM sources'), [
+      {'name': 'The Press'},
+    ]);
+    // Nothing stored carries the address's key.
+    final bytes = File(
+      '${stage.path}/catalog.sqlite3',
+    ).readAsStringSync(encoding: latin1);
+    expect(bytes, isNot(contains('secret')));
+  });
+
+  test('an edition with no source is credited to a short catalog ID', () {
+    final (stage, _) = _stage('aozora');
+    final manifest = _edit(stage, 'publications/0.json', (json) {
+      final link = (json['publications'] as List).single['links'][0] as Map;
+      (link['properties'] as Map).remove(CatalogProfileField.source);
+    });
+    _import(stage, manifest, 'aozora');
+    final rows = _rows(stage, 'SELECT source_id FROM editions');
+    expect(rows.single['source_id'], startsWith('catalog-'));
+    expect((rows.single['source_id'] as String).length, lessThanOrEqualTo(64));
+  });
+
+  test('identifiers that share a tail stay apart under one source', () {
+    final (stage, _) = _stage('aozora');
+    final manifest = _edit(stage, 'publications/0.json', (json) {
+      final publication = (json['publications'] as List).single as Map;
+      final link = publication['links'][0] as Map;
+      final other = jsonDecode(jsonEncode(link)) as Map;
+      link['properties'][CatalogProfileField.identifier] = 'aozora:urn:sample';
+      other['properties'][CatalogProfileField.identifier] = 'urn:sample';
+      (publication['links'] as List).add(other);
+    });
+    _import(stage, manifest, 'aozora');
+    expect(_rows(stage, 'SELECT source_edition_id FROM editions ORDER BY 1'), [
+      {'source_edition_id': 'aozora:urn:sample'},
+      {'source_edition_id': 'urn:sample'},
+    ]);
+  });
+
+  test('a bought EPUB is not direct, and a PDF is a PDF', () {
+    final (stage, _) = _stage('aozora');
+    final manifest = _edit(stage, 'publications/0.json', (json) {
+      final publication = (json['publications'] as List).single as Map;
+      final link = publication['links'][0] as Map;
+      link['type'] = 'application/epub+zip';
+      link['rel'] = 'http://opds-spec.org/acquisition/buy';
+      (link['properties'] as Map).remove(CatalogProfileField.conversion);
+      final pdf = jsonDecode(jsonEncode(link)) as Map
+        ..['rel'] = 'http://opds-spec.org/acquisition/open-access'
+        ..['type'] = 'application/pdf';
+      pdf['properties'][CatalogProfileField.identifier] = 'aozora:pdf';
+      (publication['links'] as List).add(pdf);
+    });
+    _import(stage, manifest, 'aozora');
+    expect(
+      _rows(
+        stage,
+        'SELECT acquisition_format, direct FROM editions '
+        'JOIN profile_editions USING (source_id, source_edition_id) '
+        'ORDER BY display_order',
+      ),
+      [
+        {'acquisition_format': 'epub', 'direct': 0},
+        {'acquisition_format': 'pdf', 'direct': 1},
+      ],
+    );
+  });
+
   test('every field of today\'s catalog comes back from the profile', () {
     final work = Directory.systemTemp.createTempSync('profile-round-trip-');
     addTearDown(() => work.deleteSync(recursive: true));
@@ -100,6 +224,7 @@ void main() {
     late DateTime now;
     late CatalogClient client;
     late List<String> requests;
+    late Map<String, String> redirect;
 
     setUp(() async {
       served = Directory.systemTemp.createTempSync('profile-served-');
@@ -114,8 +239,15 @@ void main() {
       requests = [];
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
+      redirect = {};
       server.listen((request) async {
         requests.add(request.uri.path);
+        if (redirect[request.uri.path] case final location?) {
+          request.response.statusCode = 301;
+          request.response.headers.set(HttpHeaders.locationHeader, location);
+          await request.response.close();
+          return;
+        }
         final path = request.uri.path.endsWith('/')
             ? '${request.uri.path}descriptor.json'
             : request.uri.path;
@@ -179,6 +311,49 @@ void main() {
       );
     });
 
+    test('addresses resolve against where a redirect led', () async {
+      final redirected = CatalogClient(
+        Directory.systemTemp.createTempSync('profile-redirect-').path,
+        userAgent: 'Shosai-test',
+        profile: Uri.parse('http://127.0.0.1:${server.port}/shelf'),
+        clock: () => now,
+      );
+      addTearDown(redirected.close);
+      redirect['/shelf'] = '/shelf/';
+      served.renameSync('${served.path}-shelf');
+      Directory(served.path).createSync();
+      Directory('${served.path}-shelf').renameSync('${served.path}/shelf');
+      expect(await redirected.refresh(), CatalogRefresh.installed);
+      expect(requests, [
+        '/shelf',
+        '/shelf/',
+        '/shelf/revisions/1/manifest.json',
+        '/shelf/revisions/1/vocabulary.json',
+        '/shelf/revisions/1/publications/0.json',
+      ]);
+    });
+
+    test('a moved manifest or a new title installs again', () async {
+      expect(await client.refresh(), CatalogRefresh.installed);
+      Directory(
+        '${served.path}/revisions/1',
+      ).renameSync('${served.path}/revisions/2');
+      final descriptor = File('${served.path}/descriptor.json');
+      descriptor.writeAsStringSync(
+        descriptor
+            .readAsStringSync()
+            .replaceFirst('revisions/1/', 'revisions/2/')
+            .replaceFirst('"Project Gutenberg"', '"Gutenberg"'),
+      );
+      now = now.add(const Duration(days: 1));
+      expect(await client.refresh(), CatalogRefresh.installed);
+      final edition = (await client.book(
+        'gutenberg:102',
+        adult: true,
+      ))!.editions.first;
+      expect(edition.catalogName, 'Gutenberg');
+    });
+
     test('a descriptor of another profile installs nothing', () async {
       File('${served.path}/descriptor.json').writeAsBytesSync(
         File(
@@ -197,7 +372,7 @@ void main() {
     expect(_rows(stage, 'SELECT * FROM editions ORDER BY display_order'), [
       {
         'source_id': 'gutenberg',
-        'source_edition_id': '102:images',
+        'source_edition_id': 'gutenberg:102:images',
         'book_id': 'gutenberg:102',
         'title': 'The Shared Work',
         'variant_label': 'EPUB3 with images',
@@ -213,7 +388,7 @@ void main() {
       },
       {
         'source_id': 'gutenberg',
-        'source_edition_id': '102:noimages',
+        'source_edition_id': 'gutenberg:102:noimages',
         'book_id': 'gutenberg:102',
         'title': 'The Shared Work (plain)',
         'variant_label': 'EPUB2 without images',
@@ -270,7 +445,7 @@ void main() {
         'SELECT acquisition_format, source_edition_id FROM editions',
       ),
       [
-        {'acquisition_format': 'xhtml', 'source_edition_id': '043014'},
+        {'acquisition_format': 'xhtml', 'source_edition_id': 'aozora:043014'},
       ],
     );
     final (standard, text) = _stage('standardebooks');
@@ -291,12 +466,19 @@ void main() {
       link['https://example.com/unknown'] = true;
     });
     _import(stage, manifest, 'aozora');
-    expect(_rows(stage, 'SELECT acquisition_format FROM editions'), [
-      {
-        'acquisition_format':
-            'application/xhtml+xml;conversion=aozora-xhtml-v9',
-      },
-    ]);
+    expect(
+      _rows(
+        stage,
+        'SELECT acquisition_format, conversion FROM editions '
+        'JOIN profile_editions USING (source_id, source_edition_id)',
+      ),
+      [
+        {
+          'acquisition_format': 'application/xhtml+xml',
+          'conversion': 'aozora-xhtml-v9',
+        },
+      ],
+    );
   });
 
   test('a snapshot that breaks a rule is refused', () {

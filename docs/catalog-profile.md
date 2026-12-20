@@ -24,8 +24,16 @@ every row, from `packages/shosai_core`:
 ../../.agents/dev dart run tool/catalog_profile_round_trip.dart catalog.sqlite3 work-directory
 ```
 
-Author keys that are not URIs come back as their encoded identifiers, which
-the comparison decodes.
+Keys come back as the profile writes them: an author key that is not a URI
+as its encoded identifier, and an edition as its whole identifier,
+`source:` and the encoded key. The comparison maps both back.
+
+A reader keeps what the catalog database's columns cannot hold in two tables
+of its own: the catalog's ID, title and manifest address, and for each
+edition its conversion, its other addresses in order, and whether its link
+hands over the file rather than selling or lending it. The catalog's ID is
+derived from its address without containing it, so a key in the address is
+never stored.
 
 ## Four documents make a catalog
 

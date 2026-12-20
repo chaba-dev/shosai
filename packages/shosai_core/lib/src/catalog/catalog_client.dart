@@ -17,6 +17,7 @@ export 'catalog_database.dart'
         CatalogBook,
         CatalogCategory,
         CatalogEdition,
+        CatalogEditionRules,
         CatalogBookDetails,
         CatalogBookAuthor,
         CatalogGenre,
@@ -407,7 +408,8 @@ Future<bool> _download(
 /// database there, or returns false when the installed one is current. The
 /// descriptor and the manifest are each bounded like a file, and the
 /// manifest's sizes are checked against both limits before any file is
-/// fetched.
+/// fetched. Each address resolves against the one its document came from
+/// after redirects.
 Future<bool> _downloadProfile(
   Uri address,
   String agent,
@@ -420,10 +422,15 @@ Future<bool> _downloadProfile(
     ..idleTimeout = const Duration(seconds: 30);
   try {
     final descriptorFile = File('$stage/descriptor.json');
-    await _fetch(client, address, descriptorFile, maxCatalogDocumentBytes);
+    final descriptorUrl = await _fetch(
+      client,
+      address,
+      descriptorFile,
+      maxCatalogDocumentBytes,
+    );
     final descriptor = readCatalogDocument(
       await descriptorFile.readAsBytes(),
-      address,
+      descriptorUrl,
     );
     if (descriptor is! CatalogDescriptor ||
         !const {'https', 'http'}.contains(descriptor.manifest.scheme)) {
@@ -431,7 +438,7 @@ Future<bool> _downloadProfile(
     }
     final manifestFile = File('$stage/files/manifest.json');
     await manifestFile.parent.create(recursive: true);
-    await _fetch(
+    final manifestUrl = await _fetch(
       client,
       descriptor.manifest,
       manifestFile,
@@ -439,13 +446,21 @@ Future<bool> _downloadProfile(
     );
     final text = await manifestFile.readAsString();
     final manifest = CatalogProfileManifest.parse(text);
-    if (catalogProfileMatches(database, manifest)) return false;
+    if (catalogProfileMatches(
+      database,
+      manifest,
+      manifest: manifestUrl,
+      address: address,
+      title: descriptor.title,
+    )) {
+      return false;
+    }
     for (final entry in manifest.files) {
       final file = File('$stage/files/${entry.href}');
       await file.parent.create(recursive: true);
       await _fetch(
         client,
-        descriptor.manifest.resolve(entry.href),
+        manifestUrl.resolve(entry.href),
         file,
         entry.sizeBytes,
       );
@@ -453,7 +468,7 @@ Future<bool> _downloadProfile(
     importCatalogProfile(
       stage,
       text,
-      descriptor.manifest,
+      manifestUrl,
       title: descriptor.title,
       address: address,
     );
@@ -463,7 +478,9 @@ Future<bool> _downloadProfile(
   }
 }
 
-Future<void> _fetch(HttpClient client, Uri uri, File file, int limit) async {
+/// Fetches [uri] into [file], at most [limit] bytes, and returns the address
+/// the bytes came from after any redirect.
+Future<Uri> _fetch(HttpClient client, Uri uri, File file, int limit) async {
   final request = await client.getUrl(uri).timeout(const Duration(seconds: 30));
   try {
     final response = await request.close().timeout(const Duration(seconds: 30));
@@ -483,6 +500,10 @@ Future<void> _fetch(HttpClient client, Uri uri, File file, int limit) async {
     } finally {
       await handle.close();
     }
+    return response.redirects.fold<Uri>(
+      uri,
+      (from, redirect) => from.resolveUri(redirect.location),
+    );
   } finally {
     request.abort();
   }

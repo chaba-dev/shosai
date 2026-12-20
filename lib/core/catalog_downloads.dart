@@ -15,11 +15,13 @@ import 'library_folders.dart';
 /// that serve its bytes. The Shōsai catalog profile states both on the
 /// edition (RFD 30); this legacy adapter goes once every source's profile
 /// catalog does.
-({String? conversion, List<Uri> otherAddresses}) _mergedSnapshotRules(
-  CatalogEdition edition,
-) {
+CatalogEditionRules _mergedSnapshotRules(CatalogEdition edition) {
   if (edition.sourceId == 'aozora' && edition.format == 'xhtml') {
-    return (conversion: aozoraXhtmlConversion, otherAddresses: const []);
+    return (
+      direct: true,
+      conversion: aozoraXhtmlConversion,
+      otherAddresses: const [],
+    );
   }
   // Gutenberg's website rewrites these links; its static mirrors do not.
   // Keep the exact EPUB variant using the source's documented mapping:
@@ -45,6 +47,7 @@ import 'library_folders.dart';
     _ => null,
   };
   return (
+    direct: true,
     conversion: null,
     otherAddresses: [
       if (suffix != null)
@@ -82,14 +85,21 @@ final class CatalogDownloads {
     final edition = details?.editions
         .where((e) => e.catalogId == catalogId && e.editionId == editionId)
         .firstOrNull;
-    final rules = edition == null ? null : _mergedSnapshotRules(edition);
+    // A profile catalog states the rules on the edition; the merged
+    // snapshot leaves them to the legacy adapter.
+    final rules = edition == null
+        ? null
+        : edition.rules ?? _mergedSnapshotRules(edition);
     final aozora = rules?.conversion == aozoraXhtmlConversion;
     final format = aozora
         ? BookFormat.epub
         : rules?.conversion == null
         ? BookFormat.fromExtension(edition?.format ?? '')
         : null;
-    if (details == null || edition == null || format == null) {
+    if (details == null ||
+        edition == null ||
+        format == null ||
+        rules?.direct != true) {
       throw const CoreException(
         CoreErrorKind.unsupported,
         'This catalog edition is not available for download.',

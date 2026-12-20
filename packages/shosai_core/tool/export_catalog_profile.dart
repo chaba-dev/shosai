@@ -277,6 +277,28 @@ Map<String, Object?> _edition(Row row, String title, String language) {
       _Field.source: source,
       _Field.sourcePage: row['source_url'],
       if (xhtml) _Field.conversion: aozoraXhtmlConversion,
+      if (_gutenbergMirror(source, row['acquisition_url'] as String)
+          case final mirror?)
+        _Field.alternate: [mirror],
     },
   };
+}
+
+/// The static mirror that serves the same bytes as a Project Gutenberg
+/// EPUB, by the source's documented mapping, which the application's
+/// legacy adapter also follows for the merged snapshot:
+/// https://github.com/gutenbergtools/libgutenberg/blob/master/pg_archive_urls.py
+String? _gutenbergMirror(String source, String acquisition) {
+  if (source != 'gutenberg') return null;
+  final match = RegExp(
+    r'^https://www\.gutenberg\.org/ebooks/([0-9]+)\.(epub\.noimages|epub\.images|epub3\.images)$',
+  ).firstMatch(acquisition);
+  if (match == null) return null;
+  final suffix = switch (match.group(2)) {
+    'epub.noimages' => '',
+    'epub.images' => '-images',
+    _ => '-images-3',
+  };
+  final number = match.group(1);
+  return 'https://gutenberg.pglaf.org/cache/epub/$number/pg$number$suffix.epub';
 }

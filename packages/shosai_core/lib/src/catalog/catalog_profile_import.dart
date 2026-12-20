@@ -13,17 +13,52 @@ import 'catalog_database.dart' show finishCatalogImport;
 
 typedef _Field = CatalogProfileField;
 
+/// The tables a profile catalog adds to [catalogSchema]: the catalog's own
+/// ID, title and the address its manifest came from, and for each edition
+/// whether its link hands over the file, the conversion it needs and the
+/// other addresses that serve its bytes, as a JSON list in order. A merged
+/// snapshot has neither table.
+const catalogProfileSchema = '''
+CREATE TABLE profile_catalog (
+  id TEXT NOT NULL CHECK (length(id) BETWEEN 1 AND 64),
+  title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+  manifest_url TEXT NOT NULL
+) STRICT;
+CREATE TABLE profile_editions (
+  source_id TEXT NOT NULL,
+  source_edition_id TEXT NOT NULL,
+  direct INTEGER NOT NULL CHECK (direct IN (0, 1)),
+  conversion TEXT,
+  alternates TEXT NOT NULL CHECK (json_type(alternates) = 'array'),
+  PRIMARY KEY (source_id, source_edition_id),
+  FOREIGN KEY (source_id, source_edition_id)
+    REFERENCES editions(source_id, source_edition_id)
+) STRICT;
+''';
+
+/// The ID of the profile catalog whose descriptor is at [address]: short,
+/// stable for the address, and holding nothing the address says, such as a
+/// key in it.
+String catalogProfileId(Uri address) =>
+    'catalog-${sha256.convert(utf8.encode(address.toString())).toString().substring(0, 32)}';
+
 /// Builds `catalog.sqlite3` in [stage] from the profile snapshot that
 /// [stage] holds under `files/`, each file at its manifest path, so that no
 /// path a manifest names can be the database. [manifest] is the
-/// address the manifest came from, against which relative addresses
-/// resolve. [title] and [address] name the catalog: an edition that names
-/// no source is credited to the catalog itself.
+/// address the manifest came from, after any redirect, against which
+/// relative addresses resolve. [title] names the catalog and [address] is
+/// where its descriptor is; the catalog's ID is derived from [address]
+/// without containing it, so no key an address carries is stored. An
+/// edition that names no source is credited to the catalog itself.
 ///
 /// Every file is checked against the manifest before any is parsed, each
 /// is at most 24 MiB, and fields the profile does not define are skipped.
 /// A publication or edition without an identifier fails the import. Keys
-/// are stored as the catalog writes its identifiers, never decoded.
+/// are stored as the catalog writes its identifiers, never decoded: an
+/// edition's `source_edition_id` is its whole profile identifier. What the
+/// merged snapshot's columns cannot say, each edition's conversion, other
+/// addresses and whether it downloads directly, and the catalog's own name
+/// and ID, go in [catalogProfileSchema]'s tables.
 void importCatalogProfile(
   String stage,
   String manifestText,
@@ -45,8 +80,25 @@ void importCatalogProfile(
   final db = sqlite3.open('$stage/catalog.sqlite3');
   try {
     db.execute(catalogSchema);
+    db.execute(catalogProfileSchema);
     db.execute('BEGIN');
-    final rows = _Rows(db, address.toString(), title, address.toString());
+    final id = catalogProfileId(address);
+    db.execute('INSERT INTO profile_catalog VALUES (?, ?, ?)', [
+      id,
+      _text(title),
+      manifest.toString(),
+    ]);
+    final rows = _Rows(
+      db,
+      id,
+      title,
+      Uri(
+        scheme: address.scheme,
+        host: address.host,
+        port: address.port,
+        path: '/',
+      ).toString(),
+    );
     try {
       // The vocabulary first, since publications name its values.
       for (final file in [
@@ -94,6 +146,7 @@ final class _Rows {
   final _authors = <String, List<Object?>>{};
   final _details = <String, List<Object?>>{};
   final _subjects = <String, String>{};
+  final _editions = <String>{};
   final _statements = <String, PreparedStatement>{};
 
   void _insert(String table, List<Object?> values) =>
@@ -228,17 +281,28 @@ final class _Rows {
         throw const FormatException('Invalid edition');
       }
       final edition = _identifier(properties[_Field.identifier]);
+      if (!_editions.add(edition)) {
+        throw FormatException('Edition listed twice: $edition');
+      }
       final source = switch (properties[_Field.source]) {
         null => _catalogSource(),
         final Object id => _id(id),
       };
       final acquisition = base.resolve(href).toString();
-      final conversion = properties[_Field.conversion];
+      final conversion = switch (properties[_Field.conversion]) {
+        null => null,
+        final Object value => _text(value),
+      };
+      final alternates = switch (properties[_Field.alternate]) {
+        null => const <String>[],
+        final List urls when urls.isNotEmpty => [
+          for (final url in urls) _web(url),
+        ],
+        _ => throw const FormatException('Invalid other addresses'),
+      };
       _insert('editions', [
         source,
-        edition.startsWith('$source:')
-            ? edition.substring(source.length + 1)
-            : edition,
+        edition,
         work,
         _optionalText(properties[_Field.title]) ?? title,
         _optionalText(link['title']) ?? type,
@@ -250,6 +314,13 @@ final class _Rows {
         _format(type, conversion),
         _optionalInt(link['size']),
         _cover(properties[_Field.cover], manifest, images),
+      ]);
+      _insert('profile_editions', [
+        source,
+        edition,
+        _isDirect(link['rel']) ? 1 : 0,
+        conversion,
+        jsonEncode(alternates),
       ]);
     }
     if (order == 0) throw FormatException('No edition: $work');
@@ -345,15 +416,44 @@ bool _isAcquisition(Object? rel) =>
     _acquisitions.contains(rel) ||
     (rel is List && rel.any(_acquisitions.contains));
 
-/// The format the catalog database records. An XHTML page is a book only
-/// through the conversion Shōsai knows; any other file keeps its media
-/// type, which the application lists as a format it cannot read.
-String _format(String type, Object? conversion) => switch ((type, conversion)) {
-  ('application/epub+zip', null) => 'epub',
-  ('application/xhtml+xml' || 'text/html', aozoraXhtmlConversion) => 'xhtml',
-  (_, null) => type,
-  (_, final Object conversion) => '$type;conversion=$conversion',
+/// The relations that hand over the file itself, as opposed to buying,
+/// borrowing, sampling or subscribing.
+const _direct = {
+  'acquisition',
+  'http://opds-spec.org/acquisition',
+  'http://opds-spec.org/acquisition/open-access',
 };
+
+bool _isDirect(Object? rel) =>
+    _direct.contains(rel) || (rel is List && rel.any(_direct.contains));
+
+/// The format the catalog database records: a format the library reads by
+/// its media type, `xhtml` for a page that needs the conversion Shōsai
+/// knows, or else the media type itself, which the application lists as a
+/// format it cannot read.
+String _format(String type, String? conversion) => switch ((
+  type.split(';').first.trim().toLowerCase(),
+  conversion,
+)) {
+  ('application/epub+zip', null) => 'epub',
+  ('application/pdf', null) => 'pdf',
+  ('application/vnd.comicbook+zip' || 'application/x-cbz', null) => 'cbz',
+  ('application/vnd.comicbook-rar' || 'application/x-cbr', null) => 'cbr',
+  ('application/xhtml+xml' || 'text/html', aozoraXhtmlConversion) => 'xhtml',
+  _ => type,
+};
+
+/// An absolute HTTP(S) address.
+String _web(Object? value) {
+  final text = _text(value);
+  final uri = Uri.tryParse(text);
+  if (uri != null &&
+      (uri.scheme == 'https' || uri.scheme == 'http') &&
+      uri.host.isNotEmpty) {
+    return text;
+  }
+  throw FormatException('Not a web address: $text');
+}
 
 /// An absolute HTTP(S) cover stays as published; a relative one must be an
 /// image the manifest lists, and resolves against the manifest.
@@ -435,9 +535,16 @@ String _localized(Object? value) => switch (value) {
   _ => throw const FormatException('Invalid title'),
 };
 
-/// Whether the catalog at [path] was built by this version from [candidate],
-/// so an update has nothing to fetch.
-bool catalogProfileMatches(String path, CatalogProfileManifest candidate) {
+/// Whether the catalog at [path] was built by this version from
+/// [candidate], fetched from [manifest] for the catalog at [address] titled
+/// [title], so an update has nothing to fetch.
+bool catalogProfileMatches(
+  String path,
+  CatalogProfileManifest candidate, {
+  required Uri manifest,
+  required Uri address,
+  required String title,
+}) {
   if (!File(path).existsSync()) return false;
   try {
     final db = sqlite3.open(path, mode: OpenMode.readOnly);
@@ -448,8 +555,21 @@ bool catalogProfileMatches(String path, CatalogProfileManifest candidate) {
               .any((row) => row.values.single != 'ok')) {
         return false;
       }
+      if (db
+          .select(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='profile_catalog'",
+          )
+          .isEmpty) {
+        return false;
+      }
+      final catalog = db.select('SELECT * FROM profile_catalog');
       final rows = db.select('SELECT manifest FROM catalog_metadata');
-      return rows.length == 1 &&
+      return catalog.length == 1 &&
+          catalog.single['id'] == catalogProfileId(address) &&
+          catalog.single['title'] == title &&
+          catalog.single['manifest_url'] == manifest.toString() &&
+          rows.length == 1 &&
           rows.single['manifest'] is String &&
           CatalogProfileManifest.parse(
             rows.single['manifest'] as String,

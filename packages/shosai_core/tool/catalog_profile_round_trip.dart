@@ -11,9 +11,11 @@ import 'export_catalog_profile.dart';
 ///
 ///     dart run tool/catalog_profile_round_trip.dart <catalog.sqlite3> <work-directory>
 ///
-/// Author keys come back encoded as profile identifiers, which the profile
-/// accepts (RFD 30); they are decoded before the comparison. Prints the
-/// export's sizes and exits 1 when any row differs.
+/// Author keys come back as their encoded profile identifiers, and edition
+/// keys as their whole identifiers, `source:` and the encoded key, which the
+/// profile accepts (RFD 30). The comparison maps both back to the keys
+/// they were exported from and counts how many differ before that. Prints
+/// the export's sizes and exits 1 when any row differs.
 void main(List<String> args) {
   if (args.length != 2) {
     stderr.writeln(
@@ -57,7 +59,7 @@ CatalogRoundTrip catalogProfileRoundTrip(String database, String work) {
   }
   final revision =
       '$export/${descriptor.manifest.path.replaceFirst('/round-trip/', '')}';
-  final revisionDirectory = File(revision).parent.path;
+  final revisionDirectory = File(revision).parent.absolute.path;
   final stage = Directory('$work/stage')..createSync(recursive: true);
   Link('${stage.path}/files').createSync(revisionDirectory);
   final manifestText = File(revision).readAsStringSync();
@@ -81,8 +83,20 @@ CatalogRoundTrip catalogProfileRoundTrip(String database, String work) {
             .encode(File('$revisionDirectory/${file.href}').readAsBytesSync())
             .length,
   );
+  final mirrors = RegExp(RegExp.escape(CatalogProfileField.alternate))
+      .allMatches(
+        [
+          for (final file in manifest.files)
+            File('$revisionDirectory/${file.href}').readAsStringSync(),
+        ].join(),
+      )
+      .length;
+  final compared = _compare(database, '${stage.path}/catalog.sqlite3');
   return (
     sizes: {
+      'editionsWithOtherAddresses': mirrors,
+      'authorKeysEncoded': compared.authorsChanged,
+      'editionKeysChanged': compared.editionsChanged,
       'files': files.length,
       'bytes': files.fold<int>(0, (a, b) => a + b),
       'largestFileBytes': files.reduce((a, b) => a > b ? a : b),
@@ -92,7 +106,7 @@ CatalogRoundTrip catalogProfileRoundTrip(String database, String work) {
       'exportSeconds': exportWatch.elapsed.inSeconds,
       'importSeconds': importWatch.elapsed.inSeconds,
     },
-    differences: _compare(database, '${stage.path}/catalog.sqlite3'),
+    differences: compared.differences,
   );
 }
 
@@ -103,8 +117,21 @@ const _authorColumns = {
   'author_details': 'author_id',
 };
 
-List<String> _compare(String before, String after) {
+/// The legacy key an edition identifier was exported from.
+String _editionKey(String source, String identifier) {
+  if (!identifier.startsWith('$source:')) {
+    throw FormatException('Edition $identifier is not of $source');
+  }
+  return Uri.decodeComponent(identifier.substring(source.length + 1));
+}
+
+({List<String> differences, int authorsChanged, int editionsChanged}) _compare(
+  String before,
+  String after,
+) {
   final differences = <String>[];
+  var authorsChanged = 0;
+  var editionsChanged = 0;
   final old = sqlite3.open(before, mode: OpenMode.readOnly);
   final fresh = sqlite3.open(after, mode: OpenMode.readOnly);
   try {
@@ -117,7 +144,17 @@ List<String> _compare(String before, String after) {
         for (final row in db.select('SELECT * FROM $table')) {
           final values = Map.of(row);
           if (_authorColumns[table] case final column? when decode) {
-            values[column] = Uri.decodeComponent(values[column] as String);
+            final key = Uri.decodeComponent(values[column] as String);
+            if (table == 'authors' && key != values[column]) authorsChanged++;
+            values[column] = key;
+          }
+          if (table == 'editions' && decode) {
+            final key = _editionKey(
+              values['source_id'] as String,
+              values['source_edition_id'] as String,
+            );
+            if (key != values['source_edition_id']) editionsChanged++;
+            values['source_edition_id'] = key;
           }
           final key = jsonEncode(values);
           counts[key] = (counts[key] ?? 0) + 1;
@@ -143,5 +180,9 @@ List<String> _compare(String before, String after) {
     old.close();
     fresh.close();
   }
-  return differences;
+  return (
+    differences: differences,
+    authorsChanged: authorsChanged,
+    editionsChanged: editionsChanged,
+  );
 }
