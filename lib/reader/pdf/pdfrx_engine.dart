@@ -27,6 +27,8 @@ import 'page_geometry.dart';
 import 'search.dart';
 import 'selection.dart';
 
+part 'annotation_export.dart';
+
 /// PDFium renders text with LCD subpixel smoothing, as the retained core did.
 const int _lcdText = pdfrx.PdfPageRenderFlags.lcdText;
 

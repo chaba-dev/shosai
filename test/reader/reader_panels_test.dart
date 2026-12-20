@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1106,7 +1107,7 @@ void main() {
     });
 
     testWidgets('a file opened from outside the library shows its own '
-        'notes', (tester) async {
+        'notes without edit actions', (tester) async {
       _setView(tester, const Size(1280, 800));
       final bridge = _PanelBridge(unitCount: 3);
       await _open(
@@ -1128,6 +1129,23 @@ void main() {
         findsOneWidget,
       );
 
+      bridge.placeNotes.addAll([
+        const FlutterNote(
+          id: 'external-book',
+          kind: FlutterNoteKind.book,
+          resolution: FlutterAnnotationResolution.exact,
+          body: 'A book note',
+          modifiedAt: '2026-01-01T00:00:00Z',
+        ),
+        FlutterNote(
+          id: 'external-page',
+          kind: FlutterNoteKind.page,
+          unit: BigInt.two,
+          resolution: FlutterAnnotationResolution.exact,
+          body: 'A page note',
+          modifiedAt: '2026-01-01T00:00:00Z',
+        ),
+      ]);
       await _pressOpenBook(tester);
       await _settle(tester, frames: 6);
       await _openNotes(tester);
@@ -1139,7 +1157,33 @@ void main() {
         find.byKey(const ValueKey('reader-notes-library-empty')),
         findsNothing,
       );
-      expect(find.byKey(const ValueKey('reader-notes-empty')), findsOneWidget);
+      final bookNote = find.byKey(
+        const ValueKey('reader-place-note-external-book-open'),
+      );
+      final pageNote = find.byKey(
+        const ValueKey('reader-place-note-external-page-open'),
+      );
+      expect(find.text('A book note'), findsOneWidget);
+      expect(find.text('A page note'), findsOneWidget);
+      for (final place in ['book', 'page']) {
+        expect(
+          find.byKey(ValueKey('reader-place-note-external-$place-actions')),
+          findsNothing,
+        );
+      }
+      await tester.tap(bookNote);
+      await tester.tap(pageNote, buttons: kSecondaryButton);
+      await _settle(tester);
+      expect(
+        find.byKey(const ValueKey('reader-note-edit-field')),
+        findsNothing,
+      );
+      expect(find.text('Delete note'), findsNothing);
+      expect(find.text('100% · pages 2–3 of 3'), findsNothing);
+      await tester.tap(pageNote);
+      await tester.pump();
+      await _settle(tester);
+      expect(find.text('100% · pages 2–3 of 3'), findsOneWidget);
     });
 
     testWidgets('All books starts again when More finds them reordered', (

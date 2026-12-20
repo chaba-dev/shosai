@@ -499,6 +499,7 @@ final class ReaderModel {
     this.searchBusy = false,
     this.bookmarkBusy = false,
     this.notesBusy = false,
+    this.notesReady = false,
     this.noteEdit,
     this.toolError,
     this.persistenceError,
@@ -692,6 +693,9 @@ final class ReaderModel {
   /// Whether a page note or book note is being edited or saved.
   final bool notesBusy;
 
+  /// Whether the current book's place-note list is complete.
+  final bool notesReady;
+
   /// The note being edited in place, kept while the reader is busy so a
   /// relayout or another note's save leaves the draft alone.
   final ReaderNoteEdit? noteEdit;
@@ -844,6 +848,7 @@ final class ReaderModel {
     bool? searchBusy,
     bool? bookmarkBusy,
     bool? notesBusy,
+    bool? notesReady,
     Object? noteEdit = _unchanged,
     Object? toolError = _unchanged,
     Object? persistenceError = _unchanged,
@@ -970,6 +975,7 @@ final class ReaderModel {
       searchBusy: searchBusy ?? this.searchBusy,
       bookmarkBusy: bookmarkBusy ?? this.bookmarkBusy,
       notesBusy: notesBusy ?? this.notesBusy,
+      notesReady: notesReady ?? this.notesReady,
       noteEdit: identical(noteEdit, _unchanged)
           ? this.noteEdit
           : noteEdit as ReaderNoteEdit?,

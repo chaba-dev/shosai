@@ -52,7 +52,37 @@ Future<bool> saveUserData(Future<void> Function(String) write) async {
     if (location == null) {
       return await _channel.invokeMethod<bool>('save', file.path) ?? false;
     }
-    await _publishDesktop(file.path, location.path);
+    await _publishDesktop(file.path, location.path, false);
+    return true;
+  } finally {
+    await directory.delete(recursive: true);
+  }
+}
+
+/// The mobile save adapters can replace an existing file with confirmation.
+/// Until there is a new-file-only mobile adapter, omit the PDF action there.
+bool get supportsAnnotatedPdfSave => Platform.isLinux || Platform.isMacOS;
+
+/// An annotated PDF must be a new file, even if an overwrite is confirmed in
+/// the desktop picker. In particular a portal can alias the original PDF.
+Future<bool> saveAnnotatedPdf(
+  Future<void> Function(String) write,
+  bool Function() isCurrent,
+) async {
+  if (!supportsAnnotatedPdfSave) {
+    throw UnsupportedError('New PDF copy destination unavailable');
+  }
+  if (!isCurrent()) return false;
+  const name = 'shosai-annotated.pdf';
+  final directory = await Directory.systemTemp.createTemp(_stagePrefix);
+  final file = File('${directory.path}/$name');
+  try {
+    if (!isCurrent()) return false;
+    await write(file.path);
+    if (!isCurrent()) return false;
+    final location = await getSaveLocation(suggestedName: name);
+    if (location == null || !isCurrent()) return false;
+    await _publishDesktop(file.path, location.path, true);
     return true;
   } finally {
     await directory.delete(recursive: true);
@@ -62,6 +92,7 @@ Future<bool> saveUserData(Future<void> Function(String) write) async {
 Future<void> _publishDesktop(
   String snapshot,
   String destination,
+  bool newFile,
 ) => Isolate.run(
   () => using((arena) {
     // A Flatpak SaveFile grant permits a sibling file, not a directory.
@@ -99,7 +130,27 @@ Future<void> _publishDesktop(
           throw const FileSystemException('Cannot close export stage');
         }
       }
-      stage.renameSync(destination);
+      if (newFile) {
+        // A single-file document portal allows a sibling rename but not
+        // a hard link. The no-replace flag also protects against races.
+        final target = destination.toNativeUtf8(allocator: arena).cast<Char>();
+        final result = Platform.isMacOS
+            ? _renamex(template.cast(), target, 4) // RENAME_EXCL
+            : _renameat2(
+                -100,
+                template.cast(),
+                -100,
+                target,
+                1,
+              ); // AT_FDCWD, RENAME_NOREPLACE
+        if (result != 0) {
+          throw const FileSystemException(
+            'Choose a new file name for the export',
+          );
+        }
+      } else {
+        stage.renameSync(destination);
+      }
       published = true;
     } finally {
       if (!published) {
@@ -119,6 +170,16 @@ final _mkstemp = DynamicLibrary.process()
     );
 final _close = DynamicLibrary.process()
     .lookupFunction<Int Function(Int), int Function(int)>('close');
+final _renamex = DynamicLibrary.process()
+    .lookupFunction<
+      Int Function(Pointer<Char>, Pointer<Char>, UnsignedInt),
+      int Function(Pointer<Char>, Pointer<Char>, int)
+    >('renamex_np');
+final _renameat2 = DynamicLibrary.process()
+    .lookupFunction<
+      Int Function(Int, Pointer<Char>, Int, Pointer<Char>, UnsignedInt),
+      int Function(int, Pointer<Char>, int, Pointer<Char>, int)
+    >('renameat2');
 final _write = DynamicLibrary.process()
     .lookupFunction<
       IntPtr Function(Int, Pointer<Uint8>, Size),

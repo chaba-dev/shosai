@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/reader/pdf/column_strip.dart';
 import 'package:shosai_flutter/reader/pdf/columns.dart';
 import 'package:shosai_flutter/reader/pdf/engine.dart';
@@ -12,13 +13,19 @@ import '../../support/protected_pdf.dart';
 
 const _fixture = 'fixtures/sample.pdf';
 
-/// A one-page PDF whose catalog carries [catalogExtra], written to a
-/// temporary file.
-Future<String> _pdfWith(String catalogExtra) async {
+/// A one-page PDF with optional text content, written to a temporary file.
+Future<String> _pdfWith(String catalogExtra, {String? content}) async {
+  final resources = content == null
+      ? ''
+      : '/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R';
   final objects = [
     '<< /Type /Catalog /Pages 2 0 R $catalogExtra >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] $resources >>',
+    if (content != null) ...[
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Length ${content.length} >>\nstream\n$content\nendstream',
+    ],
   ];
   final pdf = StringBuffer('%PDF-1.7\n');
   final offsets = <int>[];
@@ -44,6 +51,114 @@ Future<String> _pdfWith(String catalogExtra) async {
 
 void main() {
   final engine = PdfrxPdfEngine();
+
+  test(
+    'an annotated PDF copy reopens and leaves the source untouched',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('annotated-pdf-');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File(await _pdfWith(''));
+      final before = await file.readAsBytes();
+      final stage = '${directory.path}/copy.pdf';
+      final skipped = await writeAnnotatedPdf(
+        source: file.path,
+        stage: stage,
+        highlights: [
+          FlutterAnnotation(
+            id: 'highlight',
+            unit: BigInt.zero,
+            resolution: FlutterAnnotationResolution.exact,
+            color: FlutterHighlightColor.green,
+            rectangles: const [
+              FlutterSelectionRect(left: 21, top: 34, right: 73, bottom: 46),
+            ],
+          ),
+        ],
+        notes: [
+          FlutterNote(
+            id: 'note',
+            kind: FlutterNoteKind.page,
+            unit: BigInt.zero,
+            resolution: FlutterAnnotationResolution.exact,
+            body: '頁のメモ',
+            modifiedAt: '2026-12-20T00:00:00Z',
+          ),
+        ],
+      );
+      expect(skipped, 0);
+      expect(await file.readAsBytes(), before);
+      final bytes = String.fromCharCodes(await File(stage).readAsBytes());
+      expect(bytes, contains('/Subtype/Highlight'));
+      expect(bytes, contains('/Subtype/Text'));
+      expect(
+        bytes,
+        contains(RegExp(r'/QuadPoints\[\s*21 166 73 166 21 154 73 154\s*\]')),
+      );
+      expect(
+        bytes,
+        contains(
+          String.fromCharCodes([
+            0xfe,
+            0xff,
+            0x98,
+            1,
+            0x30,
+            0x6e,
+            0x30,
+            0xe1,
+            0x30,
+            0xe2,
+          ]),
+        ),
+      );
+      final reopened = await engine.open(stage);
+      try {
+        expect(reopened.pageCount, 1);
+      } finally {
+        await reopened.dispose();
+      }
+    },
+  );
+
+  test(
+    'PDF export highlights diagonal text without filling the whole run box',
+    () async {
+      const label = 'DIAGONAL LETTERS';
+      final source = await _pdfWith(
+        '',
+        content: 'BT /F1 18 Tf .707 .707 -.707 .707 25 30 Tm ($label) Tj ET',
+      );
+      final stage = '${File(source).parent.path}/annotated.pdf';
+      final original = await engine.open(source);
+      addTearDown(original.dispose);
+      expect(await original.pageText(0), label);
+      await writeAnnotatedPdf(
+        source: source,
+        stage: stage,
+        highlights: [
+          FlutterAnnotation(
+            id: 'diagonal',
+            unit: BigInt.zero,
+            resolution: FlutterAnnotationResolution.exact,
+            color: FlutterHighlightColor.green,
+            textRange: FlutterAnnotationTextRange(
+              start: BigInt.zero,
+              end: BigInt.from(label.length),
+            ),
+          ),
+        ],
+        notes: const [],
+      );
+      final exported = await engine.open(stage);
+      addTearDown(exported.dispose);
+      final before = await original.render(0, 1);
+      final after = await exported.render(0, 1);
+      expect(after.pixels, isNot(before.pixels));
+      // Well inside the run's enclosing square and far from every character.
+      final offText = (96 * after.width + 44) * 4;
+      expect(after.pixels.sublist(offText, offText + 4), [255, 255, 255, 255]);
+    },
+  );
 
   test('PDF passwords are verified before saving and follow bytes across engine restarts', () async {
     final directory = await Directory.systemTemp.createTemp(
