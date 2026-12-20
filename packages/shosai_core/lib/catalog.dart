@@ -15,6 +15,7 @@ export 'src/catalog/aozora_epub.dart'
 export 'src/catalog/catalog_client.dart';
 export 'src/catalog/catalog_profile.dart';
 export 'src/catalog/catalog_profile_import.dart';
+export 'src/catalog/indexed_catalogs.dart';
 
 const catalogDatabaseVersion = 5;
 const catalogFormatVersion = 2;
