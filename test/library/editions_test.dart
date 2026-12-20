@@ -3600,14 +3600,17 @@ void main() {
         );
         expect(imported.error, isNull);
         // The catalog says only what form it is.
-        await data.library.refreshCatalogGenres(
+        await data.library.refreshCatalogWorks(
           (books) async => [
             for (final _ in books)
               (
-                bookId: 'gutenberg:1',
-                ids: ['novel'],
-                kinds: ['form'],
-                primary: null,
+                genres: (
+                  bookId: 'gutenberg:1',
+                  ids: ['novel'],
+                  kinds: ['form'],
+                  primary: null,
+                ),
+                series: null,
               ),
           ],
         );

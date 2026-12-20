@@ -1303,10 +1303,14 @@ void main() {
       for (final cached in Directory('${root.path}/cache').listSync()) {
         cached.deleteSync(recursive: true);
       }
+      // The new copy's facts may change what the catalog matches (RFD 24).
+      var matches = 0;
+      library.onCatalogMatchNeeded = () => matches++;
       final again = await folders.saveHandedBooks([hand('Notes.epub')]);
       expect(again.failed, 0);
       expect(again.items.single.book!.id, first.items.single.book!.id);
       expect(File('${target.path}/Notes.epub').readAsBytesSync(), bytes);
+      expect(matches, 1);
     });
 
     test(

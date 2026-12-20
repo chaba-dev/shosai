@@ -2399,6 +2399,44 @@ void _saveSeriesEvidence(
         ],
       );
     }
+    // The catalog's series (RFD 24), by name and the book's creators as an
+    // identifier-less EPUB series is. Whether its position is used is worked
+    // out with the corrections: see [_catalogYields].
+    final catalog = facts.catalogSeries?.series ?? const <CatalogSeriesEntry>[];
+    for (var ordinal = 0; ordinal < catalog.length; ordinal++) {
+      final series = catalog[ordinal];
+      final key = _nameCreators(series.name, facts.contributors);
+      if (key == null) continue;
+      final id = jsonEncode(['comicinfo', key.$1, key.$2, '']);
+      (evidence[id] ??= (name: series.name, files: [])).files.add(file);
+      final position = series.position?.toString();
+      final positionKey = _decimalKey(position);
+      db.execute(
+        '''INSERT INTO series_file_assertions
+        VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 'catalog', ?, ?)''',
+        [
+          edition.id,
+          file.key,
+          file.key.startsWith('hash:')
+              ? file.key
+              : file.digest == null
+              ? null
+              : contentEditionKey(file.digest!),
+          id,
+          series.name,
+          position,
+          positionKey,
+          // The file's own Manga answer makes its series a manga series; the
+          // catalog's position still counts Books.
+          facts.comicManga == true ? 1 : 0,
+          position == null ? null : 'book',
+          position,
+          positionKey,
+          ordinal,
+          _positionKind(position, positionKey),
+        ],
+      );
+    }
   }
   for (final MapEntry(key: identity, value: assertion) in evidence.entries) {
     db.execute('INSERT INTO series_evidence VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
@@ -2514,6 +2552,25 @@ String _notRejected(String f, String source) =>
 /// the reader split held then.
 const _protected =
     'SELECT j.value FROM series_splits t, json_each(t.identities) j';
+
+/// Whether the series_file_assertions row [f] is a catalog assertion whose
+/// position yields (RFD 24): the catalog only fills gaps, so beside a
+/// position another of its file's assertions gives in [series], and that
+/// assertion still counts, the catalog's is not used or shown as a conflict.
+/// [placed] reads a file the reader placed, whose ComicInfo always gives its
+/// own position and whose other assertions count where they name [series].
+String _catalogYields(String f, String series, {required bool placed}) =>
+    '''($f.source = 'catalog' AND EXISTS (SELECT 1
+      FROM series_file_assertions o LEFT JOIN series_aliases oa
+        ON oa.identity = o.identity
+      WHERE o.edition_id = $f.edition_id AND o.file_key = $f.file_key
+        AND o.source != 'catalog'
+        AND coalesce(o.unit_position, o.position) IS NOT NULL
+        AND ${placed ? "(o.source = 'comicinfo' OR coalesce(oa.target, o.identity) = $series) AND ${_notRejected('o', 'o.source')}" : '''coalesce(oa.target, o.identity) = $series
+        AND ${_assertionCounts('o')}
+        AND o.identity NOT IN ($_protected)
+        AND coalesce(oa.target, o.identity) NOT IN ($_protected)
+        AND ${_splitAllows('o')}'''}))''';
 
 /// Whether no split keeps out the series_file_assertions row [f]: no split
 /// assigned its file by an assertion of its source naming one of its
@@ -2670,9 +2727,16 @@ void _reconcileSeries(Database db) {
     -- assertion or covers the identity it names.
     DELETE FROM series_file_members;
     INSERT INTO series_file_members
-    SELECT coalesce(a.target, f.identity), f.edition_id, f.file_key, f.identity, f.name, f.manga, f.unit, f.unit_position,
+    SELECT series_id, edition_id, file_key, identity, name, manga,
+      iif(yields, NULL, unit), iif(yields, NULL, unit_position),
+      iif(yields, NULL, unit_key), iif(yields, NULL, position),
+      iif(yields, NULL, position_key), first_title, last_read, finished,
+      iif(yields, NULL, position_kind)
+    FROM (SELECT coalesce(a.target, f.identity) AS series_id, f.edition_id,
+      f.file_key, f.identity, f.name, f.manga, f.unit, f.unit_position,
       f.unit_key, f.position, f.position_key, e.first_title, e.last_read,
-      e.finished, f.position_kind
+      e.finished, f.position_kind,
+      ${_catalogYields('f', 'coalesce(a.target, f.identity)', placed: false)} AS yields
     FROM series_file_assertions f
     JOIN series_evidence e ON e.edition_id = f.edition_id
       AND e.identity = f.identity
@@ -2684,7 +2748,7 @@ void _reconcileSeries(Database db) {
       -- Volume reads as now.
       AND f.identity NOT IN ($_protected)
       AND coalesce(a.target, f.identity) NOT IN ($_protected)
-      AND ${_splitAllows('f')}
+      AND ${_splitAllows('f')})
     UNION ALL
     -- A placed comic keeps its own Number and unit. EPUB positions belong
     -- only to the destination series, including its aliases.
@@ -2710,6 +2774,10 @@ void _reconcileSeries(Database db) {
       AND (s.source = 'comicinfo' OR coalesce(
         (SELECT target FROM series_aliases WHERE identity = s.identity),
         s.identity) = m.series_id)
+      AND NOT ${_catalogYields('s', 'm.series_id', placed: true)}
+      -- Nor over the file's own Number.
+      AND NOT (s.source = 'catalog'
+        AND coalesce(c.unit_position, c.position) IS NOT NULL)
     -- Where a split assigned the file to that series, the assignment stands.
     WHERE NOT EXISTS (SELECT 1 FROM series_split_members x
       WHERE x.file_key IN (f.file_key, f.hash_key) AND x.series_id = m.series_id)

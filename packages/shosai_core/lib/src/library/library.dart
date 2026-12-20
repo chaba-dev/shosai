@@ -18,6 +18,8 @@ import 'book.dart';
 import 'editions.dart'
     show
         CatalogGenres,
+        CatalogSeries,
+        CatalogWork,
         FileGenres,
         GenreString,
         PublicationMetadata,
@@ -752,17 +754,18 @@ final class Library {
     }
   }
 
-  /// Bring every book's catalog genre assertion (RFD 25) up to the
-  /// installed catalog, as [works] finds each book's work and its values:
+  /// Bring every book's catalog assertions up to the installed catalog, as
+  /// [works] finds each book's work and what the catalog says about it:
   /// opened books, then unopened source files by their stored previews,
-  /// which need no download. A book that is no catalog work, or whose work
-  /// has no values, loses its assertion; when [works] answers null no
-  /// catalog is installed, and every stored assertion stays. Works through
-  /// one batch at a time. A record another writer changed meanwhile is read
-  /// again and brought up to date, a few times at most; the reader's
-  /// corrections are never touched. True when any assertion changed.
-  Future<bool> refreshCatalogGenres(
-    Future<List<CatalogGenres?>?> Function(List<CatalogIdentity> books) works, {
+  /// which need no download. The genre (RFD 25) and series (RFD 24)
+  /// assertions follow the catalog: a book that is no catalog work, or
+  /// whose work has none, loses them. When [works] answers null no catalog
+  /// is installed, and every stored assertion stays. Works through one batch
+  /// at a time. A record another writer changed meanwhile is read again and
+  /// brought up to date, a few times at most; the reader's corrections are
+  /// never touched. True when any assertion changed.
+  Future<bool> refreshCatalogWorks(
+    Future<List<CatalogWork?>?> Function(List<CatalogIdentity> books) works, {
     CancellationToken? cancellation,
   }) async {
     var changed = false;
@@ -785,12 +788,8 @@ final class Library {
       for (final (index, start) in window.books.indexed) {
         var entry = start;
         for (var attempt = 0; attempt < 3; attempt++) {
-          final catalog = found[index];
-          if (_sameCatalogGenres(entry.publication.catalogGenres, catalog)) {
-            break;
-          }
           // A result that changes nothing stored is no change.
-          final updated = entry.publication.withCatalogGenres(catalog);
+          final updated = _withCatalogWork(entry.publication, found[index]);
           if (updated == null || updated.encode() == entry.encoded) break;
           if (await _records.updatePublication(
             entry.book.id,
@@ -834,11 +833,7 @@ final class Library {
       cancellation.throwIfCancelled();
       if (found == null) return changed;
       for (final (index, entry) in window.previews.indexed) {
-        final catalog = found[index];
-        if (_sameCatalogGenres(entry.publication.catalogGenres, catalog)) {
-          continue;
-        }
-        final updated = entry.publication.withCatalogGenres(catalog);
+        final updated = _withCatalogWork(entry.publication, found[index]);
         if (updated == null || updated.encode() == entry.encoded) continue;
         // A preview a rescan rewrote describes newer bytes; the next
         // refresh reads it as it is then.
@@ -1397,6 +1392,31 @@ final class _Lock {
 
 bool _isComic(BookFormat format) =>
     format == BookFormat.cbz || format == BookFormat.cbr;
+
+/// [publication] with what the catalog says about its [work] now: its
+/// genres and its series. Null when nothing changes or the file's facts do
+/// not fit.
+PublicationMetadata? _withCatalogWork(
+  PublicationMetadata publication,
+  CatalogWork? work,
+) {
+  var result = publication;
+  if (!_sameCatalogGenres(publication.catalogGenres, work?.genres)) {
+    result = result.withCatalogGenres(work?.genres) ?? result;
+  }
+  if (!_sameCatalogSeries(publication.catalogSeries, work?.series)) {
+    result = result.withCatalogSeries(work?.series) ?? result;
+  }
+  return identical(result, publication) ? null : result;
+}
+
+bool _sameCatalogSeries(CatalogSeries? a, CatalogSeries? b) =>
+    a == null || b == null
+    ? a == b
+    : a.bookId == b.bookId &&
+          a.series.length == b.series.length &&
+          [for (var i = 0; i < a.series.length; i++) a.series[i] == b.series[i]]
+              .every((same) => same);
 
 bool _sameCatalogGenres(CatalogGenres? a, CatalogGenres? b) =>
     a == null || b == null

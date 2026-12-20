@@ -74,7 +74,7 @@ final class ShosaiCore {
     );
     final core = ShosaiCore._(store, library, pdfEngine, dataDirectory);
     // New books and previews are matched to the installed catalog.
-    library.onCatalogMatchNeeded = () => unawaited(core.refreshCatalogGenres());
+    library.onCatalogMatchNeeded = () => unawaited(core.refreshCatalogWorks());
     try {
       await library.retryManagedFileDeletions();
     } on CoreException {
@@ -105,7 +105,7 @@ final class ShosaiCore {
     unawaited(
       core._genreRefresh.then((_) async {
         await core._readTaxonomy();
-        await core.refreshCatalogGenres();
+        await core.refreshCatalogWorks();
       }),
     );
     return core;
@@ -117,10 +117,10 @@ final class ShosaiCore {
   Future<void> _catalogGenres = Future.value();
   bool _catalogGenresAgain = false;
 
-  /// Bring every book's catalog genres up to the installed catalog (RFD 25)
-  /// in the background. A request while a pass runs starts one more after
+  /// Bring every book's catalog genres (RFD 25) up to the installed catalog,
+  /// and its series (RFD 24), in the background. A request while a pass runs starts one more after
   /// it, so the last pass sees the newest catalog and books.
-  Future<void> refreshCatalogGenres() {
+  Future<void> refreshCatalogWorks() {
     if (_genreCancellation.isCancelled) return _catalogGenres;
     if (_catalogRunning) {
       _catalogGenresAgain = true;
@@ -132,9 +132,9 @@ final class ShosaiCore {
         do {
           _catalogGenresAgain = false;
           try {
-            if (await library.refreshCatalogGenres(
+            if (await library.refreshCatalogWorks(
               (books) =>
-                  catalog.workGenres(books, cancellation: _genreCancellation),
+                  catalog.workFacts(books, cancellation: _genreCancellation),
               cancellation: _genreCancellation,
             )) {
               _catalogGenresChanged.add(null);
@@ -228,7 +228,7 @@ final class ShosaiCore {
     _catalogDirectory,
     userAgent: catalogUserAgent,
     onInstalled: () =>
-        unawaited(_readTaxonomy().then((_) => refreshCatalogGenres())),
+        unawaited(_readTaxonomy().then((_) => refreshCatalogWorks())),
   );
   final String _catalogDirectory;
 
@@ -1664,7 +1664,7 @@ final class ApplicationBridge
       cancellation: token,
       progress: progress,
     );
-    unawaited(records._core.refreshCatalogGenres());
+    unawaited(records._core.refreshCatalogWorks());
     return (book: _libraryBook(result.book), existing: result.existing);
   });
 
