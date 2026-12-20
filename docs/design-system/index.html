@@ -149,7 +149,8 @@ td code { font-size: 12px; white-space: nowrap; }
     ['Settings', 'TypefacePicker', 640, 'The six type sets; Inter + Literata by default'],
     ['Library', 'ContinueReading', 420, 'The library opens on the book you were in', 1180],
     ['Library', 'LibraryBook', 440, 'The shelf: cover, title, format and progress'],
-    ['Library', 'StackedCover', 690, 'Proposed: the same shelf cover for collections and series']
+    ['Library', 'StackedCover', 690, 'Proposed: the same shelf cover for collections and series'],
+    ['Library', 'NewBadge', 760, 'Proposed: the New chip, its line and the New badge (RFD 29)', null, true]
   ];
   var ICONS = ['library', 'plus', 'minus', 'x', 'list', 'search', 'bookmark', 'message-square-text', 'notebook-pen', 'file', 'book', 'highlighter', 'copy', 'arrow-right', 'undo-2', 'chevron-left', 'chevron-right', 'columns-2', 'rectangle-vertical'];
 
@@ -196,6 +197,12 @@ td code { font-size: 12px; white-space: nowrap; }
     nav.appendChild(el('a', { href: '#' + anchor, text: c[1] }));
     var frame = el('iframe', { src: 'components/' + c[1] + '.html', title: c[1], loading: 'lazy', style: 'height: ' + c[2] + 'px;' + (c[4] ? ' width: ' + c[4] + 'px;' : '') });
     frame.addEventListener('load', function () { themeFrame(frame); });
+    // A preview that reflows at narrow widths takes its content's height.
+    if (c[5]) {
+      var fit = function () { try { frame.style.height = frame.contentDocument.documentElement.scrollHeight + 'px'; } catch (e) { /* not loaded yet */ } };
+      frame.addEventListener('load', fit);
+      addEventListener('resize', function () { frame.style.height = c[2] + 'px'; fit(); });
+    }
     section.appendChild(el('div', { 'class': 'card', id: anchor }, [
       el('div', { 'class': 'card__head' }, [el('b', { 'class': 'ui-heading', text: c[1] }), el('span', { text: c[3] })]),
       el('div', { 'class': 'card__body' }, [frame])
