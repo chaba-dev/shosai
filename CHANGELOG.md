@@ -150,6 +150,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Split selected books off into their own series (#523)
 - *(library)* Keep the catalog edition a book was downloaded from (#529)
 - *(catalog)* Recognize a Shōsai catalog profile descriptor (#531)
+- *(library)* Catalog genres, with the reader's corrections (#534)
+- *(catalog)* Write the Shōsai catalog profile (#533)
 
 ### 🐛 Bug Fixes
 
@@ -318,6 +320,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Raise per-connection discovery limit to 50000 books (#433)
 - *(library)* Raise per-connection discovery limit to 100000 books (#437)
 - *(library)* Load possible matches only when selected (#446)
+- *(library)* Remember which books Hide 18+ leaves out until the shelf changes (#535)
 
 ### 🎨 Styling
 
@@ -343,6 +346,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Wait for the reconciled source card title (#497)
 - *(browse)* Wait for edition picker details (#500)
 - *(catalog)* Pin the Aozora conversion's bytes to its version (#526)
+- *(series)* Keep a file with a series identifier out of Treat as one series (#532)
 
 ### ⚙️ Miscellaneous Tasks
 
