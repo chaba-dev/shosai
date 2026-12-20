@@ -24,7 +24,15 @@ typedef CatalogFilters = ({
   List<({String id, String name})> sources,
 });
 typedef CatalogCategory = ({String id, String label, int books});
+
+/// One file a catalog offers for a work. [catalogId] and [catalogName] name
+/// the catalog it is read from, which the book page's actions and the
+/// library's folder use (RFD 30); [sourceId] names who published it. In the
+/// merged snapshot each source is a Shōsai catalog of its own, whose
+/// identity is the source's ID.
 typedef CatalogEdition = ({
+  String catalogId,
+  String catalogName,
   String sourceId,
   String editionId,
   String sourceName,
@@ -908,6 +916,8 @@ CatalogBookDetails? catalogBook(String path, String id, {required bool adult}) {
             )
             .map(
               (row) => (
+                catalogId: row['source_id'] as String,
+                catalogName: row['name'] as String,
                 sourceId: row['source_id'] as String,
                 editionId: row['source_edition_id'] as String,
                 sourceName: row['name'] as String,

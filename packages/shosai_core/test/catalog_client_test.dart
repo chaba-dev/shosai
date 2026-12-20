@@ -238,6 +238,11 @@ void main() {
           ),
         ],
       );
+      // Each source of the merged snapshot is a catalog of its own.
+      expect(book.editions.map((e) => (e.catalogId, e.catalogName)), [
+        ('gutenberg', 'Project Gutenberg'),
+        ('aozora', '青空文庫'),
+      ]);
       expect(
         book.editions.first.acquisitionUrl,
         'https://www.gutenberg.org/ebooks/1342.epub3.images',

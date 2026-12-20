@@ -172,7 +172,7 @@ void main() {
   });
 
   Future<({Book book, bool existing})> add({
-    String sourceId = 'gutenberg',
+    String catalogId = 'gutenberg',
     String editionId = '0:0',
     String? location,
     CancellationToken? token,
@@ -183,7 +183,7 @@ void main() {
         .firstOrNull;
     return downloads.add(
       bookId: '0',
-      sourceId: sourceId,
+      catalogId: catalogId,
       editionId: editionId,
       locationId: location,
       destination: option == null
@@ -242,7 +242,7 @@ void main() {
       ),
     );
     Future<({Book book, bool existing})> addAozora() =>
-        add(sourceId: 'aozora', editionId: '043016');
+        add(catalogId: 'aozora', editionId: '043016');
     List<String> paths() => [for (final url in requests) url.path];
     Map<String, List<int>> files(Book book) => {
       for (final file in ZipDecoder().decodeBytes(
@@ -610,12 +610,12 @@ void main() {
     primaryCode = 503;
     final target = await connect();
     await expectLater(
-      add(sourceId: 'poetry', location: 'folder'),
+      add(catalogId: 'poetry', location: 'folder'),
       throwsA(isA<LocationException>()),
     );
     expect(requests, hasLength(1));
     primaryCode = null;
-    await add(sourceId: 'poetry', location: 'folder');
+    await add(catalogId: 'poetry', location: 'folder');
     expect(
       File('${target.path}/Poetry 詩歌/Pride and Prejudice - Jane Austen.epub')
           .readAsBytesSync(),
@@ -758,7 +758,7 @@ void main() {
     await expectLater(
       downloads.add(
         bookId: '0',
-        sourceId: 'gutenberg',
+        catalogId: 'gutenberg',
         editionId: '0:0',
         locationId: 'folder',
         destination: (
@@ -852,7 +852,7 @@ void main() {
         generation: (await folders.saveOptions()).locations.single.generation,
         directory: null,
       ),
-      source: 'Project Gutenberg',
+      catalog: 'Project Gutenberg',
       title: 'Pride and Prejudice',
       author: 'Jane Austen',
       format: BookFormat.epub,
@@ -896,7 +896,7 @@ void main() {
                 (await folders.saveOptions()).locations.single.generation,
             directory: null,
           ),
-          source: 'Project Gutenberg',
+          catalog: 'Project Gutenberg',
           title: 'Pride and Prejudice',
           author: 'Jane Austen',
           format: BookFormat.epub,
@@ -953,7 +953,7 @@ void main() {
                 (await folders.saveOptions()).locations.single.generation,
             directory: null,
           ),
-          source: 'Project Gutenberg',
+          catalog: 'Project Gutenberg',
           title: 'Pride and Prejudice',
           author: 'Jane Austen',
           format: BookFormat.epub,
