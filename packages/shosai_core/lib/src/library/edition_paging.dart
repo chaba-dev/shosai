@@ -142,9 +142,51 @@ BigInt? _wholePosition(String raw) {
 // digest (element 15); its publication is element 8, an unopened file's
 // preview. Series tables carry no payload, so every shelf filters by
 // edition id. A series is hidden whole when any of its chapters is adult.
-final _adultEditionIds = '''SELECT id FROM edition_pages WHERE EXISTS (
+//
+// Hide 18+ reads every edition's files, so the ids are remembered in a TEMP
+// table of this connection until the shelf's generation moves on, which
+// every change to the pages advances, or the reader's audience corrections
+// change, however they were written. A TEMP table owns no stored schema; a
+// rolled-back write rolls it back too.
+String _adultIds(Database db) {
+  if (!_adultRemembered(db)) {
+    db.execute('''CREATE TEMP TABLE IF NOT EXISTS edition_pages_adult
+      (id TEXT PRIMARY KEY) WITHOUT ROWID''');
+    db.execute('''CREATE TEMP TABLE IF NOT EXISTS edition_pages_adult_at
+      (generation INTEGER, corrections TEXT)''');
+    // Forget the generation first: a failure part way leaves nothing that
+    // looks current.
+    db.execute('DELETE FROM temp.edition_pages_adult_at');
+    db.execute('DELETE FROM temp.edition_pages_adult');
+    db.execute('INSERT INTO temp.edition_pages_adult $_adultEditionsLive');
+    db.execute('''INSERT INTO temp.edition_pages_adult_at
+      SELECT generation, $_audienceCorrections FROM edition_page_state''');
+  }
+  return 'SELECT id FROM temp.edition_pages_adult';
+}
+
+/// The adult editions worked out from the pages, for a query that asks about
+/// few editions or none, so a shelf with Hide 18+ off builds no remembered
+/// set.
+final _adultEditionsLive = '''SELECT id FROM edition_pages WHERE EXISTS (
     SELECT 1 FROM json_each(payload, '\$[3]') f
     WHERE ${adultFileSql(_fileContentKeySql, "json(f.value ->> '\$[8]')")})''';
+
+bool _adultRemembered(Database db) =>
+    db
+        .select(
+          "SELECT 1 FROM sqlite_temp_schema WHERE name = 'edition_pages_adult_at'",
+        )
+        .isNotEmpty &&
+    db.select('''SELECT 1 FROM temp.edition_pages_adult_at
+      WHERE generation = (SELECT generation FROM edition_page_state)
+        AND corrections IS $_audienceCorrections''').isNotEmpty;
+
+/// Every audience correction the reader made, as one value: a handful of
+/// hand edits, cheap to compare on each read.
+const _audienceCorrections =
+    '''(SELECT group_concat(file_key || ids, ';') FROM (SELECT file_key, ids
+      FROM genre_corrections WHERE kind = 'audience' ORDER BY file_key))''';
 
 const _fileContentKeySql = '''('hash:' || coalesce(f.value ->> '\$[14][7]',
       CASE WHEN f.value ->> '\$[0]' GLOB 'hash:*'
@@ -162,8 +204,7 @@ const _fileContentKeySql = '''('hash:' || coalesce(f.value ->> '\$[14][7]',
   required String? seriesId,
 }) {
   final needle = _normalized(query);
-  final notAdult = 'id NOT IN ($_adultEditionIds)';
-  final conditions = <String>[if (hideAdult) notAdult];
+  final conditions = <String>[if (hideAdult) 'id NOT IN (${_adultIds(db)})'];
   final arguments = <Object?>[];
   if (format != null) {
     conditions.add('(formats & ?) != 0');
@@ -235,8 +276,7 @@ EditionPage _indexedPage(
       _normalized(query).isEmpty &&
       format == null;
   if (offers && !folds) _reconcileSeries(db);
-  final adultIds = _adultEditionIds;
-  final notAdult = 'id NOT IN ($adultIds)';
+  final adultIds = hideAdult ? _adultIds(db) : '';
   final order = switch (sort) {
     LibrarySort.recent => 'recent DESC, title, id',
     LibrarySort.author => 'missing_author, author, title, id',
@@ -368,9 +408,13 @@ EditionPage _indexedPage(
                 .single
                 .columnAt(0)
             as int,
+      // Every remembered id is an edition on the shelf.
       (null, true) =>
         db
-                .select('SELECT count(*) FROM edition_pages WHERE $notAdult')
+                .select(
+                  '''SELECT book_count - (SELECT count(*) FROM temp.edition_pages_adult)
+                  FROM edition_page_state''',
+                )
                 .single
                 .columnAt(0)
             as int,
