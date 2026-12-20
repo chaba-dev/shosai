@@ -2307,6 +2307,35 @@ void main() {
       expect(await seriesNamed('One'), isNull);
     });
 
+    test('a source rejected while a split holds it keeps the split\'s '
+        'position until the split is cleared', () async {
+      final house = await book(
+        title: 'House',
+        epubSeries: [
+          series('Barset', '2'),
+          series('Barset', '7', source: EpubSeriesSource.calibre),
+        ],
+      );
+      final towers = await book(
+        title: 'Towers',
+        epubSeries: [series('Barset', '3')],
+      );
+      final barset = (await seriesNamed('Barset'))!;
+      final [one, _] = await shelf.splitSeries(barset, [
+        (name: 'One', files: [keyOf(house)]),
+        (name: 'Two', files: [keyOf(towers)]),
+      ]);
+      expect((await positions(one))['House'], anyOf('2,7', '7,2'));
+      await shelf.rejectAssertion(
+        (await shelf.seriesAssertions([
+          keyOf(house),
+        ])).singleWhere((a) => a.source == SeriesSource.calibre),
+      );
+      expect((await positions(one))['House'], anyOf('2,7', '7,2'));
+      await shelf.clearSeriesSplit(one);
+      expect(await positions(barset), {'House': '2', 'Towers': '3'});
+    });
+
     test('is refused unless it assigns every book to one of two or more '
         'series', () async {
       final a = await book(title: 'A', epubSeries: [series('Pair', '1')]);
@@ -3269,17 +3298,20 @@ void main() {
       final chapter = await comic('Star 1', number: '1');
       final run = (await shelf.seriesOf(await editionOf(volume)))!.id;
       final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      expect(run, isNot(runless));
       // The chapters join the run, not the other way round, so the volume's
       // new reading names an identity the merged series holds by alias.
       await shelf.aliasSeries(runless, run);
       await sayManga([volume]);
+      final key = contentEditionKey(volume.contentHash);
+      expect((await shelf.seriesAssertions([key])).single.identity, runless);
       expect((await shelf.seriesOf(await editionOf(volume)))?.id, run);
       expect((await shelf.seriesOf(await editionOf(chapter)))?.id, run);
       expect(await cards(), {'Star': 3});
     });
 
-    test('a later file naming a split series stays unresolved, also once '
-        'it says Manga yes', () async {
+    test('a later file naming a split run stays unresolved, and joins the '
+        'runless series once it says Manga yes', () async {
       final [a, b] = [
         await comic('Star v3', volume: '3'),
         await comic('Star v3 b', volume: '3'),
@@ -3351,10 +3383,20 @@ void main() {
       final chapter = await comic('Star 1', number: '1');
       final run3 = (await shelf.seriesOf(await editionOf(a)))!.id;
       final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      expect(run3, isNot(runless));
       expect((await shelf.seriesOf(await editionOf(b)))?.id, run3);
       await sayManga([a]);
       expect((await shelf.seriesOf(await editionOf(a)))?.id, runless);
       expect((await shelf.seriesOf(await editionOf(b)))?.id, run3);
+      Future<Set<String>> titles(String series) async => {
+        for (final e in (await shelf.page(
+          sources: [],
+          seriesId: series,
+        )).editions)
+          e.displayFile.title,
+      };
+      expect(await titles(run3), {'Star v3 b'});
+      expect(await titles(runless), {'Star v3', 'Star 1'});
     });
 
     test('a book removed from its run and placed in the series its '
@@ -3366,10 +3408,17 @@ void main() {
       final run3 = (await shelf.seriesOf(await editionOf(volume)))!.id;
       final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
       await shelf.removeFromSeries(run3, [key(volume)]);
+      expect(await shelf.seriesOf(await editionOf(volume)), isNull);
       await shelf.addToSeries(runless, [key(volume)]);
+      expect((await shelf.seriesOf(await editionOf(volume)))?.id, runless);
       await sayManga([volume]);
       expect((await shelf.seriesOf(await editionOf(volume)))?.id, runless);
       await t.execute('UPDATE edition_page_state SET dirty = 1');
+      expect((await shelf.seriesOf(await editionOf(volume)))?.id, runless);
+      // The placement, not the ComicInfo assertion, keeps it there.
+      await shelf.rejectAssertion(
+        (await shelf.seriesAssertions([key(volume)])).single,
+      );
       expect((await shelf.seriesOf(await editionOf(volume)))?.id, runless);
       expect(
         (await shelf.page(
