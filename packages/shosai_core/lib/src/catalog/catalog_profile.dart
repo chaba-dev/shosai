@@ -368,3 +368,24 @@ final class CatalogProfileManifest {
   static final _segment = RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9_.-]*$');
   static final _sha256 = RegExp(r'^[0-9a-f]{64}$');
 }
+
+/// The profile identifier of a key from the catalog database: its prefix,
+/// then the rest percent-encoded as UTF-8 wherever RFC 3986 does not allow
+/// the character in a path, `%` included. The profile's validator,
+/// `identifier_for`, writes the same identifiers.
+String catalogProfileIdentifier(String key) {
+  final colon = key.indexOf(':');
+  if (colon < 1) throw FormatException('A catalog key needs a prefix: $key');
+  final out = StringBuffer(key.substring(0, colon + 1));
+  for (final byte in utf8.encode(key.substring(colon + 1))) {
+    final char = String.fromCharCode(byte);
+    if (byte < 0x80 && _safe.hasMatch(char)) {
+      out.write(char);
+    } else {
+      out.write('%${byte.toRadixString(16).toUpperCase().padLeft(2, '0')}');
+    }
+  }
+  return out.toString();
+}
+
+final _safe = RegExp(r"[A-Za-z0-9\-._~!$&'()*+,;=:@/]");

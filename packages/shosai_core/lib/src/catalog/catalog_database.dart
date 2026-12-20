@@ -845,10 +845,14 @@ List<String?> _works(Database db, List<CatalogIdentity> books) {
     'SELECT book_id FROM editions WHERE source_id=? AND source_edition_id=?',
   );
   final work = db.prepare('SELECT 1 FROM books WHERE id=?');
-  // Gutenberg edition IDs are the ebook number, a colon and the variant.
+  // Gutenberg edition IDs are the ebook number, a colon and the variant;
+  // a Shōsai profile catalog writes them as `gutenberg:` and that key
+  // (RFD 30), which both ranges find through the primary key.
   final gutenberg = db.prepare(
     '''SELECT DISTINCT book_id FROM editions WHERE source_id='gutenberg'
-    AND source_edition_id >= ? AND source_edition_id < ?''',
+    AND ((source_edition_id >= ?1 || ':' AND source_edition_id < ?1 || ';')
+      OR (source_edition_id >= 'gutenberg:' || ?1 || ':'
+        AND source_edition_id < 'gutenberg:' || ?1 || ';'))''',
   );
   try {
     // Standard Ebooks and Aozora editions are found by their source URL,
@@ -883,7 +887,7 @@ List<String?> _works(Database db, List<CatalogIdentity> books) {
               for (final (source, key) in keys[index])
                 ...source == 'gutenberg'
                     ? gutenberg
-                          .select(['$key:', '$key;'])
+                          .select([key])
                           .map((row) => row['book_id'] as String)
                     : byUrl['$source\n$key'] ?? const <String>{},
             }) {
@@ -905,8 +909,17 @@ String? _acquiredWork(
   CatalogAcquisition? acquisition,
 ) {
   if (acquisition == null) return null;
-  final filed = edition.select([acquisition.sourceId, acquisition.editionId]);
-  if (filed.isNotEmpty) return filed.first['book_id'] as String;
+  // A book acquired from the merged snapshot recorded its legacy key, which
+  // a Shōsai profile catalog writes as the source and the encoded key.
+  for (final key in {
+    acquisition.editionId,
+    catalogProfileIdentifier(
+      '${acquisition.sourceId}:${acquisition.editionId}',
+    ),
+  }) {
+    final filed = edition.select([acquisition.sourceId, key]);
+    if (filed.isNotEmpty) return filed.first['book_id'] as String;
+  }
   // A Gutenberg variant the catalog dropped is still its ebook number, which
   // the catalog may now file under another work.
   final number = acquisition.sourceId == 'gutenberg'
@@ -914,15 +927,14 @@ String? _acquiredWork(
       : null;
   if (number != null) {
     final works = {
-      for (final row in gutenberg.select(['$number:', '$number;']))
-        row['book_id'] as String,
+      for (final row in gutenberg.select([number])) row['book_id'] as String,
     };
     if (works.length == 1) return works.single;
   }
   return work.select([acquisition.bookId]).isEmpty ? null : acquisition.bookId;
 }
 
-final _gutenbergEdition = RegExp(r'^([1-9][0-9]{0,8}):');
+final _gutenbergEdition = RegExp(r'^(?:gutenberg:)?([1-9][0-9]{0,8}):');
 
 /// The source an identifier names an edition of, and the key it is found
 /// by: a Gutenberg ebook number, or the edition's source URL.

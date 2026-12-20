@@ -7,7 +7,6 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import '../tool/catalog_profile_round_trip.dart';
-import '../tool/export_catalog_profile.dart';
 
 const _snapshots = 'test/fixtures/catalog_profile/snapshots';
 
@@ -103,6 +102,63 @@ void main() {
     expect(editions.last.rules!.otherAddresses, isEmpty);
   });
 
+  test('a library book finds its work in a profile catalog', () async {
+    for (final name in const ['gutenberg', 'aozora']) {
+      final (stage, manifest) = _stage(name);
+      _import(stage, manifest, name);
+      Directory('${stage.path}/device').createSync();
+      File(
+        '${stage.path}/catalog.sqlite3',
+      ).renameSync('${stage.path}/device/catalog.sqlite3');
+      final device = CatalogClient(
+        '${stage.path}/device',
+        userAgent: 'Shosai-test',
+      );
+      addTearDown(device.close);
+      final works = await device.works(switch (name) {
+        'gutenberg' => [
+          // By the ebook number in its package.
+          (
+            acquisition: null,
+            identifiers: ['https://www.gutenberg.org/ebooks/102'],
+          ),
+          // Acquired from the merged snapshot, under its legacy key.
+          (
+            acquisition: (
+              sourceId: 'gutenberg',
+              editionId: '102:noimages',
+              bookId: 'gone',
+            ),
+            identifiers: const <String>[],
+          ),
+          // A variant the catalog dropped is still its ebook number.
+          (
+            acquisition: (
+              sourceId: 'gutenberg',
+              editionId: '102:epub2-images',
+              bookId: 'gone',
+            ),
+            identifiers: const <String>[],
+          ),
+        ],
+        _ => [
+          (
+            acquisition: (
+              sourceId: 'aozora',
+              editionId: '043014',
+              bookId: 'gone',
+            ),
+            identifiers: const <String>[],
+          ),
+        ],
+      });
+      expect(works, switch (name) {
+        'gutenberg' => ['gutenberg:102', 'gutenberg:102', 'gutenberg:102'],
+        _ => ['aozora:000015'],
+      }, reason: name);
+    }
+  });
+
   test('a catalog titled apart from its source keeps both names', () async {
     final (stage, _) = _stage('aozora');
     final manifest = _edit(stage, 'vocabulary.json', (json) {
@@ -111,7 +167,9 @@ void main() {
     importCatalogProfile(
       stage.path,
       manifest,
-      Uri.parse('https://example.org/list/revisions/1/manifest.json'),
+      Uri.parse(
+        'https://example.org/list/revisions/1/manifest.json?sig=signed',
+      ),
       title: 'Reading List',
       address: Uri.parse('https://example.org/list/?key=secret'),
     );
@@ -131,6 +189,7 @@ void main() {
       '${stage.path}/catalog.sqlite3',
     ).readAsStringSync(encoding: latin1);
     expect(bytes, isNot(contains('secret')));
+    expect(bytes, isNot(contains('signed')));
   });
 
   test('an edition with no source is credited to a short catalog ID', () {
@@ -331,6 +390,37 @@ void main() {
         '/shelf/revisions/1/vocabulary.json',
         '/shelf/revisions/1/publications/0.json',
       ]);
+    });
+
+    test('a redirected file resolves against where it led', () async {
+      final path = '${served.path}/revisions/1/publications/0.json';
+      final json = jsonDecode(File(path).readAsStringSync()) as Map;
+      ((json['publications'] as List).single['links'] as List)[1]['href'] =
+          'plain.epub';
+      Directory('${served.path}/editions').createSync();
+      File(
+        '${served.path}/editions/0.json',
+      ).writeAsStringSync(jsonEncode(json));
+      final bytes = File('${served.path}/editions/0.json').readAsBytesSync();
+      final manifestFile = File('${served.path}/revisions/1/manifest.json');
+      final manifest = jsonDecode(manifestFile.readAsStringSync()) as Map;
+      for (final entry in manifest['files'] as List) {
+        if (entry['href'] == 'publications/0.json') {
+          entry['sizeBytes'] = bytes.length;
+          entry['sha256'] = sha256.convert(bytes).toString();
+        }
+      }
+      manifestFile.writeAsStringSync(jsonEncode(manifest));
+      redirect['/revisions/1/publications/0.json'] = '/editions/0.json';
+      expect(await client.refresh(), CatalogRefresh.installed);
+      final editions = (await client.book(
+        'gutenberg:102',
+        adult: true,
+      ))!.editions;
+      expect(
+        editions.last.acquisitionUrl,
+        'http://127.0.0.1:${server.port}/editions/plain.epub',
+      );
     });
 
     test('a moved manifest or a new title installs again', () async {

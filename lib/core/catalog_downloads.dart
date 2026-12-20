@@ -121,6 +121,7 @@ final class CatalogDownloads {
           url,
           staging,
           file,
+          otherAddresses: rules!.otherAddresses,
           identifier: edition.sourceUrl,
           title: details.book.title,
           authors: details.book.authors,
@@ -171,6 +172,7 @@ final class CatalogDownloads {
     Uri url,
     Directory staging,
     File file, {
+    List<Uri> otherAddresses = const [],
     required String identifier,
     required String title,
     required List<String> authors,
@@ -179,14 +181,25 @@ final class CatalogDownloads {
   }) async {
     final origin = Uri.https('www.aozora.gr.jp');
     final page = File('${staging.path}/page.html');
-    final address = await _download(
-      url,
-      page,
-      cancellation,
-      progress,
-      maxBytes: maxAozoraPageBytes,
-      origin: origin,
-    );
+    // The same page at another address is tried in turn only while the
+    // first is temporarily unavailable, under the same origin and limit;
+    // images resolve against the address that served it.
+    Uri? address;
+    for (final candidate in [url, ...otherAddresses]) {
+      if (candidate != url) {
+        cancellation.throwIfCancelled();
+        progress?.call(0, null);
+      }
+      address = await _download(
+        candidate,
+        page,
+        cancellation,
+        progress,
+        maxBytes: maxAozoraPageBytes,
+        origin: origin,
+      );
+      if (address != null) break;
+    }
     if (address == null) throw const LocationException(LocationFailure.offline);
     final xhtml = await page.readAsBytes();
     try {

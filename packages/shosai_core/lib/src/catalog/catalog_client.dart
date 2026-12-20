@@ -455,10 +455,11 @@ Future<bool> _downloadProfile(
     )) {
       return false;
     }
+    final fileUrls = <String, Uri>{};
     for (final entry in manifest.files) {
       final file = File('$stage/files/${entry.href}');
       await file.parent.create(recursive: true);
-      await _fetch(
+      fileUrls[entry.href] = await _fetch(
         client,
         manifestUrl.resolve(entry.href),
         file,
@@ -471,6 +472,7 @@ Future<bool> _downloadProfile(
       manifestUrl,
       title: descriptor.title,
       address: address,
+      fileUrls: fileUrls,
     );
     return true;
   } finally {

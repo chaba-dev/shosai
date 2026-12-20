@@ -14,7 +14,8 @@ import 'catalog_database.dart' show finishCatalogImport;
 typedef _Field = CatalogProfileField;
 
 /// The tables a profile catalog adds to [catalogSchema]: the catalog's own
-/// ID, title and the address its manifest came from, and for each edition
+/// ID, title and a SHA-256 of the address its manifest came from, which
+/// tells a moved manifest without keeping an address that may carry a key, and for each edition
 /// whether its link hands over the file, the conversion it needs and the
 /// other addresses that serve its bytes, as a JSON list in order. A merged
 /// snapshot has neither table.
@@ -22,7 +23,7 @@ const catalogProfileSchema = '''
 CREATE TABLE profile_catalog (
   id TEXT NOT NULL CHECK (length(id) BETWEEN 1 AND 64),
   title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-  manifest_url TEXT NOT NULL
+  manifest_fingerprint TEXT NOT NULL CHECK (length(manifest_fingerprint) = 64)
 ) STRICT;
 CREATE TABLE profile_editions (
   source_id TEXT NOT NULL,
@@ -45,10 +46,14 @@ String catalogProfileId(Uri address) =>
 /// Builds `catalog.sqlite3` in [stage] from the profile snapshot that
 /// [stage] holds under `files/`, each file at its manifest path, so that no
 /// path a manifest names can be the database. [manifest] is the
-/// address the manifest came from, after any redirect, against which
-/// relative addresses resolve. [title] names the catalog and [address] is
-/// where its descriptor is; the catalog's ID is derived from [address]
-/// without containing it, so no key an address carries is stored. An
+/// address the manifest came from, after any redirect, and [fileUrls] the
+/// address each file came from, against which the addresses in it
+/// resolve; a file missing there resolves against [manifest]. [title] names the catalog and [address] is
+/// where its descriptor is. The catalog's ID and the manifest's fingerprint
+/// hold nothing of either address, so neither stores a key one carries;
+/// addresses the publications give are stored as they resolve, and a
+/// catalog whose links carry a credential needs the sign-in handling of a
+/// catalog added by address (RFD 30, section 5). An
 /// edition that names no source is credited to the catalog itself.
 ///
 /// Every file is checked against the manifest before any is parsed, each
@@ -65,6 +70,7 @@ void importCatalogProfile(
   Uri manifest, {
   required String title,
   required Uri address,
+  Map<String, Uri> fileUrls = const {},
 }) {
   final parsed = CatalogProfileManifest.parse(manifestText);
   for (final file in parsed.files) {
@@ -86,7 +92,7 @@ void importCatalogProfile(
     db.execute('INSERT INTO profile_catalog VALUES (?, ?, ?)', [
       id,
       _text(title),
-      manifest.toString(),
+      _fingerprint(manifest),
     ]);
     final rows = _Rows(
       db,
@@ -118,7 +124,7 @@ void importCatalogProfile(
           if (publications is! List || publications.isEmpty) {
             throw const FormatException('Expected publications');
           }
-          final base = manifest.resolve(file.href);
+          final base = fileUrls[file.href] ?? manifest.resolve(file.href);
           for (final publication in publications) {
             rows.publication(publication, base, manifest, parsed.images);
           }
@@ -568,7 +574,7 @@ bool catalogProfileMatches(
       return catalog.length == 1 &&
           catalog.single['id'] == catalogProfileId(address) &&
           catalog.single['title'] == title &&
-          catalog.single['manifest_url'] == manifest.toString() &&
+          catalog.single['manifest_fingerprint'] == _fingerprint(manifest) &&
           rows.length == 1 &&
           rows.single['manifest'] is String &&
           CatalogProfileManifest.parse(
@@ -583,3 +589,6 @@ bool catalogProfileMatches(
     return false;
   }
 }
+
+String _fingerprint(Uri manifest) =>
+    sha256.convert(utf8.encode(manifest.toString())).toString();
