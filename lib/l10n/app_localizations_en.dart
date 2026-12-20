@@ -453,6 +453,44 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get librarySeriesSplitOff => 'Split off…';
+
+  @override
+  String get librarySeriesSplitTitle => 'Split into two series';
+
+  @override
+  String get librarySeriesSplitHint =>
+      'Your files are not changed. You can undo the split later.';
+
+  @override
+  String librarySeriesSplitChosen(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'The $count books you selected',
+      one: 'The book you selected',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String librarySeriesSplitRest(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'The other $count books',
+      one: 'The other book',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get librarySeriesSplitAction => 'Split';
+
+  @override
+  String get librarySeriesSplitUndo => 'Undo split';
+
+  @override
   String get libraryTitle => 'Library';
 
   @override

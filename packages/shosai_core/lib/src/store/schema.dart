@@ -1270,6 +1270,27 @@ ALTER TABLE series_file_corrections ADD COLUMN suppressed_comicinfo TEXT;
 ALTER TABLE series_corrected ADD COLUMN suppressed_comicinfo TEXT;
 UPDATE series_generation SET value = -1;
 '''),
+  Migration(41, 'removals in one form', '''
+-- Every removal now records what it suppressed and which of that the file's
+-- ComicInfo put it there under, so the shelf reads one form only. Each
+-- earlier form converts to what it already meant:
+-- * made before schema 30 (suppressed NULL), it kept the file's ComicInfo
+--   out by its run where that was an identity it covered: it suppressed the
+--   covered ComicInfo runs, as ComicInfo;
+-- * made at schemas 30 to 39 (suppressed_comicinfo NULL), each identity it
+--   suppressed kept ComicInfo out under either reading of Volume.
+UPDATE series_file_corrections SET suppressed = (
+    SELECT json_group_array(value) FROM (
+      -- A removal with no covers recorded covers its own series.
+      SELECT value FROM json_each(coalesce(covers, json_array(series_id)))
+      WHERE value GLOB '[[]*' AND json_extract(value, '\$[0]') = 'comicinfo'
+        AND json_extract(value, '\$[3]') != ''
+      ORDER BY value))
+  WHERE removed = 1 AND suppressed IS NULL;
+UPDATE series_file_corrections SET suppressed_comicinfo = suppressed
+  WHERE removed = 1 AND suppressed_comicinfo IS NULL;
+UPDATE series_generation SET value = -1;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

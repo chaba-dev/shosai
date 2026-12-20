@@ -765,6 +765,48 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 book} other{{count} books}}'**
   String librarySeriesBooks(int count);
 
+  /// Select mode in a series: moves the chosen books into a series of their own and the other books into another (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'Split off…'**
+  String get librarySeriesSplitOff;
+
+  /// No description provided for @librarySeriesSplitTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Split into two series'**
+  String get librarySeriesSplitTitle;
+
+  /// No description provided for @librarySeriesSplitHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Your files are not changed. You can undo the split later.'**
+  String get librarySeriesSplitHint;
+
+  /// No description provided for @librarySeriesSplitChosen.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{The book you selected} other{The {count} books you selected}}'**
+  String librarySeriesSplitChosen(int count);
+
+  /// No description provided for @librarySeriesSplitRest.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{The other book} other{The other {count} books}}'**
+  String librarySeriesSplitRest(int count);
+
+  /// No description provided for @librarySeriesSplitAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Split'**
+  String get librarySeriesSplitAction;
+
+  /// Series menu: puts the books of a split series back in the series it was split from.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo split'**
+  String get librarySeriesSplitUndo;
+
   /// Iced reference key: library (crates/shosai-app/locales/en-US/main.ftl).
   ///
   /// In en, this message translates to:

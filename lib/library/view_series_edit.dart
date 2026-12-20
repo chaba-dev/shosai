@@ -145,9 +145,36 @@ class _SelectionHeader extends StatelessWidget {
                   : () => select(const LibraryCollectionAddRequested()),
             ),
           ),
+        if (adding == null &&
+            model.activeSeries != null &&
+            ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
+                ShellLayout.phone)
+          Tooltip(
+            message: l10n.librarySeriesSplitOff,
+            child: ShadIconButton.ghost(
+              key: const ValueKey('library-selection-split'),
+              width: height,
+              height: height,
+              icon: Icon(
+                LucideIcons.scissors,
+                size: 18,
+                semanticLabel: l10n.librarySeriesSplitOff,
+              ),
+              onPressed: !model.busy && _canSplit(model)
+                  ? () => select(const LibrarySeriesSplitRequested())
+                  : null,
+            ),
+          ),
       ],
     );
   }
+}
+
+/// A split needs books on both sides: some chosen, and not every book.
+bool _canSplit(LibraryModel model) {
+  final count = model.selection?.length ?? 0;
+  final series = model.activeSeries;
+  return series != null && count > 0 && count < series.memberCount;
 }
 
 /// The select-mode capsule (`inverse`, `shadow-menu`): the count, **Select
@@ -285,6 +312,18 @@ class _SelectionCapsule extends StatelessWidget {
                       onTap: count == 0 || !idle
                           ? null
                           : () => select(const LibraryCollectionAddRequested()),
+                    ),
+                  ),
+                // A phone's head offers it instead.
+                if (!compact && inSeries && !adding)
+                  Flexible(
+                    child: pill(
+                      key: const ValueKey('library-selection-split'),
+                      label: l10n.librarySeriesSplitOff,
+                      icon: LucideIcons.scissors,
+                      onTap: _canSplit(model) && idle
+                          ? () => select(const LibrarySeriesSplitRequested())
+                          : null,
                     ),
                   ),
                 Flexible(
@@ -768,6 +807,130 @@ class _SeriesNameDialogState extends State<_SeriesNameDialog> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// _Split off…_ (RFD 24): names the series the selected books go to and
+/// the one the series' other books go to, which starts as its name.
+class _SeriesSplitDialog extends StatefulWidget {
+  const _SeriesSplitDialog({
+    required this.current,
+    required this.chosen,
+    required this.rest,
+  });
+
+  final String current;
+  final int chosen;
+  final int rest;
+
+  @override
+  State<_SeriesSplitDialog> createState() => _SeriesSplitDialogState();
+}
+
+class _SeriesSplitDialogState extends State<_SeriesSplitDialog> {
+  final _chosen = TextEditingController();
+  late final _rest = TextEditingController(text: widget.current);
+
+  @override
+  void dispose() {
+    _chosen.dispose();
+    _rest.dispose();
+    super.dispose();
+  }
+
+  // The field counts characters as the reader sees them; a name is held to
+  // the limit in UTF-16 code units.
+  bool _valid(TextEditingController name) {
+    final text = name.text.trim();
+    return text.isNotEmpty && text.length <= seriesNameLimit;
+  }
+
+  bool get _canSplit => _valid(_chosen) && _valid(_rest);
+
+  void _split() {
+    if (_canSplit) {
+      Navigator.pop<SeriesSplitNames>(context, (
+        chosen: _chosen.text.trim(),
+        rest: _rest.text.trim(),
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final label = shellInterfaceStyle(
+      13,
+      18,
+      weight: FontWeight.w600,
+    ).copyWith(color: palette.ink);
+    Widget field(Key key, String text, TextEditingController controller) =>
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 6,
+          children: [
+            Text(text, style: label),
+            ShadInput(
+              key: key,
+              controller: controller,
+              autofocus: identical(controller, _chosen),
+              maxLength: seriesNameLimit,
+              placeholder: Text(l10n.librarySeriesPickerName),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _split(),
+            ),
+          ],
+        );
+    return _pickerSurface(
+      context,
+      l10n.librarySeriesSplitTitle,
+      SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              l10n.librarySeriesSplitHint,
+              style: shellInterfaceStyle(
+                13,
+                19,
+              ).copyWith(color: palette.inkMuted),
+            ),
+            const SizedBox(height: 16),
+            field(
+              const ValueKey('series-split-chosen'),
+              l10n.librarySeriesSplitChosen(widget.chosen),
+              _chosen,
+            ),
+            const SizedBox(height: 12),
+            field(
+              const ValueKey('series-split-rest'),
+              l10n.librarySeriesSplitRest(widget.rest),
+              _rest,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: [
+                ShadButton.outline(
+                  height: shosaiShadButtonHeight(context),
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(l10n.locationCancel),
+                ),
+                ShadButton(
+                  key: const ValueKey('series-split-save'),
+                  height: shosaiShadButtonHeight(context),
+                  onPressed: _canSplit ? _split : null,
+                  child: Text(l10n.librarySeriesSplitAction),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
