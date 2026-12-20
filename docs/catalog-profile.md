@@ -45,10 +45,22 @@ it has a `next` link.
   every edition, which is an acquisition link, has `…/1#identifier` in its
   `properties`. Both are URIs that stay the same from one revision to the
   next, and both are unique within the catalog. A snapshot that lacks one is
-  not imported.
+  not imported. A catalog key that is not a URI, such as the author key
+  `gutenberg:A lady`, keeps its prefix and percent-encodes the rest as UTF-8
+  wherever RFC 3986 does not allow the character in a path:
+  `gutenberg:A%20lady`. Percent-decoding gives the key back exactly; a key
+  that is already a URI is written unchanged. `identifier_for` and `key_for`
+  in the validator implement the rule.
+- **Values the catalog stores as they are.** A language is one BCP 47 tag,
+  or a list of tags for a text in several languages, never tags joined in
+  one string: today's `de; en` is `["de", "en"]`. A series position is a
+  positive integer, and `released` is a real calendar date.
 - **Limits.** Each file is at most 24 MiB and the files together at most
   512 MiB. A reader verifies each file's size and SHA-256 against the
-  manifest before importing any of it.
+  manifest before importing any of it, and refuses a manifest whose
+  declared sizes already exceed a limit before downloading anything. The
+  publisher's validator also verifies every image the manifest lists; a
+  reader fetches an image only when it shows it, never with an update.
 - **Paths.** Every manifest path is relative to the manifest and stays
   under its directory: segments of letters, digits, `_`, `-` and `.`, none
   starting with `.`.
@@ -62,7 +74,7 @@ Every name below is written in full as `https://shosai.dev/ns/catalog/1#`
 followed by the name. Standard OPDS 2.0 carries the rest of a record: title,
 `sortAs`, authors, language, description, subjects, series and position
 (`belongsTo.series`), and each edition's address, media type (`type`), label
-(`title`) and size.
+(`title`), language and size.
 
 | Field | Where | Value |
 |---|---|---|

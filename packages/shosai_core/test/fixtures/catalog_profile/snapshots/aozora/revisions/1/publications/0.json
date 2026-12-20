@@ -7,7 +7,7 @@
         "author": {
           "name": "見本 太郎",
           "sortAs": "みほんたろう",
-          "identifier": "aozora:author:000879",
+          "identifier": "aozora:000879",
           "https://shosai.dev/ns/catalog/1#reading": "みほんたろう",
           "https://shosai.dev/ns/catalog/1#readingOrderName": "見本太郎",
           "https://shosai.dev/ns/catalog/1#birthYear": 1892,

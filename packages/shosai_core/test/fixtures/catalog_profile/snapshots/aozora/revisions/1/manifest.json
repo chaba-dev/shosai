@@ -11,8 +11,8 @@
     {
       "href": "publications/0.json",
       "rel": "https://shosai.dev/ns/catalog/1#publications",
-      "sizeBytes": 1450,
-      "sha256": "dfc06b3ed9292cc4eb29cc305bda17b637f08a3491a9435f3052d8d3ee989d9e"
+      "sizeBytes": 1443,
+      "sha256": "54e2977572a022eb04344f2626c9f82be00f355a9ca4192dc5361e25ee14cff7"
     }
   ]
 }

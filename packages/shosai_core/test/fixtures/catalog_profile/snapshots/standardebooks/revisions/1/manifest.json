@@ -11,15 +11,15 @@
     {
       "href": "publications/0.json",
       "rel": "https://shosai.dev/ns/catalog/1#publications",
-      "sizeBytes": 1771,
-      "sha256": "efe0fa70618f67c19c3a92e847af0d9bcb6aa005b22e5ba257c3b0c1bbdfeab6"
+      "sizeBytes": 1788,
+      "sha256": "e63608365dc0f06cf91b96ad427c20720ad42dc63b482a10644b93a72c4a21b8"
     }
   ],
   "images": [
     {
       "href": "covers/the-shared-work.jpg",
-      "sizeBytes": 21,
-      "sha256": "32d19225c9bdb840d1fe84638e06e05d74e66ee27a489630b8b73f3b897b0d64"
+      "sizeBytes": 286,
+      "sha256": "cb7779385de816f4189ae3a7f0d554d928f5eb9498c237cdae769d779093ed3d"
     }
   ]
 }

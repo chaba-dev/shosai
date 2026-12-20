@@ -140,6 +140,107 @@ class InvalidSnapshotsTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("'adult', not a genre", problems[0])
 
+    def edit_publications(self, name, change):
+        path = self.revision(name) / "publications" / "0.json"
+        document = json.loads(path.read_text("utf-8"))
+        change(document["publications"][0])
+        path.write_text(json.dumps(document), "utf-8")
+        reseal(self.revision(name))
+
+    def test_a_json_null_document_fails(self):
+        for target in ("descriptor.json", "revisions/1/manifest.json"):
+            with self.subTest(target):
+                shutil.copytree(SNAPSHOTS / "aozora", self.root / "aozora", dirs_exist_ok=True)
+                (self.root / "aozora" / target).write_text("null", "utf-8")
+                problems = validator.validate(descriptor(self.root, "aozora"), [])
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("None is not of type 'object'", problems[0])
+        shutil.copytree(SNAPSHOTS / "aozora", self.root / "aozora", dirs_exist_ok=True)
+        (self.revision("aozora") / "publications" / "0.json").write_text("null", "utf-8")
+        reseal(self.revision("aozora"))
+        problems = validator.validate(descriptor(self.root, "aozora"), [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("publications schema", problems[0])
+
+    def test_a_pointer_to_the_same_edition_of_another_work_fails(self):
+        def move(publication):
+            publication["metadata"]["identifier"] = "gutenberg:999"
+
+        self.edit_publications("standardebooks", move)
+        problems = validator.validate(
+            descriptor(self.root, "gutenberg"),
+            [descriptor(self.root, "standardebooks")],
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("lacks for gutenberg:102", problems[0])
+
+    def test_only_an_acquisition_link_is_an_edition(self):
+        def demote(publication):
+            edition = publication["links"][0]
+            named = edition["properties"][f"{PROFILE}#identifier"]
+            edition["properties"][f"{PROFILE}#identifier"] = "standardebooks:another"
+            publication["links"].append(
+                {
+                    "rel": "self",
+                    "href": "https://standardebooks.org/",
+                    "properties": {f"{PROFILE}#identifier": named},
+                }
+            )
+
+        self.edit_publications("standardebooks", demote)
+        problems = validator.validate(
+            descriptor(self.root, "gutenberg"),
+            [descriptor(self.root, "standardebooks")],
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("alsoIn names edition", problems[0])
+
+    def test_a_descriptor_over_the_file_limit_is_not_read(self):
+        path = descriptor(self.root, "aozora")
+        with path.open("r+b") as file:
+            file.truncate(validator.MAX_FILE_BYTES + 1)
+        problems = validator.validate(path, [])
+        self.assertEqual(problems, [f"{path}: 25165825 bytes, over 25165824"])
+
+    def test_a_snapshot_declared_over_its_limit_is_not_read(self):
+        manifest = self.revision("aozora") / "manifest.json"
+        document = json.loads(manifest.read_text("utf-8"))
+        entry = dict(document["files"][1], sizeBytes=validator.MAX_FILE_BYTES)
+        document["files"] += [
+            dict(entry, href=f"publications/{k}.json") for k in range(1, 23)
+        ]
+        manifest.write_text(json.dumps(document), "utf-8")
+        problems = validator.validate(descriptor(self.root, "aozora"), [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("files total", problems[0])
+
+    def test_a_listed_image_must_match_the_manifest(self):
+        cover = self.revision("standardebooks") / "covers" / "the-shared-work.jpg"
+        for change in (cover.unlink, lambda: cover.write_bytes(b"\0" * cover.stat().st_size)):
+            with self.subTest(change):
+                shutil.copytree(
+                    SNAPSHOTS / "standardebooks", self.root / "standardebooks",
+                    dirs_exist_ok=True,
+                )
+                change()
+                problems = validator.validate(descriptor(self.root, "standardebooks"), [])
+                self.assertEqual(len(problems), 2, problems)
+                self.assertIn("the-shared-work.jpg", problems[0])
+                self.assertIn("is not a verified manifest image", problems[1])
+
+    def test_a_vocabulary_id_listed_twice_fails(self):
+        path = self.revision("gutenberg") / "vocabulary.json"
+        document = json.loads(path.read_text("utf-8"))
+        document["sources"].append(dict(document["sources"][0], name="Another name"))
+        path.write_text(json.dumps(document), "utf-8")
+        reseal(self.revision("gutenberg"))
+        problems = validator.validate(
+            descriptor(self.root, "gutenberg"),
+            [descriptor(self.root, "standardebooks")],
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("sources lists 'gutenberg' twice", problems[0])
+
     def test_a_cover_the_manifest_does_not_list_fails(self):
         manifest = self.revision("standardebooks") / "manifest.json"
         document = json.loads(manifest.read_text("utf-8"))
@@ -166,6 +267,61 @@ class InvalidDocumentsTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn(message, errors[0])
+
+    def test_values_the_catalog_database_cannot_hold_fail(self):
+        base = json.loads(
+            (SNAPSHOTS / "gutenberg" / "revisions" / "1" / "publications" / "0.json")
+            .read_text("utf-8")
+        )
+        schema = validator.VALIDATORS["publications"]
+        self.assertEqual(list(schema.iter_errors(base)), [])
+
+        def images(p):
+            p["images"] = []
+
+        def link_language(p):
+            p["links"][0]["language"] = 42
+
+        def joined_languages(p):
+            p["metadata"]["language"] = "de; en"
+
+        def fractional_position(p):
+            p["metadata"]["belongsTo"]["series"][0]["position"] = 1.5
+
+        def impossible_date(p):
+            p["metadata"][f"{PROFILE}#released"] = "2026-02-31"
+
+        def image_without_a_format(p):
+            p["images"] = [{"href": "cover.svg", "type": "image/svg+xml"}]
+
+        for change in (images, link_language, joined_languages,
+                       fractional_position, impossible_date, image_without_a_format):
+            document = json.loads(json.dumps(base))
+            change(document["publications"][0])
+            with self.subTest(change.__name__):
+                self.assertNotEqual(list(schema.iter_errors(document)), [])
+
+    def test_a_catalog_key_comes_back_from_its_identifier(self):
+        for key in (
+            "gutenberg:A lady",
+            "gutenberg:A. V. K. [Translator]",
+            "gutenberg:Aafjes, Sijtje, 1893-1972 [Illustrator]",
+            "gutenberg:100% & more?#",
+            "aozora:見本 太郎",
+            "standardebooks:mark-twain/the-shared-work",
+        ):
+            identifier = validator.identifier_for(key)
+            with self.subTest(key):
+                self.assertEqual(validator.key_for(identifier), key)
+                self.assertRegex(
+                    identifier,
+                    validator.VALIDATORS["publications"].schema["$defs"]["identifier"]["pattern"],
+                )
+        # Keys that are already URIs are written unchanged.
+        self.assertEqual(validator.identifier_for("gutenberg:102"), "gutenberg:102")
+        catalog = validator.Catalog(descriptor(SNAPSHOTS, "gutenberg"))
+        author = catalog.works["gutenberg:102"]["metadata"]["author"][0]
+        self.assertEqual(validator.key_for(author["identifier"]), "gutenberg:Twain, Mark, 1835-1910")
 
     def test_a_descriptor_needs_the_profile_and_a_manifest(self):
         schema = validator.VALIDATORS["descriptor"]
