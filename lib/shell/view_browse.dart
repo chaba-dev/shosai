@@ -1089,7 +1089,12 @@ class _CatalogBookPage extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${edition.sourceName} · ${edition.variant}',
+          [
+            // The catalog Add saves under, when its source has another name.
+            if (edition.catalogName != edition.sourceName) edition.catalogName,
+            edition.sourceName,
+            edition.variant,
+          ].join(' · '),
           style: shellInterfaceStyle(14, 20).copyWith(
             color: selected ? theme.colorScheme.accentForeground : palette.ink,
           ),

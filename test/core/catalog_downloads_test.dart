@@ -172,7 +172,7 @@ void main() {
   });
 
   Future<({Book book, bool existing})> add({
-    String sourceId = 'gutenberg',
+    String catalogId = 'gutenberg',
     String editionId = '0:0',
     String? location,
     CancellationToken? token,
@@ -183,7 +183,7 @@ void main() {
         .firstOrNull;
     return downloads.add(
       bookId: '0',
-      sourceId: sourceId,
+      catalogId: catalogId,
       editionId: editionId,
       locationId: location,
       destination: option == null
@@ -242,7 +242,7 @@ void main() {
       ),
     );
     Future<({Book book, bool existing})> addAozora() =>
-        add(sourceId: 'aozora', editionId: '043016');
+        add(catalogId: 'aozora', editionId: '043016');
     List<String> paths() => [for (final url in requests) url.path];
     Map<String, List<int>> files(Book book) => {
       for (final file in ZipDecoder().decodeBytes(
@@ -591,6 +591,38 @@ void main() {
     },
   );
 
+  test('a source the application has never heard of saves under its catalog name made portable, with no other source\'s mirror', () async {
+    final db = sqlite3.open('${root.path}/catalog/catalog.sqlite3');
+    try {
+      db.execute(
+        "INSERT INTO sources VALUES ('poetry', 'Poetry / 詩歌', "
+        "'https://poetry.example', NULL, NULL)",
+      );
+      db.execute(
+        "UPDATE editions SET source_id = 'poetry' "
+        "WHERE source_edition_id = '0:0'",
+      );
+    } finally {
+      db.close();
+    }
+    // Shaped like a Gutenberg link that has a mirror, from another source.
+    acquisitionUrl('https://www.gutenberg.org/ebooks/1342.epub.noimages');
+    primaryCode = 503;
+    final target = await connect();
+    await expectLater(
+      add(catalogId: 'poetry', location: 'folder'),
+      throwsA(isA<LocationException>()),
+    );
+    expect(requests, hasLength(1));
+    primaryCode = null;
+    await add(catalogId: 'poetry', location: 'folder');
+    expect(
+      File('${target.path}/Poetry 詩歌/Pride and Prejudice - Jane Austen.epub')
+          .readAsBytesSync(),
+      bytes,
+    );
+  });
+
   test('matching preferred filename is adopted without rewriting; a differing collision gets the lowest free suffix', () async {
     final target = await connect();
     final source = Directory('${target.path}/Project Gutenberg')..createSync();
@@ -726,7 +758,7 @@ void main() {
     await expectLater(
       downloads.add(
         bookId: '0',
-        sourceId: 'gutenberg',
+        catalogId: 'gutenberg',
         editionId: '0:0',
         locationId: 'folder',
         destination: (
@@ -820,7 +852,7 @@ void main() {
         generation: (await folders.saveOptions()).locations.single.generation,
         directory: null,
       ),
-      source: 'Project Gutenberg',
+      catalog: 'Project Gutenberg',
       title: 'Pride and Prejudice',
       author: 'Jane Austen',
       format: BookFormat.epub,
@@ -864,7 +896,7 @@ void main() {
                 (await folders.saveOptions()).locations.single.generation,
             directory: null,
           ),
-          source: 'Project Gutenberg',
+          catalog: 'Project Gutenberg',
           title: 'Pride and Prejudice',
           author: 'Jane Austen',
           format: BookFormat.epub,
@@ -921,7 +953,7 @@ void main() {
                 (await folders.saveOptions()).locations.single.generation,
             directory: null,
           ),
-          source: 'Project Gutenberg',
+          catalog: 'Project Gutenberg',
           title: 'Pride and Prejudice',
           author: 'Jane Austen',
           format: BookFormat.epub,

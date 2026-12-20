@@ -10,6 +10,52 @@ import 'package:shosai_core/shosai_core.dart';
 import 'catalog.dart';
 import 'library_folders.dart';
 
+/// What the merged snapshot leaves for the download path to infer by
+/// source: the conversion [edition] needs, if any, and the other addresses
+/// that serve its bytes. The Shōsai catalog profile states both on the
+/// edition (RFD 30); this legacy adapter goes once every source's profile
+/// catalog does.
+({String? conversion, List<Uri> otherAddresses}) _mergedSnapshotRules(
+  CatalogEdition edition,
+) {
+  if (edition.sourceId == 'aozora' && edition.format == 'xhtml') {
+    return (conversion: aozoraXhtmlConversion, otherAddresses: const []);
+  }
+  // Gutenberg's website rewrites these links; its static mirrors do not.
+  // Keep the exact EPUB variant using the source's documented mapping:
+  // https://github.com/gutenbergtools/libgutenberg/blob/master/pg_archive_urls.py
+  final url = Uri.tryParse(edition.acquisitionUrl);
+  final match =
+      edition.sourceId == 'gutenberg' &&
+          url != null &&
+          url.scheme == 'https' &&
+          url.host == 'www.gutenberg.org' &&
+          url.port == 443 &&
+          url.userInfo.isEmpty &&
+          !url.hasQuery &&
+          !url.hasFragment
+      ? RegExp(
+          r'^/ebooks/([0-9]+)\.(epub\.noimages|epub\.images|epub3\.images)$',
+        ).firstMatch(url.path)
+      : null;
+  final suffix = switch (match?.group(2)) {
+    'epub.noimages' => '',
+    'epub.images' => '-images',
+    'epub3.images' => '-images-3',
+    _ => null,
+  };
+  return (
+    conversion: null,
+    otherAddresses: [
+      if (suffix != null)
+        Uri.https(
+          'gutenberg.pglaf.org',
+          '/cache/epub/${match!.group(1)}/pg${match.group(1)}$suffix.epub',
+        ),
+    ],
+  );
+}
+
 final class CatalogDownloads {
   CatalogDownloads(
     this.catalog,
@@ -25,7 +71,7 @@ final class CatalogDownloads {
 
   Future<({Book book, bool existing})> add({
     required String bookId,
-    required String sourceId,
+    required String catalogId,
     required String editionId,
     required String? locationId,
     required ({int generation, String? directory})? destination,
@@ -34,23 +80,16 @@ final class CatalogDownloads {
   }) async {
     final details = await catalog.book(bookId, cancellation: cancellation);
     final edition = details?.editions
-        .where((e) => e.sourceId == sourceId && e.editionId == editionId)
+        .where((e) => e.catalogId == catalogId && e.editionId == editionId)
         .firstOrNull;
-    // Aozora publishes XHTML pages, which are packed here into an EPUB.
-    final aozora = sourceId == 'aozora' && edition?.format == 'xhtml';
+    final rules = edition == null ? null : _mergedSnapshotRules(edition);
+    final aozora = rules?.conversion == aozoraXhtmlConversion;
     final format = aozora
         ? BookFormat.epub
-        : BookFormat.fromExtension(edition?.format ?? '');
-    const sources = {
-      'gutenberg': 'Project Gutenberg',
-      'aozora': '青空文庫',
-      'standardebooks': 'Standard Ebooks',
-    };
-    final source = sources[sourceId];
-    if (details == null ||
-        edition == null ||
-        format == null ||
-        source == null) {
+        : rules?.conversion == null
+        ? BookFormat.fromExtension(edition?.format ?? '')
+        : null;
+    if (details == null || edition == null || format == null) {
       throw const CoreException(
         CoreErrorKind.unsupported,
         'This catalog edition is not available for download.',
@@ -79,40 +118,16 @@ final class CatalogDownloads {
           progress: progress,
         );
       } else {
-        // Gutenberg's website rewrites these links; its static mirrors do not.
-        // Keep the exact EPUB variant using the source's documented mapping:
-        // https://github.com/gutenbergtools/libgutenberg/blob/master/pg_archive_urls.py
-        final match =
-            sourceId == 'gutenberg' &&
-                url.scheme == 'https' &&
-                url.host == 'www.gutenberg.org' &&
-                url.port == 443 &&
-                url.userInfo.isEmpty &&
-                !url.hasQuery &&
-                !url.hasFragment
-            ? RegExp(
-                r'^/ebooks/([0-9]+)\.(epub\.noimages|epub\.images|epub3\.images)$',
-              ).firstMatch(url.path)
-            : null;
-        final suffix = switch (match?.group(2)) {
-          'epub.noimages' => '',
-          'epub.images' => '-images',
-          'epub3.images' => '-images-3',
-          _ => null,
-        };
-        final mirror = suffix == null
-            ? null
-            : Uri.https(
-                'gutenberg.pglaf.org',
-                '/cache/epub/${match!.group(1)}/pg${match.group(1)}$suffix.epub',
-              );
+        // The same bytes at another address are tried in turn only while
+        // the source is temporarily unavailable.
         var downloaded =
             await _download(url, file, cancellation, progress) != null;
-        if (!downloaded && mirror != null) {
+        for (final other in rules!.otherAddresses) {
+          if (downloaded) break;
           cancellation.throwIfCancelled();
           progress?.call(0, null);
           downloaded =
-              await _download(mirror, file, cancellation, progress) != null;
+              await _download(other, file, cancellation, progress) != null;
         }
         if (!downloaded) {
           throw const LocationException(LocationFailure.offline);
@@ -123,12 +138,12 @@ final class CatalogDownloads {
         file.path,
         locationId: locationId,
         destination: destination,
-        source: source,
+        catalog: edition.catalogName,
         title: details.book.title,
         author: details.book.authors.firstOrNull,
         format: format,
         acquisition: (
-          sourceId: sourceId,
+          sourceId: edition.sourceId,
           editionId: editionId,
           bookId: details.book.id,
         ),

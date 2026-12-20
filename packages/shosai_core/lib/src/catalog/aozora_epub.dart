@@ -16,6 +16,12 @@ import '../worker.dart';
 import 'cp932_table.dart';
 import 'jisx0213_table.dart';
 
+/// The conversion [aozoraEpub] performs, as the Shōsai catalog profile
+/// names it on an edition (RFD 30). The same page always gives the same
+/// bytes under one version, since a book is known by its content hash; a
+/// change to those bytes changes the version.
+const aozoraXhtmlConversion = 'aozora-xhtml-v1';
+
 /// The largest Aozora page converted. The largest works are a few megabytes.
 const maxAozoraPageBytes = 16 * 1024 * 1024;
 

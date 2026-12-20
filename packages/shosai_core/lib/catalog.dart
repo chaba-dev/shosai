@@ -8,10 +8,12 @@ export 'src/catalog/aozora_epub.dart'
     show
         aozoraEpub,
         aozoraImages,
+        aozoraXhtmlConversion,
         maxAozoraImageBytes,
         maxAozoraImages,
         maxAozoraPageBytes;
 export 'src/catalog/catalog_client.dart';
+export 'src/catalog/catalog_profile.dart';
 
 const catalogDatabaseVersion = 5;
 const catalogFormatVersion = 2;

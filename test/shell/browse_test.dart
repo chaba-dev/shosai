@@ -1104,6 +1104,79 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an edition names its catalog when the source has another name', (
+    tester,
+  ) async {
+    const HarnessView(size: Size(1280, 900)).apply(tester);
+    final details = (await tester.runAsync(() => catalog.book('0')))!;
+    final e = details.editions.first;
+    // As a catalog the reader adds may carry another source's books.
+    final course = (
+      catalogId: 'course',
+      catalogName: 'Course Library',
+      sourceId: e.sourceId,
+      editionId: e.editionId,
+      sourceName: e.sourceName,
+      sourceWebsite: e.sourceWebsite,
+      catalogCredit: e.catalogCredit,
+      supportUrl: e.supportUrl,
+      variant: e.variant,
+      language: e.language,
+      sourceUrl: e.sourceUrl,
+      rights: e.rights,
+      acquisitionUrl: e.acquisitionUrl,
+      format: e.format,
+      sizeBytes: e.sizeBytes,
+      coverUrl: e.coverUrl,
+    );
+    await tester.pumpWidget(
+      productionShell(
+        home: Scaffold(
+          body: ShellBrowsePage(
+            layout: ShellLayout.desktop,
+            model: BrowseModel(
+              details: (
+                book: details.book,
+                editions: [course, ...details.editions.skip(1)],
+                subjects: details.subjects,
+                authors: details.authors,
+                summary: details.summary,
+                readingEase: details.readingEase,
+                description: details.description,
+                wordCount: details.wordCount,
+                released: details.released,
+                releasedBy: details.releasedBy,
+                series: details.series,
+                genres: details.genres,
+                moreByAuthor: details.moreByAuthor,
+              ),
+            ),
+            local: const ShellSearchModel(),
+            dispatch: (_) {},
+            onChosen: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.text('Course Library · Project Gutenberg · With images'),
+      findsOneWidget,
+    );
+    // The source keeps its credit and its support link.
+    expect(find.text('Support Project Gutenberg'), findsOneWidget);
+    await capture(tester, 'catalog-edition-other-catalog');
+    await tester.tap(find.byKey(const ValueKey('catalog-edition-picker')));
+    await tester.pumpAndSettle();
+    await capture(tester, 'catalog-edition-other-catalog-menu');
+    expect(
+      find.widgetWithText(
+        PopupMenuItem<int>,
+        'Project Gutenberg · Without images',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('sources without a donation URL have no support action', (
     tester,
   ) async {
@@ -3275,7 +3348,7 @@ class _AcquiringBridge extends CatalogHarnessBridge {
   @override
   Future<CatalogAddedBook> addCatalogBook({
     required String bookId,
-    required String sourceId,
+    required String catalogId,
     required String editionId,
     required String? locationId,
     required ({int generation, String? directory})? destination,

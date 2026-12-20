@@ -545,7 +545,7 @@ class BrowseController extends ChangeNotifier {
           try {
             final result = await _acquisition.addCatalogBook(
               bookId: details.book.id,
-              sourceId: edition.sourceId,
+              catalogId: edition.catalogId,
               editionId: edition.editionId,
               locationId: locationId,
               destination: location == null
