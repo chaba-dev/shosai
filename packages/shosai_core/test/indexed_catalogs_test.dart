@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:shosai_core/catalog.dart';
+import 'package:shosai_core/shosai_core.dart'
+    show CancellationToken, CoreException;
 import 'package:test/test.dart';
 
 const _snapshots = 'test/fixtures/catalog_profile/snapshots';
@@ -12,6 +15,8 @@ void main() {
   late HttpServer server;
   late DateTime now;
   late IndexedCatalogs catalogs;
+  // While set, the server holds every request until it completes.
+  Completer<void>? hold;
 
   Uri address(String name) =>
       Uri.parse('http://127.0.0.1:${server.port}/$name/');
@@ -71,7 +76,9 @@ void main() {
     }
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
+    hold = null;
     server.listen((request) async {
+      await hold?.future;
       final path = request.uri.path.endsWith('/')
           ? '${request.uri.path}descriptor.json'
           : request.uri.path;
@@ -173,5 +180,65 @@ void main() {
       'gutenberg': <String>[],
       'aozora': <String>[],
     });
+  });
+
+  test(
+    'removing a catalog leaves a shared token and other updates running',
+    () async {
+      revise('gutenberg');
+      revise('aozora');
+      now = now.add(const Duration(days: 1));
+      hold = Completer();
+      final shared = CancellationToken();
+      final gutenberg = catalogs
+          .catalog(address('gutenberg'))
+          .refresh(cancellation: shared);
+      final aozora = catalogs
+          .catalog(address('aozora'))
+          .refresh(cancellation: shared);
+      await catalogs.remove(address('gutenberg'));
+      hold!.complete();
+      await expectLater(gutenberg, throwsA(isA<CoreException>()));
+      expect(shared.isCancelled, isFalse);
+      expect(await aozora, CatalogRefresh.installed);
+    },
+  );
+
+  test('a catalog another owner is updating is not removed', () async {
+    revise('gutenberg');
+    now = now.add(const Duration(days: 1));
+    hold = Completer();
+    final update = catalogs.catalog(address('gutenberg')).refresh();
+    final other = IndexedCatalogs(device.path, userAgent: 'Shosai-test');
+    addTearDown(other.close);
+    // Let the update take its lease.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await expectLater(
+      other.remove(address('gutenberg')),
+      throwsA(anyOf(isStateError, isA<FileSystemException>())),
+    );
+    hold!.complete();
+    expect(await update, CatalogRefresh.installed);
+    expect((await search('Shared'))['gutenberg'], ['gutenberg:102']);
+  });
+
+  test(
+    'results keep their catalogs when the caller reorders its list',
+    () async {
+      final addresses = [address('gutenberg'), address('aozora')];
+      final found = catalogs.search(addresses, query: 'Shared', adult: true);
+      addresses.setAll(0, addresses.reversed.toList());
+      final results = await found;
+      expect(results[address('gutenberg')]!.map((b) => b.id), [
+        'gutenberg:102',
+      ]);
+      expect(results[address('aozora')], isEmpty);
+    },
+  );
+
+  test('no catalog opens once closing starts', () async {
+    final closing = catalogs.close();
+    expect(() => catalogs.catalog(address('aozora')), throwsStateError);
+    await closing;
   });
 }

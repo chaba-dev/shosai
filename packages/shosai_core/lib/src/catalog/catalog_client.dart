@@ -74,14 +74,32 @@ final class CatalogClient {
 
   /// Coalesces concurrent requests. Cancellation belongs to the application
   /// owner, not an individual query; leaving Search need not abort an update.
+  /// The update keeps a token of its own, so [close] stops this update
+  /// without cancelling [cancellation] for anything else the caller shares
+  /// it with.
   Future<CatalogRefresh> refresh({CancellationToken? cancellation}) {
     _checkOpen();
     if (_refreshing case final running?) return running;
-    _refreshCancellation = cancellation ?? CancellationToken();
-    return _refreshing = _refresh(_refreshCancellation).whenComplete(() {
+    final own = _refreshCancellation = CancellationToken();
+    final forwarded = cancellation?.cancellationEvents.listen(
+      (_) => own.cancel(),
+    );
+    return _refreshing = _refresh(own).whenComplete(() {
+      unawaited(forwarded?.cancel());
       _refreshing = null;
       _refreshCancellation = null;
     });
+  }
+
+  /// Stops this client's update, then deletes [directory] and everything in
+  /// it. Holds the same lease as [refresh], so it refuses with a
+  /// [StateError] or [FileSystemException] while another owner, in this
+  /// process or another, updates the catalog. The client is closed after.
+  Future<void> delete() async {
+    await close();
+    final folder = Directory(directory);
+    if (!await folder.exists()) return;
+    await _leased(() => folder.delete(recursive: true));
   }
 
   /// Cancels and drains an update before the application owner exits. Local
@@ -103,18 +121,25 @@ final class CatalogClient {
   Future<CatalogRefresh> _refresh(CancellationToken? cancellation) async {
     cancellation.throwIfCancelled();
     await Directory(directory).create(recursive: true);
+    return _leased(() => _install(cancellation));
+  }
+
+  /// Runs [work] holding the catalog's lease. The lock file sits beside
+  /// [directory], not in it, so it stays valid while [delete] removes the
+  /// directory.
+  Future<T> _leased<T>(Future<T> Function() work) async {
     final root = await Directory(directory).resolveSymbolicLinks();
     if (!_updating.add(root)) {
       throw StateError('The catalog is already updating');
     }
     try {
-      final lock = await File('$root/refresh.lock').open(mode: FileMode.append);
+      final lock = await File('$root.lock').open(mode: FileMode.append);
       try {
         // Another application instance may use this support directory. Refuse a
         // competing refresh rather than deleting its staging files or blocking
         // application shutdown waiting for its network request.
         await lock.lock(FileLock.exclusive);
-        return await _install(cancellation);
+        return await work();
       } finally {
         await lock.close();
       }

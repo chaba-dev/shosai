@@ -28,17 +28,20 @@ final class IndexedCatalogs {
   final String userAgent;
   final DateTime Function()? _clock;
   final _clients = <String, CatalogClient>{};
+  bool _closed = false;
 
   /// The catalog whose descriptor is at [address].
   CatalogClient catalog(Uri address) {
-    final id = catalogProfileId(address);
-    return _clients[id] ??= CatalogClient(
-      '$directory/$id',
-      userAgent: userAgent,
-      profile: address,
-      clock: _clock,
-    );
+    if (_closed) throw StateError('The indexed catalogs are closed');
+    return _clients[catalogProfileId(address)] ??= _client(address);
   }
+
+  CatalogClient _client(Uri address) => CatalogClient(
+    '$directory/${catalogProfileId(address)}',
+    userAgent: userAgent,
+    profile: address,
+    clock: _clock,
+  );
 
   /// Searches each catalog in [addresses] at once, each in its own worker,
   /// and returns each catalog's results by its address, in order. A catalog
@@ -51,8 +54,10 @@ final class IndexedCatalogs {
     bool adult = false,
     CancellationToken? cancellation,
   }) async {
+    // The caller may change its list while the searches run.
+    final searched = List.of(addresses);
     final results = await Future.wait([
-      for (final address in addresses)
+      for (final address in searched)
         catalog(address)
             .search(
               query: query,
@@ -72,23 +77,26 @@ final class IndexedCatalogs {
     ]);
     cancellation.throwIfCancelled();
     return {
-      for (final (index, address) in addresses.indexed)
-        address: ?results[index],
+      for (final (index, address) in searched.indexed) address: ?results[index],
     };
   }
 
   /// Stops [address]'s update, if one runs, and deletes its database and
-  /// everything else it keeps. Other catalogs are not touched.
+  /// everything else it keeps. Other catalogs are not touched. Refuses, as
+  /// [CatalogClient.delete] does, while another owner updates it.
   Future<void> remove(Uri address) async {
-    final id = catalogProfileId(address);
-    await _clients.remove(id)?.close();
-    final kept = Directory('$directory/$id');
-    if (await kept.exists()) await kept.delete(recursive: true);
+    if (_closed) throw StateError('The indexed catalogs are closed');
+    final client =
+        _clients.remove(catalogProfileId(address)) ?? _client(address);
+    await client.delete();
   }
 
-  /// Stops every update before the application exits.
+  /// Stops every update before the application exits. No catalog opens
+  /// once this is called.
   Future<void> close() async {
-    await Future.wait([for (final client in _clients.values) client.close()]);
+    _closed = true;
+    final clients = [..._clients.values];
     _clients.clear();
+    await Future.wait([for (final client in clients) client.close()]);
   }
 }
