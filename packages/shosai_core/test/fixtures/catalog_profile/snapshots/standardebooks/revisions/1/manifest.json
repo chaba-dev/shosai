@@ -1,0 +1,25 @@
+{
+  "conformsTo": "https://shosai.dev/ns/catalog/1",
+  "revision": "1",
+  "files": [
+    {
+      "href": "vocabulary.json",
+      "rel": "https://shosai.dev/ns/catalog/1#vocabulary",
+      "sizeBytes": 879,
+      "sha256": "bc0e38d9afd5de6d350bd8146b4ddbf2fbe700548a67009a69a6befe5f131ace"
+    },
+    {
+      "href": "publications/0.json",
+      "rel": "https://shosai.dev/ns/catalog/1#publications",
+      "sizeBytes": 1788,
+      "sha256": "e63608365dc0f06cf91b96ad427c20720ad42dc63b482a10644b93a72c4a21b8"
+    }
+  ],
+  "images": [
+    {
+      "href": "covers/the-shared-work.jpg",
+      "sizeBytes": 286,
+      "sha256": "cb7779385de816f4189ae3a7f0d554d928f5eb9498c237cdae769d779093ed3d"
+    }
+  ]
+}

@@ -30,6 +30,23 @@ void main() {
     );
   });
 
+  test('each profile snapshot\'s descriptor opens as an indexed catalog', () {
+    for (final name in const ['aozora', 'gutenberg', 'standardebooks']) {
+      final catalog = Uri.parse('https://resources.shosai.dev/$name/');
+      final document = readCatalogDocument(
+        File(
+          'test/fixtures/catalog_profile/snapshots/$name/descriptor.json',
+        ).readAsBytesSync(),
+        catalog,
+      );
+      expect(
+        (document as CatalogDescriptor).manifest,
+        catalog.resolve('revisions/1/manifest.json'),
+        reason: name,
+      );
+    }
+  });
+
   test('a descriptor that names another profile is refused', () {
     expect(
       readCatalogDocument(_fixture('descriptor_other_profile'), address),

@@ -1,0 +1,10 @@
+{
+  "sources": [
+    {
+      "id": "aozora",
+      "name": "青空文庫",
+      "website": "https://www.aozora.gr.jp/",
+      "credit": "Catalog metadata adapted from 青空文庫 (https://www.aozora.gr.jp/), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
+    }
+  ]
+}

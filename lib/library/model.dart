@@ -574,6 +574,10 @@ enum LibraryFailure {
   series,
   collection,
 
+  /// A genre correction could not be written; the reader corrects again on
+  /// the shelf as it is now.
+  genres,
+
   /// The open collection's sort could not be saved; the reader's next sort
   /// saved there ends it.
   collectionSort,

@@ -151,7 +151,7 @@ extension LibraryCollections on LibraryEditions {
         '''
         WITH files AS (${_collectionFiles('c.collection_id IN (SELECT value FROM json_each(?1))')})
         SELECT collection_id, count(DISTINCT edition_id) FROM files
-        ${hideAdult ? 'WHERE edition_id NOT IN ($_adultEditionIds)' : ''}
+        ${hideAdult ? 'WHERE edition_id NOT IN (${_adultIds(db)})' : ''}
         GROUP BY collection_id''',
         [
           jsonEncode([for (final row in named) row['id']]),
@@ -296,7 +296,7 @@ extension LibraryCollections on LibraryEditions {
                     .select(
                       '''WITH files AS (${_collectionFiles('c.collection_id = ?')})
                 SELECT count(DISTINCT edition_id) FROM files
-                ${hideAdult ? 'WHERE edition_id NOT IN ($_adultEditionIds)' : ''}''',
+                ${hideAdult ? 'WHERE edition_id NOT IN (${_adultIds(db)})' : ''}''',
                       [collectionId, collectionId],
                     )
                     .single
@@ -375,7 +375,7 @@ extension LibraryCollections on LibraryEditions {
     _deriveFileKeys(db, ids);
     if (needle.isNotEmpty) _reconcileSeries(db);
     final conditions = <String>[
-      if (hideAdult) 'k.edition_id NOT IN ($_adultEditionIds)',
+      if (hideAdult) 'k.edition_id NOT IN (${_adultIds(db)})',
     ];
     final arguments = <Object?>[];
     // A card holding every file of its edition reads the edition's own

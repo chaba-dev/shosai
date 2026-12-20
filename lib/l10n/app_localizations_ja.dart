@@ -329,6 +329,39 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesEditDone => '完了';
 
   @override
+  String get libraryGenreEditEllipsis => 'ジャンルを編集…';
+
+  @override
+  String get libraryGenreEditTitle => 'ジャンルを編集';
+
+  @override
+  String get libraryGenreEditSourceCatalog => 'カタログから';
+
+  @override
+  String get libraryGenreEditSourceFile => 'ファイルから';
+
+  @override
+  String get libraryGenreEditSourceReader => '自分で設定';
+
+  @override
+  String get libraryGenreEditSourceNone => '未設定';
+
+  @override
+  String get libraryGenreEditSourceMixed => 'ファイルごとに異なる';
+
+  @override
+  String get libraryGenreEditPrimaryHint => '最初に選んだジャンルが主ジャンルになります。';
+
+  @override
+  String get libraryGenreEditPrimaryLabel => '主ジャンル';
+
+  @override
+  String get libraryGenreEditUseSource => '情報源の値に戻す';
+
+  @override
+  String get libraryGenreEditSave => '保存';
+
+  @override
   String librarySeriesOpen(String name) {
     return '$nameを開く';
   }

@@ -54,8 +54,23 @@ abstract final class CatalogProfileField {
   /// An edition of the same work in another Shōsai catalog.
   static const alsoIn = '$catalogProfile#alsoIn';
 
+  /// An edition's identifier, which stays the same from one revision to the
+  /// next, its own title when it differs from the work's, and its cover.
+  static const identifier = '$catalogProfile#identifier';
+  static const title = '$catalogProfile#title';
+  static const cover = '$catalogProfile#cover';
+
+  /// The date a work's edition was released and the source that released it.
+  static const released = '$catalogProfile#released';
+  static const releasedBy = '$catalogProfile#releasedBy';
+
   /// The relation of a descriptor's link to its snapshot's manifest.
   static const manifest = '$catalogProfile#manifest';
+
+  /// The relations of a manifest's files: the vocabulary of sources,
+  /// categories and genres, and the files of publications.
+  static const vocabulary = '$catalogProfile#vocabulary';
+  static const publications = '$catalogProfile#publications';
 }
 
 /// What a catalog's address serves: a profile descriptor, which makes an

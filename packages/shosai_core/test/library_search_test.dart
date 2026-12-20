@@ -77,6 +77,74 @@ void main() {
   });
 
   test(
+    'per kind, a correction replaces the catalog, which replaces the file',
+    () async {
+      const taxonomy = [
+        (id: 'romance', kind: 'genre', labelEn: 'Romance', labelJa: '恋愛'),
+        (id: 'mystery', kind: 'genre', labelEn: 'Mystery', labelJa: '推理'),
+        (id: 'children', kind: 'audience', labelEn: 'Children', labelJa: '児童'),
+        (id: 'adult', kind: 'audience', labelEn: '18+', labelJa: '18+'),
+        (id: 'novel', kind: 'form', labelEn: 'Novel', labelJa: '長編小説'),
+        (id: 'comic', kind: 'form', labelEn: 'Comic', labelJa: 'コミック'),
+      ];
+      final a = await book('epub', ['x'], title: 'A');
+      final b = await book('epub', ['x'], title: 'B');
+      for (final (id, catalog) in [
+        // The catalog gives a genre and an audience, and no form.
+        (
+          a,
+          {
+            'ids': ['mystery', 'children'],
+            'kinds': ['genre', 'audience'],
+          },
+        ),
+        (b, null),
+      ]) {
+        await t.execute(
+          'UPDATE books SET publication_metadata = ? WHERE id = ?',
+          [
+            jsonEncode({
+              'genres': [
+                {
+                  'source': 'file',
+                  'ids': ['romance', 'adult', 'novel'],
+                },
+                if (catalog != null)
+                  {
+                    'source': 'catalog',
+                    'taxonomy_version': 1,
+                    'book_id': 'w',
+                    ...catalog,
+                  },
+              ],
+            }),
+            id,
+          ],
+        );
+      }
+      var index = await search.genreIndex(taxonomy);
+      expect(index.books[a], ['mystery', 'children', 'novel']);
+      expect(index.books[b], ['romance', 'adult', 'novel']);
+      final hash = (await t.library.get(a))!.contentHash;
+      // The reader says A has no genre and is a comic; its audience is
+      // still the catalog's.
+      await t.execute(
+        'INSERT INTO genre_corrections (file_key, kind, ids) VALUES (?, ?, ?), (?, ?, ?)',
+        ['hash:$hash', 'genre', '[]', 'hash:$hash', 'form', '["comic"]'],
+      );
+      index = await search.genreIndex(taxonomy);
+      expect(index.books[a], ['children', 'comic']);
+      expect(index.matching(['mystery']), isEmpty);
+      expect(index.matching(['romance']), {b});
+      expect(index.matching(['children', 'comic']), {a});
+      expect(
+        {for (final v in index.facets([]).values) v.id: v.books},
+        {'romance': 1, 'children': 1, 'adult': 1, 'novel': 1, 'comic': 1},
+      );
+    },
+  );
+
+  test(
     'genre scopes count books, OR within kinds and AND between kinds',
     () async {
       const taxonomy = [

@@ -42,6 +42,171 @@ void main() {
     },
   );
 
+  test(
+    'catalog genres follow the installed catalog under the reader\'s corrections',
+    () async {
+      final t = await TempLibrary.create();
+      final library = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        genreAliases: GenreAliasTable.parse(
+          File('../../assets/genres/aliases.json').readAsStringSync(),
+          File('../../assets/genres/taxonomy.json').readAsStringSync(),
+        ),
+      );
+      final acquired = await t.importBook(
+        t.copyFixture('sample.epub', 'a.epub'),
+      );
+      final other = await t.importBook(t.copyFixture('sample.pdf', 'b.pdf'));
+      await library.recordCatalogAcquisition(acquired.contentHash, (
+        sourceId: 'gutenberg',
+        editionId: '1:noimages',
+        bookId: 'gutenberg:1',
+      ));
+      final asked = <List<CatalogIdentity>>[];
+      const mystery = (
+        bookId: 'gutenberg:1',
+        ids: ['mystery', 'children', 'novel'],
+        kinds: ['genre', 'audience', 'form'],
+        primary: 'mystery',
+      );
+      Future<void> refresh(List<CatalogGenres?>? Function(int count) found) =>
+          library.refreshCatalogGenres((books) async {
+            asked.add(books);
+            return found(books.length);
+          });
+      Future<List<Object>?> stored(Book book) async {
+        final catalog = (await library.bookGenres(book.contentHash)).catalog;
+        return catalog == null
+            ? null
+            : [catalog.bookId, catalog.ids, catalog.kinds];
+      }
+
+      final storedMystery = [mystery.bookId, mystery.ids, mystery.kinds];
+      await refresh((count) => [mystery, for (var i = 1; i < count; i++) null]);
+      expect(asked.single.first.acquisition?.editionId, '1:noimages');
+      expect(await stored(acquired), storedMystery);
+      expect(await stored(other), isNull);
+      // Reading the file's facts again, as after an unlock, keeps the
+      // catalog's assertion about the same content.
+      await library.refreshMetadata(acquired.id, acquired.path);
+      expect(await stored(acquired), storedMystery);
+      // A book an import adds asks for a catalog match; the same bytes again
+      // add nothing and do not.
+      var added = 0;
+      library.onCatalogMatchNeeded = () => added++;
+      final fresh = t.copyFixture('sample.pdf', 'd.pdf');
+      File(fresh).writeAsStringSync('\n%other bytes\n', mode: FileMode.append);
+      await library.importFile(fresh, managed: false);
+      await library.importFile(
+        t.copyFixture('sample.pdf', 'e.pdf'),
+        managed: false,
+      );
+      expect(added, 1);
+      // With no catalog installed nothing is known: the assertion stays.
+      await refresh((_) => null);
+      expect(await stored(acquired), storedMystery);
+      // The reader's corrections stand above the catalog, per kind, and a
+      // refresh never touches them.
+      await library.setGenreCorrection(acquired.contentHash, 'genre', [
+        'romance',
+        'humor',
+      ]);
+      await library.setGenreCorrection(acquired.contentHash, 'audience', []);
+      await refresh((count) => [mystery, for (var i = 1; i < count; i++) null]);
+      final kindOf = {
+        for (final value in library.genreAliases!.taxonomy)
+          value.id: value.kind,
+      };
+      var genres = await library.bookGenres(acquired.contentHash);
+      expect(genres.ids(kindOf), ['romance', 'humor', 'novel']);
+      expect(genres.source('audience', kindOf), GenreSource.reader);
+      expect(genres.source('form', kindOf), GenreSource.catalog);
+      // A book the catalog no longer has loses the catalog's values; the
+      // corrections outlive removing and adding the book again.
+      await refresh((count) => List.filled(count, null));
+      await t.library.remove(acquired.id);
+      final again = await t.importBook(t.copyFixture('sample.epub', 'c.epub'));
+      genres = await library.bookGenres(again.contentHash);
+      expect(genres.catalog, isNull);
+      expect(genres.ids(kindOf), ['romance', 'humor']);
+      await library.setGenreCorrection(again.contentHash, 'audience', null);
+      expect((await library.bookGenres(again.contentHash)).corrections.keys, [
+        'genre',
+      ]);
+
+      // A value a newer catalog added is choosable for that book and the
+      // kind the catalog gives it, though the bundled taxonomy lacks it.
+      await library.refreshCatalogGenres(
+        (books) async => [
+          for (final book in books)
+            book.acquisition == null
+                ? null
+                : (
+                    bookId: 'gutenberg:1',
+                    ids: ['cozy', 'children'],
+                    kinds: ['genre', 'audience'],
+                    primary: null,
+                  ),
+        ],
+      );
+      await library.setGenreCorrection(again.contentHash, 'genre', [
+        'humor',
+        'cozy',
+      ]);
+      expect((await library.bookGenres(again.contentHash)).corrections, {
+        'genre': ['humor', 'cozy'],
+      });
+      // A value the installed catalog adds is choosable for any book, and
+      // a batch accepts a value one of its files' catalog gives.
+      library.taxonomy = [
+        ...library.genreAliases!.taxonomy,
+        (id: 'tea_shop', kind: 'genre', labelEn: 'Tea shop', labelJa: '喫茶店'),
+      ];
+      await library.setGenreCorrections(
+        [again.contentHash, other.contentHash],
+        {
+          'genre': ['tea_shop', 'cozy'],
+        },
+      );
+      expect((await library.bookGenres(other.contentHash)).corrections, {
+        'genre': ['tea_shop', 'cozy'],
+      });
+      await library.setGenreCorrection(again.contentHash, 'genre', [
+        'humor',
+        'cozy',
+      ]);
+      // A batch with one invalid kind writes nothing.
+      await expectLater(
+        library.setGenreCorrections(
+          [again.contentHash],
+          {
+            'genre': null,
+            'audience': ['cozy'],
+          },
+        ),
+        throwsCoreError(CoreErrorKind.invalidRequest),
+      );
+      expect((await library.bookGenres(again.contentHash)).corrections.keys, [
+        'genre',
+      ]);
+
+      for (final (kind, ids) in [
+        ('form', ['novel', 'comic']),
+        ('genre', ['novel']),
+        ('genre', ['mystery', 'mystery']),
+        ('genre', ['not-a-genre']),
+        ('series', <String>[]),
+      ]) {
+        await expectLater(
+          library.setGenreCorrection(again.contentHash, kind, ids),
+          throwsCoreError(CoreErrorKind.invalidRequest),
+          reason: '$kind $ids',
+        );
+      }
+    },
+  );
+
   test('imports EPUB without OPF metadata and leaves it pending', () async {
     final t = await TempLibrary.create();
     final archive = Archive()
@@ -990,7 +1155,7 @@ void main() {
       expect(await ids(), [epub.id, pdf.id]);
     });
 
-    test('hides books whose own file maps to adult, when asked', () async {
+    test('hides books whose standing audience is adult, when asked', () async {
       Map<String, Object?> genres(String source, List<String> ids) => {
         'source': source,
         'taxonomy_version': 1,
@@ -1015,7 +1180,7 @@ void main() {
             ]),
             epub.id,
           ],
-          // Only the file's own genres count, not another source's.
+          // Another source's assertion does not count.
           [
             metadata([
               genres('other', ['adult']),
@@ -1030,6 +1195,54 @@ void main() {
       final hidden = await t.library.page(hideAdult: true);
       expect([for (final book in hidden.books) book.id], [pdf.id]);
       expect(hidden.continueReading, isNull);
+
+      // The audience that stands decides (RFD 25): the reader's correction,
+      // then the catalog's audiences, then the file's own.
+      Future<List<int>> visible() async => [
+        for (final book in (await t.library.page(hideAdult: true)).books)
+          book.id,
+      ];
+      final corrected = Library(
+        t.store,
+        managedDirectory: t.managedDirectory,
+        genreAliases: GenreAliasTable.parse(
+          File('../../assets/genres/aliases.json').readAsStringSync(),
+          File('../../assets/genres/taxonomy.json').readAsStringSync(),
+        ),
+      );
+      await t.execute(
+        'UPDATE books SET publication_metadata = ? WHERE id = ?',
+        [
+          metadata([
+            genres('file', ['romance', 'adult']),
+            {
+              'source': 'catalog',
+              'taxonomy_version': 1,
+              'book_id': 'gutenberg:1',
+              'ids': ['romance', 'children'],
+              'kinds': ['genre', 'audience'],
+            },
+          ]),
+          epub.id,
+        ],
+      );
+      expect(await visible(), [epub.id, pdf.id]);
+      await corrected.setGenreCorrection(pdf.contentHash, 'audience', [
+        'adult',
+      ]);
+      expect(await visible(), [epub.id]);
+      // A correction to another kind leaves the catalog's audience standing.
+      await corrected.setGenreCorrection(epub.contentHash, 'genre', ['humor']);
+      expect(await visible(), [epub.id]);
+      await corrected.setGenreCorrection(epub.contentHash, 'audience', [
+        'adult',
+      ]);
+      expect(await visible(), isEmpty);
+      // An empty correction says no audience at all, so nothing is adult;
+      // dropping a correction lets the catalog's audience stand again.
+      await corrected.setGenreCorrection(pdf.contentHash, 'audience', []);
+      await corrected.setGenreCorrection(epub.contentHash, 'audience', null);
+      expect(await visible(), [epub.id, pdf.id]);
     });
 
     test('sorts by title and by author, with authorless books last', () async {

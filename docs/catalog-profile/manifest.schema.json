@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shosai.dev/ns/catalog/1/manifest.schema.json",
+  "title": "Shōsai catalog profile manifest",
+  "description": "One revision of an indexed catalog: every file of its snapshot with its size and SHA-256 before any transport compression. Each file is at most 24 MiB; the files together are at most 512 MiB, which a schema cannot state and the importer checks.",
+  "type": "object",
+  "required": ["conformsTo", "revision", "files"],
+  "properties": {
+    "conformsTo": {"const": "https://shosai.dev/ns/catalog/1"},
+    "revision": {"type": "string", "pattern": "\\S"},
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["href", "rel", "sizeBytes", "sha256"],
+        "properties": {
+          "href": {"$ref": "#/$defs/relative"},
+          "rel": {
+            "enum": [
+              "https://shosai.dev/ns/catalog/1#vocabulary",
+              "https://shosai.dev/ns/catalog/1#publications"
+            ]
+          },
+          "sizeBytes": {"type": "integer", "minimum": 1, "maximum": 25165824},
+          "sha256": {"$ref": "#/$defs/sha256"}
+        }
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "rel": {"const": "https://shosai.dev/ns/catalog/1#vocabulary"}
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "rel": {"const": "https://shosai.dev/ns/catalog/1#publications"}
+            }
+          }
+        }
+      ]
+    },
+    "images": {
+      "description": "Cover images that editions name by a relative address, each at most 24 MiB like every file. A reader fetches each when it is shown, never as part of an update.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["href", "sizeBytes", "sha256"],
+        "properties": {
+          "href": {"$ref": "#/$defs/relative"},
+          "sizeBytes": {"type": "integer", "minimum": 1, "maximum": 25165824},
+          "sha256": {"$ref": "#/$defs/sha256"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "relative": {
+      "description": "A path under the manifest's directory, by the snapshot's file rule: segments of letters, digits, '_', '-' and '.', none starting with '.'.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*(?![\\s\\S])"
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"}
+  }
+}

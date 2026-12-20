@@ -9,12 +9,19 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../cancellation.dart';
+import '../catalog/catalog_database.dart' show CatalogIdentity;
 import '../errors.dart';
 import '../genres/genre_aliases.dart';
+import '../genres/genre_search.dart' show BookGenres, genreKinds;
 import '../store/store.dart';
 import 'book.dart';
 import 'editions.dart'
-    show FileGenres, GenreString, PublicationMetadata, publicationOf;
+    show
+        CatalogGenres,
+        FileGenres,
+        GenreString,
+        PublicationMetadata,
+        publicationOf;
 import 'file_cache.dart';
 import 'files.dart';
 import 'inspection.dart';
@@ -58,6 +65,20 @@ final class Library {
   /// The bundled alias table that maps a file's genre strings to taxonomy
   /// values (RFD 25), or null to keep the strings unmapped.
   final GenreAliasTable? genreAliases;
+
+  /// The values the reader chooses among (RFD 25): the bundled taxonomy,
+  /// then those the installed catalog adds, once the app has read them.
+  List<GenreTaxonomyValue> get taxonomy =>
+      _taxonomy ?? genreAliases?.taxonomy ?? const [];
+  set taxonomy(List<GenreTaxonomyValue> values) =>
+      _taxonomy = List.unmodifiable(values);
+  List<GenreTaxonomyValue>? _taxonomy;
+
+  /// Called when new content the installed catalog may describe is saved:
+  /// a book an import adds, or new source previews. The app answers with
+  /// one coalesced catalog match (RFD 25), so a catalog audience is never
+  /// left to the next start.
+  void Function()? onCatalogMatchNeeded;
 
   final LibraryRecords _records;
 
@@ -157,11 +178,69 @@ final class Library {
   Future<CatalogAcquisition?> catalogAcquisition(String hash) =>
       _records.catalogAcquisition(hash);
 
+  /// Book [hash]'s genres, audiences and form as the file, the catalog and
+  /// the reader give them (RFD 25).
+  Future<BookGenres> bookGenres(String hash) => _records.bookGenres(hash);
+
+  /// Sets what the reader says the content [hash] is for [kind] (RFD 25),
+  /// as [setGenreCorrections] does for one content and kind.
+  Future<void> setGenreCorrection(
+    String hash,
+    String kind,
+    List<String>? ids,
+  ) => setGenreCorrections([hash], {kind: ids});
+
+  /// Sets what the reader says each content in [hashes] is (RFD 25), for
+  /// each kind in [corrections], in one transaction: genres with the
+  /// primary first, audiences, or at most one form; an empty list says it
+  /// has none. Null drops that kind's correction, so the catalog's and the
+  /// file's values stand again. A value must be of its kind in [taxonomy],
+  /// or be one any target's catalog assertion or correction already gives
+  /// that kind, so a value the catalog gave stays choosable and removable
+  /// with no catalog installed. A correction is never overwritten by a
+  /// rescan or a catalog refresh, and outlives removing the book.
+  Future<void> setGenreCorrections(
+    List<String> hashes,
+    Map<String, List<String>?> corrections,
+  ) async {
+    if (hashes.isEmpty ||
+        hashes.any((hash) => !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) ||
+        corrections.keys.any((kind) => !genreKinds.contains(kind))) {
+      throw const CoreException.invalidRequest('Invalid genre correction.');
+    }
+    final kinds = <String, String>{};
+    for (final hash in hashes) {
+      final stored = await _records.bookGenres(hash);
+      if (stored.catalog case final catalog?) {
+        for (final (i, id) in catalog.ids.indexed) {
+          kinds.putIfAbsent(id, () => catalog.kinds[i]);
+        }
+      }
+      for (final MapEntry(:key, :value) in stored.corrections.entries) {
+        for (final id in value) {
+          kinds.putIfAbsent(id, () => key);
+        }
+      }
+    }
+    for (final value in taxonomy) {
+      kinds[value.id] = value.kind;
+    }
+    for (final MapEntry(key: kind, value: ids) in corrections.entries) {
+      if (ids != null &&
+          (ids.toSet().length != ids.length ||
+              (kind == 'form' && ids.length > 1) ||
+              ids.any((id) => kinds[id] != kind))) {
+        throw const CoreException.invalidRequest('Invalid genre correction.');
+      }
+    }
+    await _records.setGenreCorrections(hashes, corrections);
+  }
+
   /// The stored cover thumbnail (PNG) of book [id], or null.
   Future<Uint8List?> cover(int id) => _records.cover(id);
 
   /// The book last opened and not finished; with [hideAdult], the last one
-  /// whose own genre metadata is not adult.
+  /// whose standing audience (RFD 25) is not adult.
   Future<Book?> continueReading({bool hideAdult = false}) =>
       _records.continueReading(hideAdult: hideAdult);
 
@@ -432,6 +511,7 @@ final class Library {
               acquisition,
             )
           : await _importReferenced(path, format, cancellation);
+      if (!duplicate) onCatalogMatchNeeded?.call();
       return ImportItem.imported(selected, book, duplicate: duplicate);
     } on CoreException catch (error) {
       if (error.kind == CoreErrorKind.cancelled) rethrow;
@@ -672,6 +752,110 @@ final class Library {
     }
   }
 
+  /// Bring every book's catalog genre assertion (RFD 25) up to the
+  /// installed catalog, as [works] finds each book's work and its values:
+  /// opened books, then unopened source files by their stored previews,
+  /// which need no download. A book that is no catalog work, or whose work
+  /// has no values, loses its assertion; when [works] answers null no
+  /// catalog is installed, and every stored assertion stays. Works through
+  /// one batch at a time. A record another writer changed meanwhile is read
+  /// again and brought up to date, a few times at most; the reader's
+  /// corrections are never touched. True when any assertion changed.
+  Future<bool> refreshCatalogGenres(
+    Future<List<CatalogGenres?>?> Function(List<CatalogIdentity> books) works, {
+    CancellationToken? cancellation,
+  }) async {
+    var changed = false;
+    var after = 0;
+    while (true) {
+      cancellation.throwIfCancelled();
+      final window = await _records.catalogGenreWindow(after);
+      cancellation.throwIfCancelled();
+      if (window == null) break;
+      after = window.through;
+      final found = await works([
+        for (final entry in window.books)
+          (
+            acquisition: entry.acquisition,
+            identifiers: entry.publication.identifiers,
+          ),
+      ]);
+      cancellation.throwIfCancelled();
+      if (found == null) return changed;
+      for (final (index, start) in window.books.indexed) {
+        var entry = start;
+        for (var attempt = 0; attempt < 3; attempt++) {
+          final catalog = found[index];
+          if (_sameCatalogGenres(entry.publication.catalogGenres, catalog)) {
+            break;
+          }
+          // A result that changes nothing stored is no change.
+          final updated = entry.publication.withCatalogGenres(catalog);
+          if (updated == null || updated.encode() == entry.encoded) break;
+          if (await _records.updatePublication(
+            entry.book.id,
+            entry.book.contentHash,
+            entry.encoded,
+            updated,
+          )) {
+            changed = true;
+            break;
+          }
+          cancellation.throwIfCancelled();
+          // Another writer won: read the book again, unless it is gone or
+          // now holds other bytes.
+          final again = (await _records.catalogGenreWindow(
+            entry.book.id - 1,
+            limit: 1,
+          ))?.books.firstOrNull;
+          if (again == null ||
+              again.book.id != entry.book.id ||
+              again.book.contentHash != entry.book.contentHash) {
+            break;
+          }
+          entry = again;
+        }
+      }
+    }
+    after = 0;
+    while (true) {
+      cancellation.throwIfCancelled();
+      final window = await _records.catalogPreviewWindow(after);
+      cancellation.throwIfCancelled();
+      if (window == null) return changed;
+      after = window.through;
+      final found = await works([
+        for (final entry in window.previews)
+          (
+            acquisition: entry.acquisition,
+            identifiers: entry.publication.identifiers,
+          ),
+      ]);
+      cancellation.throwIfCancelled();
+      if (found == null) return changed;
+      for (final (index, entry) in window.previews.indexed) {
+        final catalog = found[index];
+        if (_sameCatalogGenres(entry.publication.catalogGenres, catalog)) {
+          continue;
+        }
+        final updated = entry.publication.withCatalogGenres(catalog);
+        if (updated == null || updated.encode() == entry.encoded) continue;
+        // A preview a rescan rewrote describes newer bytes; the next
+        // refresh reads it as it is then.
+        if (await _records.updatePreviewPublication(
+          entry.location,
+          entry.locator,
+          entry.size,
+          entry.revision,
+          entry.encoded,
+          updated,
+        )) {
+          changed = true;
+        }
+      }
+    }
+  }
+
   /// Classify migrated books without changing publication facts or shelf order.
   Future<void> refreshProtection(
     int id,
@@ -751,6 +935,72 @@ final class Library {
     return (book: book, metadata: metadata);
   }
 
+  /// [publication] with its genre strings mapped through [genreAliases] as
+  /// the file's assertion (RFD 25), as an import and a source preview store
+  /// them; unchanged without strings or a table.
+  PublicationMetadata mapFileGenres(
+    PublicationMetadata publication, {
+    required bool comic,
+  }) {
+    final strings = publication.genreStrings;
+    final table = genreAliases;
+    return strings == null || table == null
+        ? publication
+        : publication.withFileGenres(
+            strings,
+            (kept) => table.assign(kept, comic: comic),
+          );
+  }
+
+  /// The previewed unopened files of [location], or of its [keys], whose
+  /// verified bytes were downloaded from the catalog (RFD 25); see
+  /// [LibraryRecords.acquiredPreviews].
+  Future<Set<String>> acquiredPreviews(String location, {List<String>? keys}) =>
+      _records.acquiredPreviews(location, keys: keys);
+
+  /// Map the genre strings source previews keep through [genreAliases]
+  /// (RFD 25) where no file assertion of this table is stored, without
+  /// reading the files again, 50 previews at a time. A preview a rescan
+  /// rewrote meanwhile keeps its newer record. True when any changed.
+  Future<bool> refreshPreviewGenres({CancellationToken? cancellation}) async {
+    final table = genreAliases;
+    if (table == null) return false;
+    var changed = false;
+    var after = 0;
+    while (true) {
+      cancellation.throwIfCancelled();
+      final window = await _records.catalogPreviewWindow(after);
+      if (window == null) return changed;
+      after = window.through;
+      for (final preview in window.previews) {
+        final publication = preview.publication;
+        if (publication.genreStrings == null ||
+            publication.genres?.aliases == table.hash) {
+          continue;
+        }
+        // Stored evidence is remapped whole or left pending, as for books.
+        final mapped = publication.remapFileGenres(
+          (kept) => table.assign(kept, comic: preview.comic),
+        );
+        if (mapped == null ||
+            mapped.genres == null ||
+            mapped.encode() == preview.encoded) {
+          continue;
+        }
+        if (await _records.updatePreviewPublication(
+          preview.location,
+          preview.locator,
+          preview.size,
+          preview.revision,
+          preview.encoded,
+          mapped,
+        )) {
+          changed = true;
+        }
+      }
+    }
+  }
+
   /// Validate a staged book before publishing it to the reader's storage,
   /// without admitting a temporary path as a library book. Unless
   /// [mapGenres] is false, genre strings are mapped through [genreAliases].
@@ -779,18 +1029,13 @@ final class Library {
     }
     final cover = metadata.cover;
     final publication = metadata.publication;
-    final strings = publication.genreStrings;
-    final table = genreAliases;
     return BookMetadata(
       title: title,
       author: author,
       protection: metadata.protection,
-      publication: strings == null || table == null || !mapGenres
-          ? publication
-          : publication.withFileGenres(
-              strings,
-              (kept) => table.assign(kept, comic: _isComic(format)),
-            ),
+      publication: mapGenres
+          ? mapFileGenres(publication, comic: _isComic(format))
+          : publication,
       cover: cover == null || cover.isEmpty || cover.length > maxCoverBytes
           ? null
           : cover,
@@ -1152,3 +1397,14 @@ final class _Lock {
 
 bool _isComic(BookFormat format) =>
     format == BookFormat.cbz || format == BookFormat.cbr;
+
+bool _sameCatalogGenres(CatalogGenres? a, CatalogGenres? b) =>
+    a == null || b == null
+    ? a == b
+    : a.bookId == b.bookId &&
+          a.primary == b.primary &&
+          a.ids.length == b.ids.length &&
+          a.kinds.length == b.kinds.length &&
+          [
+            for (var i = 0; i < a.ids.length; i++) i,
+          ].every((i) => a.ids[i] == b.ids[i] && a.kinds[i] == b.kinds[i]);

@@ -589,7 +589,13 @@ class _SeriesPickerState extends State<_SeriesPicker> {
 
 /// A picker's surface, the same shape as Add books: a bottom sheet headed
 /// [title] on phones and a dialog elsewhere.
-Widget _pickerSurface(BuildContext context, String title, Widget content) {
+/// [actions] stay in view below [content] while it scrolls.
+Widget _pickerSurface(
+  BuildContext context,
+  String title,
+  Widget content, {
+  List<Widget> actions = const [],
+}) {
   final palette = ShellPalette.of(context);
   final phone =
       ShellLayout.forWidth(MediaQuery.sizeOf(context).width) ==
@@ -601,6 +607,7 @@ Widget _pickerSurface(BuildContext context, String title, Widget content) {
         maxHeight: MediaQuery.sizeOf(context).height * .8,
       ),
       title: Text(title),
+      actions: actions,
       child: Material(
         type: MaterialType.transparency,
         child: SizedBox(width: 480, child: content),
@@ -658,6 +665,15 @@ Widget _pickerSurface(BuildContext context, String title, Widget content) {
                     ),
                   ),
                   Flexible(child: content),
+                  if (actions.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: ShosaiTokens.space3),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        spacing: ShosaiTokens.space2,
+                        children: actions,
+                      ),
+                    ),
                 ],
               ),
             ),

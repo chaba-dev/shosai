@@ -360,6 +360,40 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesEditDone => 'Done';
 
   @override
+  String get libraryGenreEditEllipsis => 'Edit genres…';
+
+  @override
+  String get libraryGenreEditTitle => 'Edit genres';
+
+  @override
+  String get libraryGenreEditSourceCatalog => 'From the catalog';
+
+  @override
+  String get libraryGenreEditSourceFile => 'From the file';
+
+  @override
+  String get libraryGenreEditSourceReader => 'Set by you';
+
+  @override
+  String get libraryGenreEditSourceNone => 'Not set';
+
+  @override
+  String get libraryGenreEditSourceMixed => 'Varies by file';
+
+  @override
+  String get libraryGenreEditPrimaryHint =>
+      'The first genre you choose is the primary one.';
+
+  @override
+  String get libraryGenreEditPrimaryLabel => 'Primary';
+
+  @override
+  String get libraryGenreEditUseSource => 'Use source metadata';
+
+  @override
+  String get libraryGenreEditSave => 'Save';
+
+  @override
   String librarySeriesOpen(String name) {
     return 'Open $name';
   }

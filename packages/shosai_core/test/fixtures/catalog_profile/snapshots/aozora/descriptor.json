@@ -1,0 +1,18 @@
+{
+  "metadata": {
+    "title": "青空文庫",
+    "conformsTo": "https://shosai.dev/ns/catalog/1"
+  },
+  "links": [
+    {
+      "rel": "self",
+      "href": "https://resources.shosai.dev/aozora/",
+      "type": "application/json"
+    },
+    {
+      "rel": "https://shosai.dev/ns/catalog/1#manifest",
+      "href": "revisions/1/manifest.json",
+      "type": "application/json"
+    }
+  ]
+}

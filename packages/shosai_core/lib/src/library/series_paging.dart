@@ -165,7 +165,7 @@ Map<String, SeriesLine> _seriesLines(
   _reconcileSeries(db);
   final hidden = hideAdult
       ? '''series_id IN (SELECT series_id FROM series_chapters
-          WHERE edition_id IN ($_adultEditionIds))'''
+          WHERE edition_id IN (${_adultIds(db)}))'''
       : '0';
   // A card that shows all its edition's files reads the edition's place.
   final fileCounts = <String, int>{
@@ -456,7 +456,7 @@ extension SeriesCorrections on LibraryEditions {
           UNION SELECT id FROM series_names WHERE instr(search_name, ?2) > 0
           UNION SELECT series_id FROM series_given_names
             WHERE instr(search_name, ?2) > 0))
-        ${hideAdult ? 'AND c.series_id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
+        ${hideAdult ? 'AND c.series_id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN (${_adultIds(db)}))' : ''}
           GROUP BY c.series_id ORDER BY lower(n.name), c.series_id
           LIMIT $seriesChoiceLimit''',
         [excluding, needle],
@@ -1223,7 +1223,7 @@ extension SeriesCorrections on LibraryEditions {
     _reconcileSeries(db);
     final hidden = hideAdult
         ? '''(SELECT series_id FROM series_chapters
-            WHERE edition_id IN ($_adultEditionIds))'''
+            WHERE edition_id IN (${_adultIds(db)}))'''
         : '(SELECT NULL WHERE 0)';
     final shown = jsonEncode([
       for (final file in shownFiles) [editionId, file],
@@ -2030,7 +2030,7 @@ SeriesSummary? _seriesSummary(
       $_runsMergedSql AS runs_merged, $_namedSql AS named,
       max(c.order_unresolved) AS order_unresolved
     FROM names n JOIN series_chapters c ON c.series_id = n.id
-    ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($_adultEditionIds))' : ''}
+    ${hideAdult ? 'WHERE n.id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN (${_adultIds(db)}))' : ''}
     GROUP BY n.id ORDER BY members DESC, n.name, n.id LIMIT 1''',
         [argument],
       )
@@ -2783,7 +2783,7 @@ void _reconcileSeries(Database db) {
     DELETE FROM series_group_offers;
     INSERT INTO series_group_offers
     SELECT e.identity, min(e.name), json_extract(e.identity, '\$[3]'),
-      count(DISTINCT e.edition_id), max(e.edition_id IN ($_adultEditionIds))
+      count(DISTINCT e.edition_id), max(e.edition_id IN ($_adultEditionsLive))
     FROM series_file_assertions e LEFT JOIN series_aliases a USING (identity)
     WHERE e.identity IS NOT NULL AND NOT $_resolvedEvidence
       AND ${_assertionCounts('e')}
@@ -2791,7 +2791,7 @@ void _reconcileSeries(Database db) {
     DELETE FROM series_run_offers;
     INSERT INTO series_run_offers
     SELECT o.key_name, o.creators, min(o.name), count(DISTINCT o.run),
-      count(DISTINCT o.edition_id), max(o.edition_id IN ($_adultEditionIds))
+      count(DISTINCT o.edition_id), max(o.edition_id IN ($_adultEditionsLive))
     FROM (SELECT json_extract(e.identity, '\$[1]') AS key_name,
         json(json_extract(e.identity, '\$[2]')) AS creators,
         json_extract(e.identity, '\$[3]') AS run, e.name, e.edition_id

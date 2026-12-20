@@ -17,6 +17,7 @@ export 'src/annotations/resolution.dart'
     hide forEachBoundedGrapheme, resolveStoredAnchor;
 export 'src/cancellation.dart';
 export 'src/errors.dart';
+export 'src/catalog/catalog_database.dart' show CatalogIdentity;
 export 'src/genres/genre_aliases.dart';
 export 'src/genres/genre_search.dart';
 export 'src/library/book.dart';
@@ -26,6 +27,7 @@ export 'src/library/editions.dart'
         admitEditionFile,
         adoptSeriesDigest,
         publicationOf,
+        storedCatalogGenres,
         seriesListingScanned,
         seriesListingScans;
 export 'src/library/file_cache.dart';

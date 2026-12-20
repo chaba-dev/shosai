@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:shosai_core/shosai_core.dart';
 import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
@@ -83,7 +84,7 @@ void main() {
   test('hiding adult books drops a whole edition before paging', () async {
     // The adult PDF groups with an untagged EPUB; either file hides it.
     await book();
-    await book(format: 'pdf', genres: ['romance', 'adult']);
+    final adultPdf = await book(format: 'pdf', genres: ['romance', 'adult']);
     final other = await book(title: 'Zoology', genres: ['romance']);
     final all = await shelf.page(sources: [], sort: LibrarySort.title);
     expect(all.bookCount, 2);
@@ -96,6 +97,69 @@ void main() {
     expect(hidden.bookCount, 1);
     expect(hidden.hasMore, isFalse);
     expect(hidden.editions.single.files.single.book!.id, other.id);
+    // The reader's audience correction stands over the file's tag, and a
+    // correction can also make an untagged book adult (RFD 25).
+    final corrected = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      genreAliases: GenreAliasTable.parse(
+        File('../../assets/genres/aliases.json').readAsStringSync(),
+        File('../../assets/genres/taxonomy.json').readAsStringSync(),
+      ),
+    );
+    await corrected.setGenreCorrection(adultPdf.contentHash, 'audience', []);
+    await corrected.setGenreCorrection(other.contentHash, 'audience', [
+      'adult',
+    ]);
+    final swapped = await shelf.page(
+      sources: [],
+      sort: LibrarySort.title,
+      hideAdult: true,
+    );
+    expect(swapped.bookCount, 1);
+    expect(swapped.editions.single.files.map((f) => f.book!.format), {
+      BookFormat.epub,
+      BookFormat.pdf,
+    });
+    // Each connection remembers what Hide 18+ leaves out; a correction
+    // written through another connection still reaches this shelf, as does
+    // a book added through it.
+    final second = await Store.open('${t.directory.path}/library.sqlite3');
+    addTearDown(second.close);
+    await Library(
+      second,
+      managedDirectory: t.managedDirectory,
+      genreAliases: corrected.genreAliases,
+    ).setGenreCorrection(other.contentHash, 'audience', null);
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 2);
+    await LibraryEditions(second).page(sources: [], hideAdult: true);
+    await second.transaction(
+      (db) => db.execute(
+        '''UPDATE books SET publication_metadata = ? WHERE id = ?''',
+        [
+          PublicationMetadata(
+            title: other.title,
+            genres: (taxonomyVersion: 1, aliases: 'h', ids: ['adult']),
+          ).encode(),
+          other.id,
+        ],
+      ),
+    );
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 1);
+    // Corrections written straight to the table, not through the Library,
+    // reach the remembered set too.
+    Future<void> correctDirectly(String sql) => second.transaction(
+      (db) => db.execute(sql, ['hash:${adultPdf.contentHash}']),
+    );
+    await correctDirectly('''UPDATE genre_corrections SET ids = '["adult"]'
+         WHERE kind = 'audience' AND file_key = ?''');
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 0);
+    await correctDirectly(
+      '''DELETE FROM genre_corrections WHERE file_key = ?''',
+    );
+    await correctDirectly('''INSERT INTO genre_corrections (file_key, kind, ids)
+         VALUES (?, 'audience', '[]')''');
+    expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 1);
   });
 
   test('hiding adult books hides a series with an adult chapter', () async {
@@ -138,11 +202,12 @@ void main() {
       'Mixed',
     );
     // A creator-less candidate with an adult chapter is not offered either.
+    late Book adultChapter;
     for (final (issue, genres) in [
       ('1', null),
       ('2', ['adult']),
     ]) {
-      await book(
+      adultChapter = await book(
         title: 'Untitled $issue',
         author: 'Display only',
         embedded: false,
@@ -166,6 +231,23 @@ void main() {
         hideAdult: true,
       )).seriesCandidates,
       isEmpty,
+    );
+    // Once the reader says that chapter has no audience, the cached offer
+    // is read again and the candidate is offered with both chapters.
+    await Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+    ).setGenreCorrection(adultChapter.contentHash, 'audience', []);
+    expect(
+      [
+        for (final c in (await shelf.page(
+          sources: [],
+          groupSeries: true,
+          hideAdult: true,
+        )).seriesCandidates)
+          (c.name, c.bookCount),
+      ],
+      [('Unsigned', 2)],
     );
   });
 
@@ -217,6 +299,190 @@ void main() {
       expect((await t.library.get(pdf.id))!.progress, .71);
     },
   );
+
+  test('an unopened file takes catalog genres from its preview, and a '
+      'correction by its digest decides Hide 18+ (RFD 25)', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    // The digest the opened copy will have.
+    final digest = (sequence + 1).toRadixString(16).padLeft(64, '0');
+    final listed = LocationEntry(
+      key: 'a',
+      name: 'Tagged.epub',
+      isDirectory: false,
+      size: 42,
+      revision: '1',
+      sha256: digest,
+    );
+    await locations.scan('drive', generation, [listed]);
+    await t.execute(
+      '''INSERT INTO library_source_previews
+        (location_id, locator_key, size, revision, title, publication_metadata)
+        VALUES ('drive', 'a', 42, '1', 'Tagged', ?)''',
+      [
+        const PublicationMetadata(
+          title: 'Tagged',
+          identifiers: ['http://www.gutenberg.org/1'],
+        ).encode(),
+      ],
+    );
+    Future<int> shown() async => (await shelf.page(
+      sourceLocations: ['drive'],
+      hideAdult: true,
+    )).bookCount;
+    final file = (await shelf.page(
+      sourceLocations: ['drive'],
+    )).editions.single.files.single;
+    expect([file.book, file.contentHash], [null, digest]);
+    expect(await shown(), 1);
+    // The catalog work its package names is for adults: no download needed.
+    final asked = <CatalogIdentity>[];
+    expect(
+      await t.library.refreshCatalogGenres((books) async {
+        asked.addAll(books);
+        return [
+          for (final book in books)
+            book.identifiers.isEmpty
+                ? null
+                : (
+                    bookId: 'gutenberg:1',
+                    ids: ['adult'],
+                    kinds: ['audience'],
+                    primary: null,
+                  ),
+        ];
+      }),
+      isTrue,
+    );
+    expect(asked.single.identifiers, ['http://www.gutenberg.org/1']);
+    expect((await t.library.bookGenres(digest)).catalog?.ids, ['adult']);
+    expect(await shown(), 0);
+    // Reading the same revision again keeps the assertion about its bytes.
+    await locations.savePreview(
+      'drive',
+      generation,
+      listed,
+      const BookMetadata(
+        title: 'Tagged',
+        publication: PublicationMetadata(
+          title: 'Tagged',
+          identifiers: ['http://www.gutenberg.org/1'],
+        ),
+      ),
+    );
+    expect(await shown(), 0);
+    // Also when the file's facts as read are too large and are fitted for
+    // storage: the assertion joins the fitted facts.
+    await locations.savePreview(
+      'drive',
+      generation,
+      listed,
+      BookMetadata(
+        title: 'Tagged',
+        publication: PublicationMetadata(
+          title: 'Tagged',
+          contributors: ['Contributor ' * 300],
+          identifiers: const ['http://www.gutenberg.org/1'],
+          genreStrings: [
+            for (var i = 0; i < 32; i++)
+              (field: GenreField.subject, value: 'Subject $i ' * 40),
+          ],
+        ),
+      ),
+    );
+    expect((await t.library.bookGenres(digest)).catalog?.ids, ['adult']);
+    expect(await shown(), 0);
+    // The reader says it has no audience; the file is known by its digest.
+    await t.library.setGenreCorrection(digest, 'audience', []);
+    expect(await shown(), 1);
+    // Opened, the book keeps the assertion its preview of the same revision
+    // matched until a catalog pass matches the book itself.
+    await t.library.setGenreCorrection(digest, 'audience', null);
+    final opened = await book(title: 'Tagged', embedded: false);
+    expect(opened.contentHash, digest);
+    await locations.admit(
+      'drive',
+      generation,
+      listed,
+      digest,
+      inheritPreview: false,
+    );
+    expect((await t.library.bookGenres(digest)).catalog?.ids, ['adult']);
+    expect(await shown(), 0);
+  });
+
+  test('stored previews are remapped whole, or left pending', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    await locations.scan('drive', generation, [
+      for (final key in ['small', 'full'])
+        LocationEntry(
+          key: key,
+          name: '$key.epub',
+          isDirectory: false,
+          size: 42,
+          revision: '1',
+        ),
+    ]);
+    PublicationMetadata stored(String title) => PublicationMetadata(
+      title: title,
+      epubSeries: const [
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Trail',
+          position: null,
+          identifier: null,
+        ),
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Valley',
+          position: '7',
+          identifier: null,
+        ),
+      ],
+      epubSeriesComplete: true,
+      genreStrings: const [(field: GenreField.subject, value: 'Mystery')],
+      genres: (taxonomyVersion: 1, aliases: 'older table', ids: const []),
+    );
+    var title = '';
+    // A preview one byte under the limit, which a remap must not trim.
+    title = 'x' * (16383 - utf8.encode(stored('').encode()).length);
+    final full = stored(title).encode();
+    expect(utf8.encode(full).length, 16383);
+    final small = stored('Small').encode();
+    await t.executeMany(
+      '''INSERT INTO library_source_previews
+        (location_id, locator_key, size, revision, title, publication_metadata)
+        VALUES ('drive', ?, 42, '1', ?, ?)''',
+      [
+        ['small', 'Small', small],
+        ['full', 'Full', full],
+      ],
+    );
+    final library = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      genreAliases: GenreAliasTable.parse(
+        File('../../assets/genres/aliases.json').readAsStringSync(),
+        File('../../assets/genres/taxonomy.json').readAsStringSync(),
+      ),
+    );
+    expect(await library.refreshPreviewGenres(), isTrue);
+    Future<String> row(String key) async =>
+        (await t.store.read(
+              (db) => db.select(
+                'SELECT publication_metadata FROM library_source_previews '
+                'WHERE locator_key = ?',
+                [key],
+              ),
+            )).single.columnAt(0)
+            as String;
+    final remapped = PublicationMetadata.decode(await row('small'));
+    expect(remapped.genres?.aliases, library.genreAliases!.hash);
+    expect(remapped.genres?.ids, ['mystery']);
+    expect(remapped.epubSeries, hasLength(2));
+    expect(await row('full'), full);
+  });
 
   test('four large comic series transfer only the requested shelf members', () async {
     final locations = LibraryLocations(t.store);
@@ -2778,6 +3044,35 @@ void main() {
       );
     });
 
+    test('a later file with a series identifier stays out of Treat as one '
+        'series', () async {
+      await comic('Star v1', volume: '1');
+      await comic('Star v2', volume: '2');
+      await shelf.treatAsOneSeries(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.singleWhere((c) => c.mergesRuns).id,
+      );
+      final merged = await seriesId('Star');
+      EpubSeriesAssertion star(String? identifier) => (
+        source: EpubSeriesSource.epub3,
+        name: 'Star',
+        position: '3',
+        identifier: identifier,
+      );
+      // The same name and creator: one without an identifier joins, which
+      // shows the other stays out only because of its identifier.
+      final plain = await book(title: 'Star 3', epubSeries: [star(null)]);
+      final named = await book(
+        title: 'Star 3 b',
+        epubSeries: [star('urn:series:star')],
+      );
+      expect((await shelf.seriesOf(await editionOf(plain)))?.id, merged);
+      expect((await shelf.seriesOf(await editionOf(named)))?.id, isNot(merged));
+      expect(await cards(), {'Star': 3});
+    });
+
     test('Treat as one series also groups a creator-less name', () async {
       await comic('Star v1', volume: '1', author: '');
       await comic('Star v2', volume: '2', author: '');
@@ -3556,6 +3851,46 @@ void main() {
       inheritPreview: false,
     );
     expect(await chapters(), ['Opened']);
+  });
+
+  test('an audience correction keeps a revisionless file hidden', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    final listed = [
+      const LocationEntry(
+        key: 'id:Bare',
+        name: 'Bare.cbz',
+        isDirectory: false,
+        size: 30,
+      ),
+    ];
+    await locations.scan('drive', generation, listed);
+    final sources = [(locationId: 'drive', key: 'id:Bare')];
+    final drive = _Bytes('drive', {'id:Bare': List.filled(30, 1)});
+    await locations.readSeriesDigests(drive, generation, keys: ['id:Bare']);
+    final digest = (await shelf.page(
+      sources: sources,
+    )).editions.single.displayFile.contentHash!;
+    await Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      genreAliases: GenreAliasTable.parse(
+        File('../../assets/genres/aliases.json').readAsStringSync(),
+        File('../../assets/genres/taxonomy.json').readAsStringSync(),
+      ),
+    ).setGenreCorrection(digest, 'audience', ['adult']);
+    Future<int> shown() async =>
+        (await shelf.page(sources: sources, hideAdult: true)).bookCount;
+    expect(await shown(), 0);
+    // Each scan forgets the digest; the correction has the file read again.
+    await locations.scan('drive', generation, listed);
+    await locations.readSeriesDigests(drive, generation);
+    expect(await shown(), 0);
+    // Other bytes at its place are not the corrected content.
+    drive.files['id:Bare'] = List.filled(30, 2);
+    await locations.scan('drive', generation, listed);
+    await locations.readSeriesDigests(drive, generation);
+    expect(await shown(), 1);
   });
 
   test('a digest learned later carries earlier decisions', () async {
