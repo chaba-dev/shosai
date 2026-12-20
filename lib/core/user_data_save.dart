@@ -59,9 +59,10 @@ Future<bool> saveUserData(Future<void> Function(String) write) async {
   }
 }
 
-/// The mobile save adapters can replace an existing file with confirmation.
-/// Until there is a new-file-only mobile adapter, omit the PDF action there.
-bool get supportsAnnotatedPdfSave => Platform.isLinux || Platform.isMacOS;
+// Android's document providers can reopen a newly created URI by path.
+// Keep PDF export unavailable there until publication cannot replace a file.
+bool get supportsAnnotatedPdfSave =>
+    Platform.isIOS || Platform.isLinux || Platform.isMacOS;
 
 /// An annotated PDF must be a new file, even if an overwrite is confirmed in
 /// the desktop picker. In particular a portal can alias the original PDF.
@@ -74,12 +75,26 @@ Future<bool> saveAnnotatedPdf(
   }
   if (!isCurrent()) return false;
   const name = 'shosai-annotated.pdf';
-  final directory = await Directory.systemTemp.createTemp(_stagePrefix);
+  final cache = Platform.isIOS
+      ? await getTemporaryDirectory()
+      : Directory.systemTemp;
+  final directory = await cache.createTemp(_stagePrefix);
   final file = File('${directory.path}/$name');
   try {
     if (!isCurrent()) return false;
     await write(file.path);
     if (!isCurrent()) return false;
+    if (Platform.isIOS) {
+      // A folder picker creates nothing. Recheck ownership before letting
+      // native code publish the staged PDF to a newly created child.
+      final folder = await _channel.invokeMethod<String>('pickPdfFolder');
+      if (folder == null || !isCurrent()) return false;
+      await _channel.invokeMethod<void>('savePdfInFolder', {
+        'folder': folder,
+        'stage': file.path,
+      });
+      return true;
+    }
     final location = await getSaveLocation(suggestedName: name);
     if (location == null || !isCurrent()) return false;
     await _publishDesktop(file.path, location.path, true);
