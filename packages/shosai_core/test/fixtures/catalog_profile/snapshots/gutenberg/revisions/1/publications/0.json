@@ -1,0 +1,98 @@
+{
+  "publications": [
+    {
+      "metadata": {
+        "@type": "http://schema.org/Book",
+        "identifier": "gutenberg:102",
+        "title": "The Shared Work",
+        "author": [
+          {
+            "name": "Mark Twain",
+            "sortAs": "Twain, Mark",
+            "identifier": "gutenberg:Twain,%20Mark,%201835-1910",
+            "https://shosai.dev/ns/catalog/1#readingOrderName": "Mark Twain",
+            "https://shosai.dev/ns/catalog/1#birthYear": 1835,
+            "https://shosai.dev/ns/catalog/1#deathYear": 1910
+          }
+        ],
+        "language": [
+          "en",
+          "la"
+        ],
+        "description": "Project Gutenberg's own description of the shared work.",
+        "subject": [
+          {
+            "name": "Fiction",
+            "code": "lcsh:Fiction",
+            "scheme": "http://id.loc.gov/authorities/subjects"
+          }
+        ],
+        "belongsTo": {
+          "series": [
+            {
+              "name": "Collected Tales",
+              "position": 2
+            }
+          ]
+        },
+        "https://shosai.dev/ns/catalog/1#genre": [
+          "literary",
+          "adventure"
+        ],
+        "https://shosai.dev/ns/catalog/1#primaryGenre": "literary",
+        "https://shosai.dev/ns/catalog/1#audience": [
+          "adult"
+        ],
+        "https://shosai.dev/ns/catalog/1#form": "novel",
+        "https://shosai.dev/ns/catalog/1#category": [
+          "gutenberg:Adventure"
+        ],
+        "https://shosai.dev/ns/catalog/1#readingEase": 78,
+        "https://shosai.dev/ns/catalog/1#wordCount": 61234,
+        "https://shosai.dev/ns/catalog/1#summary": "A short summary as the source published it.",
+        "https://shosai.dev/ns/catalog/1#alsoIn": [
+          {
+            "catalog": "https://resources.shosai.dev/standardebooks/",
+            "edition": "standardebooks:mark-twain/the-shared-work"
+          }
+        ]
+      },
+      "links": [
+        {
+          "rel": "http://opds-spec.org/acquisition/open-access",
+          "href": "https://www.gutenberg.org/ebooks/102.epub3.images",
+          "type": "application/epub+zip",
+          "title": "EPUB3 with images",
+          "size": 412345,
+          "language": [
+            "en",
+            "la"
+          ],
+          "properties": {
+            "https://shosai.dev/ns/catalog/1#identifier": "gutenberg:102:images",
+            "https://shosai.dev/ns/catalog/1#source": "gutenberg",
+            "https://shosai.dev/ns/catalog/1#sourcePage": "https://www.gutenberg.org/ebooks/102",
+            "https://shosai.dev/ns/catalog/1#rights": "Public domain in the USA.",
+            "https://shosai.dev/ns/catalog/1#cover": "https://www.gutenberg.org/cache/epub/102/pg102.cover.medium.jpg",
+            "https://shosai.dev/ns/catalog/1#alternate": [
+              "https://gutenberg.pglaf.org/cache/epub/102/pg102-images-3.epub"
+            ]
+          }
+        },
+        {
+          "rel": "http://opds-spec.org/acquisition/open-access",
+          "href": "https://www.gutenberg.org/ebooks/102.epub.noimages",
+          "type": "application/epub+zip",
+          "title": "EPUB2 without images",
+          "properties": {
+            "https://shosai.dev/ns/catalog/1#identifier": "gutenberg:102:noimages",
+            "https://shosai.dev/ns/catalog/1#title": "The Shared Work (plain)",
+            "https://shosai.dev/ns/catalog/1#source": "gutenberg",
+            "https://shosai.dev/ns/catalog/1#sourcePage": "https://www.gutenberg.org/ebooks/102",
+            "https://shosai.dev/ns/catalog/1#rights": "Public domain in the USA."
+          }
+        }
+      ]
+    }
+  ]
+}

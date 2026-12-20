@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shosai.dev/ns/catalog/1/descriptor.schema.json",
+  "title": "Shōsai catalog profile descriptor",
+  "description": "The JSON document at an indexed catalog's address. It is not an OPDS feed: it names the profile in conformsTo and links to the snapshot's manifest.",
+  "type": "object",
+  "required": ["metadata", "links"],
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "required": ["title", "conformsTo"],
+      "properties": {
+        "title": {"$ref": "#/$defs/title"},
+        "conformsTo": {
+          "oneOf": [
+            {"const": "https://shosai.dev/ns/catalog/1"},
+            {
+              "type": "array",
+              "items": {"type": "string"},
+              "contains": {"const": "https://shosai.dev/ns/catalog/1"}
+            }
+          ]
+        },
+        "description": {"type": "string"}
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/link"},
+      "contains": {
+        "type": "object",
+        "required": ["rel"],
+        "properties": {"rel": {"$ref": "#/$defs/manifestRel"}}
+      }
+    }
+  },
+  "$defs": {
+    "title": {
+      "oneOf": [
+        {"type": "string", "pattern": "\\S"},
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type": "string", "pattern": "\\S"}
+        }
+      ]
+    },
+    "link": {
+      "type": "object",
+      "required": ["href"],
+      "properties": {
+        "href": {"type": "string", "pattern": "\\S"},
+        "rel": {
+          "oneOf": [
+            {"type": "string"},
+            {"type": "array", "items": {"type": "string"}}
+          ]
+        },
+        "type": {"type": "string"},
+        "title": {"type": "string"}
+      }
+    },
+    "manifestRel": {
+      "oneOf": [
+        {"const": "https://shosai.dev/ns/catalog/1#manifest"},
+        {
+          "type": "array",
+          "contains": {"const": "https://shosai.dev/ns/catalog/1#manifest"}
+        }
+      ]
+    }
+  }
+}

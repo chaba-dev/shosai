@@ -1,0 +1,18 @@
+{
+  "conformsTo": "https://shosai.dev/ns/catalog/1",
+  "revision": "1",
+  "files": [
+    {
+      "href": "vocabulary.json",
+      "rel": "https://shosai.dev/ns/catalog/1#vocabulary",
+      "sizeBytes": 972,
+      "sha256": "ba561e7eaa354d86db830b9c73899d48105d9041ff00427df88911d41b5c0424"
+    },
+    {
+      "href": "publications/0.json",
+      "rel": "https://shosai.dev/ns/catalog/1#publications",
+      "sizeBytes": 3624,
+      "sha256": "9e205ac93d4e5d91ba1247100054b10344cd5f325d27d8b0b7a5ead85f8d9283"
+    }
+  ]
+}

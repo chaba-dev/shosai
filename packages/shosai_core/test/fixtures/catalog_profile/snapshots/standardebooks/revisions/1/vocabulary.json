@@ -1,0 +1,48 @@
+{
+  "sources": [
+    {
+      "id": "standardebooks",
+      "name": "Standard Ebooks",
+      "website": "https://standardebooks.org/",
+      "support": "https://standardebooks.org/donate"
+    }
+  ],
+  "genres": [
+    {
+      "id": "literary",
+      "kind": "genre",
+      "label": {
+        "en": "Literary fiction",
+        "ja": "純文学"
+      },
+      "position": 0
+    },
+    {
+      "id": "adventure",
+      "kind": "genre",
+      "label": {
+        "en": "Adventure & action",
+        "ja": "冒険・アクション"
+      },
+      "position": 1
+    },
+    {
+      "id": "adult",
+      "kind": "audience",
+      "label": {
+        "en": "Adult",
+        "ja": "成人向け"
+      },
+      "position": 2
+    },
+    {
+      "id": "novel",
+      "kind": "form",
+      "label": {
+        "en": "Novel",
+        "ja": "長編小説"
+      },
+      "position": 3
+    }
+  ]
+}

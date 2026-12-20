@@ -1,0 +1,37 @@
+{
+  "publications": [
+    {
+      "metadata": {
+        "identifier": "aozora:000015",
+        "title": "見本の作品",
+        "author": {
+          "name": "見本 太郎",
+          "sortAs": "みほんたろう",
+          "identifier": "aozora:000879",
+          "https://shosai.dev/ns/catalog/1#reading": "みほんたろう",
+          "https://shosai.dev/ns/catalog/1#readingOrderName": "見本太郎",
+          "https://shosai.dev/ns/catalog/1#birthYear": 1892,
+          "https://shosai.dev/ns/catalog/1#deathYear": 1927
+        },
+        "language": "ja",
+        "https://shosai.dev/ns/catalog/1#released": "2005-02-06",
+        "https://shosai.dev/ns/catalog/1#releasedBy": "aozora"
+      },
+      "links": [
+        {
+          "rel": "http://opds-spec.org/acquisition/open-access",
+          "href": "https://www.aozora.gr.jp/cards/000879/files/43014_17430.html",
+          "type": "application/xhtml+xml",
+          "title": "新字新仮名",
+          "properties": {
+            "https://shosai.dev/ns/catalog/1#identifier": "aozora:043014",
+            "https://shosai.dev/ns/catalog/1#source": "aozora",
+            "https://shosai.dev/ns/catalog/1#sourcePage": "https://www.aozora.gr.jp/cards/000879/card43014.html",
+            "https://shosai.dev/ns/catalog/1#rights": "Public domain in Japan.",
+            "https://shosai.dev/ns/catalog/1#conversion": "aozora-xhtml-v1"
+          }
+        }
+      ]
+    }
+  ]
+}
