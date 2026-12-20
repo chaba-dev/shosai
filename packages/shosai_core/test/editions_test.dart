@@ -3262,6 +3262,124 @@ void main() {
       expect((kept.id, kept.name, kept.named), (run, 'North', true));
     });
 
+    test('a run merged by hand with its name\'s chapters keeps a volume '
+        'that says Manga yes', () async {
+      final volume = await comic('Star v1', volume: '1');
+      await comic('Star v1 b', volume: '1');
+      final chapter = await comic('Star 1', number: '1');
+      final run = (await shelf.seriesOf(await editionOf(volume)))!.id;
+      final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      // The chapters join the run, not the other way round, so the volume's
+      // new reading names an identity the merged series holds by alias.
+      await shelf.aliasSeries(runless, run);
+      await sayManga([volume]);
+      expect((await shelf.seriesOf(await editionOf(volume)))?.id, run);
+      expect((await shelf.seriesOf(await editionOf(chapter)))?.id, run);
+      expect(await cards(), {'Star': 3});
+    });
+
+    test('a later file naming a split series stays unresolved, also once '
+        'it says Manga yes', () async {
+      final [a, b] = [
+        await comic('Star v3', volume: '3'),
+        await comic('Star v3 b', volume: '3'),
+      ];
+      final chapter = await comic('Star 1', number: '1');
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final run3 = (await shelf.seriesOf(await editionOf(a)))!.id;
+      final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      await shelf.splitSeries(run3, [
+        (name: 'Left', files: [key(a)]),
+        (name: 'Right', files: [key(b)]),
+      ]);
+      final later = await comic('Star v3 c', volume: '3');
+      expect(await shelf.seriesOf(await editionOf(later)), isNull);
+      // Read as a collected volume it names the runless series, which the
+      // split did not hold.
+      await sayManga([later]);
+      expect((await shelf.seriesOf(await editionOf(later)))?.id, runless);
+    });
+
+    test('a split book another assertion places elsewhere stays there '
+        'through Manga yes and after the split is cleared', () async {
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final both = await book(
+        title: 'Star v3',
+        format: 'cbz',
+        edition: null,
+        comicSeries: 'Star',
+        volume: '3',
+        epubSeries: [
+          (
+            source: EpubSeriesSource.calibre,
+            name: 'Moon',
+            position: '4',
+            identifier: null,
+          ),
+        ],
+      );
+      final other = await comic('Star v3 b', volume: '3');
+      await comic('Moon 1', series: 'Moon', number: '1');
+      final run3 = (await shelf.seriesOf(await editionOf(other)))!.id;
+      final moon = await seriesId('Moon');
+      Future<List<String>> titles(String series) async => [
+        for (final e in (await shelf.page(
+          sources: [],
+          seriesId: series,
+        )).editions)
+          e.displayFile.title,
+      ];
+      expect(await titles(moon), containsAll(['Star v3', 'Moon 1']));
+      final [left, _] = await shelf.splitSeries(run3, [
+        (name: 'Left', files: [key(both)]),
+        (name: 'Right', files: [key(other)]),
+      ]);
+      expect(await titles(left), ['Star v3']);
+      expect(await titles(moon), contains('Star v3'));
+      await sayManga([both, other]);
+      expect(await titles(moon), contains('Star v3'));
+      await shelf.clearSeriesSplit(left);
+      expect(await titles(moon), contains('Star v3'));
+    });
+
+    test('files of one series that come to name two identities form two '
+        'series', () async {
+      final [a, b] = [
+        await comic('Star v3', volume: '3'),
+        await comic('Star v3 b', volume: '3'),
+      ];
+      final chapter = await comic('Star 1', number: '1');
+      final run3 = (await shelf.seriesOf(await editionOf(a)))!.id;
+      final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      expect((await shelf.seriesOf(await editionOf(b)))?.id, run3);
+      await sayManga([a]);
+      expect((await shelf.seriesOf(await editionOf(a)))?.id, runless);
+      expect((await shelf.seriesOf(await editionOf(b)))?.id, run3);
+    });
+
+    test('a book removed from its run and placed in the series its '
+        'assertion names once it says Manga yes stays placed', () async {
+      String key(Book book) => contentEditionKey(book.contentHash);
+      final volume = await comic('Star v3', volume: '3');
+      await comic('Star v3 b', volume: '3');
+      final chapter = await comic('Star 1', number: '1');
+      final run3 = (await shelf.seriesOf(await editionOf(volume)))!.id;
+      final runless = (await shelf.seriesOf(await editionOf(chapter)))!.id;
+      await shelf.removeFromSeries(run3, [key(volume)]);
+      await shelf.addToSeries(runless, [key(volume)]);
+      await sayManga([volume]);
+      expect((await shelf.seriesOf(await editionOf(volume)))?.id, runless);
+      await t.execute('UPDATE edition_page_state SET dirty = 1');
+      expect((await shelf.seriesOf(await editionOf(volume)))?.id, runless);
+      expect(
+        (await shelf.page(
+          sources: [],
+          seriesId: run3,
+        )).editions.map((e) => e.displayFile.title),
+        ['Star v3 b'],
+      );
+    });
+
     test('a removal from the series one source names keeps ComicInfo\'s '
         'run, and removing again changes nothing', () async {
       String key(Book b) => contentEditionKey(b.contentHash);
