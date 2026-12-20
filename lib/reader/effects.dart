@@ -75,7 +75,7 @@ typedef ReaderDocumentPickerAdapter = Future<ReaderPickedDocument?> Function();
 /// location instead is a shell-level adapter swap, not a schema change.
 typedef ReaderExportSink = Future<void> Function(String markdown);
 
-typedef PdfAnnotationSavePicker = Future<bool> Function(
+typedef PdfAnnotationSavePicker = Future<PdfAnnotationExportOutcome> Function(
   Future<void> Function(String stage) write,
   bool Function() isCurrent,
 );

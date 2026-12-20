@@ -39,6 +39,16 @@ final class PdfAnnotationExportSavedNotice implements NoticeText {
       : localizations.readerAnnotatedPdfSkipped(skipped);
 }
 
+final class PdfAnnotationShareSkippedNotice implements NoticeText {
+  const PdfAnnotationShareSkippedNotice(this.skipped);
+
+  final int skipped;
+
+  @override
+  String resolve(AppLocalizations localizations) =>
+      localizations.readerAnnotatedPdfShareSkipped(skipped);
+}
+
 final class PdfAnnotationExportFailedNotice implements NoticeText {
   const PdfAnnotationExportFailedNotice();
 

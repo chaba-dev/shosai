@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 const _channel = MethodChannel('dev.shosai/user_data_save');
 const _fileName = 'shosai-user-data.json';
 const _stagePrefix = '.shosai-user-export-';
+const _pdfShareDirectory = 'annotated-pdf-share';
 
 bool get _mobile => Platform.isAndroid || Platform.isIOS;
 
@@ -27,6 +28,17 @@ Future<void> reclaimUserDataExports() async {
           await entry.delete(recursive: true);
         } on FileSystemException {
           // A purge or a failed cleanup must not prevent startup.
+        }
+      }
+    }
+    if (Platform.isAndroid) {
+      final shares = Directory('${cache.path}/$_pdfShareDirectory');
+      if (!await shares.exists()) return;
+      final cutoff = DateTime.now().subtract(const Duration(days: 1));
+      await for (final entry in shares.list(followLinks: false)) {
+        if (entry is Directory &&
+            (await entry.stat()).modified.isBefore(cutoff)) {
+          await entry.delete(recursive: true);
         }
       }
     }
@@ -59,48 +71,62 @@ Future<bool> saveUserData(Future<void> Function(String) write) async {
   }
 }
 
-// Android's document providers can reopen a newly created URI by path.
-// Keep PDF export unavailable there until publication cannot replace a file.
 bool get supportsAnnotatedPdfSave =>
-    Platform.isIOS || Platform.isLinux || Platform.isMacOS;
+    _mobile || Platform.isLinux || Platform.isMacOS;
+
+/// Opening Android's share sheet does not confirm that a copy was saved.
+enum PdfAnnotationExportOutcome { cancelled, saved, shareOpened }
 
 /// An annotated PDF must be a new file, even if an overwrite is confirmed in
 /// the desktop picker. In particular a portal can alias the original PDF.
-Future<bool> saveAnnotatedPdf(
+Future<PdfAnnotationExportOutcome> saveAnnotatedPdf(
   Future<void> Function(String) write,
   bool Function() isCurrent,
 ) async {
   if (!supportsAnnotatedPdfSave) {
     throw UnsupportedError('New PDF copy destination unavailable');
   }
-  if (!isCurrent()) return false;
+  if (!isCurrent()) return PdfAnnotationExportOutcome.cancelled;
   const name = 'shosai-annotated.pdf';
-  final cache = Platform.isIOS
-      ? await getTemporaryDirectory()
-      : Directory.systemTemp;
-  final directory = await cache.createTemp(_stagePrefix);
+  final cache = _mobile ? await getTemporaryDirectory() : Directory.systemTemp;
+  final parent = Platform.isAndroid
+      ? await Directory('${cache.path}/$_pdfShareDirectory')
+            .create(recursive: true)
+      : cache;
+  final directory = await parent.createTemp(_stagePrefix);
   final file = File('${directory.path}/$name');
+  var offeredForShare = false;
   try {
-    if (!isCurrent()) return false;
+    if (!isCurrent()) return PdfAnnotationExportOutcome.cancelled;
     await write(file.path);
-    if (!isCurrent()) return false;
+    if (!isCurrent()) return PdfAnnotationExportOutcome.cancelled;
+    if (Platform.isAndroid) {
+      // A receiver may open its read-only URI after the chooser returns.
+      await _channel.invokeMethod<void>('sharePdf', file.path);
+      offeredForShare = true;
+      return PdfAnnotationExportOutcome.shareOpened;
+    }
     if (Platform.isIOS) {
       // A folder picker creates nothing. Recheck ownership before letting
       // native code publish the staged PDF to a newly created child.
       final folder = await _channel.invokeMethod<String>('pickPdfFolder');
-      if (folder == null || !isCurrent()) return false;
+      if (folder == null || !isCurrent()) {
+        return PdfAnnotationExportOutcome.cancelled;
+      }
       await _channel.invokeMethod<void>('savePdfInFolder', {
         'folder': folder,
         'stage': file.path,
       });
-      return true;
+      return PdfAnnotationExportOutcome.saved;
     }
     final location = await getSaveLocation(suggestedName: name);
-    if (location == null || !isCurrent()) return false;
+    if (location == null || !isCurrent()) {
+      return PdfAnnotationExportOutcome.cancelled;
+    }
     await _publishDesktop(file.path, location.path, true);
-    return true;
+    return PdfAnnotationExportOutcome.saved;
   } finally {
-    await directory.delete(recursive: true);
+    if (!offeredForShare) await directory.delete(recursive: true);
   }
 }
 

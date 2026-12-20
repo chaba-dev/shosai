@@ -924,6 +924,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerExportAnnotatedPdf => 'Save annotated PDF copy';
 
   @override
+  String get readerShareAnnotatedPdf => 'Share annotated PDF copy';
+
+  @override
+  String get readerPreparingAnnotatedPdf => 'Preparing PDF copy…';
+
+  @override
   String get readerAnnotatedPdfSaved => 'Annotated PDF copy saved';
 
   @override
@@ -938,8 +944,19 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String readerAnnotatedPdfShareSkipped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count annotations could not be placed in the PDF copy.',
+      one: 'One annotation could not be placed in the PDF copy.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get readerAnnotatedPdfFailed =>
-      'Couldn’t save an annotated PDF copy. Choose a new file name. Protected PDFs can’t be exported.';
+      'Couldn’t export an annotated PDF copy. Protected PDFs can’t be exported.';
 
   @override
   String get readerContentsLoading => 'Loading contents…';

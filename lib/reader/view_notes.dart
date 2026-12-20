@@ -85,9 +85,13 @@ class _ReaderNotesPanel extends StatelessWidget {
               if (count > 0)
                 _ReaderToolButton(
                   key: const ValueKey('reader-pdf-annotation-export'),
-                  icon: LucideIcons.download,
+                  icon: defaultTargetPlatform == TargetPlatform.android
+                      ? LucideIcons.share2
+                      : LucideIcons.download,
                   label: model.exportState == ReaderExportState.busy
-                      ? l10n.settingsExportDataSaving
+                      ? l10n.readerPreparingAnnotatedPdf
+                      : defaultTargetPlatform == TargetPlatform.android
+                      ? l10n.readerShareAnnotatedPdf
                       : l10n.readerExportAnnotatedPdf,
                   onPressed:
                       enabled &&
