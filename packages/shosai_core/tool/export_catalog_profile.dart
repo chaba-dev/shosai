@@ -20,7 +20,7 @@ void main(List<String> args) {
   final [database, output, address, ...rest] = args.length >= 3
       ? args
       : _usage();
-  String? source, title, before;
+  String? source, title, before, thumbnails;
   final alsoIn = <String, Uri>{};
   for (var i = 0; i < rest.length; i += 2) {
     if (i + 1 >= rest.length) _usage();
@@ -32,6 +32,8 @@ void main(List<String> args) {
         title = value;
       case '--before':
         before = value;
+      case '--thumbnails':
+        thumbnails = value;
       case '--also-in' when value.contains('='):
         final at = value.indexOf('=');
         alsoIn[value.substring(0, at)] = Uri.parse(value.substring(at + 1));
@@ -51,6 +53,7 @@ void main(List<String> args) {
     title: title ?? 'Shōsai catalog',
     before: before,
     alsoIn: alsoIn,
+    thumbnails: thumbnails,
   );
 }
 
@@ -58,6 +61,7 @@ Never _usage() {
   stderr.writeln(
     'Usage: dart run tool/export_catalog_profile.dart '
     '<catalog.sqlite3> <new-output-directory> <catalog-address> '
+    '[--thumbnails DIR] '
     '[--source ID --title TITLE [--before DB] [--also-in SOURCE=ADDRESS]...]',
   );
   exit(64);
@@ -67,15 +71,22 @@ const _partBytes = 16 * 1024 * 1024;
 
 typedef _Field = CatalogProfileField;
 
+final _thumbnailPath = RegExp(r'^thumbnails/[0-9a-f]{40}\.jpg$');
+
 /// Exports [database] to [output] as the catalog at [address].
 ///
 /// With [source], the catalog holds only the works with an edition from that
 /// source, each with only that source's editions, and its vocabulary names
-/// only that source. A work the build merged from two sources takes its
-/// title, details, subjects, categories and series from [before], the
-/// database as it was before the merge, when the work is there; the merged
-/// database otherwise. Each edition of such a work from a source in
+/// only that source. A work this source started that another source's
+/// import joined takes its title, details, subjects, categories and series
+/// from [before], the database as it was before that import, and the
+/// export fails when [before] lacks it; every other work keeps the merged
+/// database's. An unknown [source] or [alsoIn] source fails the export. Each edition of such a work from a source in
 /// [alsoIn] becomes a pointer to that source's catalog.
+///
+/// An exported edition whose cover is a relative `thumbnails/<sha1>.jpg`
+/// path takes that file from [thumbnails] into the revision, listed in the
+/// manifest's images; without the file the export fails.
 void exportCatalogProfile(
   String database,
   String output,
@@ -84,6 +95,7 @@ void exportCatalogProfile(
   String title = 'Shōsai catalog',
   String? before,
   Map<String, Uri> alsoIn = const {},
+  String? thumbnails,
 }) {
   if (Directory(output).existsSync()) {
     throw FileSystemException('Output already exists', output);
@@ -104,6 +116,15 @@ void exportCatalogProfile(
 
     Map<String, List<Row>> byBook(String sql) => byBookIn(db, sql);
 
+    final known = {
+      for (final row in rows('SELECT id FROM sources')) row['id'] as String,
+    };
+    for (final id in [?source, ...alsoIn.keys]) {
+      if (!known.contains(id)) throw ArgumentError('Unknown source: $id');
+    }
+    if (alsoIn.containsKey(source)) {
+      throw ArgumentError('A catalog cannot point to itself: $source');
+    }
     final vocabulary = {
       'sources': [
         for (final row in rows('SELECT * FROM sources ORDER BY id'))
@@ -204,14 +225,26 @@ void exportCatalogProfile(
     for (final book in rows('SELECT * FROM books ORDER BY id')) {
       final id = book['id'] as String;
       if (!editions.containsKey(id)) continue;
-      final before = unmerged?.titles.containsKey(id) ?? false
-          ? unmerged
-          : null;
-      final title = before?.titles[id] ?? book['title'] as String;
-      final detail = before == null ? details[id] : before.details[id];
-      final subjects = before?.subjects ?? mergedSubjects;
-      final categories = before?.categories ?? mergedCategories;
-      final series = before?.series ?? mergedSeries;
+      // A work this source started and another source's import joined lost
+      // its own text in the merge, so it must come from [before]. Any other
+      // work's text is its own in the merged database.
+      final joined =
+          source != null &&
+          id.startsWith('$source:') &&
+          allEditions[id]!.any((row) => row['source_id'] != source);
+      if (joined && !(unmerged?.titles.containsKey(id) ?? false)) {
+        throw StateError(
+          before == null
+              ? '$id was joined by another source; pass --before'
+              : '$id was joined by another source but is not in $before',
+        );
+      }
+      final own = joined ? unmerged : null;
+      final title = own?.titles[id] ?? book['title'] as String;
+      final detail = own == null ? details[id] : own.details[id];
+      final subjects = own?.subjects ?? mergedSubjects;
+      final categories = own?.categories ?? mergedCategories;
+      final series = own?.series ?? mergedSeries;
       final pointers = [
         for (final row in allEditions[id]!)
           if (alsoIn[row['source_id']] case final catalog?)
@@ -296,6 +329,37 @@ void exportCatalogProfile(
       });
     }
 
+    final images = <Map<String, Object>>[];
+    for (final cover in {
+      for (final list in editions.values)
+        for (final row in list)
+          if (row['cover_url'] case final String cover) cover,
+    }.toList()..sort()) {
+      final uri = Uri.tryParse(cover);
+      if (uri != null &&
+          (uri.scheme == 'https' || uri.scheme == 'http') &&
+          uri.host.isNotEmpty) {
+        continue;
+      }
+      if (thumbnails == null || !_thumbnailPath.hasMatch(cover)) {
+        throw FormatException('Unexpected cover path: $cover');
+      }
+      final bytes = File(
+        '$thumbnails/${cover.substring('thumbnails/'.length)}',
+      ).readAsBytesSync();
+      if (bytes.length > maxCatalogDocumentBytes) {
+        throw StateError('$cover is ${bytes.length} bytes');
+      }
+      File('${revision.path}/$cover')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(bytes);
+      images.add({
+        'href': cover,
+        'sizeBytes': bytes.length,
+        'sha256': sha256.convert(bytes).toString(),
+      });
+    }
+
     write(
       'vocabulary.json',
       _Field.vocabulary,
@@ -322,11 +386,18 @@ void exportCatalogProfile(
     }
     flush();
     final name = sha256
-        .convert(utf8.encode(files.map((f) => f['sha256']).join()))
+        .convert(
+          utf8.encode(
+            [
+              ...files,
+              ...images,
+            ].map((f) => '${f['href']}:${f['sha256']}').join(),
+          ),
+        )
         .toString()
         .substring(0, 12);
     File('${revision.path}/manifest.json').writeAsStringSync(
-      '${const JsonEncoder.withIndent('  ').convert({'conformsTo': catalogProfile, 'revision': name, 'files': files})}\n',
+      '${const JsonEncoder.withIndent('  ').convert({'conformsTo': catalogProfile, 'revision': name, 'files': files, if (images.isNotEmpty) 'images': images})}\n',
     );
     revision.renameSync('$output/revisions/$name');
     File('$output/descriptor.json').writeAsStringSync(

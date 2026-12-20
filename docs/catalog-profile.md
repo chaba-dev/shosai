@@ -38,7 +38,11 @@ source whose editions such a work should point to:
 ```
 
 The export holds only the works with an edition from that source, each with
-only that source's editions.
+only that source's editions. It fails when a work that source started and
+another source joined is missing from `--before`, and when a source ID is
+unknown. Pass `--thumbnails` with the directory of the covers the database
+names as `thumbnails/<sha1>.jpg`: the export copies each cover its editions
+use into the revision and lists it in the manifest's `images`.
 
 Keys come back as the profile writes them: an author key that is not a URI
 as its encoded identifier, and an edition as its whole identifier,

@@ -60,9 +60,11 @@ void main() {
           sources: [],
           extra: '<dc:creator id="author">Jane Austen</dc:creator>',
         ),
-        cover: null,
+        cover: 'c' * 40,
       ),
     ]);
+    final thumbnails = Directory('${directory.path}/thumbnails')..createSync();
+    File('${thumbnails.path}/${'c' * 40}.jpg').writeAsBytesSync([1, 2, 3]);
     final ebooks = Uri.parse('https://resources.shosai.dev/standardebooks/');
     Map<String, Object?> export(String source, {String? before}) {
       final output = '${directory.path}/$source';
@@ -74,11 +76,14 @@ void main() {
         title: source,
         before: before,
         alsoIn: {if (source == 'gutenberg') 'standardebooks': ebooks},
+        thumbnails: thumbnails.path,
       );
       final revision = Directory('$output/revisions').listSync().single.path;
       Object? read(String path) =>
           jsonDecode(File('$revision/$path').readAsStringSync());
       return {
+        'images': (read('manifest.json') as Map)['images'],
+        'cover': File('$revision/thumbnails/${'c' * 40}.jpg').existsSync(),
         'sources': [
           for (final row in (read('vocabulary.json') as Map)['sources'] as List)
             row['id'],
@@ -95,8 +100,10 @@ void main() {
     expect(standard['sources'], ['standardebooks']);
     final shared = catalogProfileIdentifier('gutenberg:1342');
     // Only works with an edition from the source.
-    expect(gutenberg.keys.toSet(), {'sources', shared});
+    expect(gutenberg.keys.toSet(), {'images', 'cover', 'sources', shared});
     expect(standard.keys.toSet(), {
+      'images',
+      'cover',
       'sources',
       shared,
       catalogProfileIdentifier('standardebooks:jane-austen/emma'),
@@ -127,6 +134,69 @@ void main() {
       {'catalog': ebooks.toString(), 'edition': ebook},
     ]);
     expect(metadata(standard), isNot(contains(CatalogProfileField.alsoIn)));
+
+    // Gutenberg's text for a work Standard Ebooks joined is never guessed.
+    final empty = '${directory.path}/empty.sqlite';
+    sqlite3.open(empty)
+      ..execute(catalogSchema)
+      ..close();
+    for (final before in [null, empty]) {
+      expect(
+        () => exportCatalogProfile(
+          '${directory.path}/catalog.sqlite',
+          '${directory.path}/unmerged-${before == null}',
+          Uri.parse('https://resources.shosai.dev/gutenberg/'),
+          source: 'gutenberg',
+          title: 'gutenberg',
+          before: before,
+        ),
+        throwsStateError,
+      );
+    }
+    // A misspelt source or pointer target fails rather than exporting less.
+    for (final (source, alsoIn) in [
+      ('gutneberg', <String, Uri>{}),
+      ('gutenberg', {'standardebook': ebooks}),
+      ('standardebooks', {'standardebooks': ebooks}),
+    ]) {
+      expect(
+        () => exportCatalogProfile(
+          '${directory.path}/catalog.sqlite',
+          '${directory.path}/unknown',
+          ebooks,
+          source: source,
+          title: source,
+          before: before,
+          alsoIn: alsoIn,
+          thumbnails: thumbnails.path,
+        ),
+        throwsArgumentError,
+      );
+      expect(Directory('${directory.path}/unknown').existsSync(), isFalse);
+    }
+
+    // A cover the build keeps as a thumbnail travels with its own catalog.
+    expect(gutenberg['images'], isNull);
+    expect(gutenberg['cover'], isFalse);
+    expect(standard['images'], [
+      {
+        'href': 'thumbnails/${'c' * 40}.jpg',
+        'sizeBytes': 3,
+        'sha256':
+            '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+      },
+    ]);
+    expect(standard['cover'], isTrue);
+    expect(
+      () => exportCatalogProfile(
+        '${directory.path}/catalog.sqlite',
+        '${directory.path}/no-thumbnails',
+        ebooks,
+        source: 'standardebooks',
+        title: 'standardebooks',
+      ),
+      throwsFormatException,
+    );
   });
 
   test('joins Gutenberg works by their single source; others stand alone', () {
