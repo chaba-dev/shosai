@@ -183,7 +183,7 @@ final class LibraryRecords {
 
   /// Up to 50 unopened source files' previews after rowid [after] whose
   /// publication could name a catalog work or holds a catalog assertion,
-  /// for [Library.refreshCatalogGenres]; null when none are left.
+  /// for [Library.refreshCatalogWorks]; null when none are left.
   Future<
     ({
       int through,
@@ -320,20 +320,15 @@ final class LibraryRecords {
               [id, hash],
             )
             .firstOrNull;
-        final catalog = stored == null
-            ? null
-            : PublicationMetadata.decode(
-                stored.columnAt(0) as String?,
-              ).catalogGenres;
         // Onto the file's facts as fitted for storage, not as read, so a
-        // read too large to keep whole never crowds out the catalog's own
-        // allowance.
-        final publication = catalog == null
+        // large read never crowds out the catalog's own allowances.
+        final publication = stored == null
             ? metadata.publication
             : PublicationMetadata.decode(
-                    metadata.publication.encode(),
-                  ).withCatalogGenres(catalog) ??
-                  metadata.publication;
+                metadata.publication.encode(),
+              ).withCatalogOf(
+                PublicationMetadata.decode(stored.columnAt(0) as String?),
+              );
         db.execute(
           '''UPDATE books SET title = ?, author = ?, cover = ?,
              publication_metadata = ?, protection = ?, protection_checked = 1

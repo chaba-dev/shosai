@@ -385,6 +385,19 @@ void main() {
         (null, null, null, null),
       );
       expect(book.series, isEmpty);
+      // A matched work there names no series.
+      final [work] = (await client.workFacts([
+        (
+          acquisition: (
+            sourceId: 'gutenberg',
+            editionId: '1342',
+            bookId: 'pride',
+          ),
+          identifiers: const [],
+        ),
+      ]))!;
+      expect(work, isNotNull);
+      expect(work!.series, isNull);
     },
   );
 
@@ -673,12 +686,13 @@ void main() {
     ]);
     expect(await client.works(const []), isEmpty);
     // Genres first with the primary first, then audiences, then the form.
-    final genres = await client.workGenres([
+    final facts = await client.workFacts([
       ids(['http://www.gutenberg.org/1342']),
       ids(['http://www.aozora.gr.jp/cards/000148/card789.html']),
       ids(['urn:isbn:0']),
     ]);
-    expect(genres!.first?.bookId, 'pride');
+    final genres = [for (final work in facts!) work?.genres];
+    expect(genres.first?.bookId, 'pride');
     expect(genres.first?.ids, [
       'romance',
       'literary',
@@ -696,9 +710,18 @@ void main() {
     expect(genres.first?.primary, 'romance');
     // A work with no values, and a book that is no work, have none.
     expect(genres.skip(1), [null, null]);
+    // The work's series (RFD 24), in name order, with a position only where
+    // the catalog gives one.
+    expect(facts.first?.series?.bookId, 'pride');
+    expect(facts.first?.series?.series, [
+      (name: 'Austen novels', position: 2),
+      (name: 'Classics', position: null),
+    ]);
+    expect(facts[1]?.series, isNull);
+    expect(facts[2], isNull);
     // A catalog that names no primary genre has none: the genres keep
     // taxonomy order and none is promoted.
-    final unranked = (await client.workGenres([books[12]]))!.single!;
+    final unranked = (await client.workFacts([books[12]]))!.single!.genres!;
     expect(
       [unranked.bookId, unranked.ids, unranked.primary],
       [
@@ -708,7 +731,7 @@ void main() {
       ],
     );
     File('${root.path}/device/catalog/catalog.sqlite3').deleteSync();
-    expect(await client.workGenres([ids([])]), isNull);
+    expect(await client.workFacts([ids([])]), isNull);
   });
 
   test('a version 4 catalog installed before genres stays readable', () async {
@@ -1031,7 +1054,9 @@ void _worksFixture(String path) {
       INSERT INTO book_genres VALUES ('pride', 'novel', 0),
         ('pride', 'children', 0), ('pride', 'literary', 0),
         ('pride', 'romance', 1), ('pride', 'humor', 0),
-        ('kept', 'humor', 0), ('kept', 'literary', 0);''');
+        ('kept', 'humor', 0), ('kept', 'literary', 0);
+      INSERT INTO book_series VALUES ('pride', 'Classics', NULL),
+        ('pride', 'Austen novels', 2);''');
     for (final row in [
       edition(
         'gutenberg',

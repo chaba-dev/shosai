@@ -9,7 +9,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../../catalog.dart';
 import '../library/book.dart' show CatalogAcquisition;
-import '../library/editions.dart' show CatalogGenres;
+import '../library/editions.dart'
+    show CatalogSeriesEntry, CatalogWork, PublicationMetadata;
 import '../search/case_fold.dart';
 
 typedef CatalogBook = ({
@@ -768,15 +769,14 @@ List<String?> catalogWorks(String path, List<CatalogIdentity> books) {
 }
 
 /// The catalog work each of [books] is, as [catalogWorks] finds it, with
-/// the genres, audiences and form the catalog gives it (RFD 25): genres
-/// first, the primary first when the catalog names one, then audiences,
-/// then the form, each kind in taxonomy order. Null for a book that is no work, or whose work has no
-/// values; null as a whole when no catalog is installed, so nothing is
-/// known either way.
-List<CatalogGenres?>? catalogWorkGenres(
-  String path,
-  List<CatalogIdentity> books,
-) {
+/// what the catalog says about it. Its genres, audiences and form (RFD 25):
+/// genres first, the primary first when the catalog names one, then
+/// audiences, then the form, each kind in taxonomy order; null when it has
+/// none. Its series (RFD 24), by name, with their positions where the
+/// catalog gives them; null when it names none or the catalog has no series
+/// table. Null for a book that is no work; null as a whole when no catalog
+/// is installed, so nothing is known either way.
+List<CatalogWork?>? catalogWorkFacts(String path, List<CatalogIdentity> books) {
   if (!File(path).existsSync()) return null;
   if (books.isEmpty) return const [];
   return _read(path, (db) {
@@ -786,33 +786,61 @@ List<CatalogGenres?>? catalogWorkGenres(
       WHERE bg.book_id=? ORDER BY CASE g.kind WHEN 'genre' THEN 0
         WHEN 'audience' THEN 1 ELSE 2 END, bg.is_primary DESC, g.position, g.id''',
     );
+    final series =
+        db
+            .select(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='book_series'",
+            )
+            .isEmpty
+        ? null
+        : db.prepare('''SELECT series, position FROM book_series WHERE book_id=?
+            ORDER BY series LIMIT ${PublicationMetadata.maxCatalogSeries}''');
     try {
       return [
         for (final work in _works(db, books))
           if (work == null)
             null
           else
-            switch (values.select([work])) {
-              final rows when rows.isEmpty => null,
-              final rows => (
-                bookId: work,
-                ids: List<String>.unmodifiable([
-                  for (final row in rows) row['id'] as String,
-                ]),
-                kinds: List<String>.unmodifiable([
-                  for (final row in rows) row['kind'] as String,
-                ]),
-                // Only a genre the catalog marks primary is; none is
-                // invented when it marks none.
-                primary: rows
-                    .where((r) => r['kind'] == 'genre' && r['is_primary'] == 1)
-                    .map((r) => r['id'] as String)
-                    .firstOrNull,
-              ),
-            },
+            (
+              genres: switch (values.select([work])) {
+                final rows when rows.isEmpty => null,
+                final rows => (
+                  bookId: work,
+                  ids: List<String>.unmodifiable([
+                    for (final row in rows) row['id'] as String,
+                  ]),
+                  kinds: List<String>.unmodifiable([
+                    for (final row in rows) row['kind'] as String,
+                  ]),
+                  // Only a genre the catalog marks primary is; none is
+                  // invented when it marks none.
+                  primary: rows
+                      .where(
+                        (r) => r['kind'] == 'genre' && r['is_primary'] == 1,
+                      )
+                      .map((r) => r['id'] as String)
+                      .firstOrNull,
+                ),
+              },
+              series: switch (series?.select([work])) {
+                null => null,
+                final rows when rows.isEmpty => null,
+                final rows => (
+                  bookId: work,
+                  series: List<CatalogSeriesEntry>.unmodifiable([
+                    for (final row in rows)
+                      (
+                        name: row['series'] as String,
+                        position: row['position'] as int?,
+                      ),
+                  ]),
+                ),
+              },
+            ),
       ];
     } finally {
       values.close();
+      series?.close();
     }
   });
 }

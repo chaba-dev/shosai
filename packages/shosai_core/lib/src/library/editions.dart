@@ -41,6 +41,7 @@ final class PublicationMetadata {
     this.genreStrings,
     this.genres,
     this.catalogGenres,
+    this.catalogSeries,
     this.otherGenres = const [],
   });
 
@@ -95,6 +96,7 @@ final class PublicationMetadata {
       genreStrings: genreStrings,
       genres: genres,
       catalogGenres: catalogGenres,
+      catalogSeries: catalogSeries,
       otherGenres: otherGenres,
     );
     return candidate.fitsWhole ? candidate : null;
@@ -123,6 +125,7 @@ final class PublicationMetadata {
           genreStrings: genreStrings,
           genres: genres,
           catalogGenres: catalogGenres,
+          catalogSeries: catalogSeries,
           otherGenres: otherGenres,
         );
     final seriesOnly = withEvidence(comicSeries, null);
@@ -157,6 +160,73 @@ final class PublicationMetadata {
     return null;
   }
 
+  /// The series the acquisition catalog gives this book's work (RFD 24), as
+  /// the installed catalog has them, or null when no catalog work with
+  /// series is known.
+  final CatalogSeries? catalogSeries;
+
+  /// These facts with [series] as the catalog's series assertion, in a room
+  /// of its own like the catalog's genres: series are kept in order up to
+  /// the first that does not fit. Null only when the file's facts do not
+  /// fit.
+  PublicationMetadata? withCatalogSeries(CatalogSeries? series) {
+    final kept = <CatalogSeriesEntry>[];
+    if (series != null) {
+      var bytes = utf8
+          .encode(
+            jsonEncode(_catalogSeriesJson((bookId: series.bookId, series: []))),
+          )
+          .length;
+      for (final entry in series.series) {
+        final size =
+            utf8.encode(jsonEncode(_catalogSeriesEntryJson(entry))).length +
+            (kept.isEmpty ? 0 : 1);
+        if (bytes + size > _maxCatalogBytes) break;
+        bytes += size;
+        kept.add(entry);
+      }
+    }
+    final candidate = _withSeriesSnapshot(
+      kept.isEmpty ? null : (bookId: series!.bookId, series: kept),
+    );
+    return candidate.fitsWhole ? candidate : null;
+  }
+
+  /// These facts with the catalog's assertions [other] holds, genres and
+  /// series, when it holds any: a file read again keeps what the catalog
+  /// said about the same content.
+  PublicationMetadata withCatalogOf(PublicationMetadata other) {
+    var result = this;
+    if (other.catalogGenres case final genres?) {
+      result = result.withCatalogGenres(genres) ?? result;
+    }
+    if (other.catalogSeries case final series?) {
+      result = result.withCatalogSeries(series) ?? result;
+    }
+    return result;
+  }
+
+  PublicationMetadata _withSeriesSnapshot(CatalogSeries? series) =>
+      PublicationMetadata(
+        title: title,
+        contributors: contributors,
+        identifiers: identifiers,
+        language: language,
+        edition: edition,
+        volume: volume,
+        comicSeries: comicSeries,
+        comicNumber: comicNumber,
+        comicManga: comicManga,
+        comicInspected: comicInspected,
+        epubSeries: epubSeries,
+        epubSeriesComplete: epubSeriesComplete,
+        genreStrings: genreStrings,
+        genres: genres,
+        catalogGenres: catalogGenres,
+        catalogSeries: series,
+        otherGenres: otherGenres,
+      );
+
   PublicationMetadata _withCatalog(CatalogGenres? catalog) =>
       PublicationMetadata(
         title: title,
@@ -174,6 +244,7 @@ final class PublicationMetadata {
         genreStrings: genreStrings,
         genres: genres,
         catalogGenres: catalog,
+        catalogSeries: catalogSeries,
         otherGenres: otherGenres,
       );
 
@@ -237,6 +308,7 @@ final class PublicationMetadata {
     genreStrings: genreStrings,
     genres: genres,
     catalogGenres: catalogGenres,
+    catalogSeries: catalogSeries,
     otherGenres: otherGenres,
   );
 
@@ -259,6 +331,7 @@ final class PublicationMetadata {
     genreStrings: genreStrings,
     genres: genres,
     catalogGenres: catalogGenres,
+    catalogSeries: catalogSeries,
     otherGenres: otherGenres,
   );
 
@@ -268,13 +341,17 @@ final class PublicationMetadata {
   bool get _fits => _withSeries(null).fitsWhole;
 
   /// Whether the library can store these facts without dropping any of them.
-  /// The catalog's assertion has its own allowance beside the file's facts,
-  /// so a catalog audience never crowds out file facts or is lost to them.
-  bool get fitsWhole => catalogGenres == null
-      ? utf8.encode(_json()).length <= _maxEncodedBytes
-      : _withCatalog(null).fitsWhole &&
-            utf8.encode(jsonEncode(_catalogJson(catalogGenres!))).length <=
-                _maxCatalogBytes;
+  /// The catalog's genre and series assertions each have their own allowance
+  /// beside the file's facts, so a catalog audience never crowds out file
+  /// facts or is lost to them, or to the catalog's series.
+  bool get fitsWhole =>
+      utf8.encode(_json(catalog: false)).length <= _maxEncodedBytes &&
+      (catalogGenres == null ||
+          utf8.encode(jsonEncode(_catalogJson(catalogGenres!))).length <=
+              _maxCatalogBytes) &&
+      (catalogSeries == null ||
+          utf8.encode(jsonEncode(_catalogSeriesJson(catalogSeries!))).length <=
+              _maxCatalogBytes);
 
   /// Backfill all series assertions or leave the existing record pending.
   PublicationMetadata? withWholeEpubSeries(List<EpubSeriesAssertion> series) {
@@ -298,7 +375,7 @@ final class PublicationMetadata {
     return _withSeries(null);
   }
 
-  String _json() => jsonEncode({
+  String _json({bool catalog = true}) => jsonEncode({
     'title': title,
     'contributors': contributors,
     'identifiers': identifiers,
@@ -324,10 +401,14 @@ final class PublicationMetadata {
       'genre_strings': [
         for (final s in strings) {'field': s.field.name, 'value': s.value},
       ],
-    if (genres != null || catalogGenres != null || otherGenres.isNotEmpty)
+    if (catalogSeries case final series? when catalog)
+      'catalog_series': _catalogSeriesJson(series),
+    if (genres != null ||
+        (catalog && catalogGenres != null) ||
+        otherGenres.isNotEmpty)
       'genres': [
         ...otherGenres,
-        if (catalogGenres case final catalog?) _catalogJson(catalog),
+        if (catalogGenres case final genres? when catalog) _catalogJson(genres),
         if (genres case final genres?)
           {
             'source': 'file',
@@ -346,6 +427,20 @@ final class PublicationMetadata {
     'kinds': catalog.kinds,
     'primary': ?catalog.primary,
   };
+
+  static Map<String, Object?> _catalogSeriesJson(CatalogSeries series) => {
+    'book_id': series.bookId,
+    'series': [for (final s in series.series) _catalogSeriesEntryJson(s)],
+  };
+
+  static Map<String, Object?> _catalogSeriesEntryJson(CatalogSeriesEntry s) => {
+    'name': s.name,
+    'position': ?s.position,
+  };
+
+  /// The most catalog series one book can keep: each takes at least 13
+  /// bytes of its allowance.
+  static const maxCatalogSeries = _maxCatalogBytes ~/ 13;
 
   /// The JSON the library stores. Unmapped genre strings, as a source
   /// preview or an import without a table keeps them, are dropped from the
@@ -428,6 +523,19 @@ final class PublicationMetadata {
             ),
       ].firstOrNull,
       catalogGenres: assertions.map(storedCatalogGenres).nonNulls.firstOrNull,
+      catalogSeries: switch (value['catalog_series']) {
+        {'book_id': final String bookId, 'series': final List series} => (
+          bookId: bookId,
+          series: [
+            for (final s in series)
+              if (s case {
+                'name': final String name,
+              } when s['position'] is int? && name.trim().isNotEmpty)
+                (name: name, position: s['position'] as int?),
+          ],
+        ),
+        _ => null,
+      },
       otherGenres: [
         for (final g in assertions)
           if ((g is! Map || g['source'] != 'file') &&
@@ -506,6 +614,18 @@ typedef CatalogGenres = ({
   /// The genre the catalog names primary, or null when it names none.
   String? primary,
 });
+
+/// One series a catalog work belongs to (RFD 24), and its position when the
+/// catalog gives one.
+typedef CatalogSeriesEntry = ({String name, int? position});
+
+/// The series catalog work [bookId] belongs to (RFD 24).
+typedef CatalogSeries = ({String bookId, List<CatalogSeriesEntry> series});
+
+/// What the installed catalog says about one matched work: its genres
+/// (RFD 25), null when it has none, and its series (RFD 24), null when it
+/// has none.
+typedef CatalogWork = ({CatalogGenres? genres, CatalogSeries? series});
 
 /// The taxonomy version (RFD 25) a profile-1 catalog's values are in, which
 /// a stored catalog assertion records.
