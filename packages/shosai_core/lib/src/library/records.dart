@@ -325,9 +325,14 @@ final class LibraryRecords {
             : PublicationMetadata.decode(
                 stored.columnAt(0) as String?,
               ).catalogGenres;
+        // Onto the file's facts as fitted for storage, not as read, so a
+        // read too large to keep whole never crowds out the catalog's own
+        // allowance.
         final publication = catalog == null
             ? metadata.publication
-            : metadata.publication.withCatalogGenres(catalog) ??
+            : PublicationMetadata.decode(
+                    metadata.publication.encode(),
+                  ).withCatalogGenres(catalog) ??
                   metadata.publication;
         db.execute(
           '''UPDATE books SET title = ?, author = ?, cover = ?,
