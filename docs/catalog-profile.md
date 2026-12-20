@@ -24,6 +24,26 @@ every row, from `packages/shosai_core`:
 ../../.agents/dev dart run tool/catalog_profile_round_trip.dart catalog.sqlite3 work-directory
 ```
 
+To export one source's catalog, give its ID and title. For a source whose
+works another source's import joins, such as Project Gutenberg's, pass the
+database as it was before that import with `--before`, so each work keeps
+its own source's title and description. Pass `--also-in` for each other
+source whose editions such a work should point to:
+
+```sh
+../../.agents/dev dart run tool/export_catalog_profile.dart catalog.sqlite3 gutenberg \
+  https://resources.shosai.dev/gutenberg/ --source gutenberg --title 'Project Gutenberg' \
+  --before gutenberg-only.sqlite3 \
+  --also-in standardebooks=https://resources.shosai.dev/standardebooks/
+```
+
+The export holds only the works with an edition from that source, each with
+only that source's editions. It fails when a work that source started and
+another source joined is missing from `--before`, and when a source ID is
+unknown. Pass `--thumbnails` with the directory of the covers the database
+names as `thumbnails/<sha1>.jpg`: the export copies each cover its editions
+use into the revision and lists it in the manifest's `images`.
+
 Keys come back as the profile writes them: an author key that is not a URI
 as its encoded identifier, and an edition as its whole identifier,
 `source:` and the encoded key. The comparison maps both back.
