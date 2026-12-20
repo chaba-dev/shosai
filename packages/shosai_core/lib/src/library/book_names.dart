@@ -20,13 +20,7 @@ String bookFileName(
   final writer = _cut(_clean(author ?? ''), 100);
   final tail = '${writer.isEmpty ? '' : ' - $writer'}.$extension';
   final heading = _cut(_clean(title), 239 - utf8.encode(tail).length);
-  var name = '${heading.isEmpty ? 'Untitled' : heading}$tail';
-  if (RegExp(
-    r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *($|\.)',
-    caseSensitive: false,
-  ).hasMatch(name)) {
-    name = '_$name';
-  }
+  final name = _portable('${heading.isEmpty ? 'Untitled' : heading}$tail');
   if (number == 1) return name;
   final numbered =
       '${name.substring(0, name.length - extension.length - 1)} ($number).$extension';
@@ -35,6 +29,22 @@ String bookFileName(
   }
   return numbered;
 }
+
+/// Builds one portable folder name from a display [name], such as a
+/// catalog's, under the rules of [bookFileName], leaving room for a ` (n)`.
+String bookFolderName(String name) {
+  final heading = _cut(_clean(name), 239);
+  return _portable(heading.isEmpty ? 'Untitled' : heading);
+}
+
+/// Windows reserves these device names, with or without an extension.
+String _portable(String name) =>
+    RegExp(
+      r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *($|\.)',
+      caseSensitive: false,
+    ).hasMatch(name)
+    ? '_$name'
+    : name;
 
 String _clean(String text) => unorm.nfc(
   text
