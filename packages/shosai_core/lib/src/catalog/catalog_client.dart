@@ -167,7 +167,7 @@ final class CatalogClient {
         }
         return await work();
       } finally {
-        lease.dispose();
+        lease.close();
       }
     } finally {
       _updating.remove(root);
