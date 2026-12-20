@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-17
+## [0.1.0] - 2026-12-20
 
 ### 🚀 Features
 
@@ -147,6 +147,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Split a series (#517)
 - *(library)* Toggle Group series in the All books head (#519)
 - *(library)* Edit a book's series from its menu (#521)
+- *(library)* Split selected books off into their own series (#523)
 
 ### 🐛 Bug Fixes
 
@@ -280,6 +281,7 @@ All notable changes to this project will be documented in this file.
 - *(connections)* Separate configuration from provider access (#245)
 - *(library)* Add a selection to a collection without ordering it (#495)
 - *(series)* [**breaking**] Drop series moves, joins and the Manga re-read (#522)
+- *(series)* Write earlier removals in the current form (#524)
 
 ### 📚 Documentation
 
@@ -291,6 +293,7 @@ All notable changes to this project will be documented in this file.
 - Retire obsolete Rust-era guidance (#328)
 - *(release)* Add CBZ comics and the zoom reset to the v0.1.0 notes (#401)
 - *(catalog)* Document the resources host (#511)
+- Prohibit code outside the Shōsai build (#530)
 
 ### ⚡ Performance
 
