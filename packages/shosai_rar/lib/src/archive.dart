@@ -18,6 +18,7 @@ class RarArchive {
     required this.format,
     required this.entries,
     required this.isEncrypted,
+    required this.isMultiVolume,
     required this.limits,
   });
 
@@ -37,6 +38,7 @@ class RarArchive {
         format: RarFormat.rar4,
         entries: entriesFor(reader.entries),
         isEncrypted: reader.isEncrypted,
+        isMultiVolume: reader.isMultiVolume,
         limits: limits,
       );
     }
@@ -45,6 +47,7 @@ class RarArchive {
       format: contents.format,
       entries: entriesFor(contents.entries),
       isEncrypted: contents.isEncrypted,
+      isMultiVolume: contents.isMultiVolume,
       limits: limits,
     );
   }
@@ -64,6 +67,9 @@ class RarArchive {
 
   /// Whether the archive or any of its files is encrypted.
   final bool isEncrypted;
+
+  /// Whether the main header marks this archive as part of a volume set.
+  final bool isMultiVolume;
 
   /// Limits the archive was opened with.
   final RarLimits limits;

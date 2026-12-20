@@ -69,6 +69,13 @@ void main() {
           expect(archive.pages.map((page) => page.path), [
             for (var page = 1; page <= 10; page++) 'page$page.png',
           ]);
+          expect(archive.pageList, [
+            for (var page = 1; page <= 10; page++)
+              (
+                crc32: getCrc32(reference.findFile('page$page.png')!.content),
+                byteLength: reference.findFile('page$page.png')!.size,
+              ),
+          ]);
           for (final page in [9, 0, 4, 2, 9]) {
             expect(
               await archive.pageBytes(page),
@@ -98,6 +105,64 @@ void main() {
       );
     }
   }
+
+  test(
+    'page lists use the ZIP directory in reader order, including CRC zero',
+    () async {
+      final bytes = zip(
+        {
+          '10.png': [1, 2],
+          '.hidden.png': [2, 3, 4],
+          '2.png': [0x9d, 0x0a, 0xd9, 0x6d],
+        },
+        stored: {'10.png', '2.png'},
+      );
+      // ZIP local headers can omit the CRC. Deliberately disagree with the
+      // directory to catch a page list that fetches headers or image payloads.
+      final header = ByteData.sublistView(bytes);
+      for (final offset in localHeaders(bytes)) {
+        header.setUint32(offset + 14, 0, Endian.little);
+      }
+      final archive = await open(bytes);
+      addTearDown(archive.close);
+      expect(archive.pageList, [
+        (crc32: 0, byteLength: 4),
+        (crc32: 0xb6cc4292, byteLength: 2),
+      ]);
+    },
+  );
+
+  test(
+    'one RAR page without a recorded CRC makes the whole list unavailable',
+    () async {
+      // Two stored RAR5 image entries: page1 has four bytes and a recorded zero
+      // CRC; page2 has one byte and omits the optional CRC field entirely.
+      final archive = await open(
+        base64Decode(
+          'UmFyIRoHAQDFGjMyAwEAADMei14WAgIEBAQAAAAAAAAACXBhZ2UxLnBuZ50K2W3'
+          'mMvu+EgICAQABAAAACXBhZ2UyLnBuZ3gZsjo1AwUAAA==',
+        ),
+      );
+      addTearDown(archive.close);
+      expect(archive.pages.map((page) => page.byteLength), [4, 1]);
+      expect(archive.pageList, isNull);
+    },
+  );
+
+  test('unnumbered RAR volumes can read pages but have no page list', () async {
+    for (final volume in [
+      // RAR4 with MHD_VOLUME set and no optional end-block volume number.
+      'UmFyIRoHAPH7cwEADQAAAAAAAAAw4XQAgCUAAQAAAAEAAAADgxbcjAAAAAAUMAUAAAAAADIucG5neASwewAABwA=',
+      // RAR5 with the volume flag set and no main-header volume number.
+      'UmFyIRoHAQBTKjRFAwEAAYpNw/YSAgIBBAEAgxbcjAAABTIucG5neBmyOjUDBQAA',
+    ]) {
+      final archive = await open(base64Decode(volume));
+      addTearDown(archive.close);
+      expect(archive.pages.single.path, '2.png');
+      expect(await archive.pageBytes(0), [0x78]);
+      expect(archive.pageList, isNull);
+    }
+  });
 
   test(
     'RAR comics apply limits before extraction and reject locked or truncated inputs',

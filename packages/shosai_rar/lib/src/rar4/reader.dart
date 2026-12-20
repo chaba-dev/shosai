@@ -115,10 +115,12 @@ class Rar4Reader {
   late final Rar4Decoder _decoder;
   late final List<EntryData> entries;
   int _cursor = 0;
+  bool _isMultiVolume = false;
   bool _encrypted = false;
   bool _headerPasswordVerified = false;
 
   bool get isEncrypted => _encrypted;
+  bool get isMultiVolume => _isMultiVolume;
 
   List<EntryData> _buildEntries() {
     final result = <EntryData>[];
@@ -182,6 +184,7 @@ class Rar4Reader {
         }
         if (block.type == _typeMain) {
           final flags = _uint16(block.bytes, 3);
+          if ((flags & 0x0001) != 0) _isMultiVolume = true; // MHD_VOLUME
           if ((flags & _mhdPassword) != 0) {
             _encrypted = true;
             encryptedHeaders = true;
