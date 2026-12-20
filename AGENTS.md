@@ -24,3 +24,4 @@
 - Never mutate reader model state from a widget, timer, future completion, or bridge callback. Guard asynchronous completions with the document generation and operation revision that started them.
 - Route dialogs and other platform effects through controller-injected adapters. Widgets dispatch intent messages and never await effects themselves.
 - Keep document parsing, durable anchors, persistence, and resource admission in the Dart document engines and the Dart application core (`packages`, `lib/reader/pdf`, `lib/core`). Flutter widgets own presentation, gestures, focus, navigation, and platform UI adapters. The application is Dart only: do not add Rust code.
+- On every platform, including desktop, do not download, load, or run code that was not in the Shōsai build. Follow the [extension boundary](docs/flutter-architecture.md#extension-boundary) for files and services.

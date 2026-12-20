@@ -57,6 +57,22 @@ implicit widget state.
    Effects release unadopted resources on failure or staleness; adopted
    resources remain model-owned until replacement or disposal.
 
+## Extension boundary
+
+Shōsai does not download, load, or run code that was not in the build, on
+any platform. This includes native libraries, scripts, and bytecode,
+whether fetched from a server or supplied as a local file. An external
+producer writes tagged files into a connected folder and runs outside
+Shōsai. A remote service runs its own code on the server and returns data
+over a protocol Shōsai defines.
+
+Treat data packs as documents: parse them with bounded readers and never
+execute their contents. The [dictionary proposal](https://chaba-rfds.pages.dev/rfd/0032/#_dictionary_feeds)
+allows packs imported from files or added from a feed. In both cases the
+data supplies entries to the lookup code in the build. Do not add
+conditions, loops, or expressions to pack formats. See
+[RFD 31](https://chaba-rfds.pages.dev/rfd/0031/) for the extension policy.
+
 ## Document ownership by format
 
 The 2026-09-28 owner decision ([evaluation plan](dart-document-stack-evaluation-plan.md#adoption-decision-2026-09-28))
