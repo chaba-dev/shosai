@@ -278,6 +278,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Enforce portable book filename rules (#510)
 - *(privacy)* Redact application failure diagnostics (#509)
 - *(library)* Align the Library header and filter row with the shelf (#520)
+- *(library)* Keep the catalog audience when a reread file is fitted for storage (#541)
+- *(series)* Show every source in Edit series, also for a series the book is not in (#539)
 
 ### 🚜 Refactor
 
@@ -300,6 +302,7 @@ All notable changes to this project will be documented in this file.
 - *(release)* Add CBZ comics and the zoom reset to the v0.1.0 notes (#401)
 - *(catalog)* Document the resources host (#511)
 - Prohibit code outside the Shōsai build (#530)
+- *(design-system)* Specify the series surfaces (#538)
 
 ### ⚡ Performance
 
@@ -347,6 +350,7 @@ All notable changes to this project will be documented in this file.
 - *(browse)* Wait for edition picker details (#500)
 - *(catalog)* Pin the Aozora conversion's bytes to its version (#526)
 - *(series)* Keep a file with a series identifier out of Treat as one series (#532)
+- *(series)* Prove corrections hold when a comic's Manga field becomes known (#537)
 
 ### ⚙️ Miscellaneous Tasks
 
