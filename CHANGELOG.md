@@ -148,6 +148,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Toggle Group series in the All books head (#519)
 - *(library)* Edit a book's series from its menu (#521)
 - *(library)* Split selected books off into their own series (#523)
+- *(library)* Keep the catalog edition a book was downloaded from (#529)
 
 ### 🐛 Bug Fixes
 
