@@ -1031,6 +1031,9 @@ void main() {
         final target = await connect();
         final pdf = File('packages/shosai_core/test/fixtures/sample.pdf')
             .readAsBytesSync();
+        // Each new book is matched to the catalog (RFD 25).
+        var matches = 0;
+        library.onCatalogMatchNeeded = () => matches++;
         final report = await folders.saveHandedBooks([
           hand('Notes: Draft?.epub'),
           hand('CON.pdf', pdf),
@@ -1047,6 +1050,10 @@ void main() {
         );
         expect(report.items.map((i) => i.book!.located), [true, true]);
         expect(Directory('${root.path}/books').existsSync(), false);
+        expect(matches, 2);
+        // The same bytes handed again add no book.
+        await folders.saveHandedBooks([hand('Again.pdf', pdf)]);
+        expect(matches, 2);
       },
     );
 

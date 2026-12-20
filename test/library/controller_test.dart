@@ -566,7 +566,7 @@ void main() {
     final controller = LibraryController(
       bridge: bridge,
       confirmRemoval: (_) async => true,
-      onHideAdultSaved: () => hideSaved++,
+      onSearchLibraryChanged: () => hideSaved++,
       confirmAdult: () async {
         asked++;
         return answer;

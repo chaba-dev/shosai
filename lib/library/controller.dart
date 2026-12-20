@@ -65,13 +65,14 @@ class LibraryController implements Listenable {
     required this._openBook,
     required this._drainReaderSaves,
     this._onBookRemoved,
-    this._onHideAdultSaved,
+    this._onSearchLibraryChanged,
     this._passwordPrompt,
     this._showLockedBook,
     this._pickEdition,
     this._groupEdition,
     this._pickSeries,
     this._seriesEditor,
+    this._genreEditor,
     this._nameSeries,
     this._nameSplit,
     this._nameCollection,
@@ -110,15 +111,17 @@ class LibraryController implements Listenable {
   final LibraryReaderSaveDrainer _drainReaderSaves;
   final void Function(int bookId)? _onBookRemoved;
 
-  /// Called once a changed Hide 18+ choice is saved, so lists kept outside
-  /// the library, such as Search's title matches, are read again.
-  final VoidCallback? _onHideAdultSaved;
+  /// Called once a changed Hide 18+ choice or a genre correction is saved,
+  /// so lists kept outside the library, such as Search's title matches and
+  /// genre filters, are read again.
+  final VoidCallback? _onSearchLibraryChanged;
   final PdfPasswordPrompt? _passwordPrompt;
   final Future<void> Function()? _showLockedBook;
   final LibraryEditionPicker? _pickEdition;
   final LibraryEditionGrouper? _groupEdition;
   final LibrarySeriesPicker? _pickSeries;
   final LibrarySeriesEditor? _seriesEditor;
+  final LibraryGenreEditor? _genreEditor;
 
   /// The open _Edit series_' book, the files its card shows, those files as
   /// decisions name them, and the revision its reads and corrections answer
@@ -190,6 +193,7 @@ class LibraryController implements Listenable {
   bool _backgroundPreviewsFinished = false;
   int? _pendingPreviewRefresh;
   bool _pendingSeriesRefresh = false;
+  StreamSubscription<void>? _catalogGenresChanged;
 
   /// The group or ungroup decision whose failure the alert's Retry repeats.
   LibraryMessage? _failedSeriesDecision;
@@ -375,6 +379,11 @@ class LibraryController implements Listenable {
               if (changed) dispatch(const _LibrarySeriesBackfilled());
             }),
           );
+          // A background catalog genre pass can finish after this shelf
+          // and Search loaded; what it changed shows once it ends.
+          _catalogGenresChanged ??= bridge.catalogGenresChanged.listen(
+            (_) => dispatch(const _LibraryCatalogGenresChanged()),
+          );
         }
         _retryCleanup();
         _sourcesScannedAt = _now();
@@ -407,6 +416,10 @@ class LibraryController implements Listenable {
         _load(refreshSources: true);
       case _LibrarySeriesBackfilled():
         _pendingSeriesRefresh = true;
+      case _LibraryCatalogGenresChanged():
+        // The shelf reads again once idle, as after the series backfill.
+        _pendingSeriesRefresh = true;
+        _onSearchLibraryChanged?.call();
       case LibraryMoreRequested():
         // The scroll trigger can fire again before the model it was built with
         // is replaced, so the request is refused while a load is in flight:
@@ -450,7 +463,9 @@ class LibraryController implements Listenable {
             _load();
           case LibraryFailure.settings:
             _saveSettings();
-          case LibraryFailure.collection || LibraryFailure.collectionSort:
+          case LibraryFailure.collection ||
+              LibraryFailure.collectionSort ||
+              LibraryFailure.genres:
             // The reader names or confirms again on the collections as they
             // are now.
             _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
@@ -901,7 +916,7 @@ class LibraryController implements Listenable {
           if (!_closing) {
             _loadRevision += 1;
             _load();
-            _onHideAdultSaved?.call();
+            _onSearchLibraryChanged?.call();
           }
         }
         if (_settingsQueued) {
@@ -1284,6 +1299,23 @@ class LibraryController implements Listenable {
         _seriesEditDismissed = false;
         _seriesEditLateError = null;
         _readSeriesEdit();
+      case LibraryGenreEditRequested(:final edition):
+        _openGenreEdit(edition);
+      case _LibraryGenreEditFinished(:final changed, :final error):
+        if (!_closing) {
+          if (error != null && _ownsAdapter(message.revision)) {
+            _emit(
+              _model.copyWith(error: error, failure: LibraryFailure.genres),
+            );
+          }
+          // The shelf shows every correction written, also one before a
+          // failure.
+          if (changed) {
+            _load(preserveVisible: true);
+            _onSearchLibraryChanged?.call();
+          }
+        }
+        dispatch(const _LibraryEffectFinished());
       case LibrarySeriesEditAssertionToggled(:final assertion):
         _correctSeriesEdit(
           (editions, _) => assertion.rejected
@@ -2565,6 +2597,11 @@ class LibraryController implements Listenable {
         if (host is LibraryFoldersHost) {
           final folders = (host as LibraryFoldersHost).folders;
           final provisional = <BookLocator, LibrarySourceFile>{};
+          // A first-scan row has not met the shelf's audience filter (RFD
+          // 25), so with Hide 18+ on the filtered edition page shows files.
+          final withhold =
+              host is LibraryEditionsHost &&
+              await (host as LibraryEditionsHost).hideAdultBooks();
           try {
             void batch(
               String id,
@@ -2578,7 +2615,7 @@ class LibraryController implements Listenable {
                   provisional.remove((locationId: id, key: key));
                 }
                 for (final f in files.where(matches)) {
-                  if (provisional.length < libraryPageSize) {
+                  if (!withhold && provisional.length < libraryPageSize) {
                     provisional[f.locator] = f;
                   }
                 }
@@ -3684,6 +3721,97 @@ class LibraryController implements Listenable {
       ? await (_bridge as LibraryFoldersHost).folders.sourceLocations()
       : const [];
 
+  /// _Edit genres_ (RFD 25) for [edition]: names every file of the book on
+  /// the shelf by its content, as an add to a collection does, reading a
+  /// file only a listed revision names through its connection, so the same
+  /// files are corrected wherever the book shows. The dialog shows what each
+  /// file's sources and corrections say, the shown file first, and the
+  /// reader's changes are written to all of them in one transaction.
+  void _openGenreEdit(BookEdition edition) {
+    final host = _bridge;
+    final editor = _genreEditor;
+    if (_closing ||
+        _model.busy ||
+        editor == null ||
+        host is! LibraryEditionsHost) {
+      return;
+    }
+    final genresHost = host as LibraryEditionsHost;
+    final editions = genresHost.editions;
+    _beginEffect();
+    final revision = ++_adapterRevision;
+    // Cancel and disposal stop reading the files, as for a series decision.
+    final preparation = _seriesPreparation = CancellationToken();
+    void release() {
+      if (identical(_seriesPreparation, preparation)) {
+        _seriesPreparation = null;
+      }
+    }
+
+    unawaited(() async {
+      var changed = false;
+      String? error;
+      try {
+        final keys = await _collectionFileKeys(
+          editions,
+          [edition.id],
+          const {},
+          preparation,
+        );
+        // Every file is corrected by its content; one that is gone or still
+        // unread refuses the whole edit rather than skipping it.
+        final [shownKey, ...resolved] = await editions.contentKeys([
+          edition.displayFile.key,
+          ...keys,
+        ]);
+        preparation.throwIfCancelled();
+        String? hashOf(String? key) => key != null && key.startsWith('hash:')
+            ? key.substring('hash:'.length)
+            : null;
+        // The file the reader opened the dialog from must still be one of
+        // the book's, or the dialog would name a book it no longer edits.
+        if (resolved.isEmpty ||
+            resolved.any((key) => hashOf(key) == null) ||
+            hashOf(shownKey) == null ||
+            !resolved.contains(shownKey)) {
+          throw const CoreException.conflict(
+            'The books changed. Choose them again.',
+          );
+        }
+        final hashes = {
+          hashOf(shownKey)!,
+          for (final key in resolved) hashOf(key)!,
+        }.toList();
+        release();
+        final files = [
+          for (final hash in hashes) await genresHost.bookGenres(hash),
+        ];
+        final edit = _ownsAdapter(revision)
+            ? await editor(
+                GenreEditRequest(
+                  title: edition.displayFile.title,
+                  files: files,
+                  taxonomy: _records.genreTaxonomy,
+                ),
+              )
+            : null;
+        if (edit != null && _ownsAdapter(revision)) {
+          await genresHost.setGenreCorrections(hashes, edit);
+          changed = true;
+        }
+      } catch (failure) {
+        if (preparation.isCancelled && !changed) {
+          release();
+          dispatch(const _LibraryEffectFinished());
+          return;
+        }
+        error = _seriesError(failure);
+      }
+      release();
+      dispatch(_LibraryGenreEditFinished(revision, changed, error));
+    }());
+  }
+
   /// Opens _Edit series_ (RFD 24) for [edition]: reads the files the shelf
   /// showed as decisions name them, then the book's series and assertions,
   /// and keeps the dialog's busy effect until it closes.
@@ -4227,6 +4355,8 @@ class LibraryController implements Listenable {
               edition,
               seriesFilesOf(edition, listings),
             );
+          case EditionAction.editGenres:
+            next = LibraryGenreEditRequested(edition);
           case EditionAction.addToCollection:
             next = LibraryCollectionAddRequested(
               [edition.id],
@@ -4543,6 +4673,7 @@ class LibraryController implements Listenable {
     _discoveryCancellation?.cancel();
     _previewCancellation?.cancel();
     _openedDocuments?.cancel();
+    unawaited(_catalogGenresChanged?.cancel());
     final queued = List<String>.of(_openedPaths);
     _openedPaths.clear();
     unawaited(_openedDocuments?.discard(queued));

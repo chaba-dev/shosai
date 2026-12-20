@@ -38,10 +38,7 @@ const libraryTextVersions = {
 final class ShosaiCore {
   ShosaiCore._(this.store, this.library, this.pdfEngine, String dataDirectory)
     : snapshots = DocumentSnapshots('$dataDirectory/snapshots'),
-      catalog = CatalogClient(
-        '$dataDirectory/catalog',
-        userAgent: catalogUserAgent,
-      ),
+      _catalogDirectory = '$dataDirectory/catalog',
       fileCache = BookFileCache(store, '$dataDirectory/file-cache'),
       locations = LibraryLocations(store),
       readingState = ReadingState(store),
@@ -76,6 +73,8 @@ final class ShosaiCore {
       genreAliases: genreAliases,
     );
     final core = ShosaiCore._(store, library, pdfEngine, dataDirectory);
+    // New books and previews are matched to the installed catalog.
+    library.onCatalogMatchNeeded = () => unawaited(core.refreshCatalogGenres());
     try {
       await library.retryManagedFileDeletions();
     } on CoreException {
@@ -85,6 +84,15 @@ final class ShosaiCore {
     await core.fileCache.sweep();
     core._genreRefresh = library
         .refreshGenres(cancellation: core._genreCancellation)
+        // Previews' strings are mapped from what they keep; no file is read.
+        .then(
+          (_) => library.refreshPreviewGenres(
+            cancellation: core._genreCancellation,
+          ),
+        )
+        .then((changed) {
+          if (changed) core._catalogGenresChanged.add(null);
+        })
         // A failed pass leaves the remaining books for the next start.
         .catchError((Object _) {});
     core._seriesBackfill = core._genreRefresh.then(
@@ -92,12 +100,84 @@ final class ShosaiCore {
           .backfillSeries(core._genreCancellation, fileCache: core.fileCache)
           .catchError((Object _) => true),
     );
+    // Catalog genres follow the installed catalog: at start, after each
+    // refresh that installs one, and after a book is added from it.
+    unawaited(
+      core._genreRefresh.then((_) async {
+        await core._readTaxonomy();
+        await core.refreshCatalogGenres();
+      }),
+    );
     return core;
   }
 
   final _genreCancellation = CancellationToken();
   Future<void> _genreRefresh = Future.value();
   Future<bool> _seriesBackfill = Future.value(false);
+  Future<void> _catalogGenres = Future.value();
+  bool _catalogGenresAgain = false;
+
+  /// Bring every book's catalog genres up to the installed catalog (RFD 25)
+  /// in the background. A request while a pass runs starts one more after
+  /// it, so the last pass sees the newest catalog and books.
+  Future<void> refreshCatalogGenres() {
+    if (_genreCancellation.isCancelled) return _catalogGenres;
+    if (_catalogRunning) {
+      _catalogGenresAgain = true;
+      return _catalogGenres;
+    }
+    _catalogRunning = true;
+    return _catalogGenres = () async {
+      try {
+        do {
+          _catalogGenresAgain = false;
+          try {
+            if (await library.refreshCatalogGenres(
+              (books) =>
+                  catalog.workGenres(books, cancellation: _genreCancellation),
+              cancellation: _genreCancellation,
+            )) {
+              _catalogGenresChanged.add(null);
+            }
+          } on Object {
+            // A failed pass leaves the remaining books for the next one.
+          }
+        } while (_catalogGenresAgain && !_genreCancellation.isCancelled);
+      } finally {
+        _catalogRunning = false;
+      }
+    }();
+  }
+
+  bool _catalogRunning = false;
+
+  /// An event after each catalog genre pass, or startup remap of previews'
+  /// genre strings, that changed a book's genres, so shelves and Search
+  /// that loaded before it read again.
+  Stream<void> get catalogGenresChanged => _catalogGenresChanged.stream;
+  final _catalogGenresChanged = StreamController<void>.broadcast();
+
+  /// The bundled taxonomy (RFD 25), then each value the installed catalog
+  /// adds, so a newer catalog's values have labels, counts and chips. Read
+  /// again whenever a catalog installs. Corrections are checked against the
+  /// same values.
+  List<GenreTaxonomyValue> get taxonomy => library.taxonomy;
+
+  Future<void> _readTaxonomy() async {
+    final bundled = library.genreAliases?.taxonomy ?? const [];
+    final known = {for (final value in bundled) value.id};
+    try {
+      final installed = await catalog.taxonomy();
+      library.taxonomy = [
+        ...bundled,
+        for (final value in installed)
+          if (!known.contains(value.id) && genreKinds.contains(value.kind))
+            value,
+      ];
+    } on Object {
+      // The bundled values stand until the next install reads it again.
+    }
+  }
 
   final Store store;
   final Library library;
@@ -144,7 +224,13 @@ final class ShosaiCore {
 
   /// Replaceable public metadata; no requests until Search asks for a refresh.
   /// This is never written through the personal library store or sync.
-  final CatalogClient catalog;
+  late final CatalogClient catalog = CatalogClient(
+    _catalogDirectory,
+    userAgent: catalogUserAgent,
+    onInstalled: () =>
+        unawaited(_readTaxonomy().then((_) => refreshCatalogGenres())),
+  );
+  final String _catalogDirectory;
 
   /// The private copies open PDFs are read from, shared by every bridge.
   final DocumentSnapshots snapshots;
@@ -154,6 +240,8 @@ final class ShosaiCore {
   Future<void> close() async {
     _genreCancellation.cancel();
     await _seriesBackfill;
+    await _catalogGenres;
+    await _catalogGenresChanged.close();
     try {
       await catalog.close();
       await folders.close();
@@ -510,8 +598,7 @@ final class CoreRecords implements ShosaiRecords {
   }
 
   @override
-  List<GenreTaxonomyValue> get genreTaxonomy =>
-      _core.library.genreAliases?.taxonomy ?? const [];
+  List<GenreTaxonomyValue> get genreTaxonomy => _core.taxonomy;
 
   @override
   Future<Set<int>?> librarySearchBookIds({
@@ -1577,6 +1664,7 @@ final class ApplicationBridge
       cancellation: token,
       progress: progress,
     );
+    unawaited(records._core.refreshCatalogGenres());
     return (book: _libraryBook(result.book), existing: result.existing);
   });
 
@@ -1654,6 +1742,24 @@ final class ApplicationBridge
   @override
   Future<bool> hideAdultBooks() =>
       records._core.librarySettings.loadHideAdult();
+
+  @override
+  Future<BookGenres> bookGenres(String hash) => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    return records._core.library.bookGenres(hash);
+  });
+
+  @override
+  Future<void> setGenreCorrections(
+    List<String> hashes,
+    Map<String, List<String>?> corrections,
+  ) => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    await records._core.library.setGenreCorrections(hashes, corrections);
+  });
+
+  /// An event after a background catalog genre pass changed books' genres.
+  Stream<void> get catalogGenresChanged => records._core.catalogGenresChanged;
 
   Future<bool> get seriesBackfill => records._core._seriesBackfill;
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -180,9 +181,10 @@ final class _FailedPreview implements BookPreviewer {
 }
 
 final class _ReplacingLocation implements LibraryLocation {
-  _ReplacingLocation(this.delegate, this.afterRead);
+  _ReplacingLocation(this.delegate, this.afterRead, {this.beforeRead});
   final LibraryLocation delegate;
   final void Function() afterRead;
+  final void Function(String key)? beforeRead;
   @override
   String get id => delegate.id;
   @override
@@ -207,6 +209,7 @@ final class _ReplacingLocation implements LibraryLocation {
     int? end,
     CancellationToken? cancellation,
   }) async* {
+    beforeRead?.call(key);
     yield* delegate.read(
       key,
       start: start,
@@ -863,6 +866,73 @@ void main() {
       );
     },
   );
+
+  test('copies of a catalog download ask for a catalog match per folder, '
+      'also when a digest read is cancelled part way (RFD 25)', () async {
+    final directory = await Directory.systemTemp.createTemp('shosai-acquired');
+    final store = await Store.open('${directory.path}/library.sqlite3');
+    final fixture = File('packages/shosai_core/test/fixtures/sample.epub');
+    final roots = <String, String>{};
+    for (final id in ['one', 'two']) {
+      final root = Directory('${directory.path}/$id')..createSync();
+      fixture.copySync('${root.path}/a.epub');
+      // Other bytes, read after a.epub.
+      File('${root.path}/b.epub')
+          .writeAsBytesSync([...fixture.readAsBytesSync(), 0]);
+      roots[id] = root.path;
+    }
+    final library = Library(store, managedDirectory: '${directory.path}/books');
+    final provider = _FixtureProvider(directory.path);
+    final folders = LibraryFolders(
+      Preferences(store),
+      library,
+      LibraryLocations(store),
+      () async => '${directory.path}/staged',
+      BookFileCache(store, '${directory.path}/cache'),
+      providers: [provider],
+    );
+    addTearDown(() async {
+      await folders.close();
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+    await library.recordCatalogAcquisition(
+      sha256.convert(fixture.readAsBytesSync()).toString(),
+      (sourceId: 'gutenberg', editionId: '1:0', bookId: '1'),
+    );
+    var matches = 0;
+    library.onCatalogMatchNeeded = () => matches++;
+    for (final id in ['one', 'two']) {
+      await folders.add(
+        LibraryConnection(id, 'Books $id', 'fixture', {'root': roots[id]!}),
+      );
+    }
+    final files = await folders.discover();
+    await folders.previewSourceFiles(files, onPreviewed: (_) {});
+    expect(matches, 0);
+    List<BookLocator> of(String id) => [
+      for (final file in files)
+        if (file.locationId == id) file.locator,
+    ];
+    // In the first folder the read is cancelled before b.epub, after a.epub's
+    // digest is stored.
+    final cancellation = CancellationToken();
+    provider.locations['one'] = _ReplacingLocation(
+      await FolderLocation.open('one', roots['one']!),
+      () {},
+      beforeRead: (key) {
+        if (key.endsWith('b.epub')) cancellation.cancel();
+      },
+    );
+    await expectLater(
+      folders.readSeriesFiles(of('one'), cancellation: cancellation),
+      throwsA(anything),
+    );
+    expect(matches, 1);
+    // The same bytes at the same name in the second folder ask again.
+    await folders.readSeriesFiles(of('two'));
+    expect(matches, 2);
+  });
 
   for (final duringRead in [false, true]) {
     test(

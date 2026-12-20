@@ -556,6 +556,33 @@ void main() {
       },
     );
 
+    for (final hide in [false, true]) {
+      test('a first scan ${hide ? 'withholds' : 'shows'} provisional rows '
+          'with Hide 18+ ${hide ? 'on' : 'off'}', () async {
+        await data.librarySettings.saveHideAdult(hide);
+        await start();
+        var provisional = false;
+        void watch() {
+          if (c.model.provisional.isNotEmpty) provisional = true;
+        }
+
+        c.addListener(watch);
+        addTearDown(() => c.removeListener(watch));
+        final source = Directory('${dir.path}/source')..createSync();
+        File('packages/shosai_core/test/fixtures/sample.epub')
+            .copySync('${source.path}/new.epub');
+        await data.folders.add(
+          LibraryConnection('new', 'New', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+        c.dispatch(const LibraryRefreshed());
+        await idle();
+        expect(provisional, !hide);
+      });
+    }
+
     test('adds without the picker and namer the add does not use', () async {
       await start(dialogs: false);
       await addFromLibrary();

@@ -9,6 +9,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../../catalog.dart';
 import '../library/book.dart' show CatalogAcquisition;
+import '../library/editions.dart' show CatalogGenres;
 import '../search/case_fold.dart';
 
 typedef CatalogBook = ({
@@ -763,63 +764,115 @@ final _aozoraCard = RegExp(
 List<String?> catalogWorks(String path, List<CatalogIdentity> books) {
   if (books.isEmpty) return const [];
   if (!File(path).existsSync()) return List.filled(books.length, null);
+  return _read(path, (db) => _works(db, books));
+}
+
+/// The catalog work each of [books] is, as [catalogWorks] finds it, with
+/// the genres, audiences and form the catalog gives it (RFD 25): genres
+/// first, the primary first when the catalog names one, then audiences,
+/// then the form, each kind in taxonomy order. Null for a book that is no work, or whose work has no
+/// values; null as a whole when no catalog is installed, so nothing is
+/// known either way.
+List<CatalogGenres?>? catalogWorkGenres(
+  String path,
+  List<CatalogIdentity> books,
+) {
+  if (!File(path).existsSync()) return null;
+  if (books.isEmpty) return const [];
   return _read(path, (db) {
-    final edition = db.prepare(
-      'SELECT book_id FROM editions WHERE source_id=? AND source_edition_id=?',
-    );
-    final work = db.prepare('SELECT 1 FROM books WHERE id=?');
-    // Gutenberg edition IDs are the ebook number, a colon and the variant.
-    final gutenberg = db.prepare(
-      '''SELECT DISTINCT book_id FROM editions WHERE source_id='gutenberg'
-      AND source_edition_id >= ? AND source_edition_id < ?''',
+    final values = db.prepare(
+      '''SELECT g.id, g.kind, bg.is_primary FROM book_genres bg
+      JOIN genres g ON g.id=bg.genre_id
+      WHERE bg.book_id=? ORDER BY CASE g.kind WHEN 'genre' THEN 0
+        WHEN 'audience' THEN 1 ELSE 2 END, bg.is_primary DESC, g.position, g.id''',
     );
     try {
-      // Standard Ebooks and Aozora editions are found by their source URL,
-      // which has no index: look every book's URLs up in one pass.
-      final urls = <String>{};
-      final keys = [
-        for (final book in books)
-          {for (final raw in book.identifiers) ?_identifierKey(raw.trim())},
-      ];
-      for (final keyed in keys) {
-        for (final (source, key) in keyed) {
-          if (source != 'gutenberg') urls.add(key);
-        }
-      }
-      final byUrl = <String, Set<String>>{};
-      if (urls.isNotEmpty) {
-        for (final row in db.select(
-          '''SELECT source_id, source_url, book_id FROM editions
-          WHERE source_id IN ('standardebooks', 'aozora')
-            AND source_url IN (SELECT value FROM json_each(?))''',
-          [jsonEncode(urls.toList())],
-        )) {
-          (byUrl['${row['source_id']}\n${row['source_url']}'] ??= {}).add(
-            row['book_id'] as String,
-          );
-        }
-      }
       return [
-        for (final (index, book) in books.indexed)
-          _acquiredWork(edition, work, gutenberg, book.acquisition) ??
-              switch ({
-                for (final (source, key) in keys[index])
-                  ...source == 'gutenberg'
-                      ? gutenberg
-                            .select(['$key:', '$key;'])
-                            .map((row) => row['book_id'] as String)
-                      : byUrl['$source\n$key'] ?? const <String>{},
-              }) {
-                final works when works.length == 1 => works.single,
-                _ => null,
-              },
+        for (final work in _works(db, books))
+          if (work == null)
+            null
+          else
+            switch (values.select([work])) {
+              final rows when rows.isEmpty => null,
+              final rows => (
+                bookId: work,
+                ids: List<String>.unmodifiable([
+                  for (final row in rows) row['id'] as String,
+                ]),
+                kinds: List<String>.unmodifiable([
+                  for (final row in rows) row['kind'] as String,
+                ]),
+                // Only a genre the catalog marks primary is; none is
+                // invented when it marks none.
+                primary: rows
+                    .where((r) => r['kind'] == 'genre' && r['is_primary'] == 1)
+                    .map((r) => r['id'] as String)
+                    .firstOrNull,
+              ),
+            },
       ];
     } finally {
-      edition.close();
-      work.close();
-      gutenberg.close();
+      values.close();
     }
   });
+}
+
+List<String?> _works(Database db, List<CatalogIdentity> books) {
+  final edition = db.prepare(
+    'SELECT book_id FROM editions WHERE source_id=? AND source_edition_id=?',
+  );
+  final work = db.prepare('SELECT 1 FROM books WHERE id=?');
+  // Gutenberg edition IDs are the ebook number, a colon and the variant.
+  final gutenberg = db.prepare(
+    '''SELECT DISTINCT book_id FROM editions WHERE source_id='gutenberg'
+    AND source_edition_id >= ? AND source_edition_id < ?''',
+  );
+  try {
+    // Standard Ebooks and Aozora editions are found by their source URL,
+    // which has no index: look every book's URLs up in one pass.
+    final urls = <String>{};
+    final keys = [
+      for (final book in books)
+        {for (final raw in book.identifiers) ?_identifierKey(raw.trim())},
+    ];
+    for (final keyed in keys) {
+      for (final (source, key) in keyed) {
+        if (source != 'gutenberg') urls.add(key);
+      }
+    }
+    final byUrl = <String, Set<String>>{};
+    if (urls.isNotEmpty) {
+      for (final row in db.select(
+        '''SELECT source_id, source_url, book_id FROM editions
+        WHERE source_id IN ('standardebooks', 'aozora')
+          AND source_url IN (SELECT value FROM json_each(?))''',
+        [jsonEncode(urls.toList())],
+      )) {
+        (byUrl['${row['source_id']}\n${row['source_url']}'] ??= {}).add(
+          row['book_id'] as String,
+        );
+      }
+    }
+    return [
+      for (final (index, book) in books.indexed)
+        _acquiredWork(edition, work, gutenberg, book.acquisition) ??
+            switch ({
+              for (final (source, key) in keys[index])
+                ...source == 'gutenberg'
+                    ? gutenberg
+                          .select(['$key:', '$key;'])
+                          .map((row) => row['book_id'] as String)
+                    : byUrl['$source\n$key'] ?? const <String>{},
+            }) {
+              final works when works.length == 1 => works.single,
+              _ => null,
+            },
+    ];
+  } finally {
+    edition.close();
+    work.close();
+    gutenberg.close();
+  }
 }
 
 String? _acquiredWork(

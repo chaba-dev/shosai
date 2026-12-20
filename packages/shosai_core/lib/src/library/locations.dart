@@ -280,7 +280,7 @@ final class LibraryLocations {
 
     final title = text(metadata.title);
     final author = text(metadata.author);
-    final publication = metadata.publication.encode();
+    var publication = metadata.publication.encode();
     final incompleteComic =
         comicPreview != 0 &&
         metadata.protection != BookProtection.drm &&
@@ -300,6 +300,28 @@ final class LibraryLocations {
           )
           .isEmpty) {
         return null;
+      }
+      // A preview read again from the same revision keeps the catalog's
+      // assertion (RFD 25) about those bytes.
+      if (entry.revision != null) {
+        final kept = db
+            .select(
+              '''SELECT publication_metadata FROM library_source_previews
+               WHERE location_id = ? AND locator_key = ? AND size IS ?
+                 AND revision = ?''',
+              [id, entry.key, entry.size, entry.revision],
+            )
+            .firstOrNull;
+        final catalog = kept == null
+            ? null
+            : PublicationMetadata.decode(
+                kept.columnAt(0) as String?,
+              ).catalogGenres;
+        // Onto the file's facts as fitted for storage, not as read.
+        if (catalog != null) {
+          final fitted = PublicationMetadata.decode(publication);
+          publication = (fitted.withCatalogGenres(catalog) ?? fitted).encode();
+        }
       }
       if (incompleteComic && comicPreview == 2) {
         // The cover is independent of ComicInfo. Keep the saved metadata.
@@ -470,6 +492,40 @@ final class LibraryLocations {
       'DELETE FROM library_source_files WHERE location_id = ? AND locator_key = ?',
       [id, entry.key],
     );
+    // A preview of these very bytes (the same revision) already matched a
+    // catalog work: the book keeps that assertion until the next catalog
+    // pass matches its content, so Hide 18+ never shows it in between.
+    if (entry.revision != null) {
+      final preview = db
+          .select(
+            '''SELECT publication_metadata FROM library_source_previews
+             WHERE location_id = ? AND locator_key = ? AND size IS ?
+               AND revision = ?''',
+            [id, entry.key, entry.size, entry.revision],
+          )
+          .firstOrNull;
+      final catalog = preview == null
+          ? null
+          : PublicationMetadata.decode(
+              preview.columnAt(0) as String?,
+            ).catalogGenres;
+      if (catalog != null) {
+        for (final row in db.select(
+          'SELECT id, publication_metadata FROM books WHERE content_hash = ?',
+          [hash],
+        )) {
+          final encoded = row.columnAt(1) as String?;
+          final publication = PublicationMetadata.decode(encoded);
+          if (publication.catalogGenres != null) continue;
+          if (publication.withCatalogGenres(catalog) case final updated?) {
+            db.execute(
+              'UPDATE books SET publication_metadata = ? WHERE id = ?',
+              [updated.encode(), row.columnAt(0)],
+            );
+          }
+        }
+      }
+    }
     // The book's own record now shows the file.
     db.execute(
       'DELETE FROM library_source_previews WHERE location_id = ? AND locator_key = ?',
@@ -904,7 +960,8 @@ final class LibraryLocations {
           'hash:' || content_hash NOT IN (SELECT file_key FROM series_file_corrections
             ${_hasTable(db, 'collection_members') ? 'UNION ALL SELECT file_key FROM collection_members' : ''}
             ${_hasTable(db, 'series_rejections') ? 'UNION ALL SELECT file_key FROM series_rejections' : ''}
-            ${_hasTable(db, 'series_split_members') ? 'UNION ALL SELECT file_key FROM series_split_members' : ''})''',
+            ${_hasTable(db, 'series_split_members') ? 'UNION ALL SELECT file_key FROM series_split_members' : ''}
+            ${_hasTable(db, 'genre_corrections') ? 'UNION ALL SELECT file_key FROM genre_corrections' : ''})''',
           [id],
         );
       }

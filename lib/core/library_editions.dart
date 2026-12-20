@@ -12,6 +12,17 @@ abstract interface class LibraryEditionsHost {
   /// The saved Hide 18+ choice every shelf query applies.
   Future<bool> hideAdultBooks();
 
+  /// What each source says book [hash] is, with the reader's corrections
+  /// (RFD 25).
+  Future<BookGenres> bookGenres(String hash);
+
+  /// Sets or, with null, drops the reader's corrections of every content in
+  /// [hashes], as [Library.setGenreCorrections].
+  Future<void> setGenreCorrections(
+    List<String> hashes,
+    Map<String, List<String>?> corrections,
+  );
+
   FlutterLibraryBook editionBook(Book book);
 
   Future<EditionPage> editionPage({
@@ -59,6 +70,10 @@ enum EditionAction {
 
   /// Correct the edition's series: _Edit series_ (RFD 24).
   editSeries,
+
+  /// Correct the edition's genres, audiences and form: _Edit genres_
+  /// (RFD 25).
+  editGenres,
 
   /// Add the edition to a collection the reader picks.
   addToCollection,
@@ -171,6 +186,28 @@ final class SeriesEditRequest {
 
 typedef LibrarySeriesEditor = Future<SeriesEditOutcome?> Function(
   SeriesEditRequest request,
+);
+
+/// One _Edit genres_ dialog (RFD 25) for the book titled [title]: what
+/// each of its files' sources and corrections say, the shown file first,
+/// valued from [taxonomy].
+final class GenreEditRequest {
+  const GenreEditRequest({
+    required this.title,
+    required this.files,
+    required this.taxonomy,
+  });
+  final String title;
+  final List<BookGenres> files;
+  final List<GenreTaxonomyValue> taxonomy;
+}
+
+/// Asks the reader to correct a book's genres. The result maps each kind
+/// the reader changed to its correction for every file, null for one
+/// dropped so the sources' values stand again; null when the reader cancels
+/// or changes nothing.
+typedef LibraryGenreEditor = Future<Map<String, List<String>?>?> Function(
+  GenreEditRequest request,
 );
 
 /// Asks the reader for a series' name, starting from [current]. Null when

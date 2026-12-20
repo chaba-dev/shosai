@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_core/shosai_core.dart'
@@ -27,6 +29,8 @@ import 'package:shosai_flutter/reader/pdf/page_geometry.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/library/controller.dart';
 import 'package:shosai_flutter/shell/controller.dart';
+
+import '../support/catalog_fixture.dart';
 
 const _epubFixture = 'packages/shosai_core/test/fixtures/sample.epub';
 const _pdfFixture = 'packages/shosai_core/test/fixtures/sample.pdf';
@@ -330,6 +334,355 @@ void main() {
       await second.drain();
     },
   );
+
+  test('a background catalog genre pass that changes books says so, so '
+      'shelves loaded before it read again (RFD 25)', () async {
+    final book = await import(_epubFixture);
+    final hash = (await core.library.get(book.bookId))!.contentHash;
+    // The book came from the catalog's work 0.
+    await core.library.recordCatalogAcquisition(hash, (
+      sourceId: 'gutenberg',
+      editionId: '0:0',
+      bookId: '0',
+    ));
+    await core.close();
+    await createCatalogFixture(Directory('${directory.path}/catalog')).close();
+    core = await ShosaiCore.open(directory.path, pdfEngine: _PdfEngine());
+    bridge = ApplicationBridge(core);
+    await bridge.catalogGenresChanged.first.timeout(
+      const Duration(seconds: 20),
+    );
+    final catalog = (await core.library.bookGenres(hash)).catalog!;
+    expect(
+      [catalog.bookId, catalog.ids.first, catalog.primary],
+      ['0', 'romance', 'romance'],
+    );
+  });
+
+  test('new source previews that name a work ask for one catalog match '
+      '(RFD 25)', () async {
+    final source = Directory('${directory.path}/source')..createSync();
+    File(_epubFixture).copySync('${source.path}/plain.epub');
+    await core.folders.add(
+      LibraryConnection('source', 'Books', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    var matches = 0;
+    core.library.onCatalogMatchNeeded = () => matches++;
+    // A package naming no work asks for nothing.
+    await core.folders.previewSourceFiles(
+      await core.folders.discover(),
+      onPreviewed: (_) {},
+    );
+    expect(matches, 0);
+    // Two that name a Gutenberg ebook ask once for the pass.
+    for (final name in ['first', 'second']) {
+      final archive = Archive();
+      for (final file
+          in ZipDecoder()
+              .decodeBytes(File(_epubFixture).readAsBytesSync())
+              .files) {
+        archive.addFile(
+          file.name == 'OEBPS/content.opf'
+              ? ArchiveFile.string(
+                  file.name,
+                  utf8
+                      .decode(file.content)
+                      .replaceFirst('Sample Book', name)
+                      .replaceFirst(
+                        '<meta name="cover"',
+                        '<dc:identifier>http://www.gutenberg.org/ebooks/1'
+                            '</dc:identifier><meta name="cover"',
+                      ),
+                )
+              : file,
+        );
+      }
+      File('${source.path}/$name.epub')
+          .writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    }
+    await core.folders.previewSourceFiles(
+      await core.folders.discover(refresh: true),
+      onPreviewed: (_) {},
+    );
+    expect(matches, 1);
+  });
+
+  test('a folder EPUB tagged R18 is hidden before it is opened, and an older '
+      'preview\'s strings are mapped at the next start (RFD 25)', () async {
+    final aliases = GenreAliasTable.parse(
+      File('assets/genres/aliases.json').readAsStringSync(),
+      File('assets/genres/taxonomy.json').readAsStringSync(),
+    );
+    final data = '${directory.path}/r18';
+    var genreCore = await ShosaiCore.open(
+      data,
+      pdfEngine: _PdfEngine(),
+      genreAliases: aliases,
+    );
+    addTearDown(() => genreCore.close());
+    final source = Directory('${directory.path}/r18-source')..createSync();
+    final archive = Archive();
+    for (final file
+        in ZipDecoder()
+            .decodeBytes(File(_epubFixture).readAsBytesSync())
+            .files) {
+      archive.addFile(
+        file.name == 'OEBPS/content.opf'
+            ? ArchiveFile.string(
+                file.name,
+                utf8
+                    .decode(file.content)
+                    .replaceFirst(
+                      '<meta name="cover"',
+                      '<dc:subject>R18</dc:subject><meta name="cover"',
+                    ),
+              )
+            : file,
+      );
+    }
+    File('${source.path}/tagged.epub')
+        .writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    await genreCore.folders.add(
+      LibraryConnection('r18', 'Books', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    await genreCore.folders.previewSourceFiles(
+      await genreCore.folders.discover(refresh: true),
+      onPreviewed: (_) {},
+    );
+    Future<int> shown({bool hide = true}) async =>
+        (await LibraryEditions(genreCore.store).page(
+          sourceLocations: await genreCore.folders.sourceLocations(),
+          hideAdult: hide,
+        )).bookCount;
+    expect(await shown(hide: false), 1);
+    expect(await shown(), 0);
+    // A preview saved before strings were mapped keeps only the strings.
+    await genreCore.store.transaction(
+      (db) => db.execute(
+        """UPDATE library_source_previews
+          SET publication_metadata = json_remove(publication_metadata, '\$.genres')""",
+      ),
+    );
+    expect(await shown(), 1);
+    await genreCore.close();
+    genreCore = await ShosaiCore.open(
+      data,
+      pdfEngine: _PdfEngine(),
+      genreAliases: aliases,
+    );
+    for (var i = 0; i < 200 && await shown() != 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(await shown(), 0);
+  });
+
+  for (final digestFirst in [false, true]) {
+    test('a folder copy of a catalog download asks for a catalog match once '
+        'both its preview and its digest are known (RFD 25, '
+        '${digestFirst ? 'digest' : 'preview'} first)', () async {
+      final source = Directory('${directory.path}/source')..createSync();
+      File(_epubFixture).copySync('${source.path}/copy.epub');
+      await core.folders.add(
+        LibraryConnection('source', 'Books', 'folder', {
+          'kind': 'path',
+          'grant': source.path,
+        }),
+      );
+      await core.library.recordCatalogAcquisition(
+        sha256.convert(File(_epubFixture).readAsBytesSync()).toString(),
+        (sourceId: 'gutenberg', editionId: '0:0', bookId: '0'),
+      );
+      var matches = 0;
+      core.library.onCatalogMatchNeeded = () => matches++;
+      var files = await core.folders.discover(refresh: true);
+      Future<void> preview() =>
+          core.folders.previewSourceFiles(files, onPreviewed: (_) {});
+      Future<void> digest() =>
+          core.folders.readSeriesFiles([files.single.locator]);
+      // Its package names no work, so one alone asks for nothing.
+      await (digestFirst ? digest() : preview());
+      expect(matches, 0);
+      await (digestFirst ? preview() : digest());
+      expect(matches, 1);
+      // The same bytes leave the folder and come back to the same path.
+      final copy = File('${source.path}/copy.epub');
+      final away = copy.renameSync('${directory.path}/away.epub');
+      expect(await core.folders.discover(refresh: true), isEmpty);
+      away.renameSync(copy.path);
+      files = await core.folders.discover(refresh: true);
+      await (digestFirst ? digest() : preview());
+      await (digestFirst ? preview() : digest());
+      expect(matches, 2);
+    });
+  }
+
+  test('a folder copy whose package already matched a work asks again once '
+      'its bytes prove a catalog download (RFD 25)', () async {
+    final source = Directory('${directory.path}/source')..createSync();
+    final archive = Archive();
+    for (final file
+        in ZipDecoder()
+            .decodeBytes(File(_epubFixture).readAsBytesSync())
+            .files) {
+      archive.addFile(
+        file.name == 'OEBPS/content.opf'
+            ? ArchiveFile.string(
+                file.name,
+                utf8
+                    .decode(file.content)
+                    .replaceFirst(
+                      '<meta name="cover"',
+                      '<dc:identifier>http://www.gutenberg.org/ebooks/1'
+                          '</dc:identifier><meta name="cover"',
+                    ),
+              )
+            : file,
+      );
+    }
+    final bytes = ZipEncoder().encodeBytes(archive);
+    File('${source.path}/copy.epub').writeAsBytesSync(bytes);
+    await core.folders.add(
+      LibraryConnection('source', 'Books', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    // Downloaded as work 1, whose edition the catalog may since file under
+    // another work.
+    await core.library.recordCatalogAcquisition(
+      sha256.convert(bytes).toString(),
+      (sourceId: 'gutenberg', editionId: '1:0', bookId: '1'),
+    );
+    var matches = 0;
+    core.library.onCatalogMatchNeeded = () => matches++;
+    final files = await core.folders.discover(refresh: true);
+    await core.folders.previewSourceFiles(files, onPreviewed: (_) {});
+    expect(matches, 1);
+    // The pass matched its package to work 1, the work it was downloaded as.
+    await core.store.transaction(
+      (db) => db.execute(
+        """UPDATE library_source_previews SET publication_metadata =
+          json_set(publication_metadata, '\$.genres', json('[{"source":"catalog",
+          "taxonomy_version":1,"book_id":"1","ids":["children"],
+          "kinds":["audience"]}]'))""",
+      ),
+    );
+    await core.folders.readSeriesFiles([files.single.locator]);
+    expect(matches, 2);
+  });
+
+  test('a saved preview that names its work and meets catalog download bytes '
+      'asks for one match (RFD 25)', () async {
+    final source = Directory('${directory.path}/source')..createSync();
+    final archive = Archive();
+    for (final file
+        in ZipDecoder()
+            .decodeBytes(File(_epubFixture).readAsBytesSync())
+            .files) {
+      archive.addFile(
+        file.name == 'OEBPS/content.opf'
+            ? ArchiveFile.string(
+                file.name,
+                utf8
+                    .decode(file.content)
+                    .replaceFirst(
+                      '<meta name="cover"',
+                      '<dc:identifier>http://www.gutenberg.org/ebooks/1'
+                          '</dc:identifier><meta name="cover"',
+                    ),
+              )
+            : file,
+      );
+    }
+    final bytes = ZipEncoder().encodeBytes(archive);
+    File('${source.path}/copy.epub').writeAsBytesSync(bytes);
+    await core.folders.add(
+      LibraryConnection('source', 'Books', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    await core.library.recordCatalogAcquisition(
+      sha256.convert(bytes).toString(),
+      (sourceId: 'gutenberg', editionId: '1:0', bookId: '1'),
+    );
+    var matches = 0;
+    core.library.onCatalogMatchNeeded = () => matches++;
+    final files = await core.folders.discover(refresh: true);
+    await core.folders.readSeriesFiles([files.single.locator]);
+    expect(matches, 0);
+    await core.folders.previewSourceFiles(files, onPreviewed: (_) {});
+    expect(matches, 1);
+  });
+
+  test('Edit genres refuses once the file it was opened from has left the '
+      'book (RFD 25)', () async {
+    await import(_epubFixture);
+    // Other bytes of the same book: one edition with two files.
+    final archive = Archive();
+    for (final file
+        in ZipDecoder()
+            .decodeBytes(File(_epubFixture).readAsBytesSync())
+            .files) {
+      archive.addFile(
+        file.name == 'OEBPS/content.opf'
+            ? ArchiveFile.string(file.name, '${utf8.decode(file.content)}\n')
+            : file,
+      );
+    }
+    final copy = '${directory.path}/copy.epub';
+    File(copy).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    expect(
+      (await bridge.importPaths(
+        pathKeys: [copy],
+        managed: false,
+        cancellationId: bridge.createCancellation(),
+      )).items.single.error,
+      isNull,
+    );
+    final shelf = LibraryEditions(core.store);
+    final [a, b] = (await shelf.page(sources: [])).editions;
+    await shelf.group(a.id, b.id, sources: []);
+    var opened = 0;
+    final controller = LibraryController(
+      bridge: bridge,
+      confirmRemoval: (_) async => true,
+      pickImport: () async => null,
+      openBook: (_) async {},
+      drainReaderSaves: (_) async {},
+      genreEditor: (_) async {
+        opened++;
+        return null;
+      },
+    );
+    addTearDown(controller.dispose);
+    Future<void> settled() async {
+      for (
+        var i = 0;
+        i < 400 && (!controller.model.loaded || controller.model.busy);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    controller.dispatch(const LibraryStarted());
+    await settled();
+    final edition = controller.model.editions!.single;
+    expect(edition.files, hasLength(2));
+    // The shown file is removed elsewhere; the shelf still shows it.
+    await core.library.remove(edition.displayFile.book!.id);
+    controller.dispatch(LibraryGenreEditRequested(edition));
+    await settled();
+    expect(opened, 0);
+    expect(controller.model.error, isNotNull);
+  });
 
   test('recent catalog searches and the results layout persist across '
       'application restarts', () async {

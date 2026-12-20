@@ -15,6 +15,11 @@ final class _LibrarySeriesBackfilled extends LibraryMessage {
   const _LibrarySeriesBackfilled();
 }
 
+/// A background catalog genre pass (RFD 25) changed books' genres.
+final class _LibraryCatalogGenresChanged extends LibraryMessage {
+  const _LibraryCatalogGenresChanged();
+}
+
 /// The reader accepts a creator-less ComicInfo series as one series.
 final class LibrarySeriesAccepted extends LibraryMessage {
   const LibrarySeriesAccepted(this.candidate);
@@ -294,6 +299,21 @@ final class LibrarySeriesEditRequested extends LibraryMessage {
 }
 
 /// In _Edit series_, reject [assertion], or restore it when it is rejected.
+/// The reader asked to correct [edition]'s genres: _Edit genres_ (RFD 25).
+final class LibraryGenreEditRequested extends LibraryMessage {
+  const LibraryGenreEditRequested(this.edition);
+  final BookEdition edition;
+}
+
+final class _LibraryGenreEditFinished extends LibraryMessage {
+  const _LibraryGenreEditFinished(this.revision, this.changed, this.error);
+  final int revision;
+
+  /// A correction was written, so the shelf and Search read again.
+  final bool changed;
+  final String? error;
+}
+
 final class LibrarySeriesEditAssertionToggled extends LibraryMessage {
   const LibrarySeriesEditAssertionToggled(this.assertion);
   final SeriesAssertion assertion;

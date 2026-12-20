@@ -1306,6 +1306,22 @@ CREATE TABLE catalog_acquisitions (
     acquired_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ) STRICT, WITHOUT ROWID;
 '''),
+  Migration(43, 'genre corrections', '''
+-- The reader's genre corrections (RFD 25), in RFD 24's correction overlay:
+-- kept across rescans, catalog refreshes and removing the book, never
+-- derived. file_key names content as series_file_corrections does; only an
+-- opened book's 'hash:' key is corrected. ids is the JSON array of taxonomy
+-- values the reader chose for the kind, genres with the primary first; an
+-- empty array says the book has none. A correction replaces what the
+-- catalog and the file say for its kind only.
+CREATE TABLE genre_corrections (
+    file_key   TEXT NOT NULL CHECK (length(file_key) = 69 AND file_key GLOB 'hash:*'),
+    kind       TEXT NOT NULL CHECK (kind IN ('genre', 'audience', 'form')),
+    ids        TEXT NOT NULL CHECK (json_valid(ids) AND json_type(ids) = 'array'),
+    decided_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (file_key, kind)
+) STRICT, WITHOUT ROWID;
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.
