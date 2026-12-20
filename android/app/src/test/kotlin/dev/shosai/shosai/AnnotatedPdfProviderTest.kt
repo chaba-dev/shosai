@@ -2,6 +2,7 @@ package dev.shosai.shosai
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,7 +44,10 @@ class AnnotatedPdfProviderTest {
             assertEquals("content", uri.scheme)
             assertEquals(uri, send.clipData!!.getItemAt(0).uri)
             assertEquals(uri, chooser.clipData!!.getItemAt(0).uri)
-            assertEquals("application/pdf", app.contentResolver.getType(uri))
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)!!.use {
+                assertTrue(it.moveToFirst())
+                assertEquals("shosai-annotated.pdf", it.getString(0))
+            }
             assertEquals(payload, app.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
             return uri
         }
