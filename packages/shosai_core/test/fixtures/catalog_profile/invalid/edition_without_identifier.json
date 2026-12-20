@@ -1,0 +1,15 @@
+{
+  "publications": [
+    {
+      "metadata": {"identifier": "example:1", "title": "A work whose edition has no identifier"},
+      "links": [
+        {
+          "rel": "http://opds-spec.org/acquisition/open-access",
+          "href": "https://books.example/files/1.epub",
+          "type": "application/epub+zip",
+          "properties": {"https://shosai.dev/ns/catalog/1#sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+        }
+      ]
+    }
+  ]
+}

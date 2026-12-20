@@ -1,0 +1,12 @@
+{
+  "conformsTo": "https://shosai.dev/ns/catalog/1",
+  "revision": "1",
+  "files": [
+    {
+      "href": "publications/0.json",
+      "rel": "https://shosai.dev/ns/catalog/1#publications",
+      "sizeBytes": 25165825,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+# The Shōsai catalog profile, version 1
+
+An indexed catalog is OPDS 2.0 publications that a reader downloads whole
+and indexes on the device, reached through a small descriptor at the
+catalog's address. This page names every field the profile adds and the
+rules that are not in OPDS 2.0. It is for whoever publishes or reads such a
+catalog. The decisions behind it are in
+[RFD 30](https://github.com/chaba-dev/rfds/blob/main/rfd/0030/README.adoc).
+
+To check a snapshot before publishing it:
+
+```sh
+.agents/dev python3 scripts/validate_catalog_profile.py path/to/descriptor.json \
+  --other path/to/another/descriptor.json
+```
+
+Pass `--other` for every catalog an `alsoIn` pointer names. The script
+prints one line for each problem and exits 1 when there is one.
+
+## Four documents make a catalog
+
+```text
+descriptor.json            at the catalog's address
+  └─ #manifest link ─▶ revisions/<n>/manifest.json
+                         ├─ #vocabulary ─▶ vocabulary.json        (at most one)
+                         ├─ #publications ─▶ publications/<k>.json (one or more)
+                         └─ images ─▶ covers named by a relative address
+```
+
+| Document | Schema | What it holds |
+|---|---|---|
+| Descriptor | [`descriptor.schema.json`](catalog-profile/descriptor.schema.json) | The catalog's title, `conformsTo` naming the profile, and a link whose `rel` is `…/1#manifest`. It is not an OPDS feed. |
+| Manifest | [`manifest.schema.json`](catalog-profile/manifest.schema.json) | The revision, and every file with its role, size and SHA-256 before transport compression. |
+| Vocabulary | [`vocabulary.schema.json`](catalog-profile/vocabulary.schema.json) | The sources, browse categories and genre values that publications name by ID. |
+| Publications | [`publications.schema.json`](catalog-profile/publications.schema.json) | OPDS 2.0 publications, one for each work, with no `next` chain. |
+
+A reader recognizes a descriptor by its metadata's `conformsTo`, whatever
+media type the server sends, and before it tries the document as a feed.
+A valid OPDS 2.0 feed with no descriptor is a live catalog, whether or not
+it has a `next` link.
+
+## Rules OPDS 2.0 does not have
+
+- **Stable identifiers.** Every publication has `metadata.identifier`, and
+  every edition, which is an acquisition link, has `…/1#identifier` in its
+  `properties`. Both are URIs that stay the same from one revision to the
+  next, and both are unique within the catalog. A snapshot that lacks one is
+  not imported.
+- **Limits.** Each file is at most 24 MiB and the files together at most
+  512 MiB. A reader verifies each file's size and SHA-256 against the
+  manifest before importing any of it.
+- **Paths.** Every manifest path is relative to the manifest and stays
+  under its directory: segments of letters, digits, `_`, `-` and `.`, none
+  starting with `.`.
+- **Unknown fields are skipped.** A field added later without changing an
+  older one's meaning stays in version 1. A change an older reader would
+  misread starts `https://shosai.dev/ns/catalog/2`.
+
+## Added fields
+
+Every name below is written in full as `https://shosai.dev/ns/catalog/1#`
+followed by the name. Standard OPDS 2.0 carries the rest of a record: title,
+`sortAs`, authors, language, description, subjects, series and position
+(`belongsTo.series`), and each edition's address, media type (`type`), label
+(`title`) and size.
+
+| Field | Where | Value |
+|---|---|---|
+| `genre`, `audience` | Publication metadata | IDs of vocabulary genres of that kind |
+| `primaryGenre` | Publication metadata | One of the work's `genre` IDs |
+| `form` | Publication metadata | The ID of a vocabulary genre of kind `form` |
+| `category` | Publication metadata | IDs of vocabulary categories |
+| `readingEase` | Publication metadata | A rounded Flesch score; may fall outside 0–100 |
+| `wordCount` | Publication metadata | A positive integer |
+| `summary` | Publication metadata | The source's summary as published |
+| `released`, `releasedBy` | Publication metadata | A `YYYY-MM-DD` date and the source ID that released it; `releasedBy` needs `released` |
+| `alsoIn` | Publication metadata | `[{"catalog": <descriptor address>, "edition": <edition identifier>}]`: the same work in another Shōsai catalog |
+| `reading`, `readingOrderName`, `birthYear`, `deathYear` | An author object | Kana reading, name in reading order, life years; years before the common era are negative |
+| `identifier` | Edition `properties` | Required; see above |
+| `title` | Edition `properties` | The edition's own title, when it differs from the work's |
+| `cover` | Edition `properties` | An absolute URL, or a path listed in the manifest's `images` |
+| `rights` | Edition `properties` | The rights line shown for the edition |
+| `source`, `sourcePage` | Edition `properties` | The vocabulary source that published it and its page there |
+| `sha256` | Edition `properties` | The file's SHA-256, when known |
+| `conversion` | Edition `properties` | The conversion the file needs before it reads, such as `aozora-xhtml-v1` |
+| `alternate` | Edition `properties` | Other URLs that serve the same bytes, tried in order when the first does not answer |
+| `manifest` | Descriptor link `rel` | The link to the snapshot's manifest |
+| `vocabulary`, `publications` | Manifest file `rel` | Each file's role |
+
+A reader that does not know `conversion`'s value lists the edition as a
+format it cannot read. A shared work appears in each catalog under the same
+publication identifier, with only that catalog's editions and that source's
+own title and description.
+
+## Fixtures
+
+The fixtures in
+[`packages/shosai_core/test/fixtures/catalog_profile`](../packages/shosai_core/test/fixtures/catalog_profile)
+are checked by `make test-scripts` and the core package's tests.
+
+- `snapshots/gutenberg` and `snapshots/standardebooks` share one work under
+  one identifier, each with its own title and description; the first
+  points to the second's edition with `alsoIn`.
+- `snapshots/aozora` has an edition with `conversion` and an author with
+  a kana reading.
+- `descriptor.json` opens as an indexed catalog;
+  `descriptor_other_profile.json` is refused.
+- `feed_with_profile_fields.json` is a valid OPDS feed with profile fields,
+  no descriptor and no `next` link, and opens as a live catalog.
+- `invalid/` holds a publication and an edition without identifiers, and
+  manifests that name another profile, exceed the file limit or leave their
+  directory.

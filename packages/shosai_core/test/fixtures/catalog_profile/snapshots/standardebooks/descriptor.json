@@ -1,0 +1,18 @@
+{
+  "metadata": {
+    "title": "Standard Ebooks",
+    "conformsTo": "https://shosai.dev/ns/catalog/1"
+  },
+  "links": [
+    {
+      "rel": "self",
+      "href": "https://resources.shosai.dev/standardebooks/",
+      "type": "application/json"
+    },
+    {
+      "rel": "https://shosai.dev/ns/catalog/1#manifest",
+      "href": "revisions/1/manifest.json",
+      "type": "application/json"
+    }
+  ]
+}

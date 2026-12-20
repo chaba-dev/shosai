@@ -1,0 +1,43 @@
+{
+  "publications": [
+    {
+      "metadata": {
+        "identifier": "gutenberg:102",
+        "title": "The Shared Work, Standard Edition",
+        "author": [
+          {
+            "name": "Mark Twain",
+            "sortAs": "Twain, Mark",
+            "identifier": "gutenberg:author:53",
+            "https://shosai.dev/ns/catalog/1#readingOrderName": "Mark Twain",
+            "https://shosai.dev/ns/catalog/1#birthYear": 1835,
+            "https://shosai.dev/ns/catalog/1#deathYear": 1910
+          }
+        ],
+        "language": "en",
+        "description": "Standard Ebooks' own description of the shared work.",
+        "https://shosai.dev/ns/catalog/1#genre": [
+          "literary"
+        ],
+        "https://shosai.dev/ns/catalog/1#primaryGenre": "literary",
+        "https://shosai.dev/ns/catalog/1#released": "2019-03-04",
+        "https://shosai.dev/ns/catalog/1#releasedBy": "standardebooks"
+      },
+      "links": [
+        {
+          "rel": "http://opds-spec.org/acquisition/open-access",
+          "href": "https://standardebooks.org/ebooks/mark-twain/the-shared-work/downloads/mark-twain_the-shared-work.epub?source=download",
+          "type": "application/epub+zip",
+          "title": "Standard Ebooks edition",
+          "properties": {
+            "https://shosai.dev/ns/catalog/1#identifier": "standardebooks:mark-twain/the-shared-work",
+            "https://shosai.dev/ns/catalog/1#source": "standardebooks",
+            "https://shosai.dev/ns/catalog/1#sourcePage": "https://standardebooks.org/ebooks/mark-twain/the-shared-work",
+            "https://shosai.dev/ns/catalog/1#rights": "Public domain in the USA.",
+            "https://shosai.dev/ns/catalog/1#cover": "covers/the-shared-work.jpg"
+          }
+        }
+      ]
+    }
+  ]
+}

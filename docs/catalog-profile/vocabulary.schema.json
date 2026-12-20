@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shosai.dev/ns/catalog/1/vocabulary.schema.json",
+  "title": "Shōsai catalog profile vocabulary",
+  "description": "The values a snapshot's publications name by identifier: the sources that publish its editions, its browse categories and the genre taxonomy of RFD 25.",
+  "type": "object",
+  "properties": {
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "website"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "name": {"$ref": "#/$defs/text"},
+          "website": {"$ref": "#/$defs/url"},
+          "credit": {"$ref": "#/$defs/text"},
+          "support": {"$ref": "#/$defs/url"}
+        }
+      }
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "label": {"type": "string"}
+        }
+      }
+    },
+    "genres": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "label", "position"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "kind": {"enum": ["genre", "audience", "form"]},
+          "label": {
+            "description": "The value's name by language, with at least English and Japanese.",
+            "type": "object",
+            "required": ["en", "ja"],
+            "additionalProperties": {"$ref": "#/$defs/text"}
+          },
+          "position": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1},
+    "text": {"type": "string", "pattern": "\\S"},
+    "url": {"type": "string", "pattern": "^https?://\\S+$"}
+  }
+}

@@ -193,7 +193,8 @@
           # Synthetic password/permission PDF fixtures for the engine tests
           qpdf
 
-          python3
+          # The catalog profile's JSON schemas in `make test-scripts`
+          (python3.withPackages (ps: [ ps.jsonschema ]))
           # Offline catalog import and scheduled refresh automation
           gzip
           bzip2

@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shosai.dev/ns/catalog/1/publications.schema.json",
+  "title": "Shōsai catalog profile publications file",
+  "description": "One file of a snapshot: OPDS 2.0 publications with the profile's fields, one for each work, and no next chain. Every publication and every edition carries an identifier that stays the same from one revision to the next. The rules that span files, such as unique identifiers and the editions an alsoIn pointer names, are checked by scripts/validate_catalog_profile.py.",
+  "type": "object",
+  "required": ["publications"],
+  "properties": {
+    "publications": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/publication"}
+    }
+  },
+  "$defs": {
+    "publication": {
+      "description": "An OPDS 2.0 publication whose metadata has an identifier and whose editions are its acquisition links, in the order the catalog shows them.",
+      "type": "object",
+      "required": ["metadata", "links"],
+      "properties": {
+        "metadata": {"$ref": "#/$defs/metadata"},
+        "links": {
+          "type": "array",
+          "items": {
+            "if": {
+              "type": "object",
+              "required": ["rel"],
+              "properties": {"rel": {"$ref": "#/$defs/acquisitionRel"}}
+            },
+            "then": {"$ref": "#/$defs/edition"},
+            "else": {"$ref": "#/$defs/link"}
+          },
+          "contains": {
+            "type": "object",
+            "required": ["rel"],
+            "properties": {"rel": {"$ref": "#/$defs/acquisitionRel"}}
+          }
+        },
+        "images": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/link"}
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["identifier", "title"],
+      "properties": {
+        "identifier": {"$ref": "#/$defs/identifier"},
+        "title": {"$ref": "#/$defs/localized"},
+        "sortAs": {"$ref": "#/$defs/localized"},
+        "author": {"$ref": "#/$defs/contributors"},
+        "language": {
+          "oneOf": [
+            {"type": "string", "minLength": 1},
+            {"type": "array", "items": {"type": "string", "minLength": 1}}
+          ]
+        },
+        "description": {"$ref": "#/$defs/text"},
+        "subject": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": {"$ref": "#/$defs/localized"},
+              "code": {"type": "string", "minLength": 1},
+              "scheme": {"type": "string"}
+            }
+          }
+        },
+        "belongsTo": {
+          "type": "object",
+          "properties": {
+            "series": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": {"$ref": "#/$defs/localized"},
+                  "position": {"type": "number", "exclusiveMinimum": 0}
+                }
+              }
+            }
+          }
+        },
+        "https://shosai.dev/ns/catalog/1#genre": {"$ref": "#/$defs/ids"},
+        "https://shosai.dev/ns/catalog/1#primaryGenre": {"$ref": "#/$defs/id"},
+        "https://shosai.dev/ns/catalog/1#audience": {"$ref": "#/$defs/ids"},
+        "https://shosai.dev/ns/catalog/1#form": {"$ref": "#/$defs/id"},
+        "https://shosai.dev/ns/catalog/1#category": {"$ref": "#/$defs/ids"},
+        "https://shosai.dev/ns/catalog/1#readingEase": {"type": "integer"},
+        "https://shosai.dev/ns/catalog/1#wordCount": {"type": "integer", "minimum": 1},
+        "https://shosai.dev/ns/catalog/1#summary": {"$ref": "#/$defs/text"},
+        "https://shosai.dev/ns/catalog/1#released": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "https://shosai.dev/ns/catalog/1#releasedBy": {"$ref": "#/$defs/id"},
+        "https://shosai.dev/ns/catalog/1#alsoIn": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["catalog", "edition"],
+            "properties": {
+              "catalog": {"$ref": "#/$defs/url"},
+              "edition": {"$ref": "#/$defs/identifier"}
+            }
+          }
+        }
+      },
+      "dependentRequired": {
+        "https://shosai.dev/ns/catalog/1#releasedBy": ["https://shosai.dev/ns/catalog/1#released"]
+      }
+    },
+    "edition": {
+      "description": "An acquisition link: one edition, with its identifier in its properties.",
+      "allOf": [{"$ref": "#/$defs/link"}],
+      "required": ["href", "type", "properties"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "properties": {
+          "type": "object",
+          "required": ["https://shosai.dev/ns/catalog/1#identifier"],
+          "properties": {
+            "https://shosai.dev/ns/catalog/1#identifier": {"$ref": "#/$defs/identifier"},
+            "https://shosai.dev/ns/catalog/1#title": {"$ref": "#/$defs/text"},
+            "https://shosai.dev/ns/catalog/1#cover": {"$ref": "#/$defs/address"},
+            "https://shosai.dev/ns/catalog/1#rights": {"$ref": "#/$defs/text"},
+            "https://shosai.dev/ns/catalog/1#source": {"$ref": "#/$defs/id"},
+            "https://shosai.dev/ns/catalog/1#sourcePage": {"$ref": "#/$defs/url"},
+            "https://shosai.dev/ns/catalog/1#sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "https://shosai.dev/ns/catalog/1#conversion": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+            "https://shosai.dev/ns/catalog/1#alternate": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"$ref": "#/$defs/url"}
+            }
+          }
+        }
+      }
+    },
+    "link": {
+      "description": "A Readium link.",
+      "type": "object",
+      "required": ["href"],
+      "properties": {
+        "href": {"$ref": "#/$defs/address"},
+        "rel": {
+          "oneOf": [
+            {"type": "string"},
+            {"type": "array", "items": {"type": "string"}}
+          ]
+        },
+        "type": {"type": "string"},
+        "title": {"type": "string"},
+        "size": {"type": "integer", "exclusiveMinimum": 0},
+        "properties": {"type": "object"}
+      }
+    },
+    "contributors": {
+      "oneOf": [
+        {"$ref": "#/$defs/contributor"},
+        {"type": "array", "items": {"$ref": "#/$defs/contributor"}}
+      ]
+    },
+    "contributor": {
+      "oneOf": [
+        {"$ref": "#/$defs/text"},
+        {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": {"$ref": "#/$defs/localized"},
+            "sortAs": {"$ref": "#/$defs/localized"},
+            "identifier": {"$ref": "#/$defs/identifier"},
+            "https://shosai.dev/ns/catalog/1#reading": {"$ref": "#/$defs/text"},
+            "https://shosai.dev/ns/catalog/1#readingOrderName": {"$ref": "#/$defs/text"},
+            "https://shosai.dev/ns/catalog/1#birthYear": {"type": "integer"},
+            "https://shosai.dev/ns/catalog/1#deathYear": {"type": "integer"}
+          }
+        }
+      ]
+    },
+    "acquisitionRel": {
+      "oneOf": [
+        {"$ref": "#/$defs/acquisition"},
+        {"type": "array", "contains": {"$ref": "#/$defs/acquisition"}}
+      ]
+    },
+    "acquisition": {
+      "enum": [
+        "acquisition",
+        "borrow",
+        "buy",
+        "preview",
+        "subscribe",
+        "http://opds-spec.org/acquisition",
+        "http://opds-spec.org/acquisition/buy",
+        "http://opds-spec.org/acquisition/open-access",
+        "http://opds-spec.org/acquisition/borrow",
+        "http://opds-spec.org/acquisition/sample",
+        "http://opds-spec.org/acquisition/subscribe"
+      ]
+    },
+    "localized": {
+      "oneOf": [
+        {"$ref": "#/$defs/text"},
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/text"}
+        }
+      ]
+    },
+    "identifier": {
+      "description": "A URI that names one work or one edition and stays the same from one revision to the next.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\S+$"
+    },
+    "id": {"type": "string", "minLength": 1},
+    "ids": {"type": "array", "items": {"$ref": "#/$defs/id"}, "uniqueItems": true},
+    "text": {"type": "string", "pattern": "\\S"},
+    "url": {"type": "string", "pattern": "^https?://\\S+$"},
+    "address": {
+      "description": "An absolute URL, or a path relative to the file that names it.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    }
+  }
+}
