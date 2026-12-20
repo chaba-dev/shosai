@@ -82,6 +82,7 @@ final class _Dropbox {
     'path_lower': '/books/book.epub',
     'size': book.length,
     'rev': 'r1',
+    'server_modified': '2026-12-20T05:10:00Z',
   };
 
   Future<void> start() async {
@@ -610,6 +611,8 @@ void main() {
     expect(page.entries.single.key, 'id:folder');
     final next = await location.list(cursor: page.nextCursor, limit: 1);
     expect(next.entries.single.revision, 'r1');
+    // RFD 29: a Dropbox file was added when its version reached Dropbox.
+    expect(next.entries.single.addedAt, DateTime.utc(2026, 12, 20, 5, 10));
     expect(next.nextCursor, null);
     expect(
       (await location.list(directory: 'id:folder')).entries.single.key,

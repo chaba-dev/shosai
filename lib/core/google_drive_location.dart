@@ -241,7 +241,7 @@ final class GoogleDriveLocation
     size: int.tryParse(file['size']?.toString() ?? ''),
     revision: file['version']?.toString(),
     sha256: file['sha256Checksum'] as String?,
-    createdAt: DateTime.tryParse(file['createdTime'] as String? ?? ''),
+    addedAt: DateTime.tryParse(file['createdTime'] as String? ?? ''),
     readable: file['ownedByMe'] == true && _supported(file),
   );
 

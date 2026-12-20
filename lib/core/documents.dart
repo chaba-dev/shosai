@@ -13,6 +13,7 @@ library;
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -319,6 +320,7 @@ final class OpenDocuments {
     _verify(hash, expected, path);
     _checkAdmission(cancellation);
     final book = await _parseEpub(bytes);
+    final dropboxHash = await dropboxContentHash(_yielding(bytes));
     return OpenDocument._(
       FlutterDocumentSummary(
         handle: _nextHandle(),
@@ -329,6 +331,8 @@ final class OpenDocuments {
       ),
       path,
       contentHash: hash,
+      size: bytes.length,
+      dropboxHash: dropboxHash,
       epub: book,
     );
   }
@@ -370,6 +374,7 @@ final class OpenDocuments {
           ),
           path,
           contentHash: fingerprint.hash,
+          size: fingerprint.size,
           snapshot: snapshot,
           pdfEngine: _pdfEngine,
         );
@@ -446,6 +451,7 @@ final class OpenDocuments {
         ),
         path,
         contentHash: fingerprint.hash,
+        size: fingerprint.size,
         snapshot: snapshot,
       );
     } catch (_) {
@@ -509,6 +515,8 @@ final class OpenDocument {
     this.summary,
     this.path, {
     required this.contentHash,
+    required this.size,
+    this._dropboxHash,
     this.epub,
     this._snapshot,
     this._pdfEngine,
@@ -523,9 +531,13 @@ final class OpenDocument {
   /// Lowercase hexadecimal SHA-256 of the content this document reads.
   final String contentHash;
 
+  /// The length of that content in bytes.
+  final int size;
+
   /// The parsed book; null for a PDF.
   final EpubBook? epub;
 
+  final String? _dropboxHash;
   final String? _snapshot;
   final PdfEngine? _pdfEngine;
   Future<PdfEngineDocument>? _pdf;
@@ -549,11 +561,29 @@ final class OpenDocument {
     try {
       return await use(await document);
     } finally {
-      _users -= 1;
-      if (_users == 0) {
-        _idle?.complete();
-        _idle = null;
-      }
+      _leave();
+    }
+  }
+
+  /// Dropbox's content hash of the content this document reads (RFD 29),
+  /// from the bytes it verified, never its path again; null once released.
+  Future<String?> dropboxHash() async {
+    final snapshot = _snapshot;
+    if (snapshot == null) return _dropboxHash;
+    if (_released) return null;
+    _users += 1;
+    try {
+      return await dropboxContentHash(File(snapshot).openRead());
+    } finally {
+      _leave();
+    }
+  }
+
+  void _leave() {
+    _users -= 1;
+    if (_users == 0) {
+      _idle?.complete();
+      _idle = null;
     }
   }
 
@@ -612,6 +642,16 @@ Future<PdfEngineDocument> openPdfDocument(PdfEngine engine, String path) async {
     throw CoreException.limitExceeded(error.message);
   } on PdfEngineException catch (error) {
     throw CoreException.malformed(error.message);
+  }
+}
+
+/// [bytes] in 1 MiB views, yielding between them, so hashing a large book
+/// does not hold the isolate.
+Stream<List<int>> _yielding(Uint8List bytes) async* {
+  const chunk = 1024 * 1024;
+  for (var start = 0; start < bytes.length; start += chunk) {
+    yield Uint8List.sublistView(bytes, start, min(start + chunk, bytes.length));
+    await Future<void>.delayed(Duration.zero);
   }
 }
 

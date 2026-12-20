@@ -157,6 +157,10 @@ final class LibraryFolders {
   List<LibraryConnection> _grants = const [];
   List<LibraryConnection> _releases = const [];
   Map<String, LocationFailure?> _scanFailures = const {};
+
+  /// Where each connection's next bounded pass of files read to settle New
+  /// starts (RFD 29).
+  final _unverifiedAfter = <String, String?>{};
   Map<String, LocationFailure?> _refreshFailures = const {};
 
   /// At most one warning per configured connection, never raw provider errors.
@@ -746,8 +750,8 @@ final class LibraryFolders {
                 }
                 final order = left.length.compareTo(right.length);
                 if (order != 0) return order;
-                final created = (a.createdAt ?? DateTime.utc(1970)).compareTo(
-                  b.createdAt ?? DateTime.utc(1970),
+                final created = (a.addedAt ?? DateTime.utc(1970)).compareTo(
+                  b.addedAt ?? DateTime.utc(1970),
                 );
                 return created != 0 ? created : a.key.compareTo(b.key);
               });
@@ -1010,12 +1014,21 @@ final class LibraryFolders {
         await _load();
         final grant = _grant(id);
         final next = grant.withDirectory(directory, label);
-        await _save([for (final item in _grants) item.id == id ? next : item]);
-        _grants = List.unmodifiable([
+        final grants = [
           for (final item in _grants) item.id == id ? next : item,
-        ]);
+        ];
         _cancelPreviews(id);
-        await _locations.clearCatalog(id);
+        // The new folder and its cleared listing commit together, so its
+        // first scan never inherits the old folder's baseline.
+        await _locations.clearCatalog(
+          id,
+          preferences: {
+            'device.library.folders': jsonEncode([
+              for (final grant in grants) grant.toJson(),
+            ]),
+          },
+        );
+        _grants = List.unmodifiable(grants);
         _discovered = false;
       });
 
@@ -1174,14 +1187,36 @@ final class LibraryFolders {
             onBatch!(grant.id, slice, [
               for (final e in candidates)
                 if (keys.contains(e.key))
-                  LibrarySourceFile(grant.id, grant.label, e),
+                  LibrarySourceFile(
+                    grant.id,
+                    grant.label,
+                    // Shown while a first scan runs, a file has no added
+                    // time until the scan publishes (RFD 29).
+                    LocationEntry(
+                      key: e.key,
+                      name: e.name,
+                      isDirectory: e.isDirectory,
+                      size: e.size,
+                      revision: e.revision,
+                      folderName: e.folderName,
+                      sha256: e.sha256,
+                      dropboxContentHash: e.dropboxContentHash,
+                      readable: e.readable,
+                    ),
+                  ),
             ]);
           }
           report();
         }
         cancellation.throwIfCancelled();
         try {
-          await _locations.scan(grant.id, generation, entries.values.toList());
+          await _locations.scan(
+            grant.id,
+            generation,
+            entries.values.toList(),
+            stampFirstListed:
+                grant.provider == FolderConnectionProvider.providerId,
+          );
           await _locations.hideRemovedCopies(
             location,
             generation,
@@ -1193,6 +1228,25 @@ final class LibraryFolders {
             generation,
             cancellation: cancellation,
           );
+          // A file with a new revision at the same size is New only if its
+          // bytes changed, which only reading it tells (RFD 29).
+          final unverified = await _locations.unverifiedKeys(
+            grant.id,
+            after: _unverifiedAfter[grant.id],
+          );
+          // A full batch continues after its last key next time; a shorter
+          // one starts again from the first, to retry failed reads.
+          _unverifiedAfter[grant.id] = unverified.length < 200
+              ? null
+              : unverified.last;
+          if (unverified.isNotEmpty) {
+            await _locations.readSeriesDigests(
+              location,
+              generation,
+              keys: unverified,
+              cancellation: cancellation,
+            );
+          }
         } finally {
           // A scan may learn digests anywhere in the location.
           await _matchAcquired(grant.id);
@@ -1213,6 +1267,46 @@ final class LibraryFolders {
     cancellation.throwIfCancelled();
     _scanFailures = Map.unmodifiable(failures);
     _discovered = true;
+  }
+
+  /// The reader opened the file at [path] (RFD 29). An ordinary folder
+  /// connection that lists it as New with no digest yet reads that one file,
+  /// so it is New no longer at once; other copies are read at the next scan.
+  Future<void> settleOpened(
+    String path, {
+    CancellationToken? cancellation,
+  }) async {
+    final grants = await _serial(() async {
+      await _load(cancellation: cancellation);
+      return [
+        for (final grant in _scanned)
+          if (_generations[grant.id] case final generation?)
+            (grant, generation),
+      ];
+    });
+    for (final (grant, generation) in grants) {
+      try {
+        // Opening a location reads nothing; only a folder maps a path.
+        final location = await _provider(grant.provider).open(grant);
+        if (location is! FolderLocation) continue;
+        final key = await location.keyFor(path);
+        if (key == null || !await _locations.newUnread(grant.id, key)) {
+          continue;
+        }
+        // Read and checked against its listed revision, never assumed to
+        // hold what the reader verified.
+        await _locations.readSeriesDigests(
+          location,
+          generation,
+          keys: [key],
+          cancellation: cancellation,
+        );
+      } on LocationException {
+        // Unreachable now: the next scan reads it.
+      } on CoreException catch (error) {
+        if (error.kind == CoreErrorKind.cancelled) rethrow;
+      }
+    }
   }
 
   /// The preview cover of the unopened file at [locator], or null.
@@ -1502,6 +1596,7 @@ final class LibraryFolders {
                 folderName: entry.folderName ?? directory.name,
                 sha256: entry.sha256,
                 dropboxContentHash: entry.dropboxContentHash,
+                addedAt: entry.addedAt,
               ),
               depth: directory.depth,
             ),
@@ -1704,6 +1799,16 @@ final class LibraryFolders {
       (path) async {
         // Check again after streaming, before import commits an identity.
         await verifySource();
+        // Whether these bytes are New is settled before the library holds
+        // them, so an admission that fails later and is retried as a
+        // duplicate still counts them (RFD 29).
+        await _locations.readForOpening(
+          id,
+          generation,
+          entry,
+          path,
+          cancellation: cancellation,
+        );
         final item = await _library.importFile(
           path,
           managed: false,

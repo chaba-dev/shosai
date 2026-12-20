@@ -2,6 +2,8 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -114,13 +116,14 @@ final class LibraryLocations {
 
   /// Metadata is stored per file, not in a size-limited preference value.
   /// A file that may be removed content stays out until [hideRemovedCopies]
-  /// has read it.
-  Future<List<({String locationId, LocationEntry entry})>> catalog({
+  /// has read it. [isNew] is the file's New mark (RFD 29).
+  Future<List<({String locationId, LocationEntry entry, bool isNew})>> catalog({
     List<BookLocator>? locators,
   }) => _store.read(
     (db) => [
       for (final row in db.select(
-        '''SELECT location_id, locator_key, name, size, revision, folder_name
+        '''SELECT location_id, locator_key, name, size, revision, folder_name,
+                  added_at, $_isNew, content_hash, dropbox_content_hash
            FROM library_source_files f WHERE NOT ($_unreadRemovedSuspect)
            ${locators == null ? '' : '''AND (location_id, locator_key) IN (
              SELECT json_extract(value, '\$[0]'), json_extract(value, '\$[1]')
@@ -142,9 +145,152 @@ final class LibraryLocations {
             size: row.columnAt(3) as int?,
             revision: row.columnAt(4) as String?,
             folderName: row.columnAt(5) as String?,
+            addedAt: switch (row.columnAt(6)) {
+              final String added => DateTime.parse(added),
+              _ => null,
+            },
+            // Digests verified for the listed revision, provided or read.
+            sha256: row.columnAt(8) as String?,
+            dropboxContentHash: row.columnAt(9) as String?,
           ),
+          isNew: row.columnAt(7) == 1,
         ),
     ],
+  );
+
+  /// Clear every New mark on this device, including those of files a filter
+  /// hides (RFD 29's Mark all as seen). Opening a book clears its own mark:
+  /// admitting the file forgets its listing row.
+  /// A replaced file still waiting to be read is taken as seen too.
+  Future<void> markAllSeen() => _store.transaction((db) {
+    // What the reader saw includes the bytes a replacement waiting to be
+    // read was listed with: learn their reported names before the wait ends.
+    db.execute('''INSERT INTO library_seen_digests (kind, digest, size)
+         SELECT 'sha256', content_hash, size FROM library_source_files
+         WHERE content_hash IS NOT NULL AND (is_new = 1
+           OR prior_hash IS NOT NULL OR prior_dropbox_hash IS NOT NULL)
+         UNION ALL SELECT 'dropbox', dropbox_content_hash, size
+         FROM library_source_files WHERE dropbox_content_hash IS NOT NULL
+           AND (is_new = 1 OR prior_hash IS NOT NULL
+                OR prior_dropbox_hash IS NOT NULL)
+         ON CONFLICT(kind, digest) DO UPDATE SET
+           size = coalesce(size, excluded.size)''');
+    db.execute('''UPDATE library_source_files
+         SET is_new = 0, prior_hash = NULL, prior_dropbox_hash = NULL
+         WHERE is_new = 1 OR prior_hash IS NOT NULL
+            OR prior_dropbox_hash IS NOT NULL''');
+    db.execute('DELETE FROM library_new_digests');
+  });
+
+  /// The reader opened the book with [contentHash], and [dropboxHash] when
+  /// computed from the same bytes: they are New no longer, under any name
+  /// the device has for them, in any copy, with no file read.
+  /// The opened bytes are seen bytes too, by their [size] when known: a
+  /// listed file without a digest yet that may be them is read at the next
+  /// scan and found seen.
+  Future<void> markOpened(
+    String contentHash, {
+    int? size,
+    String? dropboxHash,
+  }) => _store.transaction((db) {
+    // Paired first, so retiring the SHA-256 retires the Dropbox hash too.
+    if (dropboxHash != null) _pairDigests(db, contentHash, dropboxHash);
+    retireNewContentInTransaction(db, contentHash);
+    _learnDigests(db, [
+      ('sha256', contentHash, size),
+      if (dropboxHash != null) ('dropbox', dropboxHash, size),
+    ]);
+  });
+
+  /// Whether the file listed at [key] is New before any digest of it is
+  /// known, so only reading it tells whether it holds bytes just opened.
+  Future<bool> newUnread(String id, String key) => _store.read(
+    (db) => db.select(
+      '''SELECT 1 FROM library_source_files
+         WHERE location_id = ? AND locator_key = ? AND is_new = 1''',
+      [id, key],
+    ).isNotEmpty,
+  );
+
+  /// The bytes [contentHash] names are New no longer, under any name the
+  /// device has for them: the reader opened or removed them.
+  static void retireNewContentInTransaction(Database db, String contentHash) =>
+      db.execute(
+        '''DELETE FROM library_new_digests
+         WHERE (kind = 'sha256' AND digest = ?1)
+            OR (kind = 'dropbox' AND digest IN (
+                  SELECT dropbox FROM library_digest_pairs WHERE sha256 = ?1))''',
+        [contentHash],
+      );
+
+  /// Keys of files whose bytes must be read to tell whether they are New:
+  /// a new revision at the same size of bytes the device has a digest of,
+  /// and an arrival not yet named by a SHA-256 the size of bytes the device
+  /// has seen under another name, of [size] when given. At most [limit], in
+  /// key order after [after]; pass them to [readSeriesDigests]
+  /// after a scan, and the last key as [after] next time, so files that fail
+  /// to read do not hold back the rest.
+  Future<List<String>> unverifiedKeys(
+    String id, {
+    String? after,
+    int? size,
+    int limit = 200,
+  }) => _store.read(
+    (db) => [
+      for (final row in db.select(
+        '''SELECT locator_key FROM library_source_files f
+           WHERE location_id = ?1
+             AND (?2 IS NULL OR locator_key > ?2)
+             AND (?3 IS NULL OR size = ?3) AND (
+             (content_hash IS NULL AND (prior_hash IS NOT NULL
+                                        OR prior_dropbox_hash IS NOT NULL))
+             -- New with no digest: bytes of any kind the device has seen.
+             OR (is_new = 1 AND content_hash IS NULL
+                 AND dropbox_content_hash IS NULL AND size IN (
+               SELECT size FROM library_seen_digests WHERE size IS NOT NULL
+               UNION SELECT file_size FROM books))
+             -- New by a SHA-256 tied to no Dropbox hash: bytes the device
+             -- knows only by a Dropbox hash. The read checks the SHA-256.
+             OR (content_hash IS NOT NULL AND dropbox_content_hash IS NULL
+                 AND size IN (SELECT size FROM library_seen_digests
+                   WHERE kind = 'dropbox' AND size IS NOT NULL)
+                 AND EXISTS (SELECT 1 FROM library_new_digests
+                   WHERE kind = 'sha256' AND digest = f.content_hash)
+                 AND NOT EXISTS (SELECT 1 FROM library_digest_pairs
+                   WHERE sha256 = f.content_hash))
+             -- New by a Dropbox hash tied to no SHA-256: bytes the device
+             -- knows only by SHA-256.
+             OR (content_hash IS NULL AND dropbox_content_hash IS NOT NULL
+                 AND size IN (
+                   SELECT size FROM library_seen_digests
+                   WHERE kind = 'sha256' AND size IS NOT NULL
+                   UNION SELECT file_size FROM books)
+                 AND EXISTS (SELECT 1 FROM library_new_digests
+                   WHERE kind = 'dropbox' AND digest = f.dropbox_content_hash)
+                 AND NOT EXISTS (SELECT 1 FROM library_digest_pairs
+                   WHERE dropbox = f.dropbox_content_hash)))
+           ORDER BY locator_key LIMIT ?4''',
+        [id, after, size, limit],
+      ))
+        row.columnAt(0) as String,
+    ],
+  );
+
+  /// The content hashes of books whose bytes are New: read into the library
+  /// to be opened, and not yet opened.
+  Future<Set<String>> newContents() => _store.read(
+    (db) => {
+      for (final row in db.select(
+        '''SELECT digest FROM library_new_digests n
+           WHERE kind = 'sha256'
+             AND EXISTS (SELECT 1 FROM books b WHERE b.content_hash = n.digest)
+           UNION SELECT p.sha256 FROM library_new_digests n
+           JOIN library_digest_pairs p ON p.dropbox = n.digest
+           WHERE n.kind = 'dropbox'
+             AND EXISTS (SELECT 1 FROM books b WHERE b.content_hash = p.sha256)''',
+      ))
+        row.columnAt(0) as String,
+    },
   );
 
   /// A keyset batch of eligible files whose current revision has no preview.
@@ -393,8 +539,22 @@ final class LibraryLocations {
   /// they say which listed file is which book, so the next scan of the same
   /// files, by this connection or one that replaces it, offers no book that
   /// is already on the shelf. The scan forgets the files it no longer lists.
-  Future<void> clearCatalog(String id) => _store.transaction((db) {
+  /// Its next complete scan is a first scan again, which marks nothing New.
+  /// What is New stays New: it belongs to the bytes, not the listing.
+  /// Writes [preferences] in the same transaction, such as the connection's
+  /// new folder, so the folder and its baseline never disagree.
+  Future<void> clearCatalog(
+    String id, {
+    Map<String, String> preferences = const {},
+  }) => _store.transaction((db) {
+    if (preferences.isNotEmpty) {
+      Preferences.setAllInTransaction(db, preferences);
+    }
     db.execute('DELETE FROM library_source_files WHERE location_id = ?', [id]);
+    db.execute(
+      'UPDATE library_locations SET first_scanned_at = NULL WHERE id = ?',
+      [id],
+    );
     db.execute('DELETE FROM library_source_previews WHERE location_id = ?', [
       id,
     ]);
@@ -405,6 +565,10 @@ final class LibraryLocations {
   /// Returns false if verified facts rejected the preview's chosen group;
   /// the file is still admitted, with its content kept separately.
   /// Disable [inheritPreview] when the adapter cannot verify a source revision.
+  /// A New file's bytes stay New in the library until the reader opens the
+  /// book ([markOpened]) or marks everything seen. Call [readForOpening]
+  /// before the book is added, so an admission that fails after it changes
+  /// nothing.
   Future<bool> admit(
     String id,
     int generation,
@@ -412,8 +576,44 @@ final class LibraryLocations {
     String hash, {
     bool inheritPreview = true,
   }) => _store.transaction(
-    (db) => _admit(db, id, generation, entry, hash, inheritPreview),
+    (db) =>
+        _admit(db, id, generation, entry, hash, inheritPreview, newBook: hash),
   );
+
+  /// The file listed as [entry] was read, to be opened, into [path], before
+  /// its bytes are added to the library: a file New before its digest was
+  /// known, or a replacement waiting to be read, is judged by it now, against
+  /// what the library held before (RFD 29).
+  Future<void> readForOpening(
+    String id,
+    int generation,
+    LocationEntry entry,
+    String path, {
+    CancellationToken? cancellation,
+  }) async {
+    final hashes = await _hashBytes(
+      File(path).openRead().map((chunk) {
+        cancellation.throwIfCancelled();
+        return chunk;
+      }),
+    );
+    await _settleRead(id, generation, entry, hashes.sha256, hashes.dropbox);
+  }
+
+  // Apart from [readForOpening], so the worker is sent only plain values and
+  // never the cancellation token its stream captured.
+  Future<void> _settleRead(
+    String id,
+    int generation,
+    LocationEntry entry,
+    String sha256,
+    String dropbox,
+  ) => _store.transaction((db) {
+    if (!_hasGeneration(db, id, generation)) {
+      throw const LocationException(LocationFailure.revoked);
+    }
+    _settleListed(db, id, entry, sha256, dropboxDigest: dropbox);
+  });
 
   /// A published download must never commit a book without its durable locator.
   /// A retry can adopt the external file and repair an older partial admission
@@ -461,11 +661,21 @@ final class LibraryLocations {
     int generation,
     LocationEntry entry,
     String hash,
-    bool inheritPreview,
-  ) {
+    bool inheritPreview, {
+    String? newBook,
+  }) {
     if (!_hasGeneration(db, id, generation)) {
       throw const LocationException(LocationFailure.revoked);
     }
+    final addedAt = db
+        .select(
+          '''SELECT added_at FROM library_source_files
+             WHERE location_id = ? AND locator_key = ?''',
+          [id, entry.key],
+        )
+        .firstOrNull
+        ?.columnAt(0);
+    _settleListed(db, id, entry, hash, newBook: newBook);
     db.execute(
       '''UPDATE books SET display_name = COALESCE(display_name, ?),
          source_folder = COALESCE(source_folder, ?) WHERE content_hash = ?''',
@@ -483,10 +693,13 @@ final class LibraryLocations {
     );
     db.execute(
       '''INSERT INTO library_source_admissions
-          (location_id, locator_key, content_hash, size, revision) VALUES (?, ?, ?, ?, ?)
+          (location_id, locator_key, content_hash, size, revision, added_at)
+          VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT(location_id, locator_key) DO UPDATE SET
-          content_hash = excluded.content_hash, size = excluded.size, revision = excluded.revision''',
-      [id, entry.key, hash, entry.size, entry.revision],
+          content_hash = excluded.content_hash, size = excluded.size,
+          revision = excluded.revision,
+          added_at = coalesce(excluded.added_at, added_at)''',
+      [id, entry.key, hash, entry.size, entry.revision, addedAt],
     );
     db.execute(
       'DELETE FROM library_source_files WHERE location_id = ? AND locator_key = ?',
@@ -535,8 +748,8 @@ final class LibraryLocations {
     // admitted copies once more, so they stay off the shelf as duplicates.
     db.execute(
       '''INSERT INTO library_source_admissions
-           (location_id, locator_key, content_hash, size, revision)
-         SELECT location_id, locator_key, content_hash, size, revision
+           (location_id, locator_key, content_hash, size, revision, added_at)
+         SELECT location_id, locator_key, content_hash, size, revision, added_at
          FROM library_hidden_source_files WHERE content_hash = ?
          ON CONFLICT(location_id, locator_key) DO NOTHING''',
       [hash],
@@ -582,7 +795,8 @@ final class LibraryLocations {
   Future<void> unhide(BookLocator locator) => _store.transaction((db) {
     final row = db
         .select(
-          '''SELECT content_hash, size, revision FROM library_hidden_source_files
+          '''SELECT content_hash, size, revision, added_at
+             FROM library_hidden_source_files
              WHERE location_id = ? AND locator_key = ?''',
           [locator.locationId, locator.key],
         )
@@ -599,8 +813,9 @@ final class LibraryLocations {
     );
     db.execute(
       '''INSERT INTO library_source_files
-           (location_id, locator_key, name, size, revision, content_hash)
-         VALUES (?, ?, ?, ?, ?, ?)
+           (location_id, locator_key, name, size, revision, content_hash,
+            added_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(location_id, locator_key) DO NOTHING''',
       [
         locator.locationId,
@@ -609,6 +824,7 @@ final class LibraryLocations {
         row.columnAt(1),
         row.columnAt(2),
         row.columnAt(0),
+        row.columnAt(3),
       ],
     );
     db.execute(
@@ -631,11 +847,16 @@ final class LibraryLocations {
   /// key, size and revision, is the same file reconnected: its record moves to
   /// this connection, so its book is located here and reads again, or stays
   /// off the shelf, without being offered as a new candidate.
+  ///
+  /// A file whose listing gives no time for its arrival takes the time this
+  /// device first listed it when [stampFirstListed] is set, as for a folder;
+  /// otherwise it has none.
   Future<Set<String>> scan(
     String id,
     int generation,
-    List<LocationEntry> entries,
-  ) => _store.transaction((db) {
+    List<LocationEntry> entries, {
+    bool stampFirstListed = false,
+  }) => _store.transaction((db) {
     if (!_hasGeneration(db, id, generation)) {
       throw const LocationException(LocationFailure.revoked);
     }
@@ -646,7 +867,7 @@ final class LibraryLocations {
     }
     final admitted = {
       for (final row in db.select(
-        '''SELECT locator_key, size, revision, content_hash
+        '''SELECT locator_key, size, revision, content_hash, added_at
            FROM library_source_admissions WHERE location_id = ?''',
         [id],
       ))
@@ -654,11 +875,12 @@ final class LibraryLocations {
           size: row.columnAt(1) as int?,
           revision: row.columnAt(2) as String?,
           hash: row.columnAt(3) as String,
+          addedAt: row.columnAt(4) as String?,
         ),
     };
     final hidden = {
       for (final row in db.select(
-        '''SELECT locator_key, size, revision, content_hash
+        '''SELECT locator_key, size, revision, content_hash, added_at
            FROM library_hidden_source_files WHERE location_id = ?''',
         [id],
       ))
@@ -666,13 +888,15 @@ final class LibraryLocations {
           size: row.columnAt(1) as int?,
           revision: row.columnAt(2) as String?,
           hash: row.columnAt(3) as String,
+          addedAt: row.columnAt(4) as String?,
         ),
     };
     // What removed connections admitted or hid, by file key: a file listed
     // again at the same size and revision is taken over below.
     final removedAdmitted = {
       for (final row in db.select(
-        '''SELECT a.locator_key, a.location_id, a.content_hash, a.size, a.revision
+        '''SELECT a.locator_key, a.location_id, a.content_hash, a.size,
+                  a.revision, a.added_at
            FROM library_source_admissions a
            JOIN library_locations l ON l.id = a.location_id AND l.removed = 1''',
       ))
@@ -681,12 +905,13 @@ final class LibraryLocations {
           contentHash: row.columnAt(2) as String,
           size: row.columnAt(3) as int?,
           revision: row.columnAt(4) as String?,
+          addedAt: row.columnAt(5) as String?,
         ),
     };
     final removedHidden = {
       for (final row in db.select(
         '''SELECT h.locator_key, h.location_id, h.content_hash, h.size,
-                  h.revision, h.hidden_at
+                  h.revision, h.hidden_at, h.added_at
            FROM library_hidden_source_files h
            JOIN library_locations l ON l.id = h.location_id AND l.removed = 1''',
       ))
@@ -696,6 +921,7 @@ final class LibraryLocations {
           size: row.columnAt(3) as int?,
           revision: row.columnAt(4) as String?,
           hiddenAt: row.columnAt(5) as String,
+          addedAt: row.columnAt(6) as String?,
         ),
     };
     // The content hashes read from files, reused while each is listed at the
@@ -712,6 +938,40 @@ final class LibraryLocations {
           hash: row.columnAt(3) as String,
         ),
     };
+    // RFD 29: files in the first complete scan are not New. A file that
+    // arrives after it, or whose bytes are replaced, is New unless this
+    // device had already seen its bytes, by a digest of the same kind; each
+    // is judged against what the device knew before this scan, so the order
+    // of the listing changes nothing. A listed file keeps its mark and time.
+    final firstScan =
+        db
+            .select(
+              'SELECT first_scanned_at FROM library_locations WHERE id = ?',
+              [id],
+            )
+            .single
+            .columnAt(0) ==
+        null;
+    final now = DateTime.now().toUtc().toIso8601String();
+    final stored = {
+      for (final row in db.select(
+        '''SELECT locator_key, size, revision, content_hash,
+                  dropbox_content_hash, added_at, is_new, prior_hash,
+                  prior_dropbox_hash
+           FROM library_source_files WHERE location_id = ?''',
+        [id],
+      ))
+        row.columnAt(0) as String: (
+          size: row.columnAt(1) as int?,
+          revision: row.columnAt(2) as String?,
+          hash: row.columnAt(3) as String?,
+          dropboxHash: row.columnAt(4) as String?,
+          addedAt: row.columnAt(5) as String?,
+          isNew: row.columnAt(6) == 1,
+          priorHash: row.columnAt(7) as String?,
+          priorDropbox: row.columnAt(8) as String?,
+        ),
+    };
     final known = <String>{};
     final present = entries.map((entry) => entry.key).toSet();
     db.execute(
@@ -719,15 +979,26 @@ final class LibraryLocations {
          AND locator_key NOT IN (SELECT value FROM json_each(?))''',
       [id, jsonEncode(present.toList())],
     );
+    final learned = <(String, String, int?)>{};
+    final arrivals = <(String?, String?)>[];
     final write = db.prepare('''INSERT INTO library_source_files
-      (location_id, locator_key, name, size, revision, folder_name, content_hash)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      (location_id, locator_key, name, size, revision, folder_name, content_hash,
+       added_at, is_new, dropbox_content_hash, prior_hash, prior_dropbox_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(location_id, locator_key) DO UPDATE SET
         name = excluded.name, size = excluded.size, revision = excluded.revision,
-        folder_name = excluded.folder_name, content_hash = excluded.content_hash
+        folder_name = excluded.folder_name, content_hash = excluded.content_hash,
+        added_at = excluded.added_at, is_new = excluded.is_new,
+        dropbox_content_hash = excluded.dropbox_content_hash,
+        prior_hash = excluded.prior_hash,
+        prior_dropbox_hash = excluded.prior_dropbox_hash
       WHERE name IS NOT excluded.name OR size IS NOT excluded.size
          OR revision IS NOT excluded.revision OR folder_name IS NOT excluded.folder_name
-         OR content_hash IS NOT excluded.content_hash''');
+         OR content_hash IS NOT excluded.content_hash
+         OR added_at IS NOT excluded.added_at OR is_new IS NOT excluded.is_new
+         OR dropbox_content_hash IS NOT excluded.dropbox_content_hash
+         OR prior_hash IS NOT excluded.prior_hash
+         OR prior_dropbox_hash IS NOT excluded.prior_dropbox_hash''');
     try {
       for (final listed in entries) {
         final entry = listed.withKnownSize();
@@ -748,6 +1019,7 @@ final class LibraryLocations {
                     hiddenFile.revision,
                     entry,
                   );
+        var waiting = false;
         if (unchanged ||
             _reconnected(db, id, entry, removedAdmitted, removedHidden)) {
           known.add(entry.key);
@@ -757,6 +1029,80 @@ final class LibraryLocations {
           );
         } else {
           final read = digests[entry.key];
+          final hash =
+              provided ??
+              (read != null &&
+                      entry.revision != null &&
+                      read.size == entry.size &&
+                      read.revision == entry.revision
+                  ? read.hash
+                  : null);
+          final before = stored[entry.key];
+          // A verified Dropbox hash holds while the file is listed at the
+          // same revision and size, also by a listing that omits it.
+          final dropboxHash =
+              _verifiedDropboxHash(entry) ??
+              (before != null &&
+                      entry.revision != null &&
+                      before.revision == entry.revision &&
+                      before.size == entry.size
+                  ? before.dropboxHash
+                  : null);
+          // The bytes the device last knew at this key, and how they were
+          // named: the listed file's, or those of the book it admitted.
+          final last =
+              before ??
+              (admission == null
+                  ? null
+                  : (
+                      size: admission.size,
+                      revision: admission.revision,
+                      hash: admission.hash as String?,
+                      dropboxHash: _dropboxAlias(db, admission.hash),
+                      addedAt: admission.addedAt,
+                      isNew: false,
+                      priorHash: null as String?,
+                      priorDropbox: null as String?,
+                    ));
+          var isNew = false;
+          String? priorHash, priorDropbox;
+          switch (last == null
+              ? _Change.arrived
+              : _change(last, entry, hash, dropboxHash)) {
+            case _Change.same:
+              isNew = last!.isNew;
+              // A digest compared with the bytes before settles a wait; the
+              // replacement's own Dropbox hash does not.
+              final settled =
+                  hash != null ||
+                  (dropboxHash != null && last.priorDropbox != null);
+              priorHash = settled ? null : last.priorHash;
+              priorDropbox = settled ? null : last.priorDropbox;
+              // A file New before its digest was known is judged by it now.
+              if (isNew && (hash != null || dropboxHash != null)) {
+                isNew = false;
+                arrivals.add((hash, dropboxHash));
+              }
+            case _Change.unverified:
+              // Read again after the scan: only a digest tells a touched
+              // file from a replaced one of the same size. Its own Dropbox
+              // hash is no evidence until then.
+              if (!firstScan) {
+                priorHash = last!.hash ?? last.priorHash;
+                priorDropbox = last.dropboxHash ?? last.priorDropbox;
+              }
+            case _Change.arrived:
+              if (!firstScan) {
+                if (hash == null && dropboxHash == null) {
+                  isNew = true;
+                } else {
+                  arrivals.add((hash, dropboxHash));
+                }
+              }
+          }
+          // Until a read settles it, a replacement's own Dropbox hash is no
+          // evidence.
+          waiting = priorHash != null || priorDropbox != null;
           write.execute([
             id,
             entry.key,
@@ -764,18 +1110,47 @@ final class LibraryLocations {
             entry.size,
             entry.revision,
             entry.folderName,
-            provided ??
-                (read != null &&
-                        entry.revision != null &&
-                        read.size == entry.size &&
-                        read.revision == entry.revision
-                    ? read.hash
+            hash,
+            entry.addedAt?.toUtc().toIso8601String() ??
+                (stampFirstListed
+                    ? last?.addedAt ?? hiddenFile?.addedAt ?? now
+                    // A provider time holds for the same revision, also by
+                    // a listing that omits it; an undated file stays so.
+                    : entry.revision != null &&
+                          last?.revision == entry.revision &&
+                          last?.size == entry.size
+                    ? last?.addedAt
                     : null),
+            isNew ? 1 : 0,
+            dropboxHash,
+            priorHash,
+            priorDropbox,
           ]);
+          if (hash != null && dropboxHash != null) {
+            _pairDigests(db, hash, dropboxHash);
+          }
+          if (hash != null) learned.add(('sha256', hash, entry.size));
+          if (dropboxHash != null && !waiting) {
+            learned.add(('dropbox', dropboxHash, entry.size));
+          }
+        }
+        if (provided != null) learned.add(('sha256', provided, entry.size));
+        if (_verifiedDropboxHash(entry) case final dropboxHash? when !waiting) {
+          learned.add(('dropbox', dropboxHash, entry.size));
         }
       }
     } finally {
       write.close();
+    }
+    // Each arrival is judged against what the device knew before this scan,
+    // so copies listed together are one arrival, in any order.
+    _arrive(db, arrivals);
+    _learnDigests(db, learned);
+    if (firstScan) {
+      db.execute(
+        'UPDATE library_locations SET first_scanned_at = ? WHERE id = ?',
+        [now, id],
+      );
     }
     // Adopt digests for series decisions before hiding their source rows.
     seriesListingScanned(db, id);
@@ -874,8 +1249,16 @@ final class LibraryLocations {
         throw const LocationException(LocationFailure.revoked);
       }
       String? hash;
+      String? dropbox;
       try {
-        hash = await _digest(location, file.key, file.size, cancellation);
+        final read = await _digests(
+          location,
+          file.key,
+          file.size,
+          cancellation,
+        );
+        hash = read?.sha256;
+        dropbox = read?.dropbox;
         // The bytes are the listed file's only if it did not change while
         // they were read.
         final current = (await location.stat(
@@ -912,6 +1295,7 @@ final class LibraryLocations {
         );
         // Not updated: the listing changed while it was read.
         if (db.updatedRows == 0) return false;
+        _digestRead(db, id, file.key, file.size, digest, dropbox);
         adoptSeriesDigest(
           db,
           (locationId: id, key: file.key),
@@ -970,8 +1354,8 @@ final class LibraryLocations {
         [
           for (final row in db.select(
             '''SELECT locator_key, size, revision FROM library_source_files
-          WHERE location_id = ?1 AND content_hash IS NULL
-            AND ${chosen == null ? 'revision IS NULL AND locator_key IN (SELECT locator_key FROM series_read_sources WHERE location_id = ?1)' : 'locator_key IN (SELECT value FROM json_each(?2))'}
+          WHERE location_id = ?1
+            AND ${chosen == null ? 'content_hash IS NULL AND revision IS NULL AND locator_key IN (SELECT locator_key FROM series_read_sources WHERE location_id = ?1)' : 'locator_key IN (SELECT value FROM json_each(?2))'}
           ORDER BY locator_key''',
             [id, ?chosen],
           ))
@@ -986,8 +1370,16 @@ final class LibraryLocations {
     for (final file in files) {
       cancellation.throwIfCancelled();
       String? hash;
+      String? dropbox;
       try {
-        hash = await _digest(location, file.key, file.size, cancellation);
+        final read = await _digests(
+          location,
+          file.key,
+          file.size,
+          cancellation,
+        );
+        hash = read?.sha256;
+        dropbox = read?.dropbox;
         final current = (await location.stat(
           file.key,
           cancellation: cancellation,
@@ -1014,10 +1406,11 @@ final class LibraryLocations {
         db.execute(
           '''UPDATE library_source_files SET content_hash = ?
           WHERE location_id = ? AND locator_key = ? AND size IS ?
-            AND revision IS ? AND content_hash IS NULL''',
-          [digest, id, file.key, file.size, file.revision],
+            AND revision IS ? AND (content_hash IS NULL OR content_hash = ?)''',
+          [digest, id, file.key, file.size, file.revision, digest],
         );
         if (db.updatedRows > 0) {
+          _digestRead(db, id, file.key, file.size, digest, dropbox);
           // Decisions that named the file by its revision now name it by
           // its content.
           adoptSeriesDigest(
@@ -1379,7 +1772,9 @@ Future<bool> _matchesContents(
 /// The content hash of the file at [key] if it holds exactly [size] bytes,
 /// or any number up to the book limit when [size] is unknown, else null.
 /// Stops reading at the first chunk past that.
-Future<String?> _digest(
+/// The SHA-256 and Dropbox's content hash of the file at [key], read once;
+/// null when it was not [size] bytes long.
+Future<({String sha256, String dropbox})?> _digests(
   LibraryLocation location,
   String key,
   int? size,
@@ -1387,19 +1782,79 @@ Future<String?> _digest(
 ) async {
   final limit = size ?? maxBookInputBytes;
   var read = 0;
-  final digest = await sha256
-      .bind(
-        location.read(key, cancellation: cancellation).map((chunk) {
-          cancellation.throwIfCancelled();
-          read += chunk.length;
-          if (read > limit) {
-            throw const LocationException(LocationFailure.missing);
-          }
-          return chunk;
-        }),
-      )
-      .single;
-  return size == null || read == size ? digest.toString() : null;
+  final hashes = await _hashBytes(
+    location.read(key, cancellation: cancellation).map((chunk) {
+      cancellation.throwIfCancelled();
+      read += chunk.length;
+      if (read > limit) {
+        throw const LocationException(LocationFailure.missing);
+      }
+      return chunk;
+    }),
+  );
+  return size == null || read == size ? hashes : null;
+}
+
+/// Dropbox's content hash of [bytes] (RFD 29), as [LibraryLocations.markOpened]
+/// takes it.
+Future<String> dropboxContentHash(Stream<List<int>> bytes) =>
+    _dropboxHash(bytes, null);
+
+/// The SHA-256 of [bytes], and Dropbox's content hash of them, in one pass.
+Future<({String sha256, String dropbox})> _hashBytes(
+  Stream<List<int>> bytes,
+) async {
+  final whole = _DigestSink();
+  final input = sha256.startChunkedConversion(whole);
+  final dropbox = await _dropboxHash(bytes, input);
+  input.close();
+  return (sha256: whole.value.toString(), dropbox: dropbox);
+}
+
+/// Dropbox's content hash of [bytes]: the SHA-256 of the SHA-256 digests of
+/// each 4,194,304-byte block, joined in order. Each chunk is also passed to
+/// [whole] when given.
+Future<String> _dropboxHash(
+  Stream<List<int>> bytes,
+  Sink<List<int>>? whole,
+) async {
+  const blockSize = 4 * 1024 * 1024;
+  final blocks = <int>[];
+  var block = _DigestSink();
+  var blockInput = sha256.startChunkedConversion(block);
+  var filled = 0;
+  await for (final chunk in bytes) {
+    whole?.add(chunk);
+    var offset = 0;
+    while (offset < chunk.length) {
+      final take = min(blockSize - filled, chunk.length - offset);
+      blockInput.add(
+        take == chunk.length ? chunk : chunk.sublist(offset, offset + take),
+      );
+      offset += take;
+      filled += take;
+      if (filled == blockSize) {
+        blockInput.close();
+        blocks.addAll(block.value!.bytes);
+        block = _DigestSink();
+        blockInput = sha256.startChunkedConversion(block);
+        filled = 0;
+      }
+    }
+  }
+  blockInput.close();
+  if (filled > 0) blocks.addAll(block.value!.bytes);
+  return sha256.convert(blocks).toString();
+}
+
+final class _DigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
 }
 
 /// The SHA-256 its provider verified for [entry], or null.
@@ -1407,6 +1862,290 @@ String? _verifiedSha(LocationEntry entry) {
   final sha = entry.sha256?.toLowerCase();
   return sha != null && _sha256Hex.hasMatch(sha) ? sha : null;
 }
+
+String? _verifiedDropboxHash(LocationEntry entry) {
+  final hash = entry.dropboxContentHash?.toLowerCase();
+  return hash != null && _sha256Hex.hasMatch(hash) ? hash : null;
+}
+
+enum _Change { same, unverified, arrived }
+
+/// How the bytes listed at a key compare with those the device [last] knew
+/// there (RFD 29). Digests of one kind decide. Without them, a different
+/// size is other bytes, and an unchanged revision the same ones; a new
+/// revision at the same size is [_Change.unverified] while a digest of the
+/// earlier bytes is held to compare once the file is read, and is otherwise
+/// taken for a change of metadata, such as a rename or a touched file.
+_Change _change(
+  ({
+    int? size,
+    String? revision,
+    String? hash,
+    String? dropboxHash,
+    String? addedAt,
+    bool isNew,
+    String? priorHash,
+    String? priorDropbox,
+  })
+  last,
+  LocationEntry entry,
+  String? hash,
+  String? dropboxHash,
+) {
+  // A replacement waiting to be read compares with the bytes before it.
+  final known = last.priorHash ?? last.hash;
+  if (hash != null && known != null) {
+    return hash == known ? _Change.same : _Change.arrived;
+  }
+  final knownDropbox = last.priorDropbox ?? last.dropboxHash;
+  if (dropboxHash != null && knownDropbox != null) {
+    return dropboxHash == knownDropbox ? _Change.same : _Change.arrived;
+  }
+  if (last.size != entry.size) return _Change.arrived;
+  if (last.revision == entry.revision) return _Change.same;
+  return known != null || knownDropbox != null
+      ? _Change.unverified
+      : _Change.same;
+}
+
+/// The Dropbox hash the device learned for the bytes [sha256] names.
+String? _dropboxAlias(Database db, String sha256) =>
+    db
+            .select(
+              'SELECT dropbox FROM library_digest_pairs WHERE sha256 = ? LIMIT 1',
+              [sha256],
+            )
+            .firstOrNull
+            ?.columnAt(0)
+        as String?;
+
+/// Whether the device knew the bytes named by [sha256] or [dropboxHash]
+/// before: as a listed or admitted file, a book, or content the reader
+/// removed. A name matches only a name of its own kind. [newBook] is a book
+/// that these very bytes have just added, which is no evidence.
+bool _seenBefore(
+  Database db,
+  String? sha256,
+  String? dropboxHash, {
+  String? newBook,
+}) =>
+    db
+        .select(
+          '''SELECT
+        EXISTS (SELECT 1 FROM library_seen_digests
+                WHERE kind = 'sha256' AND digest = ?1)
+        OR EXISTS (SELECT 1 FROM books WHERE content_hash = ?1
+                   AND content_hash IS NOT ?3)
+        OR EXISTS (SELECT 1 FROM library_hidden_source_files WHERE content_hash = ?1)
+        OR EXISTS (SELECT 1 FROM library_removed_contents WHERE content_hash = ?1)
+        OR EXISTS (SELECT 1 FROM library_seen_digests
+                   WHERE kind = 'dropbox' AND digest = ?2)''',
+          [sha256, dropboxHash, newBook],
+        )
+        .single
+        .columnAt(0) ==
+    1;
+
+/// Marks as New the bytes of each arrival the device had not seen (RFD 29).
+/// New belongs to the bytes, so every copy of them shows it, and opening or
+/// marking them seen anywhere clears it.
+void _arrive(
+  Database db,
+  Iterable<(String?, String?)> arrivals, {
+  String? newBook,
+}) {
+  final fresh = [
+    for (final (sha256, dropboxHash) in arrivals)
+      if (!_seenBefore(db, sha256, dropboxHash, newBook: newBook)) ...[
+        if (sha256 != null) ['sha256', sha256],
+        if (dropboxHash != null) ['dropbox', dropboxHash],
+      ],
+  ];
+  if (fresh.isEmpty) return;
+  db.execute(
+    '''INSERT OR IGNORE INTO library_new_digests (kind, digest)
+       SELECT value ->> 0, value ->> 1 FROM json_each(?)''',
+    [jsonEncode(fresh)],
+  );
+}
+
+/// Settles the file listed as [entry] at its listed revision, now that its
+/// bytes were read as [hash]: a file New before its digest was known, or a
+/// replacement waiting to be read, arrives by it, judged against evidence
+/// from before; the listing then names the bytes. [newBook] is a book these
+/// bytes have just added, which is no evidence.
+void _settleListed(
+  Database db,
+  String locationId,
+  LocationEntry entry,
+  String hash, {
+  String? newBook,
+  String? dropboxDigest,
+}) {
+  final listed = db
+      .select(
+        '''SELECT is_new, prior_hash, dropbox_content_hash, prior_dropbox_hash
+           FROM library_source_files
+           WHERE location_id = ? AND locator_key = ?
+             AND size IS ? AND revision IS ?''',
+        [locationId, entry.key, entry.size, entry.revision],
+      )
+      .firstOrNull;
+  final dropboxHash =
+      _verifiedDropboxHash(entry) ??
+      listed?.columnAt(2) as String? ??
+      dropboxDigest;
+  if (listed != null &&
+      (listed.columnAt(0) == 1 ||
+          _replaced(
+            listed.columnAt(1) as String?,
+            listed.columnAt(3) as String?,
+            hash,
+            dropboxDigest ?? dropboxHash,
+          ))) {
+    _arrive(db, [(hash, dropboxHash)], newBook: newBook);
+  }
+  if (listed != null) {
+    db.execute(
+      '''UPDATE library_source_files SET content_hash = ?, is_new = 0,
+           prior_hash = NULL, prior_dropbox_hash = NULL
+         WHERE location_id = ? AND locator_key = ?''',
+      [hash, locationId, entry.key],
+    );
+  }
+  if (dropboxHash != null) {
+    _pairDigests(db, hash, dropboxHash, newBook: newBook);
+  }
+  _learnDigests(db, [
+    ('sha256', hash, entry.size),
+    if (dropboxHash != null) ('dropbox', dropboxHash, entry.size),
+  ]);
+}
+
+/// The device read [digest] from the file listed at [key]: a file that was
+/// New before its digest was known, or whose earlier bytes it held a digest
+/// of, is judged by it now (RFD 29).
+void _digestRead(
+  Database db,
+  String locationId,
+  String key,
+  int? size,
+  String digest,
+  String? dropboxDigest,
+) {
+  final row = db
+      .select(
+        '''SELECT is_new, prior_hash, dropbox_content_hash, prior_dropbox_hash
+           FROM library_source_files WHERE location_id = ? AND locator_key = ?''',
+        [locationId, key],
+      )
+      .firstOrNull;
+  // Dropbox's hash is a function of the bytes alone: one computed from the
+  // bytes read names them as one a listing reports does.
+  final dropboxHash = row?.columnAt(2) as String? ?? dropboxDigest;
+  if (row != null) {
+    // Its own listing's Dropbox hash was not learned while it waited, so
+    // both names are judged against evidence from before.
+    if (row.columnAt(0) == 1 ||
+        _replaced(
+          row.columnAt(1) as String?,
+          row.columnAt(3) as String?,
+          digest,
+          dropboxDigest ?? dropboxHash,
+        )) {
+      _arrive(db, [(digest, dropboxHash)]);
+    }
+    db.execute(
+      '''UPDATE library_source_files
+         SET is_new = 0, prior_hash = NULL, prior_dropbox_hash = NULL
+         WHERE location_id = ? AND locator_key = ?''',
+      [locationId, key],
+    );
+    if (dropboxHash != null) _pairDigests(db, digest, dropboxHash);
+  }
+  _learnDigests(db, [
+    ('sha256', digest, size),
+    if (dropboxHash != null) ('dropbox', dropboxHash, size),
+  ]);
+}
+
+/// Whether bytes read as [sha256] and [dropbox] differ from the earlier
+/// bytes a replacement waited to be compared with, by a name of one kind.
+/// Without a name of the same kind to compare, they are taken as the same.
+bool _replaced(
+  String? priorSha256,
+  String? priorDropbox,
+  String sha256,
+  String? dropbox,
+) => priorSha256 != null
+    ? priorSha256 != sha256
+    : priorDropbox != null && dropbox != null && priorDropbox != dropbox;
+
+/// Records that [sha256] and [dropboxHash] name the same bytes, so clearing
+/// either clears both. Bytes the device had seen and that are not New keep
+/// a newly learned name from showing them as New. Call it before the digests
+/// the same read or admission brings are learned, so they are no evidence.
+void _pairDigests(
+  Database db,
+  String sha256,
+  String dropboxHash, {
+  String? newBook,
+}) {
+  db.execute(
+    '''INSERT OR IGNORE INTO library_digest_pairs (sha256, dropbox)
+       VALUES (?, ?)''',
+    [sha256, dropboxHash],
+  );
+  if (db.updatedRows == 0) return;
+  bool pending(String kind, String digest) => db.select(
+    'SELECT 1 FROM library_new_digests WHERE kind = ? AND digest = ?',
+    [kind, digest],
+  ).isNotEmpty;
+  final shaNew = pending('sha256', sha256);
+  final dropboxNew = pending('dropbox', dropboxHash);
+  if (shaNew == dropboxNew) return;
+  final (kind, digest) = shaNew ? ('sha256', sha256) : ('dropbox', dropboxHash);
+  if (shaNew
+      ? _seenBefore(db, null, dropboxHash, newBook: newBook)
+      : _seenBefore(db, sha256, null, newBook: newBook)) {
+    db.execute(
+      'DELETE FROM library_new_digests WHERE kind = ? AND digest = ?',
+      [kind, digest],
+    );
+  }
+}
+
+/// Records digests this device has learned, so the same bytes listed again
+/// anywhere are not New (RFD 29).
+void _learnDigests(Database db, Iterable<(String, String, int?)> digests) {
+  if (digests.isEmpty) return;
+  db.execute(
+    '''INSERT INTO library_seen_digests (kind, digest, size)
+       SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?) WHERE true
+       ON CONFLICT(kind, digest) DO UPDATE SET
+         size = coalesce(size, excluded.size)''',
+    [
+      jsonEncode([
+        for (final (kind, digest, size) in digests) [kind, digest, size],
+      ]),
+    ],
+  );
+}
+
+/// Whether the listed file aliased `f` is New: New before its digest was
+/// known, or holding bytes that are New under any name the device has for
+/// them.
+const _isNew = '''(f.is_new = 1
+    OR EXISTS (SELECT 1 FROM library_new_digests
+               WHERE kind = 'sha256' AND digest = f.content_hash)
+    OR EXISTS (SELECT 1 FROM library_new_digests
+               WHERE kind = 'dropbox' AND digest = f.dropbox_content_hash)
+    OR EXISTS (SELECT 1 FROM library_digest_pairs p JOIN library_new_digests n
+               ON n.kind = 'sha256' AND n.digest = p.sha256
+               WHERE p.dropbox = f.dropbox_content_hash)
+    OR EXISTS (SELECT 1 FROM library_digest_pairs p JOIN library_new_digests n
+               ON n.kind = 'dropbox' AND n.digest = p.dropbox
+               WHERE p.sha256 = f.content_hash))''';
 
 final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 
@@ -1427,6 +2166,7 @@ class _RemovedRecord {
     required this.size,
     required this.revision,
     this.hiddenAt,
+    this.addedAt,
   });
 
   final String locationId;
@@ -1434,6 +2174,7 @@ class _RemovedRecord {
   final int? size;
   final String? revision;
   final String? hiddenAt;
+  final String? addedAt;
 
   bool matches(LocationEntry entry) =>
       _identifies(contentHash, size, revision, entry);
@@ -1471,12 +2212,20 @@ bool _reconnected(
   if (admission != null && admission.matches(entry)) {
     db.execute(
       '''INSERT INTO library_source_admissions
-           (location_id, locator_key, content_hash, size, revision)
-         VALUES (?, ?, ?, ?, ?)
+           (location_id, locator_key, content_hash, size, revision, added_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(location_id, locator_key) DO UPDATE SET
            content_hash = excluded.content_hash, size = excluded.size,
-           revision = excluded.revision''',
-      [id, entry.key, admission.contentHash, entry.size, entry.revision],
+           revision = excluded.revision,
+           added_at = coalesce(excluded.added_at, added_at)''',
+      [
+        id,
+        entry.key,
+        admission.contentHash,
+        entry.size,
+        entry.revision,
+        admission.addedAt,
+      ],
     );
     // Admission and location are separate: a book that was only admitted
     // from the removed connection (its working source is a local import) is
@@ -1529,9 +2278,10 @@ bool _reconnected(
     entry.revision,
   );
   db.execute(
-    '''UPDATE library_hidden_source_files SET hidden_at = ?
+    '''UPDATE library_hidden_source_files SET hidden_at = ?,
+         added_at = coalesce(?, added_at)
        WHERE location_id = ? AND locator_key = ?''',
-    [hidden.hiddenAt, id, entry.key],
+    [hidden.hiddenAt, hidden.addedAt, id, entry.key],
   );
   db.execute(
     'DELETE FROM library_hidden_source_files WHERE location_id = ? AND locator_key = ?',

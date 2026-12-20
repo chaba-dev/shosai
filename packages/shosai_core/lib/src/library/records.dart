@@ -17,6 +17,7 @@ import 'editions.dart' show PublicationMetadata, publicationOf;
 import 'files.dart';
 import 'inspection.dart';
 import 'location.dart';
+import 'locations.dart';
 
 /// Library queries over the store.
 ///
@@ -1076,12 +1077,13 @@ Book? _removeBook(Database db, int id) {
   // offer the same files again. Hide them instead; the files stay untouched.
   db.execute(
     '''INSERT INTO library_hidden_source_files
-         (location_id, locator_key, content_hash, size, revision)
-       SELECT location_id, locator_key, content_hash, size, revision
+         (location_id, locator_key, content_hash, size, revision, added_at)
+       SELECT location_id, locator_key, content_hash, size, revision, added_at
        FROM library_source_admissions WHERE content_hash = ?
        ON CONFLICT(location_id, locator_key) DO UPDATE SET
          content_hash = excluded.content_hash, size = excluded.size,
          revision = excluded.revision,
+         added_at = coalesce(excluded.added_at, added_at),
          hidden_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')''',
     [book.contentHash],
   );
@@ -1095,6 +1097,9 @@ Book? _removeBook(Database db, int id) {
     [id],
   );
   db.execute('DELETE FROM books WHERE id = ?', [id]);
+  // Removed bytes are New no longer (RFD 29): adding them again later is an
+  // add, not their old arrival.
+  LibraryLocations.retireNewContentInTransaction(db, book.contentHash);
   // A file unhidden at an earlier removal is not an exception to this one.
   db.execute(
     'DELETE FROM library_unhidden_source_files WHERE content_hash = ?',
@@ -1164,11 +1169,16 @@ void hideSourceFile(
 ) {
   db.execute(
     '''INSERT INTO library_hidden_source_files
-         (location_id, locator_key, content_hash, size, revision)
-       VALUES (?, ?, ?, ?, ?)
+         (location_id, locator_key, content_hash, size, revision, added_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, coalesce(
+         (SELECT added_at FROM library_source_files
+          WHERE location_id = ?1 AND locator_key = ?2),
+         (SELECT added_at FROM library_source_admissions
+          WHERE location_id = ?1 AND locator_key = ?2)))
        ON CONFLICT(location_id, locator_key) DO UPDATE SET
          content_hash = excluded.content_hash, size = excluded.size,
          revision = excluded.revision,
+         added_at = coalesce(excluded.added_at, added_at),
          hidden_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')''',
     [locationId, key, hash, size, revision],
   );

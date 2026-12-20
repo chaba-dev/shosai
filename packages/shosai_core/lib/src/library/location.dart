@@ -30,7 +30,7 @@ final class LocationEntry {
     this.folderName,
     this.sha256,
     this.dropboxContentHash,
-    this.createdAt,
+    this.addedAt,
     this.readable = true,
   });
 
@@ -49,7 +49,11 @@ final class LocationEntry {
   /// Provider-verified content digests, never a revision or an ETag.
   final String? sha256;
   final String? dropboxContentHash;
-  final DateTime? createdAt;
+
+  /// The time the provider gives for this version's arrival: Dropbox's
+  /// server_modified, Google Drive's createdTime. Null for a desktop folder,
+  /// whose files take the time this device first listed them.
+  final DateTime? addedAt;
 
   /// Unsupported provider objects still occupy names when saving new books.
   final bool readable;
@@ -65,7 +69,7 @@ final class LocationEntry {
           folderName: folderName,
           sha256: sha256,
           dropboxContentHash: dropboxContentHash,
-          createdAt: createdAt,
+          addedAt: addedAt,
           readable: readable,
         );
 }

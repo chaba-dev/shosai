@@ -159,6 +159,9 @@ final class ReaderController implements Listenable {
   /// Books, reading state, bookmarks, annotations and book search, served
   /// beside [_bridge].
   final ShosaiRecords _records;
+
+  /// The book whose New mark clears once its first page shows.
+  ({int generation, FlutterDocumentHandle document})? _openedMark;
   final PageDecoder _decoder;
   final PdfEngine _pdfEngine;
   final PdfPasswordPrompt? _passwordPrompt;
@@ -2321,6 +2324,12 @@ final class ReaderController implements Listenable {
       unawaited(message.pdfDocument?.dispose());
       return;
     }
+    // A book, from the library or opened by path, is New no longer once its
+    // first page shows (RFD 29): see [_publish].
+    _openedMark = (
+      generation: message.generation,
+      document: message.document.handle,
+    );
     _pdfDocument = message.pdfDocument;
     _comicChoices = message.comicChoices ?? _noComicChoices;
     // A comic reads with its own Pages and continuous choices; any other
@@ -7799,6 +7808,22 @@ final class ReaderController implements Listenable {
     _model = derived;
     if (previous.generation != derived.generation) {
       _systemBarsTimer?.cancel();
+    }
+    // The reader opened the book and shows it: it is New no longer (RFD 29).
+    // A failed write leaves it New until it opens again, and never fails the
+    // open.
+    if (_openedMark case final mark?
+        when derived.generation == mark.generation &&
+            derived.contentState == ReaderContentState.ready &&
+            (derived.epubPage != null ||
+                derived.pageImage != null ||
+                derived.pdfColumns != null)) {
+      _openedMark = null;
+      unawaited(
+        _records
+            .markBookOpened(document: mark.document)
+            .catchError((Object _) {}),
+      );
     }
     if (!_routeLeft && previous.chromeShown != derived.chromeShown) {
       _systemBars(derived.chromeShown);

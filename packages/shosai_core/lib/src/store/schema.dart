@@ -1322,6 +1322,82 @@ CREATE TABLE genre_corrections (
     PRIMARY KEY (file_key, kind)
 ) STRICT, WITHOUT ROWID;
 '''),
+  Migration(44, 'the New mark', '''
+-- RFD 29. first_scanned_at is when the connection's first complete scan was
+-- published: files in it are not New, and files that arrive after it are.
+-- NULL until then, and again once its listing is cleared.
+ALTER TABLE library_locations ADD COLUMN first_scanned_at TEXT;
+-- added_at is the time the file's source gives for its arrival: Dropbox's
+-- server_modified, Google Drive's createdTime, or when this device first
+-- listed a file in a folder; NULL when a cloud listing gives none.
+-- dropbox_content_hash is Dropbox's hash of the listed revision's bytes,
+-- when the listing reports one. is_new marks a file that arrived after the
+-- first complete scan before any digest of it was known; once one is, New
+-- belongs to its bytes (library_new_digests). prior_hash and
+-- prior_dropbox_hash name the bytes a file held before its revision changed
+-- at the same size, until a read shows whether its bytes changed.
+ALTER TABLE library_source_files ADD COLUMN added_at TEXT;
+ALTER TABLE library_source_files ADD COLUMN is_new INTEGER NOT NULL DEFAULT 0
+    CHECK (is_new IN (0, 1));
+ALTER TABLE library_source_files ADD COLUMN dropbox_content_hash TEXT
+    CHECK (dropbox_content_hash IS NULL OR (length(dropbox_content_hash) = 64
+           AND dropbox_content_hash NOT GLOB '*[^0-9a-f]*'));
+ALTER TABLE library_source_files ADD COLUMN prior_hash TEXT
+    CHECK (prior_hash IS NULL OR
+           (length(prior_hash) = 64 AND prior_hash NOT GLOB '*[^0-9a-f]*'));
+ALTER TABLE library_source_files ADD COLUMN prior_dropbox_hash TEXT
+    CHECK (prior_dropbox_hash IS NULL OR (length(prior_dropbox_hash) = 64
+           AND prior_dropbox_hash NOT GLOB '*[^0-9a-f]*'));
+-- Every digest this device has learned for a listed or admitted file, typed:
+-- bytes named here that arrive again are not New. A name matches only a
+-- name of its own kind. size is the bytes' length when known: a file of
+-- that length with no digest yet may be them, and is read to tell. Kept
+-- when files change or go; books and removed content are consulted where
+-- they are.
+CREATE TABLE library_seen_digests (
+    kind   TEXT NOT NULL CHECK (kind IN ('sha256', 'dropbox')),
+    digest TEXT NOT NULL
+           CHECK (length(digest) = 64 AND digest NOT GLOB '*[^0-9a-f]*'),
+    size   INTEGER CHECK (size IS NULL OR size >= 0),
+    PRIMARY KEY (kind, digest)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX library_seen_digests_size ON library_seen_digests(size)
+    WHERE size IS NOT NULL;
+-- The first-listed time of a folder file admitted to open it, or hidden
+-- after its book was removed, kept for when the same file is listed again.
+ALTER TABLE library_source_admissions ADD COLUMN added_at TEXT;
+ALTER TABLE library_hidden_source_files ADD COLUMN added_at TEXT;
+-- Bytes that arrived New and that the reader has neither opened nor marked
+-- as seen, by the names they arrived with. Every copy of them is New, also
+-- once one is read into the library, until the book is opened.
+CREATE TABLE library_new_digests (
+    kind   TEXT NOT NULL CHECK (kind IN ('sha256', 'dropbox')),
+    digest TEXT NOT NULL
+           CHECK (length(digest) = 64 AND digest NOT GLOB '*[^0-9a-f]*'),
+    PRIMARY KEY (kind, digest)
+) STRICT, WITHOUT ROWID;
+-- A SHA-256 and a Dropbox hash this device learned for the same bytes, so
+-- opening them under one name clears them under the other.
+CREATE TABLE library_digest_pairs (
+    sha256  TEXT NOT NULL
+            CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+    dropbox TEXT NOT NULL
+            CHECK (length(dropbox) = 64 AND dropbox NOT GLOB '*[^0-9a-f]*'),
+    PRIMARY KEY (sha256, dropbox)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX library_digest_pairs_dropbox ON library_digest_pairs(dropbox);
+INSERT OR IGNORE INTO library_seen_digests (kind, digest, size)
+  SELECT 'sha256', content_hash, max(size) FROM library_source_files
+  WHERE content_hash IS NOT NULL GROUP BY content_hash;
+-- An existing library migrates with nothing New. A kept listing shows that
+-- its connection's current folder had a complete scan. Earlier schemas
+-- leave nothing that tells a completed scan that found no unopened files
+-- from a folder chosen but not yet scanned, so any other connection scans
+-- first again: an arrival may be missed once, and no folder floods.
+UPDATE library_locations SET first_scanned_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE removed = 0 AND EXISTS (SELECT 1 FROM library_source_files f
+                                WHERE f.location_id = library_locations.id);
+'''),
 ];
 
 /// A random version 4 UUID, evaluated once per row.

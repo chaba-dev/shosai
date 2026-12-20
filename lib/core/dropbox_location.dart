@@ -447,6 +447,7 @@ LocationEntry _entry(Map<String, dynamic> value) => LocationEntry(
   size: value['size'] as int?,
   revision: value['rev'] as String?,
   dropboxContentHash: value['content_hash'] as String?,
+  addedAt: DateTime.tryParse(value['server_modified'] as String? ?? ''),
   folderName: switch (value['path_display'] ?? value['path_lower']) {
     final String path when path.split('/').length > 2 => path.split(
       '/',

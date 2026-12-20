@@ -223,6 +223,67 @@ Uint8List _tallComicPage({required bool damaged}) {
 void main() {
   setUpAll(loadHarnessFonts);
 
+  testWidgets('the reader clears a book’s New mark once its first page '
+      'shows, opened from the library or by path, and not when it fails to '
+      'open', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('reader-opened-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final broken = File('${directory.path}/broken.cbz')
+      ..writeAsBytesSync([1, 2, 3, 4]);
+    Future<ui.Image> failing(
+      Uint8List pixels, {
+      required int width,
+      required int height,
+    }) => Future.error(StateError('decode failed'));
+    for (final (path, decoder, opens) in [
+      (broken.path, _decodeRgba, false),
+      // The file opens, but its first page fails to show.
+      ('fixtures/cbz/sample-manga.cbz', failing, false),
+      ('fixtures/cbz/sample-manga.cbz', _decodeRgba, true),
+      // Opened by path, as the file picker does.
+      ('fixtures/cbz/sample-manga.cbz', _decodeRgba, null),
+    ]) {
+      final bridge = _ComicBridge(path);
+      final controller = ReaderController(
+        bridge: bridge,
+        renderPdfAhead: false,
+        decoder: decoder,
+      );
+      addTearDown(() => tester.runAsync(() async => controller.dispose()));
+      await tester.runAsync(() async {
+        controller.dispatch(
+          const ReaderViewportChanged(
+            ReaderLayout(width: 600),
+            height: 800,
+            devicePixelRatio: 1,
+          ),
+        );
+        controller.dispatch(
+          ReaderOpenRequested(path, bookId: opens == null ? null : 7001),
+        );
+        for (
+          var i = 0;
+          i < 500 &&
+              (controller.model.busy ||
+                  controller.model.relayoutBusy ||
+                  controller.model.contentState == ReaderContentState.loading);
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      expect(
+        controller.model.contentState == ReaderContentState.ready,
+        opens ?? true,
+      );
+      expect(
+        (bridge.records as BridgeForwardingRecords).markedOpened,
+        hasLength(opens ?? true ? 1 : 0),
+      );
+    }
+  });
+
   for (final damaged in [false, true]) {
     for (final (manual, reopen) in [
       (false, false),
