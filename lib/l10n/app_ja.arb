@@ -83,6 +83,7 @@
   "librarySeriesEditSourceComicInfo": "ComicInfo",
   "librarySeriesEditSourceCatalog": "カタログからの入手",
   "librarySeriesEditKept": "シリーズを分けたときの巻数を、分割を解除するまで保ちます。",
+  "librarySeriesEditOutside": "この本はこのシリーズに入っていません。",
   "librarySeriesEditReject": "却下",
   "librarySeriesEditRestore": "元に戻す",
   "librarySeriesEditRejected": "却下済み",

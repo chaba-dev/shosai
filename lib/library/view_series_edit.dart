@@ -956,9 +956,9 @@ class _SeriesSplitDialogState extends State<_SeriesSplitDialog> {
 /// _Edit series_ (RFD 24): one card per series the book is in, with its
 /// position and what each source says about it. A reader rejects or
 /// restores one source's assertion, or takes the book out of a series; the
-/// controller runs each and the dialog shows its latest read. A series the
-/// book left keeps its card while one of its assertions is rejected, so the
-/// reader can restore it.
+/// controller runs each and the dialog shows its latest read. A series a
+/// source names that the book is not in, such as one it left, has a card too,
+/// so the reader sees that claim and can reject or restore it.
 class _SeriesEditDialog extends StatelessWidget {
   const _SeriesEditDialog({required this.request});
 
@@ -981,10 +981,12 @@ class _SeriesEditDialog extends StatelessWidget {
     final shown = {
       for (final line in lines ?? const <SeriesEditLine>[]) line.series.id,
     };
-    // A series the book left, by a rejection, still lists what was rejected.
+    // Every source that names a series the book is not in, such as one it
+    // left by a rejection or a removal, or a creator-less name that forms no
+    // series yet, keeps its card: the reader sees each source's claim.
     final left = <String, List<SeriesAssertion>>{};
     for (final assertion in assertions) {
-      if (assertion.rejected && !shown.contains(assertion.seriesId)) {
+      if (!shown.contains(assertion.seriesId)) {
         (left[assertion.seriesId] ??= []).add(assertion);
       }
     }
@@ -1191,7 +1193,19 @@ class _SeriesEditCard extends StatelessWidget {
                   ),
               ],
             ),
-            if (kept)
+            if (!member)
+              Padding(
+                key: const ValueKey('series-edit-outside'),
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  l10n.librarySeriesEditOutside,
+                  style: shellInterfaceStyle(
+                    13,
+                    19,
+                  ).copyWith(color: palette.inkMuted),
+                ),
+              )
+            else if (kept)
               Padding(
                 key: const ValueKey('series-edit-kept'),
                 padding: const EdgeInsets.only(top: 4),

@@ -597,6 +597,12 @@ abstract class AppLocalizations {
   /// **'A split keeps this position until the split is cleared.'**
   String get librarySeriesEditKept;
 
+  /// Shown under a series in Edit series that a source of the book names but the book is not in: it left it, by a rejection or a removal, or the series has not formed yet (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'This book isn\'t in this series.'**
+  String get librarySeriesEditOutside;
+
   /// Stops one source's series assertion from counting; other sources still count.
   ///
   /// In en, this message translates to:

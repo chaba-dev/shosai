@@ -207,6 +207,66 @@ void main() {
     },
   );
 
+  test('a file read again keeps the catalog audience when its own facts are '
+      'too large to keep whole (RFD 25)', () async {
+    final t = await TempLibrary.create();
+    // A long title, many writers and many unmapped subjects: as read, more
+    // than the library keeps, so the subjects are trimmed to fit.
+    final archive = Archive();
+    for (final file
+        in ZipDecoder()
+            .decodeBytes(
+              File(t.copyFixture('sample.epub', 's.epub')).readAsBytesSync(),
+            )
+            .files) {
+      archive.addFile(
+        file.name.endsWith('.opf')
+            ? ArchiveFile.string(
+                file.name,
+                utf8
+                    .decode(file.content)
+                    .replaceFirst('Sample Book', '題' * 1300)
+                    .replaceFirst(
+                      '<dc:creator>Test Author</dc:creator>',
+                      [
+                        for (var i = 0; i < 16; i++)
+                          '<dc:creator>$i${'著' * 150}</dc:creator>',
+                      ].join(),
+                    )
+                    .replaceFirst(
+                      '<meta name="cover"',
+                      '${[for (var i = 0; i < 32; i++) '<dc:subject>$i${'題' * 60}</dc:subject>'].join()}'
+                          '<meta name="cover"',
+                    ),
+              )
+            : file,
+      );
+    }
+    final path = '${t.directory.path}/long.epub';
+    File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    final book = await t.importBook(path);
+    await t.library.refreshCatalogGenres(
+      (books) async => [
+        for (final _ in books)
+          (
+            bookId: 'gutenberg:1',
+            ids: ['adult'],
+            kinds: ['audience'],
+            primary: null,
+          ),
+      ],
+    );
+    Future<int> shown() async => (await LibraryEditions(
+      t.store,
+    ).page(sources: [], hideAdult: true)).bookCount;
+    expect(await shown(), 0);
+    await t.library.refreshMetadata(book.id, book.path);
+    expect((await t.library.bookGenres(book.contentHash)).catalog?.ids, [
+      'adult',
+    ]);
+    expect(await shown(), 0);
+  });
+
   test('imports EPUB without OPF metadata and leaves it pending', () async {
     final t = await TempLibrary.create();
     final archive = Archive()
