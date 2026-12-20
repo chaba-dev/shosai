@@ -3399,8 +3399,8 @@ void main() {
     });
   }
 
-  testWidgets('Edit series shows a position a split keeps, without '
-      'offering to settle it', (tester) async {
+  testWidgets('Edit series shows a position a split keeps, and rejects a '
+      'source the split holds without changing it', (tester) async {
     HarnessView(size: const Size(1280, 900)).apply(tester);
     final bridge = ApplicationBridge(data);
     final one = (await tester.runAsync(() async {
@@ -3469,7 +3469,8 @@ void main() {
     );
     expect(find.byKey(const ValueKey('series-edit-kept')), findsOneWidget);
     expect(find.byKey(const ValueKey('series-edit-conflict')), findsNothing);
-    // Both sources show, with nothing to reject: the split holds them.
+    // Both sources show, and either can be rejected though the split holds
+    // them.
     expect(
       find.descendant(
         of: card,
@@ -3479,7 +3480,7 @@ void main() {
     );
     expect(
       find.descendant(of: card, matching: find.text('Reject')),
-      findsNothing,
+      findsNWidgets(2),
     );
     expect(
       find.descendant(of: card, matching: find.text('Remove from series')),
@@ -3487,6 +3488,55 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     await captureHarnessArtifact(tester, 'series-edit-kept-light-1280');
+    // Rejecting calibre's 7 leaves the split's 6 or 7 until it is cleared.
+    final calibre = find.descendant(
+      of: card,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith(
+              'series-edit-reject-calibre-',
+            ),
+      ),
+    );
+    await tester.runAsync(() async {
+      await tester.tap(calibre);
+      await tester.pump();
+    });
+    final restore = find.descendant(of: card, matching: find.text('Restore'));
+    for (var i = 0; i < 80 && restore.evaluate().isEmpty; i++) {
+      await tester.runAsync(() async {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      });
+    }
+    await tester.runAsync(() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    });
+    expect(restore, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('Book 6 or 7')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('series-edit-kept')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await captureHarnessArtifact(
+      tester,
+      'series-edit-kept-rejected-light-1280',
+    );
+    // Once the split is cleared, the rejection counts: House is Book 6.
+    final cleared = await tester.runAsync(() async {
+      await bridge.editions.clearSeriesSplit(one);
+      final barset = (await bridge.editions.seriesChoices()).single.id;
+      final page = await bridge.editions.page(sources: [], seriesId: barset);
+      return {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id],
+      };
+    });
+    expect(cleared, {'Towers': '2', 'House': '6'});
     await tester.runAsync(() async {
       await tester.pumpWidget(const SizedBox());
       await bridge.drain();
