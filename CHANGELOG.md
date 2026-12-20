@@ -149,6 +149,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Edit a book's series from its menu (#521)
 - *(library)* Split selected books off into their own series (#523)
 - *(library)* Keep the catalog edition a book was downloaded from (#529)
+- *(catalog)* Recognize a Shōsai catalog profile descriptor (#531)
 
 ### 🐛 Bug Fixes
 
@@ -283,6 +284,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Add a selection to a collection without ordering it (#495)
 - *(series)* [**breaking**] Drop series moves, joins and the Manga re-read (#522)
 - *(series)* Write earlier removals in the current form (#524)
+- *(catalog)* Take source names from the catalog and keep source rules as a legacy adapter (#525)
+- *(catalog)* Give each catalog edition a catalog identity apart from its source (#527)
 
 ### 📚 Documentation
 
@@ -339,6 +342,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Capture the settled PDF golden (#498)
 - *(library)* Wait for the reconciled source card title (#497)
 - *(browse)* Wait for edition picker details (#500)
+- *(catalog)* Pin the Aozora conversion's bytes to its version (#526)
 
 ### ⚙️ Miscellaneous Tasks
 
