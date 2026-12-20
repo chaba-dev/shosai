@@ -939,7 +939,9 @@ String? _acquiredWork(
 
 final _uriScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:');
 
-final _gutenbergEdition = RegExp(r'^(?:gutenberg:)?([1-9][0-9]{0,8}):');
+// Only a bare legacy key names an ebook number; a profile identifier such
+// as `gutenberg:102:part-a` is opaque and matched exactly.
+final _gutenbergEdition = RegExp(r'^([1-9][0-9]{0,8}):');
 
 /// The source an identifier names an edition of, and the key it is found
 /// by: a Gutenberg ebook number, or the edition's source URL.
