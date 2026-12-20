@@ -252,3 +252,140 @@ bool _isCollection(String key, Object? value, {bool inGroup = false}) =>
               ),
       },
     );
+
+/// The most a profile snapshot's files may total, as for the merged one.
+const maxCatalogSnapshotBytes = 512 * 1024 * 1024;
+
+/// A file a profile manifest lists: its path under the manifest's
+/// directory, its role ([CatalogProfileField.vocabulary] or
+/// [CatalogProfileField.publications]), and its size and SHA-256 before
+/// any transport compression.
+typedef CatalogProfileFile = ({
+  String href,
+  String rel,
+  int sizeBytes,
+  String sha256,
+});
+
+/// One revision of an indexed catalog, as its manifest lists it. Parsing
+/// checks every limit the profile sets before anything is downloaded.
+final class CatalogProfileManifest {
+  CatalogProfileManifest._(this.revision, this.files, this.images);
+
+  final String revision;
+  final List<CatalogProfileFile> files;
+
+  /// Covers that editions name by a relative address, fetched only when
+  /// shown and never as part of an update.
+  final Map<String, ({int sizeBytes, String sha256})> images;
+
+  factory CatalogProfileManifest.parse(String text) {
+    final Object? json;
+    try {
+      json = jsonDecode(text);
+    } on FormatException {
+      throw const FormatException('Invalid catalog manifest');
+    }
+    if (json case {
+      'conformsTo': catalogProfile,
+      'revision': final String revision,
+      'files': final List entries,
+    } when revision.trim().isNotEmpty && entries.isNotEmpty) {
+      final files = <CatalogProfileFile>[];
+      final seen = <String>{};
+      var total = 0;
+      for (final entry in entries) {
+        if (entry
+            case {
+              'href': final String href,
+              'rel': final String rel,
+              'sizeBytes': final int size,
+              'sha256': final String digest,
+            }
+            when _isFile(href, size, digest) &&
+                seen.add(href) &&
+                (rel == CatalogProfileField.vocabulary ||
+                    rel == CatalogProfileField.publications)) {
+          total += size;
+          files.add((href: href, rel: rel, sizeBytes: size, sha256: digest));
+        } else {
+          throw const FormatException('Invalid catalog manifest file');
+        }
+      }
+      final vocabularies = files
+          .where((file) => file.rel == CatalogProfileField.vocabulary)
+          .length;
+      if (vocabularies > 1 || vocabularies == files.length) {
+        throw const FormatException('Invalid catalog manifest files');
+      }
+      if (total > maxCatalogSnapshotBytes) {
+        throw const FormatException('Catalog exceeds download limits');
+      }
+      final images = <String, ({int sizeBytes, String sha256})>{};
+      switch (json['images']) {
+        case null:
+          break;
+        case final List listed:
+          for (final image in listed) {
+            if (image case {
+              'href': final String href,
+              'sizeBytes': final int size,
+              'sha256': final String digest,
+            } when _isFile(href, size, digest) && !images.containsKey(href)) {
+              images[href] = (sizeBytes: size, sha256: digest);
+            } else {
+              throw const FormatException('Invalid catalog manifest image');
+            }
+          }
+        default:
+          throw const FormatException('Invalid catalog manifest images');
+      }
+      return CatalogProfileManifest._(
+        revision,
+        List.unmodifiable(files),
+        Map.unmodifiable(images),
+      );
+    }
+    throw const FormatException('Invalid or unsupported catalog manifest');
+  }
+
+  /// Whether [other] lists the same files and images, so nothing changed.
+  bool sameAs(CatalogProfileManifest other) =>
+      revision == other.revision &&
+      files.length == other.files.length &&
+      [
+        for (var i = 0; i < files.length; i++) files[i] == other.files[i],
+      ].every((same) => same) &&
+      images.length == other.images.length &&
+      images.entries.every((e) => other.images[e.key] == e.value);
+
+  static bool _isFile(String href, int size, String digest) =>
+      href.split('/').every(_segment.hasMatch) &&
+      size > 0 &&
+      size <= maxCatalogDocumentBytes &&
+      _sha256.hasMatch(digest);
+
+  static final _segment = RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9_.-]*$');
+  static final _sha256 = RegExp(r'^[0-9a-f]{64}$');
+}
+
+/// The profile identifier of a key from the catalog database: its prefix,
+/// then the rest percent-encoded as UTF-8 wherever RFC 3986 does not allow
+/// the character in a path, `%` included. The profile's validator,
+/// `identifier_for`, writes the same identifiers.
+String catalogProfileIdentifier(String key) {
+  final colon = key.indexOf(':');
+  if (colon < 1) throw FormatException('A catalog key needs a prefix: $key');
+  final out = StringBuffer(key.substring(0, colon + 1));
+  for (final byte in utf8.encode(key.substring(colon + 1))) {
+    final char = String.fromCharCode(byte);
+    if (byte < 0x80 && _safe.hasMatch(char)) {
+      out.write(char);
+    } else {
+      out.write('%${byte.toRadixString(16).toUpperCase().padLeft(2, '0')}');
+    }
+  }
+  return out.toString();
+}
+
+final _safe = RegExp(r"[A-Za-z0-9\-._~!$&'()*+,;=:@/]");

@@ -30,7 +30,9 @@ typedef CatalogCategory = ({String id, String label, int books});
 /// the catalog it is read from, which the book page's actions and the
 /// library's folder use (RFD 30); [sourceId] names who published it. In the
 /// merged snapshot each source is a Shōsai catalog of its own, whose
-/// identity is the source's ID.
+/// identity is the source's ID. [rules] are what a profile catalog states
+/// about the edition and the merged snapshot leaves to be inferred: null
+/// there.
 typedef CatalogEdition = ({
   String catalogId,
   String catalogName,
@@ -48,6 +50,17 @@ typedef CatalogEdition = ({
   String format,
   int? sizeBytes,
   String? coverUrl,
+  CatalogEditionRules? rules,
+});
+
+/// What a profile catalog states about an edition (RFD 30): whether its
+/// link hands over the file rather than selling or lending it, the
+/// conversion it needs before it reads, and other addresses that serve the
+/// same bytes, in the order to try them.
+typedef CatalogEditionRules = ({
+  bool direct,
+  String? conversion,
+  List<Uri> otherAddresses,
 });
 
 /// A work's author as the details page names them: the reading-order name
@@ -235,99 +248,109 @@ void importCatalog(String stage, String manifestText, Uri root) {
         stmt.close();
       }
     }
-    db.execute('CREATE INDEX catalog_editions_book ON editions(book_id)');
-    db.execute(
-      'CREATE INDEX catalog_book_authors_author ON book_authors(author_id)',
-    );
-    final counts = {
-      for (final row in db.select(
-        'SELECT source_id, COUNT(*) AS n FROM editions GROUP BY source_id',
-      ))
-        row['source_id'] as String: row['n'] as int,
-    };
-    if (counts.isEmpty ||
-        counts.length != manifest.sourceCounts.length ||
-        !counts.entries.every((e) => manifest.sourceCounts[e.key] == e.value) ||
-        db.select('PRAGMA foreign_key_check').isNotEmpty ||
-        // Only a genre can be primary, and a work has at most one form.
-        db.select(
-          '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
-          WHERE bg.is_primary=1 AND g.kind<>'genre' LIMIT 1''',
-        ).isNotEmpty ||
-        db.select(
-          '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
-          WHERE g.kind='form' GROUP BY bg.book_id HAVING COUNT(*)>1
-          LIMIT 1''',
-        ).isNotEmpty ||
-        db.select(
-          '''SELECT 1 FROM books b WHERE NOT EXISTS
-          (SELECT 1 FROM editions e WHERE e.book_id=b.id) LIMIT 1''',
-        ).isNotEmpty) {
-      throw const FormatException('Incomplete catalog relationships');
-    }
-    db.execute('''CREATE VIRTUAL TABLE catalog_search USING fts5(
-      title, authors, tokenize='trigram case_sensitive 1')''');
-    final insert = db.prepare(
-      'INSERT INTO catalog_search(rowid, title, authors) VALUES (?, ?, ?)',
-    );
-    // Contributors credited only in an edition's label, such as the
-    // translator of one of several translations, are searchable with the
-    // work; they stay off its byline and its Authors.
-    final credited = <String, Set<String>>{};
-    for (final row in db.select(
-      "SELECT book_id, variant_label FROM editions "
-      "WHERE instr(variant_label, ' · ') > 0",
-    )) {
-      final parts = (row['variant_label'] as String).split(' · ');
-      // The last part names the format, such as “EPUB3 with images”.
-      for (final part in parts.take(parts.length - 1)) {
-        final names = _credit.firstMatch(part)?.namedGroup('names');
-        if (names != null) {
-          (credited[row['book_id'] as String] ??= {}).add(names);
-        }
-      }
-    }
-    try {
-      // Editions titled apart from their work, such as an older spelling
-      // (トロツコ for トロッコ) or a translation, find it too.
-      for (final row in db.select('''SELECT b.rowid, b.id, b.title,
-        (SELECT group_concat(title, char(10)) FROM
-          (SELECT DISTINCT e.title FROM editions e
-           WHERE e.book_id=b.id AND e.title<>b.title)) AS editions,
-        (SELECT group_concat(name, char(10)) FROM
-          (SELECT a.name FROM book_authors ba JOIN authors a ON a.id=ba.author_id
-           WHERE ba.book_id=b.id
-           UNION ALL
-           SELECT d.display_name FROM book_authors ba
-           JOIN author_details d ON d.author_id=ba.author_id
-           WHERE ba.book_id=b.id)) AS authors FROM books b''')) {
-        insert.execute([
-          row['rowid'],
-          caseFold(
-            [row['title'] as String, ?row['editions'] as String?].join('\n'),
-          ),
-          caseFold(
-            [?row['authors'] as String?, ...?credited[row['id']]].join('\n'),
-          ),
-        ]);
-      }
-    } finally {
-      insert.close();
-    }
-    db.execute(
-      "INSERT INTO catalog_search(catalog_search) VALUES ('optimize')",
-    );
-    db.execute(
-      "INSERT INTO catalog_search(catalog_search) VALUES ('integrity-check')",
-    );
-    db.execute('CREATE TABLE catalog_metadata(manifest TEXT NOT NULL) STRICT');
-    db.execute('INSERT INTO catalog_metadata VALUES (?)', [manifestText]);
-    db.execute('COMMIT');
-    if (db.select('PRAGMA integrity_check').single.values.single != 'ok') {
-      throw const FormatException('Invalid catalog database');
-    }
+    finishCatalogImport(db, manifestText, manifest.sourceCounts);
   } finally {
     db.close();
+  }
+}
+
+/// Indexes and checks the rows inserted into [db] inside its open
+/// transaction, records [manifestText] and commits. Editions are counted
+/// against [sourceCounts] when the snapshot gives them.
+void finishCatalogImport(
+  Database db,
+  String manifestText,
+  Map<String, int>? sourceCounts,
+) {
+  db.execute('CREATE INDEX catalog_editions_book ON editions(book_id)');
+  db.execute(
+    'CREATE INDEX catalog_book_authors_author ON book_authors(author_id)',
+  );
+  final counts = {
+    for (final row in db.select(
+      'SELECT source_id, COUNT(*) AS n FROM editions GROUP BY source_id',
+    ))
+      row['source_id'] as String: row['n'] as int,
+  };
+  if (counts.isEmpty ||
+      (sourceCounts != null &&
+          (counts.length != sourceCounts.length ||
+              !counts.entries.every((e) => sourceCounts[e.key] == e.value))) ||
+      db.select('PRAGMA foreign_key_check').isNotEmpty ||
+      // Only a genre can be primary, and a work has at most one form.
+      db.select(
+        '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+        WHERE bg.is_primary=1 AND g.kind<>'genre' LIMIT 1''',
+      ).isNotEmpty ||
+      db.select(
+        '''SELECT 1 FROM book_genres bg JOIN genres g ON g.id=bg.genre_id
+        WHERE g.kind='form' GROUP BY bg.book_id HAVING COUNT(*)>1
+        LIMIT 1''',
+      ).isNotEmpty ||
+      db.select(
+        '''SELECT 1 FROM books b WHERE NOT EXISTS
+        (SELECT 1 FROM editions e WHERE e.book_id=b.id) LIMIT 1''',
+      ).isNotEmpty) {
+    throw const FormatException('Incomplete catalog relationships');
+  }
+  db.execute('''CREATE VIRTUAL TABLE catalog_search USING fts5(
+    title, authors, tokenize='trigram case_sensitive 1')''');
+  final insert = db.prepare(
+    'INSERT INTO catalog_search(rowid, title, authors) VALUES (?, ?, ?)',
+  );
+  // Contributors credited only in an edition's label, such as the
+  // translator of one of several translations, are searchable with the
+  // work; they stay off its byline and its Authors.
+  final credited = <String, Set<String>>{};
+  for (final row in db.select(
+    "SELECT book_id, variant_label FROM editions "
+    "WHERE instr(variant_label, ' · ') > 0",
+  )) {
+    final parts = (row['variant_label'] as String).split(' · ');
+    // The last part names the format, such as “EPUB3 with images”.
+    for (final part in parts.take(parts.length - 1)) {
+      final names = _credit.firstMatch(part)?.namedGroup('names');
+      if (names != null) {
+        (credited[row['book_id'] as String] ??= {}).add(names);
+      }
+    }
+  }
+  try {
+    // Editions titled apart from their work, such as an older spelling
+    // (トロツコ for トロッコ) or a translation, find it too.
+    for (final row in db.select('''SELECT b.rowid, b.id, b.title,
+      (SELECT group_concat(title, char(10)) FROM
+        (SELECT DISTINCT e.title FROM editions e
+         WHERE e.book_id=b.id AND e.title<>b.title)) AS editions,
+      (SELECT group_concat(name, char(10)) FROM
+        (SELECT a.name FROM book_authors ba JOIN authors a ON a.id=ba.author_id
+         WHERE ba.book_id=b.id
+         UNION ALL
+         SELECT d.display_name FROM book_authors ba
+         JOIN author_details d ON d.author_id=ba.author_id
+         WHERE ba.book_id=b.id)) AS authors FROM books b''')) {
+      insert.execute([
+        row['rowid'],
+        caseFold(
+          [row['title'] as String, ?row['editions'] as String?].join('\n'),
+        ),
+        caseFold(
+          [?row['authors'] as String?, ...?credited[row['id']]].join('\n'),
+        ),
+      ]);
+    }
+  } finally {
+    insert.close();
+  }
+  db.execute("INSERT INTO catalog_search(catalog_search) VALUES ('optimize')");
+  db.execute(
+    "INSERT INTO catalog_search(catalog_search) VALUES ('integrity-check')",
+  );
+  db.execute('CREATE TABLE catalog_metadata(manifest TEXT NOT NULL) STRICT');
+  db.execute('INSERT INTO catalog_metadata VALUES (?)', [manifestText]);
+  db.execute('COMMIT');
+  if (db.select('PRAGMA integrity_check').single.values.single != 'ok') {
+    throw const FormatException('Invalid catalog database');
   }
 }
 
@@ -822,10 +845,14 @@ List<String?> _works(Database db, List<CatalogIdentity> books) {
     'SELECT book_id FROM editions WHERE source_id=? AND source_edition_id=?',
   );
   final work = db.prepare('SELECT 1 FROM books WHERE id=?');
-  // Gutenberg edition IDs are the ebook number, a colon and the variant.
+  // Gutenberg edition IDs are the ebook number, a colon and the variant;
+  // a Shōsai profile catalog writes them as `gutenberg:` and that key
+  // (RFD 30), which both ranges find through the primary key.
   final gutenberg = db.prepare(
     '''SELECT DISTINCT book_id FROM editions WHERE source_id='gutenberg'
-    AND source_edition_id >= ? AND source_edition_id < ?''',
+    AND ((source_edition_id >= ?1 || ':' AND source_edition_id < ?1 || ';')
+      OR (source_edition_id >= 'gutenberg:' || ?1 || ':'
+        AND source_edition_id < 'gutenberg:' || ?1 || ';'))''',
   );
   try {
     // Standard Ebooks and Aozora editions are found by their source URL,
@@ -860,7 +887,7 @@ List<String?> _works(Database db, List<CatalogIdentity> books) {
               for (final (source, key) in keys[index])
                 ...source == 'gutenberg'
                     ? gutenberg
-                          .select(['$key:', '$key;'])
+                          .select([key])
                           .map((row) => row['book_id'] as String)
                     : byUrl['$source\n$key'] ?? const <String>{},
             }) {
@@ -882,8 +909,20 @@ String? _acquiredWork(
   CatalogAcquisition? acquisition,
 ) {
   if (acquisition == null) return null;
-  final filed = edition.select([acquisition.sourceId, acquisition.editionId]);
-  if (filed.isNotEmpty) return filed.first['book_id'] as String;
+  // A book acquired from the merged snapshot recorded its legacy key, which
+  // a Shōsai profile catalog writes as the source and the encoded key. No
+  // legacy key begins with a URI scheme; a key that does is a profile
+  // identifier already and is only ever matched exactly.
+  for (final key in {
+    acquisition.editionId,
+    if (!_uriScheme.hasMatch(acquisition.editionId))
+      catalogProfileIdentifier(
+        '${acquisition.sourceId}:${acquisition.editionId}',
+      ),
+  }) {
+    final filed = edition.select([acquisition.sourceId, key]);
+    if (filed.isNotEmpty) return filed.first['book_id'] as String;
+  }
   // A Gutenberg variant the catalog dropped is still its ebook number, which
   // the catalog may now file under another work.
   final number = acquisition.sourceId == 'gutenberg'
@@ -891,14 +930,17 @@ String? _acquiredWork(
       : null;
   if (number != null) {
     final works = {
-      for (final row in gutenberg.select(['$number:', '$number;']))
-        row['book_id'] as String,
+      for (final row in gutenberg.select([number])) row['book_id'] as String,
     };
     if (works.length == 1) return works.single;
   }
   return work.select([acquisition.bookId]).isEmpty ? null : acquisition.bookId;
 }
 
+final _uriScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:');
+
+// Only a bare legacy key names an ebook number; a profile identifier such
+// as `gutenberg:102:part-a` is opaque and matched exactly.
 final _gutenbergEdition = RegExp(r'^([1-9][0-9]{0,8}):');
 
 /// The source an identifier names an edition of, and the key it is found
@@ -957,20 +999,34 @@ CatalogBookDetails? catalogBook(String path, String id, {required bool adult}) {
           "SELECT 1 FROM sqlite_master WHERE type='table' AND name='book_series'",
         )
         .isNotEmpty;
+    // A profile catalog names itself; in the merged snapshot each source
+    // is a catalog.
+    final profile =
+        db
+            .select(
+              "SELECT 1 FROM sqlite_master WHERE type='table' "
+              "AND name='profile_catalog'",
+            )
+            .isEmpty
+        ? null
+        : db.select('SELECT id, title FROM profile_catalog').single;
     return (
       book: _book(db, rows.single),
       editions: List<CatalogEdition>.unmodifiable(
         db
             .select(
               '''SELECT e.*, s.name,
-        s.website, s.catalog_credit, s.support_url FROM editions e
-        JOIN sources s ON s.id=e.source_id WHERE e.book_id=? ORDER BY e.display_order''',
+        s.website, s.catalog_credit, s.support_url${profile == null ? '' : ', p.direct, p.conversion, p.alternates'}
+        FROM editions e JOIN sources s ON s.id=e.source_id${profile == null ? '' : '''
+        JOIN profile_editions p ON p.source_id=e.source_id
+          AND p.source_edition_id=e.source_edition_id'''}
+        WHERE e.book_id=? ORDER BY e.display_order''',
               [id],
             )
             .map(
               (row) => (
-                catalogId: row['source_id'] as String,
-                catalogName: row['name'] as String,
+                catalogId: (profile?['id'] ?? row['source_id']) as String,
+                catalogName: (profile?['title'] ?? row['name']) as String,
                 sourceId: row['source_id'] as String,
                 editionId: row['source_edition_id'] as String,
                 sourceName: row['name'] as String,
@@ -985,6 +1041,18 @@ CatalogBookDetails? catalogBook(String path, String id, {required bool adult}) {
                 format: row['acquisition_format'] as String,
                 sizeBytes: row['size_bytes'] as int?,
                 coverUrl: row['cover_url'] as String?,
+                rules: profile == null
+                    ? null
+                    : (
+                        direct: row['direct'] == 1,
+                        conversion: row['conversion'] as String?,
+                        otherAddresses: List<Uri>.unmodifiable([
+                          for (final url
+                              in jsonDecode(row['alternates'] as String)
+                                  as List)
+                            Uri.parse(url as String),
+                        ]),
+                      ),
               ),
             ),
       ),

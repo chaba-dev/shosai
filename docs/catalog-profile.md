@@ -17,6 +17,26 @@ To check a snapshot before publishing it:
 Pass `--other` for every catalog an `alsoIn` pointer names. The script
 prints one line for each problem and exits 1 when there is one.
 
+To export a catalog database to the profile, import it back and compare
+every row, from `packages/shosai_core`:
+
+```sh
+../../.agents/dev dart run tool/catalog_profile_round_trip.dart catalog.sqlite3 work-directory
+```
+
+Keys come back as the profile writes them: an author key that is not a URI
+as its encoded identifier, and an edition as its whole identifier,
+`source:` and the encoded key. The comparison maps both back.
+
+A reader keeps what the catalog database's columns cannot hold in two tables
+of its own: the catalog's ID, its title and a fingerprint of the address its
+manifest came from, and for each edition its conversion, its other addresses
+in order, and whether its link hands over the file rather than selling or
+lending it. The catalog's ID and the fingerprint are hashes that keep neither
+the catalog's address nor the manifest's, so a key in either is not stored
+there. The links a catalog's publications give, such as each edition's
+address and cover, are stored as they resolve.
+
 ## Four documents make a catalog
 
 ```text

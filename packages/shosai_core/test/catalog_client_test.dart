@@ -985,6 +985,40 @@ void main() {
   );
 
   test(
+    'a refresh another process holds keeps its staging, also from a newer client',
+    () async {
+      await client.refresh();
+      now = now.add(const Duration(days: 1));
+      final active = Directory('${client.directory}/.staging-other')
+        ..createSync();
+      final script = File('${root.path}/hold_lock.dart')
+        ..writeAsStringSync('''
+import 'dart:io';
+Future<void> main(List<String> args) async {
+  final lock = await File(args.single).open(mode: FileMode.append);
+  await lock.lock(FileLock.exclusive);
+  stdout.writeln('locked');
+  await stdin.drain<void>();
+}
+''');
+      final process = await Process.start(Platform.resolvedExecutable, [
+        script.path,
+        '${client.directory}/refresh.lock',
+      ]);
+      addTearDown(process.kill);
+      expect(
+        await process.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first,
+        'locked',
+      );
+      await expectLater(client.refresh(), throwsA(isA<FileSystemException>()));
+      expect(active.existsSync(), isTrue);
+    },
+  );
+
+  test(
     'next use cleans interrupted staging without discarding the installed catalog',
     () async {
       await client.refresh();

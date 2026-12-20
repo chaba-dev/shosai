@@ -1128,6 +1128,7 @@ void main() {
       format: e.format,
       sizeBytes: e.sizeBytes,
       coverUrl: e.coverUrl,
+      rules: e.rules,
     );
     await tester.pumpWidget(
       productionShell(

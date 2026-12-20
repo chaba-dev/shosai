@@ -15,11 +15,13 @@ import 'library_folders.dart';
 /// that serve its bytes. The Shōsai catalog profile states both on the
 /// edition (RFD 30); this legacy adapter goes once every source's profile
 /// catalog does.
-({String? conversion, List<Uri> otherAddresses}) _mergedSnapshotRules(
-  CatalogEdition edition,
-) {
+CatalogEditionRules _mergedSnapshotRules(CatalogEdition edition) {
   if (edition.sourceId == 'aozora' && edition.format == 'xhtml') {
-    return (conversion: aozoraXhtmlConversion, otherAddresses: const []);
+    return (
+      direct: true,
+      conversion: aozoraXhtmlConversion,
+      otherAddresses: const [],
+    );
   }
   // Gutenberg's website rewrites these links; its static mirrors do not.
   // Keep the exact EPUB variant using the source's documented mapping:
@@ -45,6 +47,7 @@ import 'library_folders.dart';
     _ => null,
   };
   return (
+    direct: true,
     conversion: null,
     otherAddresses: [
       if (suffix != null)
@@ -82,14 +85,21 @@ final class CatalogDownloads {
     final edition = details?.editions
         .where((e) => e.catalogId == catalogId && e.editionId == editionId)
         .firstOrNull;
-    final rules = edition == null ? null : _mergedSnapshotRules(edition);
+    // A profile catalog states the rules on the edition; the merged
+    // snapshot leaves them to the legacy adapter.
+    final rules = edition == null
+        ? null
+        : edition.rules ?? _mergedSnapshotRules(edition);
     final aozora = rules?.conversion == aozoraXhtmlConversion;
     final format = aozora
         ? BookFormat.epub
         : rules?.conversion == null
         ? BookFormat.fromExtension(edition?.format ?? '')
         : null;
-    if (details == null || edition == null || format == null) {
+    if (details == null ||
+        edition == null ||
+        format == null ||
+        rules?.direct != true) {
       throw const CoreException(
         CoreErrorKind.unsupported,
         'This catalog edition is not available for download.',
@@ -111,6 +121,7 @@ final class CatalogDownloads {
           url,
           staging,
           file,
+          otherAddresses: rules!.otherAddresses,
           identifier: edition.sourceUrl,
           title: details.book.title,
           authors: details.book.authors,
@@ -161,6 +172,7 @@ final class CatalogDownloads {
     Uri url,
     Directory staging,
     File file, {
+    List<Uri> otherAddresses = const [],
     required String identifier,
     required String title,
     required List<String> authors,
@@ -169,14 +181,25 @@ final class CatalogDownloads {
   }) async {
     final origin = Uri.https('www.aozora.gr.jp');
     final page = File('${staging.path}/page.html');
-    final address = await _download(
-      url,
-      page,
-      cancellation,
-      progress,
-      maxBytes: maxAozoraPageBytes,
-      origin: origin,
-    );
+    // The same page at another address is tried in turn only while the
+    // first is temporarily unavailable, under the same origin and limit;
+    // images resolve against the address that served it.
+    Uri? address;
+    for (final candidate in [url, ...otherAddresses]) {
+      if (candidate != url) {
+        cancellation.throwIfCancelled();
+        progress?.call(0, null);
+      }
+      address = await _download(
+        candidate,
+        page,
+        cancellation,
+        progress,
+        maxBytes: maxAozoraPageBytes,
+        origin: origin,
+      );
+      if (address != null) break;
+    }
     if (address == null) throw const LocationException(LocationFailure.offline);
     final xhtml = await page.readAsBytes();
     try {
