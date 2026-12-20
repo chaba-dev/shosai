@@ -2778,6 +2778,35 @@ void main() {
       );
     });
 
+    test('a later file with a series identifier stays out of Treat as one '
+        'series', () async {
+      await comic('Star v1', volume: '1');
+      await comic('Star v2', volume: '2');
+      await shelf.treatAsOneSeries(
+        (await shelf.page(
+          sources: [],
+          groupSeries: true,
+        )).seriesCandidates.singleWhere((c) => c.mergesRuns).id,
+      );
+      final merged = await seriesId('Star');
+      EpubSeriesAssertion star(String? identifier) => (
+        source: EpubSeriesSource.epub3,
+        name: 'Star',
+        position: '3',
+        identifier: identifier,
+      );
+      // The same name and creator: one without an identifier joins, which
+      // shows the other stays out only because of its identifier.
+      final plain = await book(title: 'Star 3', epubSeries: [star(null)]);
+      final named = await book(
+        title: 'Star 3 b',
+        epubSeries: [star('urn:series:star')],
+      );
+      expect((await shelf.seriesOf(await editionOf(plain)))?.id, merged);
+      expect((await shelf.seriesOf(await editionOf(named)))?.id, isNot(merged));
+      expect(await cards(), {'Star': 3});
+    });
+
     test('Treat as one series also groups a creator-less name', () async {
       await comic('Star v1', volume: '1', author: '');
       await comic('Star v2', volume: '2', author: '');
