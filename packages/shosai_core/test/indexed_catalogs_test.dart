@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:shosai_core/catalog.dart';
 import 'package:shosai_core/shosai_core.dart'
     show CancellationToken, CoreException;
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 import 'package:test/test.dart';
 
 const _snapshots = 'test/fixtures/catalog_profile/snapshots';
@@ -296,6 +297,15 @@ void main() {
     expect(
       File('${device.path}/${catalogProfileId(catalog)}.lease').existsSync(),
       isFalse,
+    );
+  });
+
+  test('a lease that cannot be read is reported, not taken as busy', () async {
+    final id = catalogProfileId(address('gutenberg'));
+    File('${device.path}/$id.lease').writeAsStringSync('x' * 4096);
+    await expectLater(
+      catalogs.remove(address('gutenberg')),
+      throwsA(isA<SqliteException>()),
     );
   });
 }

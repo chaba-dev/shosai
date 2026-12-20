@@ -159,7 +159,10 @@ final class CatalogClient {
       try {
         try {
           lease.execute('BEGIN IMMEDIATE');
-        } on SqliteException {
+        } on SqliteException catch (error) {
+          // SQLITE_BUSY or SQLITE_LOCKED: another owner holds the lease.
+          // Anything else is a storage fault the caller should see.
+          if (error.resultCode != 5 && error.resultCode != 6) rethrow;
           throw StateError('The catalog is already updating');
         }
         return await work();
