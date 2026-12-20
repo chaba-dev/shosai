@@ -17,6 +17,7 @@ export 'catalog_database.dart'
         CatalogBook,
         CatalogCategory,
         CatalogEdition,
+        CatalogEditionRules,
         CatalogBookDetails,
         CatalogBookAuthor,
         CatalogGenre,
@@ -43,6 +44,7 @@ final class CatalogClient {
     Uri? snapshot,
     DateTime Function()? clock,
     this.onInstalled,
+    this.profile,
   }) : snapshot =
            snapshot ?? Uri.parse('https://resources.shosai.dev/current/'),
        _clock = clock ?? DateTime.now;
@@ -54,6 +56,11 @@ final class CatalogClient {
   final String directory;
   final String userAgent;
   final Uri snapshot;
+
+  /// The address of an indexed catalog in the Shōsai catalog profile (RFD
+  /// 30). When given, [refresh] installs that catalog in place of the
+  /// merged [snapshot].
+  final Uri? profile;
   final DateTime Function() _clock;
   Future<CatalogRefresh>? _refreshing;
   CancellationToken? _refreshCancellation;
@@ -144,9 +151,12 @@ final class CatalogClient {
     final root = snapshot.toString();
     final agent = userAgent;
     final staging = stage.path;
+    final profile = this.profile;
     try {
       final changed = await runCancellable(
-        () => _download(root, agent, database, staging),
+        () => profile == null
+            ? _download(root, agent, database, staging)
+            : _downloadProfile(profile, agent, database, staging),
         cancellation: cancellation,
       );
       cancellation.throwIfCancelled();
@@ -394,7 +404,85 @@ Future<bool> _download(
   }
 }
 
-Future<void> _fetch(HttpClient client, Uri uri, File file, int limit) async {
+/// Fetches the profile catalog at [address] into [stage] and builds its
+/// database there, or returns false when the installed one is current. The
+/// descriptor and the manifest are each bounded like a file, and the
+/// manifest's sizes are checked against both limits before any file is
+/// fetched. Each address resolves against the one its document came from
+/// after redirects.
+Future<bool> _downloadProfile(
+  Uri address,
+  String agent,
+  String database,
+  String stage,
+) async {
+  final client = HttpClient()
+    ..userAgent = agent
+    ..connectionTimeout = const Duration(seconds: 30)
+    ..idleTimeout = const Duration(seconds: 30);
+  try {
+    final descriptorFile = File('$stage/descriptor.json');
+    final descriptorUrl = await _fetch(
+      client,
+      address,
+      descriptorFile,
+      maxCatalogDocumentBytes,
+    );
+    final descriptor = readCatalogDocument(
+      await descriptorFile.readAsBytes(),
+      descriptorUrl,
+    );
+    if (descriptor is! CatalogDescriptor ||
+        !const {'https', 'http'}.contains(descriptor.manifest.scheme)) {
+      throw const FormatException('Not a Shōsai catalog profile descriptor');
+    }
+    final manifestFile = File('$stage/files/manifest.json');
+    await manifestFile.parent.create(recursive: true);
+    final manifestUrl = await _fetch(
+      client,
+      descriptor.manifest,
+      manifestFile,
+      maxCatalogDocumentBytes,
+    );
+    final text = await manifestFile.readAsString();
+    final manifest = CatalogProfileManifest.parse(text);
+    if (catalogProfileMatches(
+      database,
+      manifest,
+      manifest: manifestUrl,
+      address: address,
+      title: descriptor.title,
+    )) {
+      return false;
+    }
+    final fileUrls = <String, Uri>{};
+    for (final entry in manifest.files) {
+      final file = File('$stage/files/${entry.href}');
+      await file.parent.create(recursive: true);
+      fileUrls[entry.href] = await _fetch(
+        client,
+        manifestUrl.resolve(entry.href),
+        file,
+        entry.sizeBytes,
+      );
+    }
+    importCatalogProfile(
+      stage,
+      text,
+      manifestUrl,
+      title: descriptor.title,
+      address: address,
+      fileUrls: fileUrls,
+    );
+    return true;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// Fetches [uri] into [file], at most [limit] bytes, and returns the address
+/// the bytes came from after any redirect.
+Future<Uri> _fetch(HttpClient client, Uri uri, File file, int limit) async {
   final request = await client.getUrl(uri).timeout(const Duration(seconds: 30));
   try {
     final response = await request.close().timeout(const Duration(seconds: 30));
@@ -414,6 +502,10 @@ Future<void> _fetch(HttpClient client, Uri uri, File file, int limit) async {
     } finally {
       await handle.close();
     }
+    return response.redirects.fold<Uri>(
+      uri,
+      (from, redirect) => from.resolveUri(redirect.location),
+    );
   } finally {
     request.abort();
   }

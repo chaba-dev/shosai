@@ -68,6 +68,8 @@ void main() {
   // paths it redirects, to their `Location`.
   final bodies = <String, List<int>>{};
   final redirects = <String, String>{};
+  // Paths that answer 503, as a source does while it is down.
+  final unavailable = <String>{};
 
   setUp(() async {
     root = Directory.systemTemp.createTempSync('catalog-add-');
@@ -86,6 +88,7 @@ void main() {
     requests.clear();
     bodies.clear();
     redirects.clear();
+    unavailable.clear();
     responseCode = 200;
     primaryCode = null;
     primaryFailure = null;
@@ -114,6 +117,11 @@ void main() {
         } finally {
           socket.destroy();
         }
+        return;
+      }
+      if (unavailable.contains(request.uri.path)) {
+        request.response.statusCode = 503;
+        await request.response.close();
         return;
       }
       if (redirects[request.uri.path] case final location?) {
@@ -281,6 +289,38 @@ void main() {
         isEmpty,
       );
     }
+
+    test('a profile edition\'s other address serves the page', () async {
+      const other = '/www.aozora.gr.jp/cards/000879/files/43016_mirror.html';
+      final db = sqlite3.open('${root.path}/catalog/catalog.sqlite3');
+      try {
+        db.execute(catalogProfileSchema);
+        db.execute(
+          "INSERT INTO profile_catalog VALUES ('aozora', '青空文庫', "
+          "'${'0' * 64}')",
+        );
+        // Every edition of a profile catalog carries its rules.
+        db.execute(
+          "INSERT INTO profile_editions SELECT source_id, source_edition_id, "
+          "1, NULL, '[]' FROM editions",
+        );
+        db.execute(
+          'UPDATE profile_editions SET conversion = ?, alternates = ? '
+          "WHERE source_edition_id = '043016'",
+          [aozoraXhtmlConversion, '["https:/$other"]'],
+        );
+      } finally {
+        db.close();
+      }
+      unavailable.add(page);
+      bodies[other] = torokko;
+      final saved = await addAozora();
+      expect(saved.book.format, BookFormat.epub);
+      expect(paths(), [
+        '/cards/000879/files/43016_16836.html',
+        '/cards/000879/files/43016_mirror.html',
+      ]);
+    });
 
     test('a page is added as one vertical EPUB', () async {
       bodies[page] = torokko;
@@ -590,6 +630,66 @@ void main() {
       ));
     },
   );
+
+  group('a profile catalog', () {
+    // Names its catalog, mirror and acquisition on the edition, from a
+    // source with no rule of its own, so the merged adapter cannot apply.
+    void profile({required String rel}) {
+      final db = sqlite3.open('${root.path}/catalog/catalog.sqlite3');
+      try {
+        db.execute(catalogProfileSchema);
+        db.execute(
+          "INSERT INTO sources VALUES ('press', 'The Press', "
+          "'https://press.example', NULL, NULL)",
+        );
+        db.execute(
+          "UPDATE editions SET source_id = 'press' "
+          "WHERE source_edition_id = '0:0'",
+        );
+        db.execute(
+          "INSERT INTO profile_catalog VALUES ('catalog-list', 'Reading List', "
+          "'${'0' * 64}')",
+        );
+        db.execute('INSERT INTO profile_editions VALUES (?, ?, ?, ?, ?)', [
+          'press',
+          '0:0',
+          rel == 'buy' ? 0 : 1,
+          null,
+          '["https://gutenberg.pglaf.org/cache/epub/1342/pg1342.epub"]',
+        ]);
+      } finally {
+        db.close();
+      }
+      acquisitionUrl('https://www.gutenberg.org/ebooks/1342.epub.noimages');
+    }
+
+    test('tries the edition\'s own other address and saves under the catalog', () async {
+      profile(rel: 'open-access');
+      primaryCode = 503;
+      mirrorPath = '/cache/epub/1342/pg1342.epub';
+      final target = await connect();
+      await add(catalogId: 'catalog-list', location: 'folder');
+      expect(requests.map((url) => url.toString()), [
+        'https://www.gutenberg.org/ebooks/1342.epub.noimages',
+        'https://gutenberg.pglaf.org/cache/epub/1342/pg1342.epub',
+      ]);
+      expect(
+        File(
+          '${target.path}/Reading List/Pride and Prejudice - Jane Austen.epub',
+        ).readAsBytesSync(),
+        bytes,
+      );
+    });
+
+    test('an edition for sale is not downloaded', () async {
+      profile(rel: 'buy');
+      await expectLater(
+        add(catalogId: 'catalog-list'),
+        throwsA(isA<CoreException>()),
+      );
+      expect(requests, isEmpty);
+    });
+  });
 
   test('a source the application has never heard of saves under its catalog name made portable, with no other source\'s mirror', () async {
     final db = sqlite3.open('${root.path}/catalog/catalog.sqlite3');
