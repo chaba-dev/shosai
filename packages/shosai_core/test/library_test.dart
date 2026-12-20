@@ -71,9 +71,11 @@ void main() {
         primary: 'mystery',
       );
       Future<void> refresh(List<CatalogGenres?>? Function(int count) found) =>
-          library.refreshCatalogGenres((books) async {
+          library.refreshCatalogWorks((books) async {
             asked.add(books);
-            return found(books.length);
+            return found(books.length)
+                ?.map((g) => g == null ? null : (genres: g, series: null))
+                .toList();
           });
       Future<List<Object>?> stored(Book book) async {
         final catalog = (await library.bookGenres(book.contentHash)).catalog;
@@ -137,16 +139,19 @@ void main() {
 
       // A value a newer catalog added is choosable for that book and the
       // kind the catalog gives it, though the bundled taxonomy lacks it.
-      await library.refreshCatalogGenres(
+      await library.refreshCatalogWorks(
         (books) async => [
           for (final book in books)
             book.acquisition == null
                 ? null
                 : (
-                    bookId: 'gutenberg:1',
-                    ids: ['cozy', 'children'],
-                    kinds: ['genre', 'audience'],
-                    primary: null,
+                    genres: (
+                      bookId: 'gutenberg:1',
+                      ids: ['cozy', 'children'],
+                      kinds: ['genre', 'audience'],
+                      primary: null,
+                    ),
+                    series: null,
                   ),
         ],
       );
@@ -245,14 +250,17 @@ void main() {
     final path = '${t.directory.path}/long.epub';
     File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
     final book = await t.importBook(path);
-    await t.library.refreshCatalogGenres(
+    await t.library.refreshCatalogWorks(
       (books) async => [
         for (final _ in books)
           (
-            bookId: 'gutenberg:1',
-            ids: ['adult'],
-            kinds: ['audience'],
-            primary: null,
+            genres: (
+              bookId: 'gutenberg:1',
+              ids: ['adult'],
+              kinds: ['audience'],
+              primary: null,
+            ),
+            series: null,
           ),
       ],
     );
@@ -265,6 +273,91 @@ void main() {
       'adult',
     ]);
     expect(await shown(), 0);
+  });
+
+  test('a file read again keeps the catalog\'s series when its own facts are '
+      'fitted for storage (RFD 24)', () async {
+    final t = await TempLibrary.create();
+    // A long title, eight long series and many subjects of its own: together
+    // too large to keep whole.
+    final archive = Archive();
+    for (final file
+        in ZipDecoder()
+            .decodeBytes(
+              File(t.copyFixture('sample.epub', 's.epub')).readAsBytesSync(),
+            )
+            .files) {
+      archive.addFile(
+        file.name.endsWith('.opf')
+            ? ArchiveFile.string(
+                file.name,
+                utf8
+                    .decode(file.content)
+                    .replaceFirst('Sample Book', '題' * 1300)
+                    .replaceFirst(
+                      '<meta name="cover"',
+                      '${[for (var i = 0; i < 8; i++) '<meta property="belongs-to-collection" id="c$i">'
+                            '$i${'巻' * 250}</meta>'
+                            '<meta refines="#c$i" property="collection-type">'
+                            'series</meta>', for (var i = 0; i < 32; i++) '<dc:subject>$i${'題' * 60}</dc:subject>'].join()}<meta name="cover"',
+                    ),
+              )
+            : file,
+      );
+    }
+    final path = '${t.directory.path}/long.epub';
+    File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+    final book = await t.importBook(path);
+    await t.library.refreshCatalogWorks(
+      (books) async => [
+        for (final _ in books)
+          (
+            genres: null,
+            series: (
+              bookId: 'gutenberg:1',
+              series: [(name: 'Barset', position: 1)],
+            ),
+          ),
+      ],
+    );
+    Future<PublicationMetadata> stored() async => PublicationMetadata.decode(
+      (await t.select('SELECT publication_metadata FROM books WHERE id = ?', [
+            book.id,
+          ])).single['publication_metadata']
+          as String?,
+    );
+    final before = await stored();
+    // Seven of its own series fit beside the rest; the catalog's has room.
+    expect(before.epubSeries, hasLength(7));
+    expect(before.catalogSeries?.series, [(name: 'Barset', position: 1)]);
+    await t.library.refreshMetadata(book.id, book.path);
+    final after = await stored();
+    expect(after.epubSeries, before.epubSeries);
+    expect(after.catalogSeries?.series, [(name: 'Barset', position: 1)]);
+  });
+
+  test('a catalog work with more series than fit keeps them in order up to '
+      'the first that does not (RFD 24)', () {
+    final series = [
+      for (var i = 0; i < 2000; i++) (name: 'Series $i', position: i + 1),
+    ];
+    final kept = const PublicationMetadata()
+        .withCatalogSeries((bookId: 'w', series: series))!
+        .catalogSeries!
+        .series;
+    expect(kept, series.sublist(0, kept.length));
+    int bytes(List<CatalogSeriesEntry> s) => utf8
+        .encode(
+          jsonEncode({
+            'book_id': 'w',
+            'series': [
+              for (final e in s) {'name': e.name, 'position': e.position},
+            ],
+          }),
+        )
+        .length;
+    expect(bytes(kept), lessThanOrEqualTo(4096));
+    expect(bytes(series.sublist(0, kept.length + 1)), greaterThan(4096));
   });
 
   test('imports EPUB without OPF metadata and leaves it pending', () async {

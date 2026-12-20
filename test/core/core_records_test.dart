@@ -1257,6 +1257,24 @@ void main() {
     });
   }
 
+  test('adding a folder copy of a book already in the library asks for a '
+      'catalog match (RFD 24)', () async {
+    final source = Directory('${directory.path}/source')..createSync();
+    final file = File(_epubFixture).copySync('${source.path}/chosen.epub');
+    await core.library.importFile(file.path, managed: true);
+    await core.folders.add(
+      LibraryConnection('again', 'My books', 'folder', {
+        'kind': 'path',
+        'grant': source.path,
+      }),
+    );
+    var matches = 0;
+    core.library.onCatalogMatchNeeded = () => matches++;
+    final page = await core.folders.browse('again');
+    await core.folders.importEntry('again', page.entries.single);
+    expect(matches, greaterThan(0));
+  });
+
   test('folder books open on demand after restart and reconnect without losing notes', () async {
     final source = Directory('${directory.path}/source')..createSync();
     final chosen = File(_epubFixture).copySync('${source.path}/chosen.epub');

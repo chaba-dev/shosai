@@ -312,15 +312,16 @@ final class LibraryLocations {
               [id, entry.key, entry.size, entry.revision],
             )
             .firstOrNull;
-        final catalog = kept == null
-            ? null
-            : PublicationMetadata.decode(
-                kept.columnAt(0) as String?,
-              ).catalogGenres;
         // Onto the file's facts as fitted for storage, not as read.
-        if (catalog != null) {
-          final fitted = PublicationMetadata.decode(publication);
-          publication = (fitted.withCatalogGenres(catalog) ?? fitted).encode();
+        if (kept != null) {
+          final catalog = PublicationMetadata.decode(
+            kept.columnAt(0) as String?,
+          );
+          if (catalog.catalogGenres != null || catalog.catalogSeries != null) {
+            publication = PublicationMetadata.decode(
+              publication,
+            ).withCatalogOf(catalog).encode();
+          }
         }
       }
       if (incompleteComic && comicPreview == 2) {
@@ -506,18 +507,27 @@ final class LibraryLocations {
           .firstOrNull;
       final catalog = preview == null
           ? null
-          : PublicationMetadata.decode(
-              preview.columnAt(0) as String?,
-            ).catalogGenres;
-      if (catalog != null) {
+          : PublicationMetadata.decode(preview.columnAt(0) as String?);
+      if (catalog != null &&
+          (catalog.catalogGenres != null || catalog.catalogSeries != null)) {
         for (final row in db.select(
           'SELECT id, publication_metadata FROM books WHERE content_hash = ?',
           [hash],
         )) {
           final encoded = row.columnAt(1) as String?;
           final publication = PublicationMetadata.decode(encoded);
-          if (publication.catalogGenres != null) continue;
-          if (publication.withCatalogGenres(catalog) case final updated?) {
+          // Only what the book does not know yet comes from the preview.
+          final updated = publication.withCatalogOf(
+            PublicationMetadata(
+              catalogGenres: publication.catalogGenres == null
+                  ? catalog.catalogGenres
+                  : null,
+              catalogSeries: publication.catalogSeries == null
+                  ? catalog.catalogSeries
+                  : null,
+            ),
+          );
+          if (!identical(updated, publication)) {
             db.execute(
               'UPDATE books SET publication_metadata = ? WHERE id = ?',
               [updated.encode(), row.columnAt(0)],

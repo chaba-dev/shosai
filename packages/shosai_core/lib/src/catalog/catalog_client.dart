@@ -10,7 +10,7 @@ import 'package:sqlite3/sqlite3.dart' show SqliteException, sqlite3;
 import '../../catalog.dart';
 import '../cancellation.dart';
 import '../worker.dart';
-import '../library/editions.dart' show CatalogGenres;
+import '../library/editions.dart' show CatalogWork;
 import 'catalog_database.dart';
 
 export 'catalog_database.dart'
@@ -376,16 +376,16 @@ final class CatalogClient {
     );
   }
 
-  /// The catalog work each of [books] is, with its genres, audiences and
-  /// form, or null when no catalog is installed: see [catalogWorkGenres].
-  Future<List<CatalogGenres?>?> workGenres(
+  /// The catalog work each of [books] is, with its genres and series, or
+  /// null when no catalog is installed: see [catalogWorkFacts].
+  Future<List<CatalogWork?>?> workFacts(
     List<CatalogIdentity> books, {
     CancellationToken? cancellation,
   }) {
     _checkOpen();
     final database = _database;
     return runCancellable(
-      () => catalogWorkGenres(database, books),
+      () => catalogWorkFacts(database, books),
       cancellation: cancellation,
     );
   }

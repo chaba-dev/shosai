@@ -680,7 +680,8 @@ final class LibraryFolders {
       matches,
       acquisition: acquisition,
     );
-    if (!item.existing) _library.onCatalogMatchNeeded?.call();
+    // An existing book's new copy may change what the catalog matches.
+    _library.onCatalogMatchNeeded?.call();
     final book = item.book;
     await _cache.withFile(book, () => File(path).openRead(), (_) async {});
     return (book: (await _library.get(book.id))!, existing: item.existing);
@@ -1745,6 +1746,9 @@ final class LibraryFolders {
           book.contentHash,
           inheritPreview: entry.revision != null,
         );
+        // The admitted book may hold catalog facts its preview matched
+        // against an older catalog: match it again (RFD 24, RFD 25).
+        _library.onCatalogMatchNeeded?.call();
         return (await _library.get(book.id))!;
       },
       name: entry.name,

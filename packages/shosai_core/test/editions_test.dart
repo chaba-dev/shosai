@@ -338,17 +338,23 @@ void main() {
     // The catalog work its package names is for adults: no download needed.
     final asked = <CatalogIdentity>[];
     expect(
-      await t.library.refreshCatalogGenres((books) async {
+      await t.library.refreshCatalogWorks((books) async {
         asked.addAll(books);
         return [
           for (final book in books)
             book.identifiers.isEmpty
                 ? null
                 : (
-                    bookId: 'gutenberg:1',
-                    ids: ['adult'],
-                    kinds: ['audience'],
-                    primary: null,
+                    genres: (
+                      bookId: 'gutenberg:1',
+                      ids: ['adult'],
+                      kinds: ['audience'],
+                      primary: null,
+                    ),
+                    series: (
+                      bookId: 'gutenberg:1',
+                      series: [(name: 'Barset', position: 2)],
+                    ),
                   ),
         ];
       }),
@@ -357,6 +363,16 @@ void main() {
     expect(asked.single.identifiers, ['http://www.gutenberg.org/1']);
     expect((await t.library.bookGenres(digest)).catalog?.ids, ['adult']);
     expect(await shown(), 0);
+    // The work's series (RFD 24) are copied with them.
+    Future<List<CatalogSeriesEntry>?> catalogSeries(String table) async =>
+        PublicationMetadata.decode(
+          (await t.select(
+                'SELECT publication_metadata FROM $table',
+              )).single['publication_metadata']
+              as String?,
+        ).catalogSeries?.series;
+    const barset = [(name: 'Barset', position: 2)];
+    expect(await catalogSeries('library_source_previews'), barset);
     // Reading the same revision again keeps the assertion about its bytes.
     await locations.savePreview(
       'drive',
@@ -392,6 +408,7 @@ void main() {
     );
     expect((await t.library.bookGenres(digest)).catalog?.ids, ['adult']);
     expect(await shown(), 0);
+    expect(await catalogSeries('library_source_previews'), barset);
     // The reader says it has no audience; the file is known by its digest.
     await t.library.setGenreCorrection(digest, 'audience', []);
     expect(await shown(), 1);
@@ -409,6 +426,7 @@ void main() {
     );
     expect((await t.library.bookGenres(digest)).catalog?.ids, ['adult']);
     expect(await shown(), 0);
+    expect(await catalogSeries('books'), barset);
   });
 
   test('stored previews are remapped whole, or left pending', () async {
@@ -2129,6 +2147,141 @@ void main() {
     expect(await line(third), ('Moon', '3', SeriesUnit.volume));
   });
 
+  test('a matched book has the series its catalog work names, which fill '
+      'only the positions its file leaves and yield to corrections '
+      '(RFD 24)', () async {
+    final house = await book(title: 'House', identifiers: ['work:1']);
+    final towers = await book(
+      title: 'Towers',
+      identifiers: ['work:2'],
+      epubSeries: [
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Barset',
+          position: '5',
+          identifier: null,
+        ),
+      ],
+    );
+    await book(title: 'Unmatched');
+    Future<bool> catalogSays(Map<String, List<CatalogSeriesEntry>> works) =>
+        t.library.refreshCatalogWorks(
+          (books) async => [
+            for (final book in books)
+              switch (works[book.identifiers.firstOrNull]) {
+                null => null,
+                final series => (
+                  genres: null,
+                  series: (bookId: book.identifiers.first, series: series),
+                ),
+              },
+          ],
+        );
+    Future<Map<String, String>> barset() async {
+      await shelf.page(sources: []);
+      final id = (await shelf.seriesChoices())
+          .where((s) => s.name == 'Barset')
+          .singleOrNull
+          ?.id;
+      if (id == null) return {};
+      final page = await shelf.page(sources: [], seriesId: id);
+      return {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+      };
+    }
+
+    expect(await barset(), {'Towers': '5'});
+    expect(
+      await catalogSays({
+        'work:1': [(name: 'Barset', position: 3)],
+        'work:2': [(name: 'Barset', position: 7)],
+      }),
+      isTrue,
+    );
+    // The file's own 5 stands; the catalog's 7 is not shown as a conflict.
+    expect(await barset(), {'House': '3', 'Towers': '5'});
+    final [matched] = await shelf.seriesAssertions([
+      contentEditionKey(house.contentHash),
+    ]);
+    expect(
+      [matched.source, matched.name, matched.position],
+      [SeriesSource.catalog, 'Barset', '3'],
+    );
+    // The series follow the catalog, as its genres do: the same catalog
+    // changes nothing, a work it refiles moves, and one it drops leaves.
+    final both = {
+      'work:1': [(name: 'Barset', position: 3)],
+      'work:2': [(name: 'Barset', position: 7)],
+    };
+    expect(await catalogSays(both), isFalse);
+    expect(
+      await catalogSays({
+        'work:1': [(name: 'Chronicles', position: 1)],
+      }),
+      isTrue,
+    );
+    expect(await barset(), {'Towers': '5'});
+    expect(await catalogSays(both), isTrue);
+    expect(await barset(), {'House': '3', 'Towers': '5'});
+    final [assertion] = await shelf.seriesAssertions([
+      contentEditionKey(house.contentHash),
+    ]);
+    // The reader's rejection stands over the catalog's assertion.
+    await shelf.rejectAssertion(assertion);
+    expect(await barset(), {'Towers': '5'});
+    // Once the file's own position no longer counts, the catalog's fills in.
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions([
+        contentEditionKey(towers.contentHash),
+      ])).singleWhere((a) => a.source == SeriesSource.epub3),
+    );
+    expect(await barset(), {'Towers': '7'});
+  });
+
+  test('a catalog series the reader merges with an identified one gives no '
+      'second position (RFD 24)', () async {
+    final castle = await book(
+      title: 'Castle',
+      epubSeries: [
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Barset',
+          position: '5',
+          identifier: 'urn:barset',
+        ),
+      ],
+    );
+    await t.execute(
+      '''UPDATE books SET publication_metadata = json_set(publication_metadata,
+        '\$.catalog_series', json('{"book_id":"w","series":[{"name":"Barset",
+        "position":7}]}')) WHERE id = ?''',
+      [castle.id],
+    );
+    await shelf.page(sources: []);
+    Future<Map<String, String>> positions(String id) async {
+      final page = await shelf.page(sources: [], seriesId: id);
+      return {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+      };
+    }
+
+    // Identified and name-only series stay apart until the reader joins
+    // them; in its own series the catalog fills the gap.
+    final assertions = await shelf.seriesAssertions([
+      contentEditionKey(castle.contentHash),
+    ]);
+    String seriesFrom(SeriesSource source) =>
+        assertions.singleWhere((a) => a.source == source).seriesId;
+    final identified = seriesFrom(SeriesSource.epub3);
+    final named = seriesFrom(SeriesSource.catalog);
+    expect(identified, isNot(named));
+    expect(await positions(named), {'Castle': '7'});
+    await shelf.aliasSeries(named, identified);
+    expect(await positions(identified), {'Castle': '5'});
+  });
+
   group('a series the reader splits', () {
     EpubSeriesAssertion series(
       String name,
@@ -3580,6 +3733,193 @@ void main() {
         throwsCoreError(CoreErrorKind.conflict),
       );
       expect((await shelf.seriesOf(await editionOf(first)))!.name, 'Comet');
+    });
+
+    group('with catalog series assertions (RFD 24)', () {
+      // What a catalog match copies into the book: one series by name.
+      Future<void> catalogSays(Book b, String series, {num? position}) =>
+          t.execute(
+            '''UPDATE books SET publication_metadata = json_set(
+            publication_metadata, '\$.catalog_series', json(?)) WHERE id = ?''',
+            [
+              jsonEncode({
+                'book_id': 'work-${b.id}',
+                'series': [
+                  {'name': series, 'position': ?position},
+                ],
+              }),
+              b.id,
+            ],
+          );
+      String key(Book b) => contentEditionKey(b.contentHash);
+      Future<String> seriesOf(Book b) async =>
+          (await shelf.seriesOf(await editionOf(b)))!.id;
+      Future<Set<String>> titles(String series) async => {
+        for (final e in (await shelf.page(
+          sources: [],
+          seriesId: series,
+        )).editions)
+          e.displayFile.title,
+      };
+
+      Future<Map<String, (SeriesUnit?, String?)>> shelved(String series) async {
+        final page = await shelf.page(sources: [], seriesId: series);
+        return {
+          for (final e in page.editions)
+            e.displayFile.title: (
+              page.chapterUnits[e.id],
+              page.chapterPositions[e.id],
+            ),
+        };
+      }
+
+      test('a comic placed by hand keeps its own Number over the catalog '
+          'position', () async {
+        final moon = await comic('Moon 1', series: 'Moon', number: '1');
+        final loose = await book(
+          title: 'Loose',
+          author: 'Ada Lee',
+          embedded: true,
+          format: 'cbz',
+          edition: null,
+          comicNumber: '5',
+        );
+        await sayManga([moon, loose]);
+        final moonId = await seriesOf(moon);
+        await shelf.addToSeries(moonId, [key(loose)]);
+        await catalogSays(loose, 'Moon', position: 7);
+        expect((await shelved(moonId))['Loose'], (SeriesUnit.chapter, '5'));
+      });
+
+      test('a catalog series counts a Manga yes file in Books beside its '
+          'ComicInfo chapters', () async {
+        final river = await comic('River 2', series: 'River', number: '2');
+        final other = await comic('Other 1', series: 'Other', number: '1');
+        await sayManga([other]);
+        await catalogSays(other, 'River', position: 7);
+        expect(await shelved(await seriesOf(river)), {
+          'River 2': (SeriesUnit.chapter, '2'),
+          'Other 1': (SeriesUnit.book, '7'),
+        });
+      });
+
+      test('a book removed from its run stays in the series its catalog '
+          'names, also once it says Manga yes', () async {
+        final removed = await comic('Star v3', volume: '3');
+        final other = await comic('Star v3 b', volume: '3');
+        final chapter = await comic('Star 1', number: '1');
+        final moon = await comic('Moon 1', series: 'Moon', number: '1');
+        await catalogSays(removed, 'Moon');
+        final run3 = await seriesOf(other);
+        final runless = await seriesOf(chapter);
+        final moonId = await seriesOf(moon);
+        expect(await titles(run3), {'Star v3', 'Star v3 b'});
+        expect(await titles(moonId), {'Star v3', 'Moon 1'});
+        await shelf.removeFromSeries(run3, [key(removed)]);
+        expect(await titles(run3), {'Star v3 b'});
+        expect(await titles(moonId), {'Star v3', 'Moon 1'});
+        // Its ComicInfo now names the runless series, which the removal
+        // does not cover; the assertion it suppressed stays suppressed.
+        await sayManga([removed]);
+        expect(await titles(runless), {'Star 1'});
+        expect(await titles(moonId), {'Star v3', 'Moon 1'});
+      });
+
+      test('a later file naming a split run stays unresolved while its '
+          'catalog series places it', () async {
+        final [a, b] = [
+          await comic('Star v3', volume: '3'),
+          await comic('Star v3 b', volume: '3'),
+        ];
+        final moon = await comic('Moon 1', series: 'Moon', number: '1');
+        final run3 = await seriesOf(a);
+        final moonId = await seriesOf(moon);
+        final [left, right] = await shelf.splitSeries(run3, [
+          (name: 'Left', files: [key(a)]),
+          (name: 'Right', files: [key(b)]),
+        ]);
+        final later = await comic('Star v3 c', volume: '3');
+        await catalogSays(later, 'Moon');
+        expect(await titles(moonId), {'Star v3 c', 'Moon 1'});
+        expect(await titles(left), {'Star v3'});
+        expect(await titles(right), {'Star v3 b'});
+        final assertions = await shelf.seriesAssertions([key(later)]);
+        expect(assertions.map((a) => a.source).toSet(), {
+          SeriesSource.comicinfo,
+          SeriesSource.catalog,
+        });
+        // Only the catalog series has a membership line: the split
+        // original's identity places it nowhere.
+        Future<List<String>> lines() async {
+          final edition = (await shelf.find(
+            bookId: later.id,
+            sourceLocations: const [],
+          ))!;
+          return [
+            for (final line in (await shelf.seriesEdit(
+              edition.id,
+              shownFiles: [for (final f in edition.files) f.key],
+              files: [key(later)],
+            )).lines)
+              line.series.id,
+          ];
+        }
+
+        expect(await lines(), [moonId]);
+        await t.execute('UPDATE edition_page_state SET dirty = 1');
+        expect(await titles(moonId), {'Star v3 c', 'Moon 1'});
+        expect(await titles(left), {'Star v3'});
+        expect(await lines(), [moonId]);
+      });
+
+      test('a book removed from the series its catalog names follows its '
+          'ComicInfo from one series to another', () async {
+        final book = await comic('Star v3', volume: '3');
+        final other = await comic('Star v3 b', volume: '3');
+        final chapter = await comic('Star 1', number: '1');
+        final moon = await comic('Moon 1', series: 'Moon', number: '1');
+        await catalogSays(book, 'Moon');
+        final run3 = await seriesOf(other);
+        final runless = await seriesOf(chapter);
+        final moonId = await seriesOf(moon);
+        expect(await titles(moonId), {'Star v3', 'Moon 1'});
+        await shelf.removeFromSeries(moonId, [key(book)]);
+        expect(await titles(moonId), {'Moon 1'});
+        expect(await titles(run3), {'Star v3', 'Star v3 b'});
+        await sayManga([book]);
+        expect(await titles(run3), {'Star v3 b'});
+        expect(await titles(runless), {'Star v3', 'Star 1'});
+        expect(await titles(moonId), {'Moon 1'});
+      });
+
+      test('a book removed from a series its catalog still names is in '
+          'neither once its ComicInfo names another', () async {
+        final book = await comic('Star v3', volume: '3');
+        final other = await comic('Star v3 b', volume: '3');
+        final chapter = await comic('Star 1', number: '1');
+        final moon = await comic('Moon 1', series: 'Moon', number: '1');
+        await catalogSays(book, 'Moon');
+        final run3 = await seriesOf(other);
+        final runless = await seriesOf(chapter);
+        // The reader joins Moon into run 3: both sources place the book there.
+        await shelf.aliasSeries(await seriesOf(moon), run3);
+        expect(await titles(run3), {'Star v3', 'Star v3 b', 'Moon 1'});
+        await shelf.removeFromSeries(run3, [key(book)]);
+        expect(await titles(run3), {'Star v3 b', 'Moon 1'});
+        // Its ComicInfo now names the runless series; the catalog still
+        // names run 3, which the removal covers.
+        await sayManga([book]);
+        final assertions = await shelf.seriesAssertions([key(book)]);
+        expect(
+          assertions
+              .singleWhere((a) => a.source == SeriesSource.catalog)
+              .seriesId,
+          run3,
+        );
+        expect(await titles(run3), {'Star v3 b', 'Moon 1'});
+        expect(await titles(runless), {'Star 1'});
+        expect(await shelf.seriesOf(await editionOf(book)), isNull);
+      });
     });
   });
 

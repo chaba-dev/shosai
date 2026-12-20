@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:shosai_core/catalog.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import '../tool/export_catalog_json.dart';
+import '../tool/export_catalog_profile.dart';
 import '../tool/import_standard_ebooks.dart';
 import 'support/temp_store.dart';
 
@@ -29,6 +32,244 @@ String _opf({
 </package>''';
 
 void main() {
+  test('each source exports its own catalog of a shared work', () {
+    final directory = tempDataDirectory();
+    final db = sqlite3.open('${directory.path}/catalog.sqlite');
+    addTearDown(db.close);
+    db.execute(catalogSchema);
+    db.execute(File('test/fixtures/gutenberg_catalog.sql').readAsStringSync());
+    final before = '${directory.path}/gutenberg.sqlite';
+    db.execute("VACUUM INTO '$before'");
+    importStandardEbooks(db, [
+      (
+        repository: 'jane-austen_pride-and-prejudice',
+        opf: _opf(
+          identifier: 'jane-austen/pride-and-prejudice',
+          title: 'Pride and Prejudice: An Edited Title',
+          sources: ['https://www.gutenberg.org/ebooks/1342'],
+          extra: '''
+    <dc:creator id="author">Jane Austen</dc:creator>
+    <meta property="schema:abstract">A spirited young woman meets a proud gentleman.</meta>''',
+        ),
+        cover: null,
+      ),
+      (
+        repository: 'jane-austen_emma',
+        opf: _opf(
+          identifier: 'jane-austen/emma',
+          title: 'Emma',
+          sources: [],
+          extra: '<dc:creator id="author">Jane Austen</dc:creator>',
+        ),
+        cover: 'c' * 40,
+      ),
+    ]);
+    final thumbnails = Directory('${directory.path}/thumbnails')..createSync();
+    File('${thumbnails.path}/${'c' * 40}.jpg').writeAsBytesSync([1, 2, 3]);
+    final ebooks = Uri.parse('https://resources.shosai.dev/standardebooks/');
+    Map<String, Object?> export(String source, {String? before}) {
+      final output = '${directory.path}/$source';
+      exportCatalogProfile(
+        '${directory.path}/catalog.sqlite',
+        output,
+        Uri.parse('https://resources.shosai.dev/$source/'),
+        source: source,
+        title: source,
+        before: before,
+        alsoIn: {if (source == 'gutenberg') 'standardebooks': ebooks},
+        thumbnails: thumbnails.path,
+      );
+      final revision = Directory('$output/revisions').listSync().single.path;
+      Object? read(String path) =>
+          jsonDecode(File('$revision/$path').readAsStringSync());
+      final manifest = read('manifest.json') as Map;
+      return {
+        'revision': manifest['revision'],
+        'fileHashes': [
+          for (final file in manifest['files'] as List) file['sha256'],
+        ].join(),
+        'images': manifest['images'],
+        'cover': File('$revision/thumbnails/${'c' * 40}.jpg').existsSync(),
+        'sources': [
+          for (final row in (read('vocabulary.json') as Map)['sources'] as List)
+            row['id'],
+        ],
+        for (final publication
+            in (read('publications/0.json') as Map)['publications'] as List)
+          publication['metadata']['identifier'] as String: publication,
+      };
+    }
+
+    final gutenberg = export('gutenberg', before: before);
+    final standard = export('standardebooks');
+    expect(gutenberg['sources'], ['gutenberg']);
+    expect(standard['sources'], ['standardebooks']);
+    final shared = catalogProfileIdentifier('gutenberg:1342');
+    // Only works with an edition from the source.
+    expect(gutenberg.keys.toSet(), {
+      'revision',
+      'fileHashes',
+      'images',
+      'cover',
+      'sources',
+      shared,
+    });
+    expect(standard.keys.toSet(), {
+      'revision',
+      'fileHashes',
+      'images',
+      'cover',
+      'sources',
+      shared,
+      catalogProfileIdentifier('standardebooks:jane-austen/emma'),
+    });
+
+    Map metadata(Map<String, Object?> catalog) =>
+        (catalog[shared] as Map)['metadata'] as Map;
+    List editions(Map<String, Object?> catalog) => [
+      for (final link in (catalog[shared] as Map)['links'] as List)
+        link['properties'][CatalogProfileField.identifier],
+    ];
+    // Each source's own text, Gutenberg's from before the merge.
+    expect(metadata(gutenberg)['title'], 'Pride and Prejudice');
+    expect(
+      metadata(gutenberg)[CatalogProfileField.summary],
+      'Courtship, at length.',
+    );
+    expect(metadata(standard)['title'], 'Pride and Prejudice: An Edited Title');
+    expect(
+      metadata(standard)[CatalogProfileField.summary],
+      'A spirited young woman meets a proud gentleman.',
+    );
+    expect(editions(gutenberg), hasLength(2));
+    final ebook = editions(standard).single as String;
+    expect(editions(gutenberg), isNot(contains(ebook)));
+    // Gutenberg points to the exact Standard Ebooks edition; not back.
+    expect(metadata(gutenberg)[CatalogProfileField.alsoIn], [
+      {'catalog': ebooks.toString(), 'edition': ebook},
+    ]);
+    expect(metadata(standard), isNot(contains(CatalogProfileField.alsoIn)));
+
+    // Gutenberg's text for a work Standard Ebooks joined is never guessed.
+    final empty = '${directory.path}/empty.sqlite';
+    sqlite3.open(empty)
+      ..execute(catalogSchema)
+      ..close();
+    for (final before in [null, empty]) {
+      expect(
+        () => exportCatalogProfile(
+          '${directory.path}/catalog.sqlite',
+          '${directory.path}/unmerged-${before == null}',
+          Uri.parse('https://resources.shosai.dev/gutenberg/'),
+          source: 'gutenberg',
+          title: 'gutenberg',
+          before: before,
+        ),
+        throwsStateError,
+      );
+    }
+    // A misspelt source or pointer target fails rather than exporting less.
+    for (final (source, alsoIn) in [
+      ('gutneberg', <String, Uri>{}),
+      ('gutenberg', {'standardebook': ebooks}),
+      ('standardebooks', {'standardebooks': ebooks}),
+    ]) {
+      expect(
+        () => exportCatalogProfile(
+          '${directory.path}/catalog.sqlite',
+          '${directory.path}/unknown',
+          ebooks,
+          source: source,
+          title: source,
+          before: before,
+          alsoIn: alsoIn,
+          thumbnails: thumbnails.path,
+        ),
+        throwsArgumentError,
+      );
+      expect(Directory('${directory.path}/unknown').existsSync(), isFalse);
+    }
+
+    // A cover the build keeps as a thumbnail travels with its own catalog.
+    expect(gutenberg['images'], isNull);
+    expect(gutenberg['cover'], isFalse);
+    expect(standard['images'], [
+      {
+        'href': 'thumbnails/${'c' * 40}.jpg',
+        'sizeBytes': 3,
+        'sha256':
+            '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+      },
+    ]);
+    expect(standard['cover'], isTrue);
+    // A catalog without covers is named by its file hashes alone, as every
+    // export was before covers; one with covers also by them.
+    String named(String text) =>
+        sha256.convert(utf8.encode(text)).toString().substring(0, 12);
+    expect(gutenberg['revision'], named(gutenberg['fileHashes'] as String));
+    expect(
+      standard['revision'],
+      named(
+        '${standard['fileHashes']}thumbnails/${'c' * 40}.jpg:'
+        '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+      ),
+    );
+
+    // A failed export leaves nothing, so it can be retried as it is.
+    final retried = '${directory.path}/retried';
+    void exportCovers(String? from) => exportCatalogProfile(
+      '${directory.path}/catalog.sqlite',
+      retried,
+      ebooks,
+      source: 'standardebooks',
+      title: 'standardebooks',
+      thumbnails: from,
+    );
+    final hollow = Directory('${directory.path}/empty-thumbnails')
+      ..createSync();
+    File('${hollow.path}/${'c' * 40}.jpg').writeAsBytesSync([]);
+    expect(() => exportCovers(null), throwsFormatException);
+    expect(() => exportCovers(hollow.path), throwsStateError);
+    expect(
+      directory.listSync().map((e) => e.path.split('/').last),
+      isNot(anyElement(anyOf('retried', startsWith('.export')))),
+    );
+    // Nor does a database that cannot be opened.
+    for (final (database, before) in [
+      ('${directory.path}/missing.sqlite', null),
+      ('${directory.path}/catalog.sqlite', '${directory.path}/missing.sqlite'),
+    ]) {
+      expect(
+        () => exportCatalogProfile(
+          database,
+          retried,
+          ebooks,
+          source: 'standardebooks',
+          title: 'standardebooks',
+          before: before,
+          thumbnails: thumbnails.path,
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+    }
+    expect(
+      directory.listSync().map((e) => e.path.split('/').last),
+      isNot(anyElement(anyOf('retried', startsWith('.export')))),
+    );
+    exportCovers(thumbnails.path);
+    expect(File('$retried/descriptor.json').existsSync(), isTrue);
+    expect(
+      () => exportCatalogProfile(
+        '${directory.path}/catalog.sqlite',
+        '${directory.path}/no-thumbnails',
+        ebooks,
+        source: 'standardebooks',
+        title: 'standardebooks',
+      ),
+      throwsFormatException,
+    );
+  });
+
   test('joins Gutenberg works by their single source; others stand alone', () {
     final directory = tempDataDirectory();
     final path = '${directory.path}/catalog.sqlite';
