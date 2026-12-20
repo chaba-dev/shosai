@@ -152,6 +152,8 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Recognize a Shōsai catalog profile descriptor (#531)
 - *(library)* Catalog genres, with the reader's corrections (#534)
 - *(catalog)* Write the Shōsai catalog profile (#533)
+- *(catalog)* Import and install a Shōsai catalog profile snapshot (#542)
+- *(catalog)* Give each indexed catalog a database of its own (#543)
 
 ### 🐛 Bug Fixes
 
@@ -280,6 +282,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Align the Library header and filter row with the shelf (#520)
 - *(library)* Keep the catalog audience when a reread file is fitted for storage (#541)
 - *(series)* Show every source in Edit series, also for a series the book is not in (#539)
+- *(series)* Offer Reject for a source a split holds in Edit series (#540)
 
 ### 🚜 Refactor
 
