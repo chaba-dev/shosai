@@ -2634,7 +2634,12 @@ String _chapterSelect(String members, String seriesManga) =>
         WHERE f.edition_id = m.edition_id)
     ), members AS (
       SELECT *, NOT EXISTS (SELECT 1 FROM common_series c
-        WHERE c.edition_id = m.edition_id) AS disagree
+        WHERE c.edition_id = m.edition_id) AS disagree,
+        -- Ties stand in content order: a source file whose digest is known
+        -- is keyed by it, not by its place in storage.
+        coalesce((SELECT e.hash_key FROM series_file_evidence e
+          WHERE e.edition_id = m.edition_id AND e.file_key = m.file_key),
+          m.file_key) AS content_file
       FROM $members m
     ), unit_conflicts AS (
       -- A Book position cannot be hidden by volume/chapter precedence. Any
@@ -2660,7 +2665,7 @@ String _chapterSelect(String members, String seriesManga) =>
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
                      AND NOT max(disagree)
                 THEN min(position_key) END AS sort_position,
-           min(first_title) AS title, min(file_key) AS content_key,
+           min(first_title) AS title, min(content_file) AS content_key,
            max(last_read) AS last_read, max(finished) AS finished,
            max(position_kind = 'component') AS components,
            max(position_kind = 'decimal') AS decimals,

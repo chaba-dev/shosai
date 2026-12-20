@@ -31,6 +31,7 @@ void main() {
   Future<Book> book({
     String title = 'Agent workflows',
     String? author = 'Ada Lee',
+    List<String>? creators,
     String format = 'epub',
     String? edition = '2',
     String? language = 'en',
@@ -61,7 +62,8 @@ void main() {
         hash,
         PublicationMetadata(
           title: embedded ? title : null,
-          contributors: embedded && author != null ? [author] : [],
+          contributors:
+              creators ?? (embedded && author != null ? [author] : []),
           identifiers: identifiers,
           edition: edition,
           language: language,
@@ -1174,6 +1176,40 @@ void main() {
     },
   );
 
+  test('a series of several creators joins only the same creators, in any '
+      'order', () async {
+    final series = [
+      (
+        source: EpubSeriesSource.epub3,
+        name: 'Pair',
+        position: null,
+        identifier: null,
+      ),
+    ];
+    Future<Book> pair(String title, List<String> creators) =>
+        book(title: title, creators: creators, epubSeries: series);
+    await pair('Both', ['Ada Lee', 'Bo Kim']);
+    await pair('Swapped', ['Bo Kim', 'Ada Lee']);
+    await pair('Other partner', ['Ada Lee', 'Cy Park']);
+    await pair('Alone', ['Ada Lee']);
+    await shelf.page(sources: []);
+    final members = <Set<String?>>{
+      for (final choice in await shelf.seriesChoices())
+        {
+          for (final e in (await shelf.page(
+            sources: [],
+            seriesId: choice.id,
+          )).editions)
+            e.displayFile.title,
+        },
+    };
+    expect(members, {
+      {'Both', 'Swapped'},
+      {'Other partner'},
+      {'Alone'},
+    });
+  });
+
   test(
     'an edition keeps overlapping EPUB series positions per membership',
     () async {
@@ -1801,6 +1837,46 @@ void main() {
     expect(
       (await shelf.seriesChoices()).singleWhere((s) => s.id == before.id).name,
       'barset',
+    );
+  });
+
+  test('tied unopened books stand in the order of their content, not of '
+      'their place in storage', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    // The place in storage sorts the other way from the content.
+    LocationEntry entry(String key, String sha) => LocationEntry(
+      key: key,
+      name: 'Same title.cbz',
+      isDirectory: false,
+      size: 30,
+      sha256: sha * 64,
+    );
+    final [first, second] = [entry('id:a', 'f'), entry('id:z', '1')];
+    await locations.scan('drive', generation, [first, second]);
+    for (final e in [first, second]) {
+      await locations.savePreview(
+        'drive',
+        generation,
+        e,
+        const BookMetadata(
+          title: 'Same title',
+          author: 'Ada Lee',
+          publication: PublicationMetadata(
+            contributors: ['Ada Lee'],
+            comicSeries: 'Tie',
+            comicNumber: '2',
+            comicInspected: true,
+          ),
+        ),
+      );
+    }
+    await shelf.page(sourceLocations: ['drive']);
+    final series = (await shelf.seriesChoices()).single.id;
+    final page = await shelf.page(sourceLocations: ['drive'], seriesId: series);
+    expect(
+      [for (final e in page.editions) e.displayFile.locator?.key],
+      ['id:z', 'id:a'],
     );
   });
 
