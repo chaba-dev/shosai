@@ -154,6 +154,8 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Write the Shōsai catalog profile (#533)
 - *(catalog)* Import and install a Shōsai catalog profile snapshot (#542)
 - *(catalog)* Give each indexed catalog a database of its own (#543)
+- *(catalog)* Export one profile catalog for each source (#548)
+- *(series)* Keep the catalog's series for matched books (#546)
 
 ### 🐛 Bug Fixes
 
