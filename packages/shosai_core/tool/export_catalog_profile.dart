@@ -100,6 +100,10 @@ void exportCatalogProfile(
   if (Directory(output).existsSync()) {
     throw FileSystemException('Output already exists', output);
   }
+  // Built beside [output] and renamed into place, so a failed export leaves
+  // nothing behind and can be retried.
+  final parent = Directory(output).parent..createSync(recursive: true);
+  final staging = parent.createTempSync('.export-catalog-profile-');
   final db = sqlite3.open(database, mode: OpenMode.readOnly);
   final earlier = before == null
       ? null
@@ -311,8 +315,8 @@ void exportCatalogProfile(
       );
     }
 
-    Directory('$output/revisions').createSync(recursive: true);
-    final revision = Directory('$output/pending')..createSync();
+    Directory('${staging.path}/revisions').createSync();
+    final revision = Directory('${staging.path}/pending')..createSync();
     final files = <Map<String, Object>>[];
     void write(String href, String rel, List<int> bytes) {
       if (bytes.length > maxCatalogDocumentBytes) {
@@ -344,10 +348,13 @@ void exportCatalogProfile(
       if (thumbnails == null || !_thumbnailPath.hasMatch(cover)) {
         throw FormatException('Unexpected cover path: $cover');
       }
-      final bytes = File(
-        '$thumbnails/${cover.substring('thumbnails/'.length)}',
-      ).readAsBytesSync();
-      if (bytes.length > maxCatalogDocumentBytes) {
+      final file = File('$thumbnails/${cover.substring('thumbnails/'.length)}');
+      bool fits(int length) => length >= 1 && length <= maxCatalogDocumentBytes;
+      if (!fits(file.lengthSync())) {
+        throw StateError('$cover is ${file.lengthSync()} bytes');
+      }
+      final bytes = file.readAsBytesSync();
+      if (!fits(bytes.length)) {
         throw StateError('$cover is ${bytes.length} bytes');
       }
       File('${revision.path}/$cover')
@@ -387,11 +394,11 @@ void exportCatalogProfile(
     flush();
     final name = sha256
         .convert(
+          // The file hashes alone, as before images, so a catalog without
+          // covers keeps its revision name.
           utf8.encode(
-            [
-              ...files,
-              ...images,
-            ].map((f) => '${f['href']}:${f['sha256']}').join(),
+            files.map((f) => f['sha256']).join() +
+                images.map((f) => '${f['href']}:${f['sha256']}').join(),
           ),
         )
         .toString()
@@ -399,8 +406,8 @@ void exportCatalogProfile(
     File('${revision.path}/manifest.json').writeAsStringSync(
       '${const JsonEncoder.withIndent('  ').convert({'conformsTo': catalogProfile, 'revision': name, 'files': files, if (images.isNotEmpty) 'images': images})}\n',
     );
-    revision.renameSync('$output/revisions/$name');
-    File('$output/descriptor.json').writeAsStringSync(
+    revision.renameSync('${staging.path}/revisions/$name');
+    File('${staging.path}/descriptor.json').writeAsStringSync(
       '${const JsonEncoder.withIndent('  ').convert({
         'metadata': {'title': title, 'conformsTo': catalogProfile},
         'links': [
@@ -409,9 +416,11 @@ void exportCatalogProfile(
         ],
       })}\n',
     );
+    staging.renameSync(output);
   } finally {
     db.close();
     earlier?.close();
+    if (staging.existsSync()) staging.deleteSync(recursive: true);
   }
 }
 

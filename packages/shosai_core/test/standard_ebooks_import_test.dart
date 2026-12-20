@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:shosai_core/catalog.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -81,8 +82,13 @@ void main() {
       final revision = Directory('$output/revisions').listSync().single.path;
       Object? read(String path) =>
           jsonDecode(File('$revision/$path').readAsStringSync());
+      final manifest = read('manifest.json') as Map;
       return {
-        'images': (read('manifest.json') as Map)['images'],
+        'revision': manifest['revision'],
+        'fileHashes': [
+          for (final file in manifest['files'] as List) file['sha256'],
+        ].join(),
+        'images': manifest['images'],
         'cover': File('$revision/thumbnails/${'c' * 40}.jpg').existsSync(),
         'sources': [
           for (final row in (read('vocabulary.json') as Map)['sources'] as List)
@@ -100,8 +106,17 @@ void main() {
     expect(standard['sources'], ['standardebooks']);
     final shared = catalogProfileIdentifier('gutenberg:1342');
     // Only works with an edition from the source.
-    expect(gutenberg.keys.toSet(), {'images', 'cover', 'sources', shared});
+    expect(gutenberg.keys.toSet(), {
+      'revision',
+      'fileHashes',
+      'images',
+      'cover',
+      'sources',
+      shared,
+    });
     expect(standard.keys.toSet(), {
+      'revision',
+      'fileHashes',
       'images',
       'cover',
       'sources',
@@ -187,6 +202,40 @@ void main() {
       },
     ]);
     expect(standard['cover'], isTrue);
+    // A catalog without covers is named by its file hashes alone, as every
+    // export was before covers; one with covers also by them.
+    String named(String text) =>
+        sha256.convert(utf8.encode(text)).toString().substring(0, 12);
+    expect(gutenberg['revision'], named(gutenberg['fileHashes'] as String));
+    expect(
+      standard['revision'],
+      named(
+        '${standard['fileHashes']}thumbnails/${'c' * 40}.jpg:'
+        '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+      ),
+    );
+
+    // A failed export leaves nothing, so it can be retried as it is.
+    final retried = '${directory.path}/retried';
+    void exportCovers(String? from) => exportCatalogProfile(
+      '${directory.path}/catalog.sqlite',
+      retried,
+      ebooks,
+      source: 'standardebooks',
+      title: 'standardebooks',
+      thumbnails: from,
+    );
+    final hollow = Directory('${directory.path}/empty-thumbnails')
+      ..createSync();
+    File('${hollow.path}/${'c' * 40}.jpg').writeAsBytesSync([]);
+    expect(() => exportCovers(null), throwsFormatException);
+    expect(() => exportCovers(hollow.path), throwsStateError);
+    expect(
+      directory.listSync().map((e) => e.path.split('/').last),
+      isNot(anyElement(anyOf('retried', startsWith('.export')))),
+    );
+    exportCovers(thumbnails.path);
+    expect(File('$retried/descriptor.json').existsSync(), isTrue);
     expect(
       () => exportCatalogProfile(
         '${directory.path}/catalog.sqlite',
