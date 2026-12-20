@@ -29,11 +29,13 @@ as its encoded identifier, and an edition as its whole identifier,
 `source:` and the encoded key. The comparison maps both back.
 
 A reader keeps what the catalog database's columns cannot hold in two tables
-of its own: the catalog's ID, title and manifest address, and for each
-edition its conversion, its other addresses in order, and whether its link
-hands over the file rather than selling or lending it. The catalog's ID is
-derived from its address without containing it, so a key in the address is
-never stored.
+of its own: the catalog's ID, its title and a fingerprint of the address its
+manifest came from, and for each edition its conversion, its other addresses
+in order, and whether its link hands over the file rather than selling or
+lending it. The catalog's ID and the fingerprint are hashes that keep neither
+the catalog's address nor the manifest's, so a key in either is not stored
+there. The links a catalog's publications give, such as each edition's
+address and cover, are stored as they resolve.
 
 ## Four documents make a catalog
 

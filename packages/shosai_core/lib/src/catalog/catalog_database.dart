@@ -910,12 +910,15 @@ String? _acquiredWork(
 ) {
   if (acquisition == null) return null;
   // A book acquired from the merged snapshot recorded its legacy key, which
-  // a Shōsai profile catalog writes as the source and the encoded key.
+  // a Shōsai profile catalog writes as the source and the encoded key. No
+  // legacy key begins with a URI scheme; a key that does is a profile
+  // identifier already and is only ever matched exactly.
   for (final key in {
     acquisition.editionId,
-    catalogProfileIdentifier(
-      '${acquisition.sourceId}:${acquisition.editionId}',
-    ),
+    if (!_uriScheme.hasMatch(acquisition.editionId))
+      catalogProfileIdentifier(
+        '${acquisition.sourceId}:${acquisition.editionId}',
+      ),
   }) {
     final filed = edition.select([acquisition.sourceId, key]);
     if (filed.isNotEmpty) return filed.first['book_id'] as String;
@@ -933,6 +936,8 @@ String? _acquiredWork(
   }
   return work.select([acquisition.bookId]).isEmpty ? null : acquisition.bookId;
 }
+
+final _uriScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:');
 
 final _gutenbergEdition = RegExp(r'^(?:gutenberg:)?([1-9][0-9]{0,8}):');
 

@@ -159,6 +159,62 @@ void main() {
     }
   });
 
+  test('a native edition ID is never read as a legacy key', () async {
+    Future<List<String?>> work(void Function(List publications) revise) async {
+      final (stage, _) = _stage('aozora');
+      _edit(stage, 'vocabulary.json', (json) {
+        (json['sources'] as List).single['id'] = 'press';
+      });
+      final manifest = _edit(stage, 'publications/0.json', (json) {
+        final publications = json['publications'] as List;
+        final first = publications.single as Map;
+        first['metadata']['identifier'] = 'urn:first';
+        first['metadata'][CatalogProfileField.releasedBy] = 'press';
+        final link = first['links'][0] as Map;
+        link['properties'][CatalogProfileField.source] = 'press';
+        link['properties'][CatalogProfileField.identifier] = 'urn:sample';
+        revise(publications);
+      });
+      _import(stage, manifest, 'aozora');
+      Directory('${stage.path}/device').createSync();
+      File(
+        '${stage.path}/catalog.sqlite3',
+      ).renameSync('${stage.path}/device/catalog.sqlite3');
+      final device = CatalogClient(
+        '${stage.path}/device',
+        userAgent: 'Shosai-test',
+      );
+      addTearDown(device.close);
+      return device.works([
+        (
+          acquisition: (
+            sourceId: 'press',
+            editionId: 'urn:sample',
+            bookId: 'urn:first',
+          ),
+          identifiers: const <String>[],
+        ),
+      ]);
+    }
+
+    expect(await work((_) {}), ['urn:first']);
+    // The next revision drops that edition from the work, which stays, and
+    // gives another work a distinct edition `press:urn:sample`.
+    expect(
+      await work((publications) {
+        final first = publications.single as Map;
+        final second = jsonDecode(jsonEncode(first)) as Map;
+        first['links'][0]['properties'][CatalogProfileField.identifier] =
+            'urn:other';
+        second['metadata']['identifier'] = 'urn:second';
+        second['links'][0]['properties'][CatalogProfileField.identifier] =
+            'press:urn:sample';
+        publications.add(second);
+      }),
+      ['urn:first'],
+    );
+  });
+
   test('a catalog titled apart from its source keeps both names', () async {
     final (stage, _) = _stage('aozora');
     final manifest = _edit(stage, 'vocabulary.json', (json) {
