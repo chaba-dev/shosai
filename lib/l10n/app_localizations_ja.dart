@@ -314,6 +314,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesEditKept => 'シリーズを分けたときの巻数を、分割を解除するまで保ちます。';
 
   @override
+  String get librarySeriesEditOutside => 'この本はこのシリーズに入っていません。';
+
+  @override
   String get librarySeriesEditReject => '却下';
 
   @override

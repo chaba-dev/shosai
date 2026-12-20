@@ -143,6 +143,8 @@
   "@librarySeriesEditSourceCatalog": {"description": "The free book catalog the book was downloaded from, which gave its series."},
   "librarySeriesEditKept": "A split keeps this position until the split is cleared.",
   "@librarySeriesEditKept": {"description": "Shown under a series in Edit series when a series split assigned the book there: its position, even a conflict, stays as it was when the split was made (RFD 24)."},
+  "librarySeriesEditOutside": "This book isn't in this series.",
+  "@librarySeriesEditOutside": {"description": "Shown under a series in Edit series that a source of the book names but the book is not in: it left it, by a rejection or a removal, or the series has not formed yet (RFD 24)."},
   "librarySeriesEditReject": "Reject",
   "@librarySeriesEditReject": {"description": "Stops one source's series assertion from counting; other sources still count."},
   "librarySeriesEditRestore": "Restore",
