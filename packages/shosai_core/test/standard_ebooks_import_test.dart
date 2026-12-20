@@ -234,6 +234,28 @@ void main() {
       directory.listSync().map((e) => e.path.split('/').last),
       isNot(anyElement(anyOf('retried', startsWith('.export')))),
     );
+    // Nor does a database that cannot be opened.
+    for (final (database, before) in [
+      ('${directory.path}/missing.sqlite', null),
+      ('${directory.path}/catalog.sqlite', '${directory.path}/missing.sqlite'),
+    ]) {
+      expect(
+        () => exportCatalogProfile(
+          database,
+          retried,
+          ebooks,
+          source: 'standardebooks',
+          title: 'standardebooks',
+          before: before,
+          thumbnails: thumbnails.path,
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+    }
+    expect(
+      directory.listSync().map((e) => e.path.split('/').last),
+      isNot(anyElement(anyOf('retried', startsWith('.export')))),
+    );
     exportCovers(thumbnails.path);
     expect(File('$retried/descriptor.json').existsSync(), isTrue);
     expect(

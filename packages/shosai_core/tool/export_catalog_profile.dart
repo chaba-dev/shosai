@@ -102,13 +102,17 @@ void exportCatalogProfile(
   }
   // Built beside [output] and renamed into place, so a failed export leaves
   // nothing behind and can be retried.
-  final parent = Directory(output).parent..createSync(recursive: true);
-  final staging = parent.createTempSync('.export-catalog-profile-');
-  final db = sqlite3.open(database, mode: OpenMode.readOnly);
-  final earlier = before == null
-      ? null
-      : sqlite3.open(before, mode: OpenMode.readOnly);
+  // Everything opened or created is released in one place, so a database
+  // that cannot be opened leaves no staging directory or open handle.
+  Database? opened, openedBefore;
+  Directory? stage;
   try {
+    final db = opened = sqlite3.open(database, mode: OpenMode.readOnly);
+    final earlier = openedBefore = before == null
+        ? null
+        : sqlite3.open(before, mode: OpenMode.readOnly);
+    final parent = Directory(output).parent..createSync(recursive: true);
+    final staging = stage = parent.createTempSync('.export-catalog-profile-');
     Iterable<Row> rows(String sql) => db.select(sql);
     Map<String, List<Row>> byBookIn(Database db, String sql) {
       final grouped = <String, List<Row>>{};
@@ -418,9 +422,9 @@ void exportCatalogProfile(
     );
     staging.renameSync(output);
   } finally {
-    db.close();
-    earlier?.close();
-    if (staging.existsSync()) staging.deleteSync(recursive: true);
+    opened?.close();
+    openedBefore?.close();
+    if (stage != null && stage.existsSync()) stage.deleteSync(recursive: true);
   }
 }
 
