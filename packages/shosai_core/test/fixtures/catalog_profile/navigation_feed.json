@@ -1,0 +1,11 @@
+{
+  "metadata": {"title": {"en": "Shelf", "ja": "本棚"}},
+  "links": [
+    {"rel": ["self", "start"], "href": "https://books.example/opds/", "type": "application/opds+json"},
+    {"rel": "search", "href": "https://books.example/opds/search{?query}", "type": "application/opds+json", "templated": true}
+  ],
+  "navigation": [
+    {"href": "https://books.example/opds/new", "title": "New books", "type": "application/opds+json"},
+    {"href": "https://books.example/opds/series", "title": "Series", "type": "application/opds+json"}
+  ]
+}
