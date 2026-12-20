@@ -271,6 +271,12 @@ void main() {
     Future<void> nothingPublished() async {
       expect((await library.page()).books, isEmpty);
       expect(
+        await store.read(
+          (db) => db.select('SELECT 1 FROM catalog_acquisitions').length,
+        ),
+        0,
+      );
+      expect(
         root.listSync().where((f) => f.path.contains('/download-')),
         isEmpty,
       );
@@ -290,6 +296,11 @@ void main() {
       expect(chapter.canonicalText, contains('石油の匀がしみついていた。'));
       // The same page adds the same bytes, so a second add finds the book.
       expect((await addAozora()).existing, true);
+      expect(await library.catalogAcquisition(saved.book.contentHash), (
+        sourceId: 'aozora',
+        editionId: '043016',
+        bookId: '0',
+      ));
     });
 
     test('illustrations come from where the page was served', () async {
@@ -554,7 +565,31 @@ void main() {
       isEmpty,
     );
     expect((await library.page()).books, hasLength(1));
+    // The edition the bytes came from is kept with them.
+    expect(await library.catalogAcquisition(first.book.contentHash), (
+      sourceId: 'gutenberg',
+      editionId: '0:0',
+      bookId: '0',
+    ));
   });
+
+  test(
+    'the acquisition commits with the saved book, even when caching it fails',
+    () async {
+      await connect();
+      // A file where the cache directory goes fails the copy kept on this
+      // device, after the book is saved and admitted.
+      File('${root.path}/cache').writeAsStringSync('');
+      await expectLater(add(location: 'folder'), throwsA(anything));
+      final books = (await library.page()).books;
+      expect(books, hasLength(1));
+      expect(await library.catalogAcquisition(books.single.contentHash), (
+        sourceId: 'gutenberg',
+        editionId: '0:0',
+        bookId: '0',
+      ));
+    },
+  );
 
   test('matching preferred filename is adopted without rewriting; a differing collision gets the lowest free suffix', () async {
     final target = await connect();
@@ -789,6 +824,7 @@ void main() {
       title: 'Pride and Prejudice',
       author: 'Jane Austen',
       format: BookFormat.epub,
+      acquisition: _acquisition,
     );
     expect(
       File(
@@ -832,6 +868,7 @@ void main() {
           title: 'Pride and Prejudice',
           author: 'Jane Austen',
           format: BookFormat.epub,
+          acquisition: _acquisition,
         );
     await expectLater(
       save(),
@@ -888,6 +925,7 @@ void main() {
           title: 'Pride and Prejudice',
           author: 'Jane Austen',
           format: BookFormat.epub,
+          acquisition: _acquisition,
           cancellation: token,
         );
         expect(token.isCancelled, lateCancel);
@@ -1361,3 +1399,9 @@ class _LargeSaveInventory extends _InterceptSave {
     ], nextCursor: end < count ? '$end' : null);
   }
 }
+
+const CatalogAcquisition _acquisition = (
+  sourceId: 'gutenberg',
+  editionId: '1342:epub.noimages',
+  bookId: 'gutenberg:1342',
+);

@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../catalog.dart';
+import '../library/book.dart' show CatalogAcquisition;
 import '../search/case_fold.dart';
 
 typedef CatalogBook = ({
@@ -727,6 +728,137 @@ CatalogFilters catalogFilters(String path) {
       ),
     ),
   );
+}
+
+/// What says which catalog work a personal book is (RFD 25): the edition
+/// its bytes were downloaded from, when they were, and its package's own
+/// identifiers.
+typedef CatalogIdentity = ({
+  CatalogAcquisition? acquisition,
+  List<String> identifiers,
+});
+
+final _gutenbergIdentifier = RegExp(
+  r'^https?://www\.gutenberg\.org/(?:ebooks/)?([1-9][0-9]{0,8})$',
+);
+const _standardEbooksPrefix = 'https://standardebooks.org/ebooks/';
+final _aozoraCard = RegExp(
+  r'^https?://www\.aozora\.gr\.jp(/cards/[0-9]+/card[0-9]+\.html)$',
+);
+
+/// The catalog work each of [books] is, in order, or null. A book acquired
+/// from the catalog is the work its edition is filed under now, or the work
+/// it was acquired as while the catalog still lists it. Any other book
+/// matches only on an exact identifier in its package: a Gutenberg ebook
+/// number, a Standard Ebooks URL or an Aozora Bunko card URL, and only when
+/// its identifiers name one work. No title or author is compared.
+List<String?> catalogWorks(String path, List<CatalogIdentity> books) {
+  if (books.isEmpty) return const [];
+  if (!File(path).existsSync()) return List.filled(books.length, null);
+  return _read(path, (db) {
+    final edition = db.prepare(
+      'SELECT book_id FROM editions WHERE source_id=? AND source_edition_id=?',
+    );
+    final work = db.prepare('SELECT 1 FROM books WHERE id=?');
+    // Gutenberg edition IDs are the ebook number, a colon and the variant.
+    final gutenberg = db.prepare(
+      '''SELECT DISTINCT book_id FROM editions WHERE source_id='gutenberg'
+      AND source_edition_id >= ? AND source_edition_id < ?''',
+    );
+    try {
+      // Standard Ebooks and Aozora editions are found by their source URL,
+      // which has no index: look every book's URLs up in one pass.
+      final urls = <String>{};
+      final keys = [
+        for (final book in books)
+          {for (final raw in book.identifiers) ?_identifierKey(raw.trim())},
+      ];
+      for (final keyed in keys) {
+        for (final (source, key) in keyed) {
+          if (source != 'gutenberg') urls.add(key);
+        }
+      }
+      final byUrl = <String, Set<String>>{};
+      if (urls.isNotEmpty) {
+        for (final row in db.select(
+          '''SELECT source_id, source_url, book_id FROM editions
+          WHERE source_id IN ('standardebooks', 'aozora')
+            AND source_url IN (SELECT value FROM json_each(?))''',
+          [jsonEncode(urls.toList())],
+        )) {
+          (byUrl['${row['source_id']}\n${row['source_url']}'] ??= {}).add(
+            row['book_id'] as String,
+          );
+        }
+      }
+      return [
+        for (final (index, book) in books.indexed)
+          _acquiredWork(edition, work, gutenberg, book.acquisition) ??
+              switch ({
+                for (final (source, key) in keys[index])
+                  ...source == 'gutenberg'
+                      ? gutenberg
+                            .select(['$key:', '$key;'])
+                            .map((row) => row['book_id'] as String)
+                      : byUrl['$source\n$key'] ?? const <String>{},
+              }) {
+                final works when works.length == 1 => works.single,
+                _ => null,
+              },
+      ];
+    } finally {
+      edition.close();
+      work.close();
+      gutenberg.close();
+    }
+  });
+}
+
+String? _acquiredWork(
+  PreparedStatement edition,
+  PreparedStatement work,
+  PreparedStatement gutenberg,
+  CatalogAcquisition? acquisition,
+) {
+  if (acquisition == null) return null;
+  final filed = edition.select([acquisition.sourceId, acquisition.editionId]);
+  if (filed.isNotEmpty) return filed.first['book_id'] as String;
+  // A Gutenberg variant the catalog dropped is still its ebook number, which
+  // the catalog may now file under another work.
+  final number = acquisition.sourceId == 'gutenberg'
+      ? _gutenbergEdition.firstMatch(acquisition.editionId)?.group(1)
+      : null;
+  if (number != null) {
+    final works = {
+      for (final row in gutenberg.select(['$number:', '$number;']))
+        row['book_id'] as String,
+    };
+    if (works.length == 1) return works.single;
+  }
+  return work.select([acquisition.bookId]).isEmpty ? null : acquisition.bookId;
+}
+
+final _gutenbergEdition = RegExp(r'^([1-9][0-9]{0,8}):');
+
+/// The source an identifier names an edition of, and the key it is found
+/// by: a Gutenberg ebook number, or the edition's source URL.
+(String, String)? _identifierKey(String identifier) {
+  if (_gutenbergIdentifier.firstMatch(identifier) case final match?) {
+    return ('gutenberg', match[1]!);
+  }
+  // Standard Ebooks once wrote its identifier with a `url:` scheme.
+  final url = identifier.startsWith('url:')
+      ? identifier.substring(4)
+      : identifier;
+  if (url.startsWith(_standardEbooksPrefix) &&
+      url.length > _standardEbooksPrefix.length &&
+      !url.contains(RegExp(r'[?#\s]'))) {
+    return ('standardebooks', url);
+  }
+  if (_aozoraCard.firstMatch(identifier) case final match?) {
+    return ('aozora', 'https://www.aozora.gr.jp${match[1]}');
+  }
+  return null;
 }
 
 /// Book [id]'s details. An adult book is found either way, as a link to it

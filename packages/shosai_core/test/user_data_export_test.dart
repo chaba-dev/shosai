@@ -67,6 +67,11 @@ void main() {
       'reader.unapproved_key',
       'private-preference-sentinel',
     ]);
+    await t.library.recordCatalogAcquisition(hash, (
+      sourceId: 'gutenberg',
+      editionId: '1342:epub3.images',
+      bookId: 'gutenberg:1342',
+    ));
     final collection = await LibraryCollections(
       LibraryEditions(t.store),
     ).createCollection('To read', files: ['hash:$hash']);
@@ -111,6 +116,15 @@ void main() {
     expect(
       first('collectionMembers'),
       containsPair('collection_id', collection),
+    );
+    expect(
+      first('catalogAcquisitions'),
+      allOf(
+        containsPair('content_hash', hash),
+        containsPair('source_id', 'gutenberg'),
+        containsPair('source_edition_id', '1342:epub3.images'),
+        containsPair('book_id', 'gutenberg:1342'),
+      ),
     );
     expect(first('bookmarks'), containsPair('title', '目印'));
     expect(first('pendingBookmarkNotes'), {

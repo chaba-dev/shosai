@@ -589,6 +589,86 @@ void main() {
     },
   );
 
+  test('a book is the work it was acquired as or names exactly', () async {
+    CatalogIdentity ids(List<String> identifiers) =>
+        (acquisition: null, identifiers: identifiers);
+    CatalogIdentity acquired(
+      String source,
+      String edition,
+      String work, [
+      List<String> identifiers = const [],
+    ]) => (
+      acquisition: (sourceId: source, editionId: edition, bookId: work),
+      identifiers: identifiers,
+    );
+    final books = [
+      ids(['http://www.gutenberg.org/1342']),
+      ids(['https://www.gutenberg.org/ebooks/42671']),
+      // Another work's number begins with 1342, and 134 begins it.
+      ids(['http://www.gutenberg.org/13420']),
+      ids(['http://www.gutenberg.org/9999']),
+      ids([
+        'url:https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice',
+      ]),
+      ids([
+        'https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice',
+      ]),
+      ids(['https://standardebooks.org/ebooks/jane-austen']),
+      ids(['http://www.aozora.gr.jp/cards/000148/card789.html']),
+      // Two identifiers of one work match it; of two works, neither.
+      ids([
+        'http://www.gutenberg.org/1342',
+        'https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice',
+      ]),
+      ids([
+        'http://www.gutenberg.org/1342',
+        'https://standardebooks.org/ebooks/jane-austen/emma',
+      ]),
+      ids([
+        'urn:uuid:1342',
+        'Pride and Prejudice',
+        'gutenberg:1342',
+        ' http://www.gutenberg.org/01342',
+      ]),
+      // A refiled edition is its new work; a dropped edition is the work it
+      // was acquired as while that is listed, and else what it names.
+      acquired('gutenberg', '5:epub.images', 'kept'),
+      acquired('gutenberg', 'gone', 'kept', ['http://www.gutenberg.org/1342']),
+      acquired('gutenberg', 'gone', 'gone', ['http://www.gutenberg.org/134']),
+      acquired('gutenberg', '1342:epub.images', 'pride', [
+        'https://standardebooks.org/ebooks/jane-austen/emma',
+      ]),
+      // A dropped Gutenberg variant is its ebook number's work now, as the
+      // same package imported is.
+      acquired('gutenberg', '77:images', 'pride', [
+        'http://www.gutenberg.org/77',
+      ]),
+      ids(['http://www.gutenberg.org/77']),
+    ];
+    expect(await client.works(books), List.filled(books.length, null));
+    _worksFixture('${root.path}/device/catalog/catalog.sqlite3');
+    expect(await client.works(books), [
+      'pride',
+      'pride',
+      'other',
+      null,
+      'pride',
+      'pride',
+      null,
+      'cat',
+      'pride',
+      null,
+      null,
+      'moved',
+      'kept',
+      'other',
+      'pride',
+      'split',
+      'split',
+    ]);
+    expect(await client.works(const []), isEmpty);
+  });
+
   test('a version 4 catalog installed before genres stays readable', () async {
     expect(await client.refresh(), CatalogRefresh.installed);
     final db = sqlite3.open('${root.path}/device/catalog/catalog.sqlite3');
@@ -885,6 +965,92 @@ final _files =
       ...catalogTables.values,
       ...optionalCatalogTables.values,
     ].fold(0, (n, table) => n + table.parts.length);
+
+void _worksFixture(String path) {
+  Directory(File(path).parent.path).createSync(recursive: true);
+  final db = sqlite3.open(path);
+  try {
+    db.execute(catalogSchema);
+    String edition(String source, String id, String work, String url) =>
+        "('$source', '$id', '$work', 'T', 'V', "
+        "(SELECT count(*) FROM editions WHERE book_id='$work'), 'en', "
+        "'$url', 'R', 'https://example.org/f', 'epub', NULL, NULL)";
+    db.execute('''INSERT INTO sources VALUES
+      ('gutenberg', 'G', 'https://www.gutenberg.org', NULL, NULL),
+      ('standardebooks', 'S', 'https://standardebooks.org', NULL, NULL),
+      ('aozora', 'A', 'https://www.aozora.gr.jp', NULL, NULL);
+      INSERT INTO books VALUES ('pride', 'P'), ('other', 'P'), ('moved', 'M'),
+        ('kept', 'K'), ('cat', 'C'), ('split', 'S');''');
+    for (final row in [
+      edition(
+        'gutenberg',
+        '1342:epub.images',
+        'pride',
+        'https://www.gutenberg.org/ebooks/1342',
+      ),
+      edition(
+        'gutenberg',
+        '1342:epub.noimages',
+        'pride',
+        'https://www.gutenberg.org/ebooks/1342',
+      ),
+      // A joined record keeps its own ebook number.
+      edition(
+        'gutenberg',
+        '42671:epub.images',
+        'pride',
+        'https://www.gutenberg.org/ebooks/42671',
+      ),
+      edition(
+        'gutenberg',
+        '13420:epub.images',
+        'other',
+        'https://www.gutenberg.org/ebooks/13420',
+      ),
+      edition(
+        'gutenberg',
+        '134:epub.images',
+        'other',
+        'https://www.gutenberg.org/ebooks/134',
+      ),
+      edition(
+        'standardebooks',
+        'jane-austen/pride-and-prejudice',
+        'pride',
+        'https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice',
+      ),
+      edition(
+        'standardebooks',
+        'jane-austen/emma',
+        'other',
+        'https://standardebooks.org/ebooks/jane-austen/emma',
+      ),
+      edition(
+        'aozora',
+        '789',
+        'cat',
+        'https://www.aozora.gr.jp/cards/000148/card789.html',
+      ),
+      edition(
+        'gutenberg',
+        '5:epub.images',
+        'moved',
+        'https://www.gutenberg.org/ebooks/5',
+      ),
+      // A record split off its work keeps one variant under its own.
+      edition(
+        'gutenberg',
+        '77:noimages',
+        'split',
+        'https://www.gutenberg.org/ebooks/77',
+      ),
+    ]) {
+      db.execute('INSERT INTO editions VALUES $row');
+    }
+  } finally {
+    db.close();
+  }
+}
 
 void _fixture(Directory root, Directory snapshot) {
   final db = sqlite3.open('${root.path}/upstream.sqlite3');

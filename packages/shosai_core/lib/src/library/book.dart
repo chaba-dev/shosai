@@ -4,6 +4,14 @@ library;
 import '../errors.dart';
 import 'location.dart';
 
+/// The catalog edition a book's bytes were downloaded from (RFD 25), and
+/// the catalog work it belonged to then.
+typedef CatalogAcquisition = ({
+  String sourceId,
+  String editionId,
+  String bookId,
+});
+
 /// A file's opening requirement, never its password.
 enum BookProtection { none, drm, password }
 
