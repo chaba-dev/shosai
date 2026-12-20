@@ -45,17 +45,24 @@ it has a `next` link.
   every edition, which is an acquisition link, has `…/1#identifier` in its
   `properties`. Both are URIs that stay the same from one revision to the
   next, and both are unique within the catalog. A snapshot that lacks one is
-  not imported. A catalog key that is not a URI, such as the author key
-  `gutenberg:A lady`, keeps its prefix and percent-encodes the rest as UTF-8
-  wherever RFC 3986 does not allow the character in a path:
-  `gutenberg:A%20lady`. Percent-decoding gives the key back exactly; a key
-  that is already a URI is written unchanged. `identifier_for` and `key_for`
-  in the validator implement the rule.
-- **Values the catalog stores as they are.** A language is one BCP 47 tag,
-  or a list of tags for a text in several languages, never tags joined in
-  one string: today's `de; en` is `["de", "en"]`. A series position is a
+  not imported. An identifier is an RFC 3986 URI.
+- **Two kinds of identifier.** A catalog keeps a native identifier exactly
+  as its publisher wrote it, and nothing decodes it. Shōsai's own catalogs
+  export keys from today's catalog database, such as the author key
+  `gutenberg:A lady`, which are not all URIs. Every such key is encoded,
+  whatever it holds: the prefix stays, and the rest is percent-encoded as
+  UTF-8 wherever RFC 3986 does not allow the character in a path, `%`
+  included. So `gutenberg:A lady` becomes `gutenberg:A%20lady`, and
+  `gutenberg:A%20B` becomes `gutenberg:A%2520B`. Percent-decoding gives the
+  key back exactly. `identifier_for` and `key_for` in the validator
+  implement the rule.
+- **Values the catalog stores as they are.** A language is one
+  well-formed BCP 47 tag, private-use and grandfathered tags included, or a
+  list of tags for a text in several languages, never tags joined in one
+  string: today's `de; en` is `["de", "en"]`. A series position is a
   positive integer, and `released` is a real calendar date.
-- **Limits.** Each file is at most 24 MiB and the files together at most
+- **Limits.** Each file and each image is at most 24 MiB, and the files
+  together are at most
   512 MiB. A reader verifies each file's size and SHA-256 against the
   manifest before importing any of it, and refuses a manifest whose
   declared sizes already exceed a limit before downloading anything. The

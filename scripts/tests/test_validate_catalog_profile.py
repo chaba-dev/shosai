@@ -228,6 +228,22 @@ class InvalidSnapshotsTest(unittest.TestCase):
                 self.assertIn("the-shared-work.jpg", problems[0])
                 self.assertIn("is not a verified manifest image", problems[1])
 
+    def test_an_integral_size_written_as_a_number_reads(self):
+        manifest = self.revision("aozora") / "manifest.json"
+        document = json.loads(manifest.read_text("utf-8"))
+        document["files"][0]["sizeBytes"] = float(document["files"][0]["sizeBytes"])
+        manifest.write_text(json.dumps(document), "utf-8")
+        self.assertEqual(validator.validate(descriptor(self.root, "aozora"), []), [])
+
+    def test_a_native_identifier_is_kept_as_written(self):
+        def rename(publication):
+            publication["metadata"]["identifier"] = "urn:example:a%41"
+
+        self.edit_publications("aozora", rename)
+        self.assertEqual(validator.validate(descriptor(self.root, "aozora"), []), [])
+        catalog = validator.Catalog(descriptor(self.root, "aozora"))
+        self.assertEqual(list(catalog.works), ["urn:example:a%41"])
+
     def test_a_vocabulary_id_listed_twice_fails(self):
         path = self.revision("gutenberg") / "vocabulary.json"
         document = json.loads(path.read_text("utf-8"))
@@ -294,12 +310,38 @@ class InvalidDocumentsTest(unittest.TestCase):
         def image_without_a_format(p):
             p["images"] = [{"href": "cover.svg", "type": "image/svg+xml"}]
 
+        def extension_without_a_value(p):
+            p["links"][0]["language"] = "en-a"
+
+        def two_fragments(p):
+            p["metadata"]["identifier"] = "urn:example:a#first#second"
+
+        def bracket_in_a_path(p):
+            p["metadata"]["author"][0]["identifier"] = "gutenberg:Writer[ed]"
+
         for change in (images, link_language, joined_languages,
-                       fractional_position, impossible_date, image_without_a_format):
+                       fractional_position, impossible_date, image_without_a_format,
+                       extension_without_a_value, two_fragments, bracket_in_a_path):
             document = json.loads(json.dumps(base))
             change(document["publications"][0])
             with self.subTest(change.__name__):
                 self.assertNotEqual(list(schema.iter_errors(document)), [])
+
+        for tag in ("x-aozora", "i-klingon", "zh-Hant-TW", "sl-rozaj-biske", "en-a-bbb-x-a-ccc"):
+            document = json.loads(json.dumps(base))
+            publication = document["publications"][0]
+            publication["metadata"]["language"] = [tag, "en"]
+            publication["links"][0]["language"] = tag
+            with self.subTest(tag):
+                self.assertEqual(list(schema.iter_errors(document)), [])
+
+    def test_an_image_over_the_file_limit_fails(self):
+        document = json.loads(
+            (SNAPSHOTS / "standardebooks" / "revisions" / "1" / "manifest.json").read_text("utf-8")
+        )
+        document["images"][0]["sizeBytes"] = validator.MAX_FILE_BYTES + 1
+        errors = [e.message for e in validator.VALIDATORS["manifest"].iter_errors(document)]
+        self.assertEqual(errors, ["25165825 is greater than the maximum of 25165824"])
 
     def test_a_catalog_key_comes_back_from_its_identifier(self):
         for key in (
@@ -317,7 +359,16 @@ class InvalidDocumentsTest(unittest.TestCase):
                     identifier,
                     validator.VALIDATORS["publications"].schema["$defs"]["identifier"]["pattern"],
                 )
-        # Keys that are already URIs are written unchanged.
+                self.assertTrue(
+                    validator.Draft202012Validator.FORMAT_CHECKER.conforms(identifier, "uri")
+                )
+        # Every key is encoded, so one that looks encoded stays distinct
+        # from the key it would decode to.
+        self.assertEqual(validator.identifier_for("gutenberg:A%20B"), "gutenberg:A%2520B")
+        self.assertNotEqual(
+            validator.identifier_for("gutenberg:A%20B"),
+            validator.identifier_for("gutenberg:A B"),
+        )
         self.assertEqual(validator.identifier_for("gutenberg:102"), "gutenberg:102")
         catalog = validator.Catalog(descriptor(SNAPSHOTS, "gutenberg"))
         author = catalog.works["gutenberg:102"]["metadata"]["author"][0]

@@ -193,8 +193,9 @@
           # Synthetic password/permission PDF fixtures for the engine tests
           qpdf
 
-          # The catalog profile's JSON schemas in `make test-scripts`
-          (python3.withPackages (ps: [ ps.jsonschema ]))
+          # The catalog profile's JSON schemas in `make test-scripts`, with
+          # the RFC 3986 checker jsonschema uses for the `uri` format
+          (python3.withPackages (ps: [ ps.jsonschema ps.rfc3986-validator ]))
           # Offline catalog import and scheduled refresh automation
           gzip
           bzip2

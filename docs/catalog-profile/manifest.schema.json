@@ -46,14 +46,14 @@
       ]
     },
     "images": {
-      "description": "Cover images that editions name by a relative address. A reader fetches each when it is shown, never as part of an update.",
+      "description": "Cover images that editions name by a relative address, each at most 24 MiB like every file. A reader fetches each when it is shown, never as part of an update.",
       "type": "array",
       "items": {
         "type": "object",
         "required": ["href", "sizeBytes", "sha256"],
         "properties": {
           "href": {"$ref": "#/$defs/relative"},
-          "sizeBytes": {"type": "integer", "minimum": 1},
+          "sizeBytes": {"type": "integer", "minimum": 1, "maximum": 25165824},
           "sha256": {"$ref": "#/$defs/sha256"}
         }
       }

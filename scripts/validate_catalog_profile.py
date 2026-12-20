@@ -46,15 +46,17 @@ _SEGMENT = "!$&'()*+,;=:@/"
 
 
 def identifier_for(key: str) -> str:
-    """The profile identifier of a catalog key such as `gutenberg:A lady`:
-    its prefix, then the rest percent-encoded as UTF-8 wherever RFC 3986
-    does not allow the character in a path. `key_for` reverses it."""
+    """The profile identifier of a key from Shōsai's own catalog database,
+    such as `gutenberg:A lady`: its prefix, then the rest percent-encoded as
+    UTF-8 wherever RFC 3986 does not allow the character in a path, `%`
+    included, so every key is encoded and `key_for` gives it back. A native
+    profile identifier never passes through either function."""
     prefix, rest = key.split(":", 1)
     return f"{prefix}:{urllib.parse.quote(rest, safe=_SEGMENT)}"
 
 
 def key_for(identifier: str) -> str:
-    """The catalog key an identifier written by `identifier_for` encodes."""
+    """The key an identifier written by `identifier_for` encodes."""
     return urllib.parse.unquote(identifier, errors="strict")
 
 
@@ -69,6 +71,10 @@ def _validator(name: str) -> Draft202012Validator:
         schema, format_checker=Draft202012Validator.FORMAT_CHECKER
     )
 
+
+# Without an RFC 3986 checker installed, jsonschema skips `format: uri`.
+if "uri" not in Draft202012Validator.FORMAT_CHECKER.checkers:
+    raise SystemExit("validate_catalog_profile.py needs rfc3986-validator")
 
 VALIDATORS = {
     name: _validator(name)
@@ -122,7 +128,7 @@ class Catalog:
                 self.problems.append(f"{path}: {actual} bytes, over {limit}")
                 return None
             with path.open("rb") as file:
-                data = file.read(limit + 1)
+                data = file.read(actual + 1)
         except OSError as error:
             self.problems.append(f"{path}: {error}")
             return None
@@ -156,7 +162,7 @@ class Catalog:
         return None if errors else document
 
     def _verified(self, path: Path, entry: dict):
-        data = self._read(path, entry["sizeBytes"], limit=entry["sizeBytes"])
+        data = self._read(path, entry["sizeBytes"])
         if data is not None and hashlib.sha256(data).hexdigest() != entry["sha256"]:
             self.problems.append(f"{path}: SHA-256 differs from the manifest")
             return None
