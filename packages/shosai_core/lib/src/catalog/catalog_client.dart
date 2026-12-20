@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' show SqliteException, sqlite3;
 
 import '../../catalog.dart';
 import '../cancellation.dart';
@@ -81,6 +82,7 @@ final class CatalogClient {
     _checkOpen();
     if (_refreshing case final running?) return running;
     final own = _refreshCancellation = CancellationToken();
+    if (cancellation?.isCancelled ?? false) own.cancel();
     final forwarded = cancellation?.cancellationEvents.listen(
       (_) => own.cancel(),
     );
@@ -91,11 +93,13 @@ final class CatalogClient {
     });
   }
 
-  /// Stops this client's update, then deletes [directory] and everything in
-  /// it. Holds the same lease as [refresh], so it refuses with a
-  /// [StateError] or [FileSystemException] while another owner, in this
-  /// process or another, updates the catalog. The client is closed after.
+  /// Stops this indexed catalog's update, then deletes [directory] and
+  /// everything in it. Holds the same lease as [refresh], so it refuses
+  /// with a [StateError] while another owner, in this isolate, another
+  /// isolate or another process, updates the catalog. The client is closed
+  /// after.
   Future<void> delete() async {
+    if (profile == null) throw StateError('Only an indexed catalog is deleted');
     await close();
     final folder = Directory(directory);
     if (!await folder.exists()) return;
@@ -124,24 +128,43 @@ final class CatalogClient {
     return _leased(() => _install(cancellation));
   }
 
-  /// Runs [work] holding the catalog's lease. The lock file sits beside
-  /// [directory], not in it, so it stays valid while [delete] removes the
-  /// directory.
+  /// Runs [work] holding the catalog's lease.
   Future<T> _leased<T>(Future<T> Function() work) async {
     final root = await Directory(directory).resolveSymbolicLinks();
     if (!_updating.add(root)) {
       throw StateError('The catalog is already updating');
     }
     try {
-      final lock = await File('$root.lock').open(mode: FileMode.append);
+      if (profile == null) {
+        final lock = await File(
+          '$root/refresh.lock',
+        ).open(mode: FileMode.append);
+        try {
+          // Another application instance may use this support directory.
+          // Refuse a competing refresh rather than deleting its staging
+          // files or blocking application shutdown waiting for its network
+          // request.
+          await lock.lock(FileLock.exclusive);
+          return await work();
+        } finally {
+          await lock.close();
+        }
+      }
+      // An indexed catalog can be deleted, so its lease sits beside
+      // [directory] and stays valid while the directory goes. A write
+      // transaction refuses at once while another connection holds one, and
+      // SQLite coordinates its connections across isolates as well as
+      // processes, which POSIX locks and [_updating] do not.
+      final lease = sqlite3.open('$root.lease');
       try {
-        // Another application instance may use this support directory. Refuse a
-        // competing refresh rather than deleting its staging files or blocking
-        // application shutdown waiting for its network request.
-        await lock.lock(FileLock.exclusive);
+        try {
+          lease.execute('BEGIN IMMEDIATE');
+        } on SqliteException {
+          throw StateError('The catalog is already updating');
+        }
         return await work();
       } finally {
-        await lock.close();
+        lease.dispose();
       }
     } finally {
       _updating.remove(root);

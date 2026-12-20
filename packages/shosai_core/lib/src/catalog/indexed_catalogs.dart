@@ -28,7 +28,8 @@ final class IndexedCatalogs {
   final String userAgent;
   final DateTime Function()? _clock;
   final _clients = <String, CatalogClient>{};
-  bool _closed = false;
+  Future<void>? _closing;
+  bool get _closed => _closing != null;
 
   /// The catalog whose descriptor is at [address].
   CatalogClient catalog(Uri address) {
@@ -93,10 +94,8 @@ final class IndexedCatalogs {
 
   /// Stops every update before the application exits. No catalog opens
   /// once this is called.
-  Future<void> close() async {
-    _closed = true;
-    final clients = [..._clients.values];
-    _clients.clear();
-    await Future.wait([for (final client in clients) client.close()]);
-  }
+  /// Every call waits for the same shutdown.
+  Future<void> close() => _closing ??= Future.wait([
+    for (final client in _clients.values) client.close(),
+  ]).then((_) => _clients.clear());
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:shosai_core/catalog.dart';
@@ -241,4 +242,77 @@ void main() {
     expect(() => catalogs.catalog(address('aozora')), throwsStateError);
     await closing;
   });
+
+  test('a catalog updating is not removed from another isolate', () async {
+    revise('gutenberg');
+    now = now.add(const Duration(days: 1));
+    hold = Completer();
+    final update = catalogs.catalog(address('gutenberg')).refresh();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final path = device.path;
+    final gutenberg = address('gutenberg');
+    final removed = await Isolate.run(_remover(path, gutenberg));
+    expect(removed, 'refused');
+    hold!.complete();
+    expect(await update, CatalogRefresh.installed);
+    expect((await search('Shared'))['gutenberg'], ['gutenberg:102']);
+  });
+
+  test('every close waits for the updates to stop', () async {
+    revise('gutenberg');
+    now = now.add(const Duration(days: 1));
+    hold = Completer();
+    final update = catalogs.catalog(address('gutenberg')).refresh();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    var settled = false;
+    unawaited(
+      update.then((_) {}, onError: (_) {}).whenComplete(() => settled = true),
+    );
+    unawaited(catalogs.close());
+    final second = catalogs.close();
+    hold!.complete();
+    await second;
+    expect(settled, isTrue);
+    final folder = Directory(
+      '${device.path}/${catalogProfileId(address('gutenberg'))}',
+    );
+    expect(
+      folder.listSync().where((e) => e.path.contains('.staging-')),
+      isEmpty,
+    );
+  });
+
+  test('an update already cancelled leaves nothing behind', () async {
+    final cancelled = CancellationToken()..cancel();
+    final catalog = address('standardebooks');
+    await expectLater(
+      catalogs.catalog(catalog).refresh(cancellation: cancelled),
+      throwsA(isA<CoreException>()),
+    );
+    expect(
+      Directory('${device.path}/${catalogProfileId(catalog)}').existsSync(),
+      isFalse,
+    );
+    expect(
+      File('${device.path}/${catalogProfileId(catalog)}.lease').existsSync(),
+      isFalse,
+    );
+  });
+}
+
+/// Removes [address] with a manager of its own, from whichever isolate runs
+/// it. Built here so the closure carries only its two arguments.
+Future<String> Function() _remover(String path, Uri address) =>
+    () => _remove(path, address);
+
+Future<String> _remove(String path, Uri address) async {
+  final other = IndexedCatalogs(path, userAgent: 'Shosai-test');
+  try {
+    await other.remove(address);
+    return 'removed';
+  } on StateError {
+    return 'refused';
+  } finally {
+    await other.close();
+  }
 }
