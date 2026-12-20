@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:image/image.dart' as img;
@@ -6,6 +7,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import '../tool/export_catalog_json.dart';
+import '../tool/export_catalog_profile.dart';
 import '../tool/import_standard_ebooks.dart';
 import 'support/temp_store.dart';
 
@@ -29,6 +31,104 @@ String _opf({
 </package>''';
 
 void main() {
+  test('each source exports its own catalog of a shared work', () {
+    final directory = tempDataDirectory();
+    final db = sqlite3.open('${directory.path}/catalog.sqlite');
+    addTearDown(db.close);
+    db.execute(catalogSchema);
+    db.execute(File('test/fixtures/gutenberg_catalog.sql').readAsStringSync());
+    final before = '${directory.path}/gutenberg.sqlite';
+    db.execute("VACUUM INTO '$before'");
+    importStandardEbooks(db, [
+      (
+        repository: 'jane-austen_pride-and-prejudice',
+        opf: _opf(
+          identifier: 'jane-austen/pride-and-prejudice',
+          title: 'Pride and Prejudice: An Edited Title',
+          sources: ['https://www.gutenberg.org/ebooks/1342'],
+          extra: '''
+    <dc:creator id="author">Jane Austen</dc:creator>
+    <meta property="schema:abstract">A spirited young woman meets a proud gentleman.</meta>''',
+        ),
+        cover: null,
+      ),
+      (
+        repository: 'jane-austen_emma',
+        opf: _opf(
+          identifier: 'jane-austen/emma',
+          title: 'Emma',
+          sources: [],
+          extra: '<dc:creator id="author">Jane Austen</dc:creator>',
+        ),
+        cover: null,
+      ),
+    ]);
+    final ebooks = Uri.parse('https://resources.shosai.dev/standardebooks/');
+    Map<String, Object?> export(String source, {String? before}) {
+      final output = '${directory.path}/$source';
+      exportCatalogProfile(
+        '${directory.path}/catalog.sqlite',
+        output,
+        Uri.parse('https://resources.shosai.dev/$source/'),
+        source: source,
+        title: source,
+        before: before,
+        alsoIn: {if (source == 'gutenberg') 'standardebooks': ebooks},
+      );
+      final revision = Directory('$output/revisions').listSync().single.path;
+      Object? read(String path) =>
+          jsonDecode(File('$revision/$path').readAsStringSync());
+      return {
+        'sources': [
+          for (final row in (read('vocabulary.json') as Map)['sources'] as List)
+            row['id'],
+        ],
+        for (final publication
+            in (read('publications/0.json') as Map)['publications'] as List)
+          publication['metadata']['identifier'] as String: publication,
+      };
+    }
+
+    final gutenberg = export('gutenberg', before: before);
+    final standard = export('standardebooks');
+    expect(gutenberg['sources'], ['gutenberg']);
+    expect(standard['sources'], ['standardebooks']);
+    final shared = catalogProfileIdentifier('gutenberg:1342');
+    // Only works with an edition from the source.
+    expect(gutenberg.keys.toSet(), {'sources', shared});
+    expect(standard.keys.toSet(), {
+      'sources',
+      shared,
+      catalogProfileIdentifier('standardebooks:jane-austen/emma'),
+    });
+
+    Map metadata(Map<String, Object?> catalog) =>
+        (catalog[shared] as Map)['metadata'] as Map;
+    List editions(Map<String, Object?> catalog) => [
+      for (final link in (catalog[shared] as Map)['links'] as List)
+        link['properties'][CatalogProfileField.identifier],
+    ];
+    // Each source's own text, Gutenberg's from before the merge.
+    expect(metadata(gutenberg)['title'], 'Pride and Prejudice');
+    expect(
+      metadata(gutenberg)[CatalogProfileField.summary],
+      'Courtship, at length.',
+    );
+    expect(metadata(standard)['title'], 'Pride and Prejudice: An Edited Title');
+    expect(
+      metadata(standard)[CatalogProfileField.summary],
+      'A spirited young woman meets a proud gentleman.',
+    );
+    expect(editions(gutenberg), hasLength(2));
+    final ebook = editions(standard).single as String;
+    expect(editions(gutenberg), isNot(contains(ebook)));
+    // Gutenberg points to the exact Standard Ebooks edition; not back.
+    expect(metadata(gutenberg)[CatalogProfileField.alsoIn], [
+      {'catalog': ebooks.toString(), 'edition': ebook},
+    ]);
+    expect(metadata(standard), isNot(contains(CatalogProfileField.alsoIn)));
+  });
+
   test('joins Gutenberg works by their single source; others stand alone', () {
     final directory = tempDataDirectory();
     final path = '${directory.path}/catalog.sqlite';
