@@ -3283,6 +3283,122 @@ void main() {
     });
   }
 
+  for (final (dark, width) in [(false, 1280.0), (true, 390.0)]) {
+    testWidgets('Edit series shows a source naming a series the book left '
+        '(dark=$dark, width=$width)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      if (width < 600) {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      }
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final bridge = ApplicationBridge(data);
+      final barset = (await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        await _importSeriesEpub(data, directory, 'House', 'Barset', '6');
+        await _importSeriesEpub(data, directory, 'Towers', 'Barset', '2');
+        await _importSeriesEpub(data, directory, 'Wall', 'Barset', '3');
+        await core.LibrarySettingsStore(data.store).saveGroupSeries(false);
+        final page = await bridge.editions.page(sources: []);
+        final barset = (await bridge.editions.seriesChoices()).single.id;
+        // The reader took House out; calibre still names Barset for it.
+        await bridge.editions.removeFromSeries(
+          barset,
+          core
+              .seriesFilesOf(
+                page.editions.singleWhere(
+                  (e) => e.displayFile.title == 'House',
+                ),
+                page.listings,
+              )
+              .keys,
+        );
+        return barset;
+      }))!;
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            (model().editions?.length ?? 0) == 3,
+      );
+      final house = model().editions!.singleWhere(
+        (e) => e.displayFile.title == 'House',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(ValueKey('edition-read-as-${house.id}')));
+        await tester.pump();
+      });
+      await _waitForPicker(tester);
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('edition-edit-series')));
+        await tester.pump();
+      });
+      // Loaded: a card, or the line that says the book is in none.
+      final loaded = find.byWidgetPredicate(
+        (w) =>
+            (w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'series-edit-[',
+                )) ||
+            (w is Text && w.data == "This book isn't in a series."),
+      );
+      for (var i = 0; i < 80 && loaded.evaluate().isEmpty; i++) {
+        await tester.runAsync(() async {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        });
+      }
+      await tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+      final theme = dark ? 'dark' : 'light';
+      await captureHarnessArtifact(
+        tester,
+        'series-edit-outside-$theme-${width.toInt()}',
+      );
+      final card = find.byKey(ValueKey('series-edit-$barset'));
+      expect(card, findsOneWidget);
+      expect(find.text("This book isn't in a series."), findsNothing);
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.text("This book isn't in this series."),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.textContaining('calibre metadata'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: card, matching: find.text('Reject')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: card, matching: find.text('Remove from series')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
   testWidgets('Edit series shows a position a split keeps, without '
       'offering to settle it', (tester) async {
     HarnessView(size: const Size(1280, 900)).apply(tester);

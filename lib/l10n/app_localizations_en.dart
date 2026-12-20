@@ -345,6 +345,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'A split keeps this position until the split is cleared.';
 
   @override
+  String get librarySeriesEditOutside => 'This book isn\'t in this series.';
+
+  @override
   String get librarySeriesEditReject => 'Reject';
 
   @override
