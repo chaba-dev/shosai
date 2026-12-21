@@ -513,15 +513,9 @@ List<Widget> _libraryFormatEntries({
   required ValueChanged<FlutterBookFormat?> onFormatChanged,
   double minHeight = 0,
 }) => [
-  for (final (filter, label) in <(FlutterBookFormat?, String)>[
-    (null, l10n.filterAll),
-    (FlutterBookFormat.epub, l10n.filterFormatEpub),
-    (FlutterBookFormat.pdf, l10n.filterFormatPdf),
-    (FlutterBookFormat.cbz, l10n.filterFormatCbz),
-    (FlutterBookFormat.cbr, l10n.filterFormatCbr),
-  ])
+  for (final filter in [null, ...BookFormat.shelfOrder])
     LibraryNavigationButton(
-      label: label,
+      label: filter?.displayName ?? l10n.filterAll,
       selected: model.format == filter,
       onPressed: () => onFormatChanged(filter),
       fillWidth: false,

@@ -396,6 +396,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(picker.calls, [choice.pickerCall]);
+      if (choice.pickerCall == 'openFile') {
+        final request = picker.arguments.single! as Map<Object?, Object?>;
+        final types = (request['acceptedTypeGroups']! as List).single as Map;
+        expect(types['extensions'], ['pdf', 'epub', 'cbz', 'cbr']);
+      }
       expect(pops.pops, 1);
       expect(find.byType(ShadDialog), findsNothing);
     });

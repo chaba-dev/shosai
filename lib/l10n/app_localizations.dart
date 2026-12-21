@@ -927,30 +927,6 @@ abstract class AppLocalizations {
   /// **'Settings'**
   String get filterSettings;
 
-  /// Format names stay Latin in both locales, as in the Iced reference; the value is identical in every catalog on purpose.
-  ///
-  /// In en, this message translates to:
-  /// **'EPUB'**
-  String get filterFormatEpub;
-
-  /// Format names stay Latin in both locales, as in the Iced reference; the value is identical in every catalog on purpose.
-  ///
-  /// In en, this message translates to:
-  /// **'PDF'**
-  String get filterFormatPdf;
-
-  /// Format names stay Latin in both locales; the value is identical in every catalog on purpose. CBZ is a comic book archive.
-  ///
-  /// In en, this message translates to:
-  /// **'CBZ'**
-  String get filterFormatCbz;
-
-  /// No description provided for @filterFormatCbr.
-  ///
-  /// In en, this message translates to:
-  /// **'CBR'**
-  String get filterFormatCbr;
-
   /// Iced reference key: add-books. The Flutter action draws the plus as an icon, so the label carries no plus sign.
   ///
   /// In en, this message translates to:
