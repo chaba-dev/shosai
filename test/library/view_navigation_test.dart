@@ -647,6 +647,11 @@ void main() {
       await pumpLibrary(tester, const Size(390, 780));
 
       expect(find.byType(LibraryFilterRow), findsOneWidget);
+      expect(
+        tester.getSize(navigationEntry('All')).height,
+        greaterThanOrEqualTo(ShosaiTokens.sizeTouchTarget),
+        reason: 'a phone entry is a touch target',
+      );
       expect(find.byType(ShellSidebar), findsNothing);
       expect(find.byType(ShellBottomNav), findsOneWidget);
       expect(find.byType(Drawer), findsNothing);
@@ -669,6 +674,31 @@ void main() {
       // The collection's section title carries the same copy as the wide
       // sidebar entry, so the compact assertion is scoped to the chrome.
       expect(navigationEntry('All books'), findsNothing);
+    });
+
+    testWidgets('at large text the row stays on one line and scrolls to its '
+        'last entry (RFD 29)', (tester) async {
+      await pumpLibrary(tester, const Size(390, 844), textScale: 2);
+
+      final all = tester.getRect(navigationEntry('All'));
+      final last = tester.getRect(navigationEntry('CBR'));
+      expect(last.center.dy, all.center.dy, reason: 'one line, not two');
+
+      expect(
+        last.right,
+        greaterThan(390),
+        reason: 'the last format starts past the screen edge',
+      );
+      await tester.drag(
+        find.byKey(const ValueKey('library-filter-row')),
+        const Offset(-400, 0),
+      );
+      await tester.pumpAndSettle();
+      final scrolled = tester.getRect(navigationEntry('CBR'));
+      expect(scrolled.right, lessThanOrEqualTo(390 - 28));
+      await tester.tap(navigationEntry('CBR'));
+      await tester.pumpAndSettle();
+      expectSelected(tester, 'CBR');
     });
 
     testWidgets('every entry activates without a drawer', (tester) async {

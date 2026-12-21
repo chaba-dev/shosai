@@ -45,9 +45,9 @@ void main() {
     );
   }
 
-  // The phone's header keeps Add books as a "+" icon, so the labelled
-  // control these checks measure is the filter row's All entry, a Shad
-  // button sized by the same helper.
+  // The labelled control these checks measure is the filter row's All
+  // entry, a Shad button sized by the same helper. On a tablet it keeps the
+  // theme's height; a phone's entries are touch targets instead (RFD 29).
   const buttonLabel = 'All';
 
   Finder labelledButton() => find.ancestor(
@@ -58,7 +58,7 @@ void main() {
   testWidgets('a labelled button keeps the theme height at 100% text', (
     tester,
   ) async {
-    await renderLibrary(tester, const HarnessView(size: Size(390, 780)));
+    await renderLibrary(tester, const HarnessView(size: Size(900, 780)));
 
     final theme = ShadTheme.of(tester.element(labelledButton()));
     expect(
@@ -73,7 +73,7 @@ void main() {
   testWidgets('a button label keeps its line box at 200% text', (tester) async {
     await renderLibrary(
       tester,
-      const HarnessView(size: Size(390, 780), textScale: 2),
+      const HarnessView(size: Size(900, 780), textScale: 2),
     );
 
     final label = tester.renderObject<RenderParagraph>(find.text(buttonLabel));
