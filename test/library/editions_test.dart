@@ -927,7 +927,12 @@ void main() {
         await tester.pump();
       });
       await waitForModel(() => model().chapterPositions.length == 4);
-      expect(model().chapterPositions.values, ['1', '2', '10', '34.5']);
+      expect(model().chapterPositions.values, [
+        ['1'],
+        ['2'],
+        ['10'],
+        ['34.5'],
+      ]);
       final ungroup = find.text('Ungroup');
       expect(ungroup, findsOneWidget);
       await captureHarnessArtifact(
@@ -1079,7 +1084,9 @@ void main() {
         });
       }
       expect(model().activeSeries?.name, 'Mountain Trails');
-      expect(model().chapterPositions.values, ['2']);
+      expect(model().chapterPositions.values, [
+        ['2'],
+      ]);
       // On its series page the book names no series.
       expect(line, findsNothing);
       expect(model().seriesLines, isEmpty);
@@ -1167,12 +1174,12 @@ void main() {
       await waitForModel(() => model().chapterPositions.length == 6);
       expect(find.text('Book 1.02 · Trail 1.02'), findsOneWidget);
       expect(model().chapterPositions.values, [
-        '1.02',
-        '1.10',
-        '2',
-        '3',
-        '4',
-        'Annual',
+        ['1.02'],
+        ['1.10'],
+        ['2'],
+        ['3'],
+        ['4'],
+        ['Annual'],
       ]);
       expect(tester.takeException(), isNull);
       await captureHarnessArtifact(
@@ -1360,7 +1367,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text(japanese ? 'その他' : 'Other'), findsOneWidget);
-        expect(find.text('6,7 · Harbor disputed'), findsOneWidget);
+        // A card whose files differ names each value as an alternative.
+        expect(
+          find.text(
+            japanese ? '6または7 · Harbor disputed' : '6 or 7 · Harbor disputed',
+          ),
+          findsOneWidget,
+        );
         await captureHarnessArtifact(
           tester,
           'series-manga-other-${japanese
@@ -3669,7 +3682,10 @@ void main() {
           e.displayFile.title: page.chapterPositions[e.id],
       };
     });
-    expect(cleared, {'Towers': '2', 'House': '6'});
+    expect(cleared, {
+      'Towers': ['2'],
+      'House': ['6'],
+    });
     await tester.runAsync(() async {
       await tester.pumpWidget(const SizedBox());
       await bridge.drain();

@@ -848,6 +848,7 @@ final class EditionPage {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.chapterAlternatives = const {},
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.listings = const {},
@@ -862,7 +863,18 @@ final class EditionPage {
   /// Series cards keyed by their representative edition. Only that edition,
   /// not its sibling chapters, is included in [editions].
   final Map<String, SeriesSummary> series;
-  final Map<String, String> chapterPositions;
+
+  /// On a series page, each listed card's position there: one value, or
+  /// every distinct value its files give where they differ (RFD 24), in
+  /// order. Values the files spell differently but number alike are one; a
+  /// value given in two units, such as Book 2 and Chapter 2, is two.
+  final Map<String, List<String>> chapterPositions;
+
+  /// In a manga series, each card whose values count in different units,
+  /// such as Book 2 and Chapter 2 (RFD 24): those values with their units,
+  /// in the order of [chapterPositions], as _Edit series_ names them. Such a
+  /// card stands with Other.
+  final Map<String, List<SeriesPosition>> chapterAlternatives;
 
   /// In a manga series, the shelf each listed edition stands on (RFD 24):
   /// pages list Volumes, then Chapters, then Other. Empty in every

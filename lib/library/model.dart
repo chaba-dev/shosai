@@ -143,6 +143,7 @@ final class LibraryModel {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.chapterAlternatives = const {},
     this.seriesLines = const {},
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
@@ -199,11 +200,15 @@ final class LibraryModel {
   final List<BookEdition>? editions;
   final SeriesSummary? activeSeries;
   final Map<String, SeriesSummary> series;
-  final Map<String, String> chapterPositions;
+  final Map<String, List<String>> chapterPositions;
 
   /// The shelf each listed edition of a manga series stands on (RFD 24);
   /// empty on every other page.
   final Map<String, SeriesUnit> chapterUnits;
+
+  /// Each card of the open manga series whose values count in different
+  /// units, with those units (RFD 24); empty on every other page.
+  final Map<String, List<SeriesPosition>> chapterAlternatives;
 
   /// The series line under each book card listed outside a series page
   /// (RFD 24), by edition.
@@ -416,8 +421,9 @@ final class LibraryModel {
     Object? editions = _same,
     Object? activeSeries = _same,
     Map<String, SeriesSummary>? series,
-    Map<String, String>? chapterPositions,
+    Map<String, List<String>>? chapterPositions,
     Map<String, SeriesUnit>? chapterUnits,
+    Map<String, List<SeriesPosition>>? chapterAlternatives,
     Map<String, SeriesLine>? seriesLines,
     Map<SeriesUnit, SeriesGaps>? seriesGaps,
     List<SeriesCandidate>? seriesCandidates,
@@ -479,6 +485,7 @@ final class LibraryModel {
     series: series ?? this.series,
     chapterPositions: chapterPositions ?? this.chapterPositions,
     chapterUnits: chapterUnits ?? this.chapterUnits,
+    chapterAlternatives: chapterAlternatives ?? this.chapterAlternatives,
     seriesLines: seriesLines ?? this.seriesLines,
     seriesGaps: seriesGaps ?? this.seriesGaps,
     seriesCandidates: seriesCandidates ?? this.seriesCandidates,

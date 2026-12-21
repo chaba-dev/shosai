@@ -21,7 +21,10 @@ final _book = FlutterLibraryBook(
 
 /// The collection inside the production composition, so the card's catalog
 /// lookups resolve exactly as they do in the application.
-Widget _app(Widget child) => productionShell(home: Scaffold(body: child));
+Widget _app(Widget child, {Locale? locale}) => productionShell(
+  home: Scaffold(body: child),
+  locale: locale,
+);
 
 LibraryCollection _collection(
   LibraryModel model, {
@@ -482,4 +485,116 @@ void main() {
 
     expect(find.text('Retry'), findsOneWidget);
   });
+
+  for (final (dark, width) in [(true, 390.0), (false, 1280.0)]) {
+    testWidgets('a series card whose files differ names each position as an '
+        'alternative (dark=$dark)', (tester) async {
+      HarnessView(size: Size(width, 1800)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      LibrarySourceFile source(String id, String title) => LibrarySourceFile(
+        'archive',
+        'Reading archive',
+        core.LocationEntry(key: id, name: '$id.cbz', isDirectory: false),
+        preview: core.SourcePreview(title: title),
+      );
+      final sources = [
+        for (final (id, title) in [
+          ('pair', 'Moon pair'),
+          ('five', 'Moon five'),
+          ('chapters', 'Moon chapters'),
+          ('annual', 'Moon annual'),
+          ('mixed', 'Moon mixed'),
+          ('units', 'Moon units'),
+        ])
+          source(id, title),
+      ];
+      core.BookEdition edition(LibrarySourceFile source) =>
+          core.BookEdition(source.entry.key, [
+            core.EditionFile(
+              key: source.entry.key,
+              title: source.preview!.title!,
+              author: 'Ada Lee',
+              format: core.BookFormat.cbz,
+              name: source.entry.name,
+              source: source.source,
+              size: null,
+              hasCover: false,
+              publication: const core.PublicationMetadata(),
+              locator: source.locator,
+            ),
+          ]);
+      // One card per kind of position: a conflict in each unit, a single
+      // value, and one EPUB position that contains a comma.
+      final model = LibraryModel(
+        loaded: true,
+        activeSeries: const core.SeriesSummary('moon', 'Moon', 6, 6, 0),
+        sourceFiles: sources,
+        editions: [for (final file in sources) edition(file)],
+        chapterPositions: const {
+          'pair': ['3', '4'],
+          'five': ['5'],
+          'chapters': ['5', '6', '7'],
+          'annual': ['Annual, Part II'],
+          'mixed': ['3', '21'],
+          'units': ['2', '2'],
+        },
+        chapterUnits: const {
+          'pair': core.SeriesUnit.volume,
+          'five': core.SeriesUnit.volume,
+          'chapters': core.SeriesUnit.chapter,
+          'annual': core.SeriesUnit.book,
+          'mixed': core.SeriesUnit.other,
+          'units': core.SeriesUnit.other,
+        },
+        chapterAlternatives: const {
+          'units': [
+            (unit: core.SeriesUnit.book, value: '2'),
+            (unit: core.SeriesUnit.chapter, value: '2'),
+          ],
+        },
+      );
+      final suffix = dark ? 'dark-${width.toInt()}' : 'light-${width.toInt()}';
+      await tester.pumpWidget(_app(_collection(model)));
+      await tester.pumpAndSettle();
+      await captureHarnessArtifact(
+        tester,
+        'series-position-alternatives-$suffix',
+      );
+      for (final label in [
+        'Volume 3 or 4 · Moon pair',
+        'Volume 5 · Moon five',
+        'Chapter 5, 6 or 7 · Moon chapters',
+        'Book Annual, Part II · Moon annual',
+        '3 or 21 · Moon mixed',
+        'Book 2 or Chapter 2 · Moon units',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      expect(tester.takeException(), isNull);
+
+      // Japanese follows Edit series: the alternatives inside one unit label.
+      await tester.pumpWidget(
+        _app(_collection(model), locale: const Locale('ja')),
+      );
+      await tester.pumpAndSettle();
+      await captureHarnessArtifact(
+        tester,
+        'series-position-alternatives-ja-$suffix',
+      );
+      for (final label in [
+        '第3または4巻 · Moon pair',
+        '第5巻 · Moon five',
+        '第5, 6または7話 · Moon chapters',
+        'Annual, Part II冊目 · Moon annual',
+        '3または21 · Moon mixed',
+        '2冊目または第2話 · Moon units',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

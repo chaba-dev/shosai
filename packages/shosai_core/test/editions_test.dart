@@ -20,6 +20,13 @@ Future<List<String>> filesOf(
   return [for (final f in files) ...f.keys];
 }
 
+/// A card's position on its series page as these tests spell it: its one
+/// value, or the list of values its files give where they differ.
+Object? _position(List<String>? values) => switch (values) {
+  [final value] => value,
+  _ => values,
+};
+
 void main() {
   late TempLibrary t;
   late LibraryEditions shelf;
@@ -196,7 +203,7 @@ void main() {
       seriesId: mixed,
       hideAdult: true,
     );
-    expect(chapters.chapterPositions.values, ['1']);
+    expect(chapters.chapterPositions.values.map(_position), ['1']);
     expect(chapters.bookCount, 1);
     // The open series' summary is hidden with it.
     expect(chapters.activeSeries, isNull);
@@ -564,7 +571,11 @@ void main() {
     final chapterMs = watch.elapsedMilliseconds;
     expect(chapterPage.editions.expand((e) => e.files), hasLength(50));
     expect(chapterPage.bookCount, 4800);
-    expect(chapterPage.chapterPositions.values.take(3), ['1.02', '1.10', '3']);
+    expect(chapterPage.chapterPositions.values.map(_position).take(3), [
+      '1.02',
+      '1.10',
+      '3',
+    ]);
     final visible = chapterPage.editions.first.displayFile.locator!;
     expect(await locations.previewCover(visible), isNull);
     // Persisting a demanded thumbnail must not make the next page reload
@@ -591,7 +602,7 @@ void main() {
       offset: 4750,
     );
     expect(tail.editions.expand((e) => e.files), hasLength(50));
-    expect(tail.chapterPositions.values.last, 'Annual');
+    expect(tail.chapterPositions.values.map(_position).last, 'Annual');
     expect(tail.hasMore, isFalse);
     final filtered = await shelf.page(
       sourceLocations: ['series'],
@@ -647,7 +658,7 @@ void main() {
         );
       }
       final chapters = await other.page(sources: [], seriesId: ids.first);
-      expect(chapters.chapterPositions.values, [
+      expect(chapters.chapterPositions.values.map(_position), [
         '2.02',
         '2.02',
         '2.10',
@@ -730,7 +741,11 @@ void main() {
         groupSeries: true,
         seriesId: candidate.id,
       );
-      expect(chapters.chapterPositions.values, ['2', '10', '466.0']);
+      expect(chapters.chapterPositions.values.map(_position), [
+        '2',
+        '10',
+        '466.0',
+      ]);
       expect(chapters.seriesCandidates.where((c) => !c.mergesRuns), isEmpty);
       // Accepting again, or accepting a creatored series, changes nothing.
       await other.acceptSeries(candidate.id);
@@ -901,11 +916,10 @@ void main() {
         {'Untitled': (3, true), 'Voyage': (3, false)},
       );
       expect(shelfNow.editions, hasLength(2));
-      expect((await chapters(voyage.id)).chapterPositions.values, [
-        '1',
-        '2',
-        '10',
-      ]);
+      expect(
+        (await chapters(voyage.id)).chapterPositions.values.map(_position),
+        ['1', '2', '10'],
+      );
       // Search finds a named series' chapters by its name.
       expect(
         (await editions.page(sources: sources, query: 'untitled')).editions,
@@ -1072,7 +1086,7 @@ void main() {
         await filesOf(shelf, [edition('Moon run 4')]),
       );
 
-      Future<List<(String, SeriesUnit?, String?)>> shelfOf(
+      Future<List<(String, SeriesUnit?, Object?)>> shelfOf(
         String series,
       ) async {
         page = await shelf.page(sources: [], seriesId: series);
@@ -1081,7 +1095,7 @@ void main() {
             (
               e.displayFile.title,
               page.chapterUnits[e.id],
-              page.chapterPositions[e.id],
+              _position(page.chapterPositions[e.id]),
             ),
         ];
       }
@@ -1249,7 +1263,7 @@ void main() {
           '$name next',
         ]);
         expect(page.editions.first.files, hasLength(2));
-        expect(page.chapterPositions.values, positions);
+        expect(page.chapterPositions.values.map(_position), positions);
       }
       // One card per edition on All books, even when series overlap.
       expect(all.editions, hasLength(2));
@@ -1306,13 +1320,11 @@ void main() {
         sources: [],
         seriesId: choices.singleWhere((c) => c.name == name).id,
       );
-      expect((await page('Components')).chapterPositions.values, [
-        '1',
-        '1.2',
-        '1.10',
-        '2',
-      ]);
-      expect((await page('Decimals')).chapterPositions.values, [
+      expect(
+        (await page('Components')).chapterPositions.values.map(_position),
+        ['1', '1.2', '1.10', '2'],
+      );
+      expect((await page('Decimals')).chapterPositions.values.map(_position), [
         '1',
         '1.10',
         '1.2',
@@ -1325,13 +1337,236 @@ void main() {
       expect((await page('Mixed')).activeSeries!.orderUnresolved, isTrue);
       expect((await page('Components')).activeSeries!.orderUnresolved, isFalse);
       expect(
-        (await page(
-          'Conflict',
-        )).chapterPositions.values.single.split(',').toSet(),
-        {'6', '7'},
+        (await page('Conflict')).chapterPositions.values.map(_position).single,
+        ['6', '7'],
       );
     },
   );
+
+  test('a card whose files differ keeps each position, and one position with '
+      'a comma stays one', () async {
+    EpubSeriesAssertion barset(String raw, EpubSeriesSource source) =>
+        (source: source, name: 'Barset', position: raw, identifier: null);
+    await book(
+      title: 'Pair',
+      epubSeries: [
+        barset('4', EpubSeriesSource.epub3),
+        barset('3', EpubSeriesSource.calibre),
+      ],
+    );
+    await book(
+      title: 'Annual',
+      epubSeries: [barset('Annual, Part II', EpubSeriesSource.epub3)],
+    );
+    await book(
+      title: 'Bracketed',
+      epubSeries: [barset('["1","2"]', EpubSeriesSource.epub3)],
+    );
+    final all = await shelf.page(sources: []);
+    final page = await shelf.page(
+      sources: [],
+      seriesId: (await shelf.seriesOf(all.editions.first.id))!.id,
+    );
+    expect(
+      {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id],
+      },
+      {
+        'Pair': ['3', '4'],
+        'Annual': ['Annual, Part II'],
+        // A single position spelled like a stored list stays one value.
+        'Bracketed': ['["1","2"]'],
+      },
+    );
+  });
+
+  test('a literal that spells the sort key of a number stays apart from it, '
+      'while spellings of one number are one value', () async {
+    EpubSeriesAssertion barset(String raw, EpubSeriesSource source) =>
+        (source: source, name: 'Barset', position: raw, identifier: null);
+    // 10000013. is no EPUB 3 position, so it is kept as written; it is
+    // also how the sort key of 3 reads.
+    await book(
+      title: 'Literal',
+      epubSeries: [
+        barset('10000013.', EpubSeriesSource.epub3),
+        barset('3', EpubSeriesSource.calibre),
+      ],
+    );
+    // Two files of one card: 6 and 6.0 number alike, 7 does not.
+    await book(
+      title: 'Six',
+      epubSeries: [
+        barset('6', EpubSeriesSource.epub3),
+        barset('7', EpubSeriesSource.calibre),
+      ],
+    );
+    await book(
+      title: 'Six',
+      epubSeries: [barset('6.0', EpubSeriesSource.calibre)],
+    );
+    final all = await shelf.page(sources: []);
+    final page = await shelf.page(
+      sources: [],
+      seriesId: (await shelf.seriesOf(all.editions.first.id))!.id,
+    );
+    expect(page.editions.singleWhere((e) => e.files.length == 2), isNotNull);
+    expect(
+      {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id],
+      },
+      {
+        'Literal': ['3', '10000013.'],
+        'Six': ['6', '7'],
+      },
+    );
+  });
+
+  test('a card whose files count in different units keeps each value with '
+      'its unit', () async {
+    await book(
+      title: 'Z pair',
+      format: 'cbz',
+      comicSeries: 'Moon',
+      comicNumber: '2',
+      manga: true,
+    );
+    await book(
+      title: 'Z pair',
+      epubSeries: [
+        (
+          source: EpubSeriesSource.epub3,
+          name: 'Moon',
+          position: '2',
+          identifier: null,
+        ),
+      ],
+    );
+    await book(
+      title: 'Moon 3',
+      format: 'cbz',
+      comicSeries: 'Moon',
+      comicNumber: '3',
+      manga: true,
+    );
+    final all = await shelf.page(sources: []);
+    final page = await shelf.page(
+      sources: [],
+      seriesId: (await shelf.seriesOf(all.editions.first.id))!.id,
+    );
+    final pair = page.editions.singleWhere((e) => e.files.length == 2).id;
+    expect(page.chapterUnits[pair], SeriesUnit.other);
+    // Book 2 and Chapter 2 are two values, not one 2.
+    expect(page.chapterPositions[pair], ['2', '2']);
+    expect(page.chapterAlternatives[pair], [
+      (unit: SeriesUnit.book, value: '2'),
+      (unit: SeriesUnit.chapter, value: '2'),
+    ]);
+    // Edit series names the same alternatives.
+    final edit = await shelf.seriesEdit(
+      pair,
+      shownFiles: page.editions
+          .singleWhere((e) => e.id == pair)
+          .files
+          .map((f) => f.key),
+      files: await filesOf(shelf, [pair]),
+    );
+    expect(
+      edit.lines.single.positions.toSet(),
+      page.chapterAlternatives[pair]!.toSet(),
+    );
+    // A card of one unit names none.
+    final three = page.editions.singleWhere((e) => e.id != pair).id;
+    expect(page.chapterAlternatives[three], isNull);
+  });
+
+  test('a file placed in a series keeps its calibre position as written, '
+      'beside a ComicInfo Number of its own', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    // Literals no number reads: one spelled like a list, one like a list
+    // of a number, one opening a bracket it does not close.
+    const literals = ['["1","2"]', '[7]', '[Intro'];
+    final entries = [
+      for (var i = 0; i < literals.length; i++)
+        LocationEntry(
+          key: 'id:$i',
+          name: 'Chapter $i.cbz',
+          isDirectory: false,
+          size: 30,
+          sha256: '$i' * 64,
+        ),
+    ];
+    await locations.scan('drive', generation, entries);
+    for (var i = 0; i < literals.length; i++) {
+      // The file's ComicInfo gives Number 7 but names no series.
+      await locations.savePreview(
+        'drive',
+        generation,
+        entries[i],
+        BookMetadata(
+          title: 'Chapter $i',
+          author: 'Ada Lee',
+          publication: PublicationMetadata(
+            contributors: const ['Ada Lee'],
+            comicNumber: '7',
+            comicInspected: true,
+            epubSeries: [
+              (
+                source: EpubSeriesSource.calibre,
+                name: 'Moon',
+                position: literals[i],
+                identifier: null,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    for (final title in ['Moon 1', 'Moon 2']) {
+      await book(
+        title: title,
+        epubSeries: [
+          (
+            source: EpubSeriesSource.calibre,
+            name: 'Moon',
+            position: title.substring(5),
+            identifier: null,
+          ),
+        ],
+      );
+    }
+    final all = await shelf.page(sourceLocations: ['drive']);
+    final moon = (await shelf.seriesChoices())
+        .singleWhere((c) => c.name == 'Moon')
+        .id;
+    final chapters = [
+      for (final e in all.editions)
+        if (e.displayFile.title.startsWith('Chapter')) e,
+    ];
+    expect(chapters, hasLength(literals.length));
+    final files = (await shelf.resolveUnread([
+      for (final e in chapters) ...seriesFilesOf(e, all.listings).unread,
+    ])).keys;
+    await shelf.addToSeries(moon, [
+      ...files,
+      for (final e in chapters) ...seriesFilesOf(e, all.listings).keys,
+    ]);
+    final page = await shelf.page(sourceLocations: ['drive'], seriesId: moon);
+    expect(
+      {
+        for (final e in page.editions)
+          e.displayFile.title: page.chapterPositions[e.id],
+      },
+      {
+        'Moon 1': ['1'],
+        'Moon 2': ['2'],
+        for (var i = 0; i < literals.length; i++) 'Chapter $i': [literals[i]],
+      },
+    );
+  });
 
   test(
     'manga cards with conflicting Book positions stand with Other',
@@ -1383,14 +1618,14 @@ void main() {
       for (final title in ['Z mixed', 'Z books']) {
         expect(page.chapterUnits[cards[title]], SeriesUnit.other);
       }
-      expect(page.chapterPositions[cards['Z mixed']]!.split(',').toSet(), {
-        '21',
-        '2',
-      });
-      expect(page.chapterPositions[cards['Z books']]!.split(',').toSet(), {
-        '2',
-        '3',
-      });
+      expect(page.chapterPositions[cards['Z mixed']], ['2', '21']);
+      expect(page.chapterPositions[cards['Z books']], ['2', '3']);
+      expect(page.chapterAlternatives[cards['Z mixed']], [
+        (unit: SeriesUnit.book, value: '2'),
+        (unit: SeriesUnit.chapter, value: '21'),
+      ]);
+      // Book 2 or 3 shares one unit.
+      expect(page.chapterAlternatives[cards['Z books']], isNull);
     },
   );
 
@@ -1414,7 +1649,7 @@ void main() {
       contentEditionKey(placed.contentHash),
     ]);
     final page = await shelf.page(sources: [], seriesId: destination);
-    expect(page.chapterPositions.values, ['2', '4']);
+    expect(page.chapterPositions.values.map(_position), ['2', '4']);
     final other = await shelf.createSeries('C', [
       contentEditionKey(next.contentHash),
     ]);
@@ -1455,16 +1690,16 @@ void main() {
     final classics = (await shelf.seriesChoices())
         .singleWhere((s) => s.name == 'Classics')
         .id;
-    Future<Map<String, String>> positions(String id) async {
+    Future<Map<String, Object>> positions(String id) async {
       final page = await shelf.page(sources: [], seriesId: id);
       return {
         for (final e in page.editions)
-          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+          e.displayFile.title: _position(page.chapterPositions[e.id]) ?? '',
       };
     }
 
     // EPUB 3 and calibre disagree: a conflict with both values.
-    expect((await positions(barset))['House'], anyOf('6,7', '7,6'));
+    expect((await positions(barset))['House'], ['6', '7']);
     final assertions = await shelf.seriesAssertions([key]);
     expect(
       assertions.map((a) => (a.source, a.name, a.position, a.rejected)),
@@ -1521,7 +1756,7 @@ void main() {
     expect(await bookSeries(), [('Barset', '6')]);
 
     await shelf.restoreAssertion(find('Barset', SeriesSource.calibre));
-    expect((await positions(barset))['House'], anyOf('6,7', '7,6'));
+    expect((await positions(barset))['House'], ['6', '7']);
     expect((await positions(classics)).keys, ['Other']);
   });
 
@@ -1754,7 +1989,7 @@ void main() {
       ])).singleWhere((a) => a.source == SeriesSource.calibre),
     );
     final page = await shelf.page(sources: [], seriesId: barset);
-    expect(page.chapterPositions.values, ['6']);
+    expect(page.chapterPositions.values.map(_position), ['6']);
 
     final moon = await book(
       title: 'Moon three',
@@ -1807,7 +2042,7 @@ void main() {
     expect(
       {
         for (final e in page.editions)
-          e.displayFile.title: page.chapterPositions[e.id],
+          e.displayFile.title: _position(page.chapterPositions[e.id]),
       },
       {'Moon 1': '1', 'Moon 2': null},
     );
@@ -2254,7 +2489,7 @@ void main() {
               },
           ],
         );
-    Future<Map<String, String>> barset() async {
+    Future<Map<String, Object>> barset() async {
       await shelf.page(sources: []);
       final id = (await shelf.seriesChoices())
           .where((s) => s.name == 'Barset')
@@ -2264,7 +2499,7 @@ void main() {
       final page = await shelf.page(sources: [], seriesId: id);
       return {
         for (final e in page.editions)
-          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+          e.displayFile.title: _position(page.chapterPositions[e.id]) ?? '',
       };
     }
 
@@ -2336,11 +2571,11 @@ void main() {
       [castle.id],
     );
     await shelf.page(sources: []);
-    Future<Map<String, String>> positions(String id) async {
+    Future<Map<String, Object>> positions(String id) async {
       final page = await shelf.page(sources: [], seriesId: id);
       return {
         for (final e in page.editions)
-          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+          e.displayFile.title: _position(page.chapterPositions[e.id]) ?? '',
       };
     }
 
@@ -2373,11 +2608,11 @@ void main() {
           ?.id;
     }
 
-    Future<Map<String, String>> positions(String id) async {
+    Future<Map<String, Object>> positions(String id) async {
       final page = await shelf.page(sources: [], seriesId: id);
       return {
         for (final e in page.editions)
-          e.displayFile.title: page.chapterPositions[e.id] ?? '',
+          e.displayFile.title: _position(page.chapterPositions[e.id]) ?? '',
       };
     }
 
@@ -2492,7 +2727,7 @@ void main() {
         (name: 'One', files: [keyOf(house), keyOf(placed)]),
         (name: 'Two', files: [keyOf(towers)]),
       ]);
-      expect((await positions(one))['House'], anyOf('6,7', '7,6'));
+      expect((await positions(one))['House'], ['6', '7']);
       expect((await positions(one))['Placed'], '');
       // Edit series shows the position the split keeps, and the sources it
       // holds, in the series it assigned the book to.
@@ -2530,7 +2765,7 @@ void main() {
 
       await shelf.clearSeriesSplit(one);
       expect(await positions(barset), {
-        'House': anyOf('6,7', '7,6'),
+        'House': ['6', '7'],
         'Towers': '2',
         'Placed': '',
       });
@@ -2555,13 +2790,13 @@ void main() {
         (name: 'One', files: [keyOf(house)]),
         (name: 'Two', files: [keyOf(towers)]),
       ]);
-      expect((await positions(one))['House'], anyOf('2,7', '7,2'));
+      expect((await positions(one))['House'], ['2', '7']);
       await shelf.rejectAssertion(
         (await shelf.seriesAssertions([
           keyOf(house),
         ])).singleWhere((a) => a.source == SeriesSource.calibre),
       );
-      expect((await positions(one))['House'], anyOf('2,7', '7,2'));
+      expect((await positions(one))['House'], ['2', '7']);
       await shelf.clearSeriesSplit(one);
       expect(await positions(barset), {'House': '2', 'Towers': '3'});
     });
@@ -3857,13 +4092,13 @@ void main() {
           e.displayFile.title,
       };
 
-      Future<Map<String, (SeriesUnit?, String?)>> shelved(String series) async {
+      Future<Map<String, (SeriesUnit?, Object?)>> shelved(String series) async {
         final page = await shelf.page(sources: [], seriesId: series);
         return {
           for (final e in page.editions)
             e.displayFile.title: (
               page.chapterUnits[e.id],
-              page.chapterPositions[e.id],
+              _position(page.chapterPositions[e.id]),
             ),
         };
       }
@@ -4183,7 +4418,10 @@ void main() {
       'Extra': (await shelf.seriesOf(await editionOf(extra1)))!.id,
     };
     await shelf.addToSeries(ids['Sun']!, [contentEditionKey(sun7.contentHash)]);
-    Future<(SeriesUnit?, String?)> place(String series, String card) async {
+    Future<(SeriesUnit?, List<String>?)> place(
+      String series,
+      String card,
+    ) async {
       final page = await shelf.page(sources: [], seriesId: ids[series]!);
       final edition = page.editions.singleWhere((e) => e.id == card);
       expect(edition.files, hasLength(2), reason: series);
@@ -4193,9 +4431,15 @@ void main() {
     for (final series in ['Moon', 'Sun']) {
       expect((await place(series, moonSun)).$1, SeriesUnit.other);
     }
-    expect(await place('Agreed', agreed), (SeriesUnit.chapter, '2'));
-    expect(await place('Extra', agreed), (null, '7'));
-    expect(await place('Copy', copies), (SeriesUnit.chapter, '5'));
+    for (final (series, card, unit, positions) in [
+      ('Agreed', agreed, SeriesUnit.chapter, ['2']),
+      ('Extra', agreed, null, ['7']),
+      ('Copy', copies, SeriesUnit.chapter, ['5']),
+    ]) {
+      final (shelfUnit, shelfPositions) = await place(series, card);
+      expect(shelfUnit, unit, reason: series);
+      expect(shelfPositions, positions, reason: series);
+    }
   });
 
   test('a card of volumes and a chapter stands with the Volumes, under '
@@ -4224,7 +4468,7 @@ void main() {
     }
     final five = await editionOf(await comic('Star v5', volume: '5'));
     final series = (await shelf.seriesOf(card))!.id;
-    Future<(SeriesUnit?, String?, List<String>)> place() async {
+    Future<(SeriesUnit?, List<String>?, List<String>)> place() async {
       final page = await shelf.page(sources: [], seriesId: series);
       expect(
         page.editions.singleWhere((e) => e.id == card).files,
@@ -4243,7 +4487,8 @@ void main() {
     // Volume 3 twice: the card is Volume 3, before Volume 5, whatever its
     // chapter says.
     final (agreedUnit, agreed, agreedVolumes) = await place();
-    expect((agreedUnit, agreed), (SeriesUnit.volume, '3'));
+    expect(agreedUnit, SeriesUnit.volume);
+    expect(agreed, ['3']);
     expect(agreedVolumes, [card, five]);
     // One of the volumes now reads 4, which grouping would have refused.
     await t.execute(
@@ -4257,7 +4502,7 @@ void main() {
     expect(unit, SeriesUnit.volume);
     // Both volume numbers and not the chapter's; with no sort position the
     // card follows the numbered volumes.
-    expect(position!.split(',').toSet(), {'3', '4'});
+    expect(position, ['3', '4']);
     expect(volumes, [five, card]);
   });
 

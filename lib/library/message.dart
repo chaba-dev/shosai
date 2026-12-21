@@ -599,6 +599,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.chapterAlternatives = const {},
     this.seriesLines = const {},
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
@@ -626,8 +627,9 @@ final class _LibraryLoaded extends LibraryMessage {
   final bool cached;
   final List<BookEdition>? editions;
   final Map<String, SeriesSummary> series;
-  final Map<String, String> chapterPositions;
+  final Map<String, List<String>> chapterPositions;
   final Map<String, SeriesUnit> chapterUnits;
+  final Map<String, List<SeriesPosition>> chapterAlternatives;
   final Map<String, SeriesLine> seriesLines;
 
   /// The gaps each shelf of the open manga series names, from its first page.
