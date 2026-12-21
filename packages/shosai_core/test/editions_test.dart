@@ -255,6 +255,60 @@ void main() {
   });
 
   test(
+    'a series card sorts where its own rule puts it in each order',
+    () async {
+      EpubSeriesAssertion moon(String position) => (
+        source: EpubSeriesSource.epub3,
+        name: 'Moon',
+        position: position,
+        identifier: null,
+      );
+      // The card's books disagree with its name in every order: Zeta comes
+      // first in the series but last by title and is read least recently;
+      // Alpha comes second, by an author who sorts first, and is read last.
+      final zeta = await book(
+        title: 'Zeta',
+        author: 'Yoko',
+        creators: ['Kim'],
+        epubSeries: [moon('1')],
+      );
+      final alpha = await book(
+        title: 'Alpha',
+        author: 'Ada',
+        creators: ['Kim'],
+        epubSeries: [moon('2')],
+      );
+      final middle = await book(title: 'Middle', author: 'Mia');
+      final nadir = await book(title: 'Nadir', author: 'Bo');
+      await t.execute("UPDATE books SET date_added = '2025-01-01T00:00:00Z'");
+      for (final (b, day) in [(zeta, 1), (nadir, 3), (middle, 4), (alpha, 5)]) {
+        await t.execute('UPDATE books SET last_read = ? WHERE id = ?', [
+          '2026-01-0${day}T00:00:00Z',
+          b.id,
+        ]);
+      }
+      Future<List<String>> order(LibrarySort sort) async {
+        final page = await shelf.page(
+          sources: [],
+          groupSeries: true,
+          sort: sort,
+        );
+        return [
+          for (final e in page.editions)
+            page.series[e.id]?.name ?? e.displayFile.title,
+        ];
+      }
+
+      // Recent: where its most recently read book, Alpha, would be.
+      expect(await order(LibrarySort.recent), ['Moon', 'Middle', 'Nadir']);
+      // Title: by the series' name, between Middle and Nadir.
+      expect(await order(LibrarySort.title), ['Middle', 'Moon', 'Nadir']);
+      // Author: by its first book's author, Yoko, after Bo and Mia.
+      expect(await order(LibrarySort.author), ['Nadir', 'Middle', 'Moon']);
+    },
+  );
+
+  test(
     'groups all files before pagination, search, filters and counts',
     () async {
       final epub = await book();
