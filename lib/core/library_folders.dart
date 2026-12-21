@@ -62,8 +62,7 @@ final class LibrarySourceFile {
   String? get author => preview?.author;
   BookProtection get protection => preview?.protection ?? BookProtection.none;
 
-  BookFormat? get format =>
-      BookFormat.fromExtension(entry.name.split('.').last);
+  BookFormat? get format => BookFormat.fromPath(entry.name);
 
   /// Whether a preview may still be read: a book, reachable, not yet read.
   bool get previewable =>
@@ -425,7 +424,10 @@ final class LibraryFolders {
           final hint = BookFormat.fromPath(name);
           final format =
               await detectBookFormat(path) ??
-              (hint == BookFormat.fb2 ? hint : null);
+              switch (hint) {
+                BookFormat.fb2 || BookFormat.txt => hint,
+                _ => null,
+              };
           if (format == null) {
             throw const CoreException(
               CoreErrorKind.unsupported,
@@ -1173,8 +1175,7 @@ final class LibraryFolders {
                 'The source contains too many entries.',
               );
             }
-            if (!entry.isDirectory &&
-                BookFormat.fromExtension(entry.name.split('.').last) != null) {
+            if (!entry.isDirectory && BookFormat.fromPath(entry.name) != null) {
               entries[entry.key] = entry.withKnownSize();
               if (provisional) changed.add(entry.key);
               if (entries.length > maxDiscoveredBooks) {
@@ -1977,8 +1978,7 @@ final class LibraryFolders {
     required String name,
     CancellationToken? cancellation,
   }) async {
-    final extension = name.split('.').last.toLowerCase();
-    if (BookFormat.fromExtension(extension) == null) {
+    if (BookFormat.fromPath(name) == null) {
       throw const CoreException(
         CoreErrorKind.unsupported,
         'Choose an EPUB or PDF.',

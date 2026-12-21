@@ -18,6 +18,7 @@ import 'editions.dart';
 import 'fb2.dart';
 import 'files.dart';
 import 'location.dart';
+import 'plain_text.dart';
 
 /// Largest cover thumbnail the library stores.
 const maxCoverBytes = 512 * 1024;
@@ -55,6 +56,21 @@ final class BookMetadata {
 /// PDF inspector belongs to the PDF engine and is supplied by the host.
 abstract interface class BookInspector {
   Future<BookMetadata> inspect(String path, {CancellationToken? cancellation});
+}
+
+/// Validates TXT with the reader's parser before the library admits it.
+final class PlainTextInspector implements BookInspector {
+  const PlainTextInspector();
+
+  @override
+  Future<BookMetadata> inspect(
+    String path, {
+    CancellationToken? cancellation,
+  }) async {
+    await readPlainText(path, cancellation: cancellation);
+    // The library supplies the original file name, not the staging name.
+    return const BookMetadata();
+  }
 }
 
 /// FictionBook metadata and cover from the same bounded parser the reader uses.

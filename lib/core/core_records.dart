@@ -31,6 +31,7 @@ import 'package:shosai_flutter/reader/pdf/engine.dart';
 const libraryTextVersions = {
   BookFormat.epub: 'shosai-epub-canonical-1',
   BookFormat.fb2: 'shosai-fb2-canonical-1',
+  BookFormat.txt: 'shosai-txt-canonical-1',
   BookFormat.pdf: 'pdfium-chromium-7811-1',
 };
 
@@ -68,6 +69,7 @@ final class ShosaiCore {
       inspectors: {
         BookFormat.epub: const EpubInspector(),
         BookFormat.fb2: const Fb2Inspector(),
+        BookFormat.txt: const PlainTextInspector(),
         BookFormat.pdf: PdfEngineInspector(pdfEngine),
         BookFormat.cbz: const CbzInspector(),
         BookFormat.cbr: const CbzInspector(),
@@ -1176,7 +1178,9 @@ final class CoreRecords implements ShosaiRecords {
     }
     _token(cancellationId).throwIfCancelled();
     final selection = switch (document.format) {
-      FlutterBookFormat.epub || FlutterBookFormat.fb2 => EpubTextSelection(
+      FlutterBookFormat.epub ||
+      FlutterBookFormat.fb2 ||
+      FlutterBookFormat.txt => EpubTextSelection(
         spineIndex: unit.toInt(),
         resourcePath:
             surface.resourcePath ??

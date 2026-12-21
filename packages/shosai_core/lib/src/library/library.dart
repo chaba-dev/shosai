@@ -58,6 +58,7 @@ final class Library {
     Map<BookFormat, BookInspector> inspectors = const {
       BookFormat.epub: EpubInspector(),
       BookFormat.fb2: Fb2Inspector(),
+      BookFormat.txt: PlainTextInspector(),
       BookFormat.cbz: CbzInspector(),
       BookFormat.cbr: CbzInspector(),
     },

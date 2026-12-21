@@ -1497,7 +1497,7 @@ void main() {
         (
           entry: const LocationEntry(
             key: 'notes',
-            name: 'Notes.txt',
+            name: 'Notes.log',
             isDirectory: false,
           ),
           depth: 0,
@@ -1575,7 +1575,7 @@ void main() {
     );
     const ignored = LocationEntry(
       key: 'text',
-      name: 'Notes.txt',
+      name: 'Notes.log',
       isDirectory: false,
     );
     recursive.tree = [
@@ -1585,6 +1585,22 @@ void main() {
         (entry: book, depth: 32),
         (entry: pdf, depth: 0),
         (entry: ignored, depth: 0),
+        (
+          entry: const LocationEntry(
+            key: 'bare',
+            name: 'txt',
+            isDirectory: false,
+          ),
+          depth: 0,
+        ),
+        (
+          entry: const LocationEntry(
+            key: 'hidden',
+            name: '.txt',
+            isDirectory: false,
+          ),
+          depth: 0,
+        ),
       ],
     ];
     // Empty filtered pages with continuation and cyclic folder references are valid.
