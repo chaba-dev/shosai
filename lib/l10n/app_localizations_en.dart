@@ -1331,6 +1331,63 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String newLineCount(int count) {
+    return '$count new';
+  }
+
+  @override
+  String newLineMatching(int matching, int count) {
+    return '$matching matching · $count new in the library';
+  }
+
+  @override
+  String newLineFrom(String source, String when) {
+    return 'From $source $when';
+  }
+
+  @override
+  String newLineFromSource(String source) {
+    return 'From $source';
+  }
+
+  @override
+  String newLineDayAt(String day, String times) {
+    return '$day, at $times';
+  }
+
+  @override
+  String newLineDayBetween(String day, String start, String end) {
+    return '$day, between $start and $end';
+  }
+
+  @override
+  String newLineDaysBetween(String start, String end) {
+    return 'between $start and $end';
+  }
+
+  @override
+  String get newLineToday => 'today';
+
+  @override
+  String get newLineYesterday => 'yesterday';
+
+  @override
+  String newLineOnDate(String date) {
+    return 'on $date';
+  }
+
+  @override
+  String newLineTimes(String times, String last) {
+    return '$times and $last';
+  }
+
+  @override
+  String get newLineTimesSeparator => ', ';
+
+  @override
+  String get markAllSeen => 'Mark all as seen';
+
+  @override
   String shellOpenBooks(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

@@ -550,6 +550,7 @@ class LibraryCollection extends StatelessWidget {
     required this.retry,
     required this.addFirstBooks,
     required this.cancelImport,
+    this.markAllSeen,
   });
 
   final LibraryModel model;
@@ -611,6 +612,10 @@ class LibraryCollection extends StatelessWidget {
   /// foreground operation.
   final VoidCallback cancelImport;
 
+  /// _Mark all as seen_ at the end of the line above the New shelf (RFD 29);
+  /// null shows no line.
+  final VoidCallback? markAllSeen;
+
   @override
   Widget build(BuildContext context) => switch (model.collectionState) {
     LibraryCollectionState.loading => LibrarySkeletonGrid(
@@ -632,6 +637,7 @@ class LibraryCollection extends StatelessWidget {
       retry: retry,
       addFirstBooks: addFirstBooks,
       cancelImport: cancelImport,
+      markAllSeen: markAllSeen,
     ),
     LibraryCollectionState.ready => _LibraryGrid(
       key: ValueKey((
@@ -664,9 +670,30 @@ class LibraryCollection extends StatelessWidget {
       loadCover: loadCover,
       loadSourceCover: loadSourceCover,
       retry: retry,
+      markAllSeen: markAllSeen,
     ),
   };
 }
+
+/// The line above the New shelf (RFD 29), first in the shelf's scroll so it
+/// scrolls with the shelf, when New is on and the line has been read.
+List<Widget> _newSummary(
+  LibraryModel model,
+  VoidCallback? markAllSeen,
+  double spacing,
+) => [
+  if (markAllSeen != null &&
+      model.newOnly &&
+      model.newCount > 0 &&
+      model.activeCollection == null &&
+      model.newLine != null)
+    SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: spacing),
+        child: LibraryNewSummary(model: model, onMarkAllSeen: markAllSeen),
+      ),
+    ),
+];
 
 /// The section head above the shelf (`sh-section`): *All books*, or *Search
 /// results* while a search is active, in `ed-section` with a `line` rule
@@ -1213,6 +1240,7 @@ class _LibraryGrid extends StatefulWidget {
     required this.loadCover,
     required this.loadSourceCover,
     required this.retry,
+    required this.markAllSeen,
   });
 
   final LibraryModel model;
@@ -1240,6 +1268,7 @@ class _LibraryGrid extends StatefulWidget {
   final bool Function(int) loadCover;
   final bool Function(BookLocator)? loadSourceCover;
   final VoidCallback retry;
+  final VoidCallback? markAllSeen;
 
   @override
   State<_LibraryGrid> createState() => _LibraryGridState();
@@ -1674,6 +1703,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
               padding: padding.copyWith(bottom: 0),
               sliver: SliverMainAxisGroup(
                 slivers: [
+                  ..._newSummary(widget.model, widget.markAllSeen, spacing),
                   ..._phoneSeriesTitle(context, widget.model, layout),
                   if (error != null)
                     SliverToBoxAdapter(
@@ -2159,6 +2189,7 @@ class _LibraryEmptyCollection extends StatelessWidget {
     required this.retry,
     required this.addFirstBooks,
     required this.cancelImport,
+    this.markAllSeen,
   });
 
   final LibraryModel model;
@@ -2177,6 +2208,7 @@ class _LibraryEmptyCollection extends StatelessWidget {
 
   final VoidCallback addFirstBooks;
   final VoidCallback cancelImport;
+  final VoidCallback? markAllSeen;
 
   @override
   Widget build(BuildContext context) {
@@ -2216,9 +2248,16 @@ class _LibraryEmptyCollection extends StatelessWidget {
     final showSort =
         (inCollection && sortCollection != null || folded) &&
         model.selection == null;
+    final summary = _newSummary(model, markAllSeen, _sectionSpacing(layout));
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        // Under New, the line above the shelf stays above its notice too.
+        if (summary.isNotEmpty)
+          SliverPadding(
+            padding: _collectionPadding(layout).copyWith(bottom: 0),
+            sliver: SliverMainAxisGroup(slivers: summary),
+          ),
         // An open series filtered to nothing keeps its name above the notice.
         if (seriesTitle.isNotEmpty || showSort)
           SliverPadding(

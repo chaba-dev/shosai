@@ -535,6 +535,139 @@ class LibraryFilterRow extends StatelessWidget {
   }
 }
 
+/// The line above the New shelf (RFD 29): the library's New count, the
+/// matching count while another filter narrows the shelf, where the New
+/// books came from and when, and _Mark all as seen_.
+class LibraryNewSummary extends StatelessWidget {
+  const LibraryNewSummary({
+    super.key,
+    required this.model,
+    required this.onMarkAllSeen,
+  });
+
+  final LibraryModel model;
+  final VoidCallback onMarkAllSeen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final palette = ShellPalette.of(context);
+    final line = model.newLine!;
+    final text = newSummaryText(
+      l10n,
+      MaterialLocalizations.of(context),
+      count: model.newCount,
+      line: line,
+      now: DateTime.now(),
+      use24Hour: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return Wrap(
+      spacing: ShosaiTokens.space3,
+      runSpacing: ShosaiTokens.space1,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          key: const ValueKey('library-new-summary'),
+          text,
+          style: shellInterfaceStyle(12, 16).copyWith(color: palette.inkMuted),
+        ),
+        ShadButton.ghost(
+          key: const ValueKey('library-mark-all-seen'),
+          height: shosaiShadButtonHeight(context),
+          // Its words start where the line's do when it wraps under them.
+          padding: EdgeInsets.zero,
+          foregroundColor: palette.accent,
+          hoverForegroundColor: palette.accent,
+          onPressed: model.busy ? null : onMarkAllSeen,
+          child: Text(l10n.markAllSeen),
+        ),
+      ],
+    );
+  }
+}
+
+/// The words of the line above the New shelf, such as _62 new · From
+/// Dropbox today, at 14:10 and 16:25_, in [now]'s time zone.
+///
+/// Each connection is named by its kind, or by the name the reader gave it
+/// when another connection is of the same kind; a device folder always by
+/// its name. Its New files' added times are grouped by day: on one day, up
+/// to three times are listed and more are given as a range; over several
+/// days, the first and last day. A connection whose New files have no added
+/// time is named alone.
+@visibleForTesting
+String newSummaryText(
+  AppLocalizations l10n,
+  MaterialLocalizations strings, {
+  required int count,
+  required LibraryNewLine line,
+  required DateTime now,
+  required bool use24Hour,
+}) {
+  // By calendar date, so a day that changes the clocks is still one day.
+  DateTime dayOf(DateTime time) =>
+      DateTime.utc(time.year, time.month, time.day);
+  int daysAgo(DateTime time) => dayOf(now).difference(dayOf(time)).inDays;
+  String day(DateTime date) => switch (daysAgo(date)) {
+    0 => l10n.newLineToday,
+    1 => l10n.newLineYesterday,
+    _ =>
+      date.year == now.year
+          ? strings.formatShortMonthDay(date)
+          : strings.formatShortDate(date),
+  };
+  String time(DateTime time) => strings.formatTimeOfDay(
+    TimeOfDay.fromDateTime(time),
+    alwaysUse24HourFormat: use24Hour,
+  );
+  String source(LibraryConnection connection) =>
+      // Dropbox and Google Drive name their kind unless two are connected.
+      connection.provider == 'dropbox' || connection.provider == 'google-drive'
+      ? line.sources.where((s) => s.provider == connection.provider).length > 1
+            ? connection.label
+            : sourceTypeName(l10n, connection.provider)
+      : connection.label;
+  String when(NewArrivals arrival) {
+    final times = [for (final t in arrival.times.reversed) t.toLocal()];
+    final first = arrival.first!.toLocal();
+    final last = times.last;
+    if (dayOf(first) != dayOf(last)) {
+      return l10n.newLineDaysBetween(day(first), day(last));
+    }
+    final date = switch (daysAgo(last)) {
+      0 || 1 => day(last),
+      _ => l10n.newLineOnDate(day(last)),
+    };
+    if (!arrival.complete || times.length > 3) {
+      return l10n.newLineDayBetween(date, time(first), time(last));
+    }
+    final listed = [for (final t in times) time(t)];
+    return l10n.newLineDayAt(
+      date,
+      listed.length == 1
+          ? listed.single
+          : l10n.newLineTimes(
+              listed.take(listed.length - 1).join(l10n.newLineTimesSeparator),
+              listed.last,
+            ),
+    );
+  }
+
+  return [
+    if (line.matching case final matching?)
+      l10n.newLineMatching(matching, count)
+    else
+      l10n.newLineCount(count),
+    for (final arrival in line.arrivals)
+      if (line.sources.where((s) => s.id == arrival.location).firstOrNull
+          case final connection?)
+        // A source may give no added time; the connection is still named.
+        arrival.times.isEmpty
+            ? l10n.newLineFromSource(source(connection))
+            : l10n.newLineFrom(source(connection), when(arrival)),
+  ].join(' · ');
+}
+
 /// `sh-filter-divider`: a `line` rule 18 px tall between the New chip and
 /// the formats.
 class _FilterDivider extends StatelessWidget {

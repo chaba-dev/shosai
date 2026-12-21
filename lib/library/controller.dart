@@ -8,6 +8,7 @@ import 'package:shosai_core/shosai_core.dart'
         BookLocator,
         BookEdition,
         EditionPage,
+        NewArrivals,
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,
@@ -40,6 +41,7 @@ import 'package:shosai_core/shosai_core.dart'
         LocationFailure;
 import 'package:shosai_flutter/core/core_records.dart' show ApplicationBridge;
 import 'package:shosai_flutter/android_document_import_adapter.dart';
+import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/records.dart';
@@ -469,6 +471,8 @@ class LibraryController implements Listenable {
             // are now.
             _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
             _load();
+          case LibraryFailure.seen:
+            _markAllSeen();
           case LibraryFailure.series:
             if (_failedSeriesDecision case final decision?) {
               dispatch(decision);
@@ -518,6 +522,7 @@ class LibraryController implements Listenable {
         _emit(
           _model.copyWith(
             newOnly: newOnly,
+            newLine: null,
             seriesHidden: false,
             selection: _model.selection == null ? null : <String>{},
             selectionAnchor: null,
@@ -537,6 +542,24 @@ class LibraryController implements Listenable {
         );
         _loadRevision += 1;
         _load();
+      case LibraryMarkAllSeenRequested():
+        _markAllSeen();
+      case _LibraryMarkedAllSeen(:final error):
+        if (error != null || _model.failure == LibraryFailure.seen) {
+          _emit(
+            _model.copyWith(
+              error: error,
+              failure: error == null
+                  ? LibraryFailure.none
+                  : LibraryFailure.seen,
+            ),
+          );
+        }
+        // With nothing New any more, the load turns the New filter off.
+        if (error == null) {
+          _loadRevision += 1;
+          _load();
+        }
       case LibrarySortChanged():
         if (message.sort == _model.sort) return;
         _sortChosen = true;
@@ -1671,6 +1694,7 @@ class LibraryController implements Listenable {
                   message.cached && _model.newOnly && message.newCount == 0
                   ? null
                   : message.newCount,
+              newLine: message.append ? _model.newLine : message.newLine,
               seriesGaps: message.append
                   ? _model.seriesGaps
                   : message.seriesGaps,
@@ -2441,6 +2465,7 @@ class LibraryController implements Listenable {
           final seriesLines = <String, SeriesLine>{};
           final newCards = <String, int>{};
           int? newCount;
+          LibraryNewLine? newLine;
           var seriesGaps = const <SeriesUnit, SeriesGaps>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
@@ -2547,6 +2572,13 @@ class LibraryController implements Listenable {
                 if (pageOffset + editions.length == 0) {
                   seriesCandidates = grouped.seriesCandidates;
                   seriesGaps = grouped.seriesGaps;
+                  newLine = activeCollection == null && newOnly
+                      ? (
+                          matching: grouped.newMatching,
+                          arrivals: grouped.newArrivals,
+                          sources: const <LibraryConnection>[],
+                        )
+                      : null;
                 }
                 currentSeries = grouped.activeSeries;
                 editions.addAll(grouped.editions);
@@ -2614,6 +2646,17 @@ class LibraryController implements Listenable {
                   : null,
             );
           }
+          // The line above the New shelf names the connections the New
+          // books came from, as the reader named them.
+          if (newLine case (:final matching, :final arrivals, sources: _)
+              when arrivals.isNotEmpty && host is LibraryFoldersHost) {
+            newLine = (
+              matching: matching,
+              arrivals: arrivals,
+              sources: await (host as LibraryFoldersHost).folders
+                  .sourceConnections(),
+            );
+          }
           discovery.throwIfCancelled();
           dispatch(
             _LibraryLoaded(
@@ -2632,6 +2675,7 @@ class LibraryController implements Listenable {
               seriesLines: seriesLines,
               newCards: newCards,
               newCount: newCount,
+              newLine: newLine,
               seriesGaps: seriesGaps,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
@@ -3298,6 +3342,27 @@ class LibraryController implements Listenable {
           error,
         ),
       );
+    }());
+  }
+
+  /// Clears every New mark on this device (RFD 29), including those of
+  /// books a filter hides.
+  void _markAllSeen() {
+    final host = _bridge;
+    if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    _beginEffect();
+    unawaited(() async {
+      String? error;
+      try {
+        await (host as LibraryEditionsHost).markAllSeen();
+      } catch (failure) {
+        error = safeError(failure, _localizations());
+      } finally {
+        // The result is dropped once the library closes; the effect still
+        // settles, so closing can finish.
+        dispatch(_LibraryMarkedAllSeen(error));
+        dispatch(const _LibraryEffectFinished());
+      }
     }());
   }
 

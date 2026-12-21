@@ -12,6 +12,10 @@ abstract interface class LibraryEditionsHost {
   /// The saved Hide 18+ choice every shelf query applies.
   Future<bool> hideAdultBooks();
 
+  /// Clears every New mark on this device (RFD 29's _Mark all as seen_),
+  /// including those of books a filter hides.
+  Future<void> markAllSeen();
+
   /// What each source says book [hash] is, with the reader's corrections
   /// (RFD 25).
   Future<BookGenres> bookGenres(String hash);

@@ -1239,6 +1239,63 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String newLineCount(int count) {
+    return '新着$count冊';
+  }
+
+  @override
+  String newLineMatching(int matching, int count) {
+    return '該当$matching冊 · ライブラリの新着$count冊';
+  }
+
+  @override
+  String newLineFrom(String source, String when) {
+    return '$whenに$sourceから';
+  }
+
+  @override
+  String newLineFromSource(String source) {
+    return '$sourceから';
+  }
+
+  @override
+  String newLineDayAt(String day, String times) {
+    return '$day $times';
+  }
+
+  @override
+  String newLineDayBetween(String day, String start, String end) {
+    return '$day $start〜$end';
+  }
+
+  @override
+  String newLineDaysBetween(String start, String end) {
+    return '$start〜$end';
+  }
+
+  @override
+  String get newLineToday => '今日';
+
+  @override
+  String get newLineYesterday => '昨日';
+
+  @override
+  String newLineOnDate(String date) {
+    return '$date';
+  }
+
+  @override
+  String newLineTimes(String times, String last) {
+    return '$timesと$last';
+  }
+
+  @override
+  String get newLineTimesSeparator => '、';
+
+  @override
+  String get markAllSeen => 'すべて確認済みにする';
+
+  @override
   String shellOpenBooks(int count) {
     return '読書中の本 $count冊';
   }

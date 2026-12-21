@@ -1086,12 +1086,14 @@ final class LibraryFolders {
   });
 
   /// The permitted source scope, without opening providers or joining a scan.
-  Future<List<String>> sourceLocations() async {
+  Future<List<String>> sourceLocations() async => [
+    for (final grant in await sourceConnections()) grant.id,
+  ];
+
+  /// The connections in [sourceLocations], with their names and kinds.
+  Future<List<LibraryConnection>> sourceConnections() async {
     final raw = await _preferences.get('device.library.folders');
-    return [
-      if (raw != null)
-        for (final grant in _decodeGrants(raw).where(_scans)) grant.id,
-    ];
+    return raw == null ? const [] : [..._decodeGrants(raw).where(_scans)];
   }
 
   /// Read only requested, currently permitted source records without opening

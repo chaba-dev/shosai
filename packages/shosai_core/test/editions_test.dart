@@ -335,16 +335,27 @@ void main() {
       )).length,
       3,
     );
+    final comics = await shelf.page(
+      sources: [],
+      format: BookFormat.cbz,
+      newOnly: true,
+      hideAdult: true,
+      limit: 2,
+    );
+    expect(comics.editions, hasLength(2));
+    // The line above names every matching card, not the page's, and the
+    // library's count.
+    expect(comics.newMatching, 3);
+    expect(comics.newCount, 4);
     expect(
-      titles(
-        await shelf.page(
-          sources: [],
-          format: BookFormat.cbz,
-          newOnly: true,
-          hideAdult: true,
-        ),
-      ),
-      ['Run 2', 'Run 3', 'Star'],
+      (await shelf.page(sources: [], query: 'Lone', newOnly: true)).newMatching,
+      1,
+    );
+    // Nothing narrows the New shelf, or New is off: no matching count.
+    expect(fresh.newMatching, isNull);
+    expect(
+      (await shelf.page(sources: [], format: BookFormat.cbz)).newMatching,
+      isNull,
     );
     // Select all under the filter chooses the same books.
     expect(
@@ -374,6 +385,96 @@ void main() {
     final seen = await shelf.page(sources: [], newOnly: true);
     expect(seen.editions, isEmpty);
     expect(seen.newCount, 0);
+  });
+
+  test('the New shelf\'s first page says when each connection\'s New files '
+      'arrived, latest connection first (RFD 29)', () async {
+    final locations = LibraryLocations(t.store);
+    LocationEntry file(String key, DateTime added) => LocationEntry(
+      key: 'id:$key',
+      name: '$key.epub',
+      isDirectory: false,
+      size: 10 + key.length,
+      revision: '1',
+      addedAt: added,
+    );
+    // Files from before the first complete scan are not New.
+    final cloud = await locations.connect('cloud', 'Cloud');
+    await locations.scan('cloud', cloud, [
+      file('before', DateTime.utc(2026, 12, 1)),
+    ]);
+    final drive = await locations.connect('drive', 'Drive');
+    await locations.scan('drive', drive, []);
+    // Two Cloud files in one minute are one time; nine minutes in all is
+    // more than the page lists.
+    await locations.scan('cloud', cloud, [
+      file('before', DateTime.utc(2026, 12, 1)),
+      file('a', DateTime.utc(2026, 12, 20, 14, 10, 5)),
+      file('b', DateTime.utc(2026, 12, 20, 14, 10, 55)),
+      for (var m = 0; m < 8; m++)
+        file('c$m', DateTime.utc(2026, 12, 19, 9, m, 30)),
+    ]);
+    await locations.scan('drive', drive, [
+      file('d', DateTime.utc(2026, 12, 21, 8)),
+      file('e', DateTime.utc(2026, 12, 21, 7, 59)),
+    ]);
+    Future<EditionPage> page({bool newOnly = true, int offset = 0}) =>
+        shelf.page(
+          sourceLocations: ['cloud', 'drive'],
+          newOnly: newOnly,
+          offset: offset,
+          limit: 2,
+        );
+    final arrivals = (await page()).newArrivals;
+    expect([for (final a in arrivals) a.location], ['drive', 'cloud']);
+    expect(arrivals.first.times, [
+      DateTime.utc(2026, 12, 21, 8),
+      DateTime.utc(2026, 12, 21, 7, 59),
+    ]);
+    expect(arrivals.first.first, DateTime.utc(2026, 12, 21, 7, 59));
+    expect(arrivals.first.complete, isTrue);
+    expect(arrivals.last.times, hasLength(newArrivalTimes));
+    expect(arrivals.last.times.first, DateTime.utc(2026, 12, 20, 14, 10));
+    expect(arrivals.last.first, DateTime.utc(2026, 12, 19, 9));
+    expect(arrivals.last.complete, isFalse);
+    // Only the New shelf's first page carries them.
+    expect((await page(newOnly: false)).newArrivals, isEmpty);
+    expect((await page(offset: 2)).newArrivals, isEmpty);
+
+    // A file added to the library before it is opened keeps its connection
+    // and time while its book is New.
+    final sample = await t.importBook(t.copyFixture('sample.epub', 'd.epub'));
+    await locations.admit(
+      'drive',
+      drive,
+      file('d', DateTime.utc(2026, 12, 21, 8)),
+      sample.contentHash,
+    );
+    expect((await page()).newArrivals.first.times, [
+      DateTime.utc(2026, 12, 21, 8),
+      DateTime.utc(2026, 12, 21, 7, 59),
+    ]);
+    // A source that gives no added time still names its connection, last.
+    final plain = await locations.connect('plain', 'Plain');
+    await locations.scan('plain', plain, []);
+    await locations.scan('plain', plain, [
+      const LocationEntry(
+        key: 'id:undated',
+        name: 'Undated.epub',
+        isDirectory: false,
+        size: 99,
+        revision: '1',
+      ),
+    ]);
+    final undated = (await shelf.page(
+      sourceLocations: ['cloud', 'drive', 'plain'],
+      newOnly: true,
+    )).newArrivals;
+    expect([for (final a in undated) a.location], ['drive', 'cloud', 'plain']);
+    expect(undated.last.times, isEmpty);
+    expect(undated.last.first, isNull);
+    await locations.markAllSeen();
+    expect((await page()).newArrivals, isEmpty);
   });
 
   test('hiding adult books hides a series with an adult chapter', () async {

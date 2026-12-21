@@ -18,6 +18,15 @@ typedef LibraryCollectionNamer = Future<String?> Function(
   String? refusal,
 });
 
+/// What the line above the New shelf says (RFD 29): how many cards match
+/// another filter, if one is on; when the New files arrived, by connection;
+/// and the connections, to name them as the reader did.
+typedef LibraryNewLine = ({
+  int? matching,
+  List<NewArrivals> arrivals,
+  List<LibraryConnection> sources,
+});
+
 /// What the reader picked in the collection picker: a collection's [id], or
 /// null for a new one they will name.
 typedef CollectionPick = ({String? id});
@@ -160,6 +169,7 @@ final class LibraryModel {
     this.format,
     this.newOnly = false,
     this.newCount = 0,
+    this.newLine,
     this.sort = FlutterLibrarySort.recent,
     this.layout = FlutterLibraryLayout.grid,
     this.groupSeries = true,
@@ -284,6 +294,10 @@ final class LibraryModel {
   /// How many cards in the library are New (RFD 29), before series fold and
   /// any filter: the New chip's count, which shows the chip while above 0.
   final int newCount;
+
+  /// What the line above the New shelf says; null while New is off, and
+  /// until the New shelf's first page is read.
+  final LibraryNewLine? newLine;
 
   /// The shelf's order.
   final FlutterLibrarySort sort;
@@ -457,6 +471,7 @@ final class LibraryModel {
     Object? format = _same,
     bool? newOnly,
     int? newCount,
+    Object? newLine = _same,
     FlutterLibrarySort? sort,
     FlutterLibraryLayout? layout,
     bool? groupSeries,
@@ -531,6 +546,9 @@ final class LibraryModel {
         : format as FlutterBookFormat?,
     newOnly: newOnly ?? this.newOnly,
     newCount: newCount ?? this.newCount,
+    newLine: identical(newLine, _same)
+        ? this.newLine
+        : newLine as LibraryNewLine?,
     sort: sort ?? this.sort,
     layout: layout ?? this.layout,
     groupSeries: groupSeries ?? this.groupSeries,
@@ -609,6 +627,9 @@ enum LibraryFailure {
   /// The open collection's sort could not be saved; the reader's next sort
   /// saved there ends it.
   collectionSort,
+
+  /// _Mark all as seen_ could not be saved; Retry marks again.
+  seen,
 }
 
 const _same = Object();
