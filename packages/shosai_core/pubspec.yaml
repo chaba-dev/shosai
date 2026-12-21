@@ -16,6 +16,7 @@ dependencies:
   ffi: ^2.2.0
   image: ^4.12.0
   # Native streaming SHA-256; the build hook verifies and bundles libcrypto.
+  markdown: 7.4.0
   openssl3: 3.5.8+4
   path: ^1.9.1
   shosai_cbz:
