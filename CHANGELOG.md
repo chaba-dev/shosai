@@ -287,6 +287,7 @@ All notable changes to this project will be documented in this file.
 - *(library)* Keep the catalog audience when a reread file is fitted for storage (#541)
 - *(series)* Show every source in Edit series, also for a series the book is not in (#539)
 - *(series)* Offer Reject for a source a split holds in Edit series (#540)
+- *(series)* Break position ties by content, not by storage place (#557)
 
 ### 🚜 Refactor
 
@@ -311,6 +312,7 @@ All notable changes to this project will be documented in this file.
 - Prohibit code outside the Shōsai build (#530)
 - *(design-system)* Specify the series surfaces (#538)
 - *(design-system)* Preview the New badge and the New chip's count (#550)
+- *(design-system)* Show Edit series cards for series the book is not in (#545)
 
 ### ⚡ Performance
 
@@ -359,6 +361,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Pin the Aozora conversion's bytes to its version (#526)
 - *(series)* Keep a file with a series identifier out of Treat as one series (#532)
 - *(series)* Prove corrections hold when a comic's Manga field becomes known (#537)
+- *(series)* Prove a collected volume keeps its Volume over the catalog position (#558)
 
 ### ⚙️ Miscellaneous Tasks
 
