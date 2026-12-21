@@ -340,6 +340,103 @@ void main() {
     },
   );
 
+  test('membership survives repeated grouping, preferred-file changes and '
+      'add/remove without admitting the edition\'s other file or sharing '
+      'notes', () async {
+    final epub = await book('Pair');
+    final pdf = await book('Pair', format: 'pdf');
+    final solo = await book('Solo');
+    final annotations = Annotations(t.store);
+    await annotations.createNote(pdf.id, const BookAnchor(), 'PDF note');
+    await annotations.createNote(solo.id, const BookAnchor(), 'Solo note');
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [await keyOf(epub), await keyOf(solo)],
+    );
+
+    /// Every row of the tables named [prefix]%.
+    Future<Map<String, List<Map<String, Object?>>>> rows(String prefix) async =>
+        {
+          for (final row in await t.select(
+            '''SELECT name FROM sqlite_master WHERE type = 'table'
+        AND substr(name, 1, ?1) = ?2 ORDER BY name''',
+            [prefix.length, prefix],
+          ))
+            row['name'] as String: await t.select(
+              'SELECT * FROM ${row['name']} ORDER BY rowid',
+            ),
+        };
+    Future<List<int>> noteCounts() async => [
+      for (final b in [epub, pdf, solo])
+        (await annotations.summary(b.id)).count,
+    ];
+    // Read the shelf first: the pair groups then, and the EPUB shows the
+    // PDF's note through their edition.
+    await all();
+    final notes = await noteCounts();
+    expect(notes, [1, 1, 1]);
+    expect(await t.count('annotations'), 2);
+    final annotated = await rows('annotation');
+    expect(
+      annotated.keys,
+      containsAll(['annotations', 'annotation_projections']),
+    );
+    Future<List<String>> sortedCards() async => (await cards(id))..sort();
+    const members = ['Pair:epub', 'Solo:epub'];
+    for (var cycle = 0; cycle < 3; cycle++) {
+      final pair = await card('Pair');
+      expect(
+        (await all()).singleWhere((e) => e.id == pair).files,
+        hasLength(2),
+      );
+      await shelf.prefer(pair, await keyOf(pdf));
+      await all();
+      // Taken after the shelf is read, since grouping happens on a read.
+      final shelved = await rows('shelf_');
+      expect(shelved.keys, containsAll(['shelf_editions', 'shelf_members']));
+      expect(await sortedCards(), members, reason: 'cycle $cycle');
+      expect(await shelf.collectionsOf([await keyOf(pdf)]), isEmpty);
+      // Adding a member again changes nothing.
+      final before = await snap(id);
+      await shelf.addToCollection(id, [await keyOf(epub)]);
+      expect(await snap(id), before);
+      expect(await sortedCards(), members);
+      await shelf.removeFromCollection(
+        id,
+        [pair],
+        snapshot: before,
+        sourceLocations: [],
+      );
+      expect(await cards(id), ['Solo:epub']);
+      expect(await shelf.collectionsOf([await keyOf(epub)]), isEmpty);
+      await shelf.addToCollection(id, [await keyOf(epub)]);
+      expect(await sortedCards(), members);
+      expect(await shelf.collectionsOf([await keyOf(pdf)]), isEmpty);
+      // Notes and the shelf's grouping are untouched.
+      await all();
+      expect(await rows('shelf_'), shelved, reason: 'cycle $cycle');
+      expect(await rows('annotation'), annotated, reason: 'cycle $cycle');
+      expect(await noteCounts(), notes);
+      await shelf.separate(pair, await keyOf(pdf));
+      final editions = await all();
+      final pdfCard = editions
+          .singleWhere((e) => e.files.single.format == BookFormat.pdf)
+          .id;
+      final epubCard = editions
+          .singleWhere(
+            (e) =>
+                e.displayFile.title == 'Pair' &&
+                e.files.single.format == BookFormat.epub,
+          )
+          .id;
+      expect(await sortedCards(), members);
+      expect(await shelf.collectionsOf([await keyOf(pdf)]), isEmpty);
+      await shelf.group(pdfCard, epubCard, sources: []);
+    }
+    expect(await sortedCards(), members);
+    expect(await noteCounts(), notes);
+  });
+
   test('a collapsed card shows its members as one and removes all of '
       'them', () async {
     final x = await book('X');
