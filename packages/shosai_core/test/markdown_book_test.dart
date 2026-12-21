@@ -179,7 +179,9 @@ Cross-chapter target.
       final chapter = book.chapters.single;
       expect(
         chapter.canonicalText,
-        matches(RegExp(r'Chapter\n+See the map\.\n+result\n+Take this route\.')),
+        matches(
+          RegExp(r'Chapter\n+See the map\.\n+result\n+Take this route\.'),
+        ),
       );
       final item = (chapter.blocks.single as EpubFigure).children
           .whereType<EpubBlockQuote>()
