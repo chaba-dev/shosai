@@ -30,6 +30,7 @@ export 'src/library/editions.dart'
         storedCatalogGenres,
         seriesListingScanned,
         seriesListingScans;
+export 'src/library/fb2.dart';
 export 'src/library/file_cache.dart';
 export 'src/library/files.dart';
 export 'src/library/folder_location.dart';
