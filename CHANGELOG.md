@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-20
+## [0.1.0] - 2026-12-21
 
 ### 🚀 Features
 
@@ -156,6 +156,8 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Give each indexed catalog a database of its own (#543)
 - *(catalog)* Export one profile catalog for each source (#548)
 - *(series)* Keep the catalog's series for matched books (#546)
+- *(library)* Mark files that arrive after a connection's first scan as New (#547)
+- *(library)* Keep the phone's format row on one line and let it scroll (#553)
 
 ### 🐛 Bug Fixes
 
@@ -308,6 +310,7 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* Document the resources host (#511)
 - Prohibit code outside the Shōsai build (#530)
 - *(design-system)* Specify the series surfaces (#538)
+- *(design-system)* Preview the New badge and the New chip's count (#550)
 
 ### ⚡ Performance
 
