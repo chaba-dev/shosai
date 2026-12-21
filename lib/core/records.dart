@@ -145,6 +145,10 @@ abstract interface class ShosaiRecords {
     required BigInt cancellationId,
   });
 
+  /// The reader opened and shows the book open as [document], from the
+  /// library or by path: its bytes are New no longer (RFD 29).
+  Future<void> markBookOpened({required FlutterDocumentHandle document});
+
   Future<FlutterReadingState?> loadReadingState({
     required int bookId,
     required BigInt cancellationId,

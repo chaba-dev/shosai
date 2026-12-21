@@ -775,6 +775,124 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('opening a folder file by its path settles it at once, and the next '
+      'scan settles other copies (RFD 29)', () async {
+    final directory = await Directory.systemTemp.createTemp('shosai-new');
+    final store = await Store.open('${directory.path}/library.sqlite3');
+    final source = Directory('${directory.path}/source')..createSync();
+    final locations = LibraryLocations(store);
+    final folders = LibraryFolders(
+      Preferences(store),
+      Library(store, managedDirectory: '${directory.path}/books'),
+      locations,
+      () async => '${directory.path}/stage',
+      BookFileCache(store, '${directory.path}/cache'),
+      providers: [_FixtureProvider(source.path)],
+    );
+    addTearDown(() async {
+      await folders.close();
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+    await folders.add(
+      LibraryConnection('src', 'Books', 'fixture', {'root': source.path}),
+    );
+    await folders.discover();
+    final bytes = File('packages/shosai_core/test/fixtures/sample.epub')
+        .readAsBytesSync();
+    File('${source.path}/arrived.epub').writeAsBytesSync(bytes);
+    File('${source.path}/copy.epub').writeAsBytesSync(bytes);
+    File('${source.path}/other.epub').writeAsBytesSync([...bytes]..[0] ^= 1);
+    await folders.discover(refresh: true);
+    Future<Map<String, bool>> marks() async => {
+      for (final f in await locations.catalog()) f.entry.key: f.isNew,
+    };
+    expect(await marks(), {
+      'arrived.epub': true,
+      'copy.epub': true,
+      'other.epub': true,
+    });
+    // What the bridge does once the reader shows the document it opened
+    // from the folder file's own path.
+    await locations.markOpened(
+      sha256.convert(bytes).toString(),
+      size: bytes.length,
+    );
+    await folders.settleOpened('${source.path}/arrived.epub');
+    expect(await marks(), {
+      'arrived.epub': false,
+      'copy.epub': true,
+      'other.epub': true,
+    });
+    await folders.discover(refresh: true);
+    expect(await marks(), {
+      'arrived.epub': false,
+      'copy.epub': false,
+      'other.epub': true,
+    });
+  });
+
+  test('a New folder book opens from the shelf with a cancellation token, '
+      'and the next scan reads every same-size candidate (RFD 29)', () async {
+    final directory = await Directory.systemTemp.createTemp('shosai-new');
+    final store = await Store.open('${directory.path}/library.sqlite3');
+    final source = Directory('${directory.path}/source')..createSync();
+    final locations = LibraryLocations(store);
+    final folders = LibraryFolders(
+      Preferences(store),
+      Library(
+        store,
+        managedDirectory: '${directory.path}/books',
+        inspectors: {BookFormat.epub: const EpubInspector()},
+      ),
+      locations,
+      () async => '${directory.path}/stage',
+      BookFileCache(store, '${directory.path}/cache'),
+      providers: [_FixtureProvider(source.path)],
+    );
+    addTearDown(() async {
+      await folders.close();
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+    await folders.add(
+      LibraryConnection('src', 'Books', 'fixture', {'root': source.path}),
+    );
+    await folders.discover();
+    final bytes = File('packages/shosai_core/test/fixtures/sample.epub')
+        .readAsBytesSync();
+    // Sixty other files of the same length sort before the copy.
+    for (var i = 0; i < 60; i++) {
+      File('${source.path}/a${'$i'.padLeft(2, '0')}.epub')
+          .writeAsBytesSync([...bytes]..[0] = i);
+    }
+    File('${source.path}/z.epub').writeAsBytesSync(bytes);
+    File('${source.path}/open.epub').writeAsBytesSync([...bytes, 1]);
+    await folders.discover(refresh: true);
+    Future<Map<String, bool>> marks() async => {
+      for (final f in await locations.catalog()) f.entry.key: f.isNew,
+    };
+    expect((await marks())['z.epub'], isTrue);
+    // Opening from the shelf passes a token; it must still admit the book.
+    final opened = (await locations.catalog()).singleWhere(
+      (f) => f.entry.key == 'open.epub',
+    );
+    final book = await folders.importEntry(
+      'src',
+      opened.entry,
+      cancellation: CancellationToken(),
+    );
+    expect(book.contentHash, sha256.convert([...bytes, 1]).toString());
+    await locations.markOpened(
+      sha256.convert(bytes).toString(),
+      size: bytes.length,
+    );
+    await folders.discover(refresh: true);
+    final after = await marks();
+    expect(after['z.epub'], isFalse);
+    expect(after.entries.where((e) => e.value), hasLength(60));
+  });
+
   test(
     'admission keeps newly conflicting metadata separate with safe ownership',
     () async {

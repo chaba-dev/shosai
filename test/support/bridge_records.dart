@@ -391,6 +391,14 @@ final class BridgeForwardingRecords implements ShosaiRecords {
     required BigInt cancellationId,
   }) => bridge.openLibraryBook(bookId: bookId, cancellationId: cancellationId);
 
+  /// The documents of library books the reader opened, in order.
+  final markedOpened = <FlutterDocumentHandle>[];
+
+  @override
+  Future<void> markBookOpened({
+    required FlutterDocumentHandle document,
+  }) async => markedOpened.add(document);
+
   @override
   Future<FlutterReadingState?> loadReadingState({
     required int bookId,
