@@ -212,7 +212,7 @@ final class _LibrarySelectAllLoaded extends LibraryMessage {
   );
   final int revision;
   final Set<String> selection;
-  final (String, FlutterBookFormat?, String?, String?) shelf;
+  final (String, FlutterBookFormat?, bool, String?, String?) shelf;
 
   /// Every book the shelf lists, with its files as decisions name them.
   final Map<String, SeriesFiles> books;
@@ -468,6 +468,12 @@ final class LibraryFormatChanged extends LibraryMessage {
   final FlutterBookFormat? format;
 }
 
+/// The New chip (RFD 29) turned the New filter on or off.
+final class LibraryNewOnlyChanged extends LibraryMessage {
+  const LibraryNewOnlyChanged(this.newOnly);
+  final bool newOnly;
+}
+
 /// The shelf's order changed; page one reloads in the new order.
 final class LibrarySortChanged extends LibraryMessage {
   const LibrarySortChanged(this.sort);
@@ -601,6 +607,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.chapterUnits = const {},
     this.seriesLines = const {},
     this.newCards = const {},
+    this.newCount,
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.editionSnapshot,
@@ -631,6 +638,10 @@ final class _LibraryLoaded extends LibraryMessage {
   final Map<String, SeriesUnit> chapterUnits;
   final Map<String, SeriesLine> seriesLines;
   final Map<String, int> newCards;
+
+  /// The library's New count from the load's first page; null when no page
+  /// read counted it, such as an append or a collection's page.
+  final int? newCount;
 
   /// The gaps each shelf of the open manga series names, from its first page.
   final Map<SeriesUnit, SeriesGaps> seriesGaps;

@@ -2203,6 +2203,12 @@ abstract class AppLocalizations {
   /// **'Open'**
   String get cardOpenTag;
 
+  /// The library's New chip, first in the format filter row: shows only books that arrived and have not been opened or marked seen (RFD 29).
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get filterNew;
+
   /// The badge leading a shelf card's meta line: the book arrived in a connected source and has not been opened or marked seen (RFD 29).
   ///
   /// In en, this message translates to:

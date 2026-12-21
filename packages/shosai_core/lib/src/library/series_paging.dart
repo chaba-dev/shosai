@@ -1343,6 +1343,7 @@ extension SeriesCorrections on LibraryEditions {
     LibrarySort sort = LibrarySort.recent,
     bool hideAdult = false,
     bool groupSeries = true,
+    bool newOnly = false,
   }) {
     final locations = sourceLocations.toSet().toList()..sort();
     return _store.transaction((db) {
@@ -1354,6 +1355,7 @@ extension SeriesCorrections on LibraryEditions {
         hideAdult,
         groupSeries: groupSeries,
         seriesId: seriesId,
+        newOnly: newOnly,
       );
       final where = conditions.isEmpty ? '' : conditions.join(' AND ');
       final rows = seriesId != null

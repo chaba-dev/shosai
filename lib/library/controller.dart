@@ -508,6 +508,35 @@ class LibraryController implements Listenable {
         );
         _loadRevision += 1;
         _load();
+      case LibraryNewOnlyChanged(:final newOnly):
+        if (newOnly == _model.newOnly) return;
+        // The cards on screen were read under the other filter: until the
+        // new first page arrives none of them can be chosen, and a failed or
+        // cancelled read leaves Retry, not the old cards.
+        _chosenFiles.clear();
+        _selectionSnapshot = null;
+        _emit(
+          _model.copyWith(
+            newOnly: newOnly,
+            seriesHidden: false,
+            selection: _model.selection == null ? null : <String>{},
+            selectionAnchor: null,
+            selectingThrough: false,
+            editions: const <BookEdition>[],
+            books: const [],
+            sourceFiles: const [],
+            series: const {},
+            chapterPositions: const {},
+            chapterUnits: const {},
+            seriesLines: const {},
+            newCards: const {},
+            seriesGaps: const {},
+            bookCount: null,
+            hasMore: false,
+          ),
+        );
+        _loadRevision += 1;
+        _load();
       case LibrarySortChanged():
         if (message.sort == _model.sort) return;
         _sortChosen = true;
@@ -1636,6 +1665,12 @@ class LibraryController implements Listenable {
                 if (message.append) ..._model.newCards,
                 ...message.newCards,
               }),
+              // A cached page's zero is not acted on until the authoritative
+              // read, so it must not hide the chip of a filter left on.
+              newCount:
+                  message.cached && _model.newOnly && message.newCount == 0
+                  ? null
+                  : message.newCount,
               seriesGaps: message.append
                   ? _model.seriesGaps
                   : message.seriesGaps,
@@ -1656,6 +1691,10 @@ class LibraryController implements Listenable {
                         (message.page.bookCount ?? 0) > 0 &&
                         _model.query.isEmpty &&
                         _model.format == null &&
+                        // A New shelf whose New books fold into hidden
+                        // series offers the same way back.
+                        (!_model.newOnly ||
+                            (message.newCount ?? _model.newCount) > 0) &&
                         _model.activeCollection == null &&
                         _model.activeSeries == null &&
                         _model.addingTo == null &&
@@ -1745,6 +1784,16 @@ class LibraryController implements Listenable {
             if (_model.activeSeries != null && message.page.bookCount == 0) {
               _showSeries(null);
             }
+          }
+          // With nothing New any more the New filter turns off and the
+          // shelf returns (RFD 29).
+          if (!gone &&
+              !message.cached &&
+              _model.newOnly &&
+              message.newCount == 0) {
+            _emit(_model.copyWith(newOnly: false, hasMore: false));
+            _loadRevision += 1;
+            _load();
           }
         }
       case _LibraryCollectionMissing():
@@ -2274,6 +2323,7 @@ class LibraryController implements Listenable {
     final revision = ++_loadRevision;
     final query = _model.query;
     final format = _model.format;
+    final newOnly = _model.newOnly;
     final sort = _model.sort;
     final activeSeries = _model.activeSeries;
     final activeCollection = _model.activeCollection;
@@ -2390,6 +2440,7 @@ class LibraryController implements Listenable {
           final chapterUnits = <String, SeriesUnit>{};
           final seriesLines = <String, SeriesLine>{};
           final newCards = <String, int>{};
+          int? newCount;
           var seriesGaps = const <SeriesUnit, SeriesGaps>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
@@ -2474,6 +2525,7 @@ class LibraryController implements Listenable {
                         offerSeries: addingTo == null,
                         seriesId: activeSeries?.id,
                         offeredSeries: offeredSeries,
+                        newOnly: newOnly,
                         limit: libraryPageSize,
                         offset: pageOffset + editions.length,
                         cancellationId: cancellation,
@@ -2503,6 +2555,7 @@ class LibraryController implements Listenable {
                 chapterUnits.addAll(grouped.chapterUnits);
                 seriesLines.addAll(grouped.seriesLines);
                 newCards.addAll(grouped.newCards);
+                newCount = grouped.newCount ?? newCount;
               } while (grouped.hasMore &&
                   grouped.editions.isNotEmpty &&
                   editions.length < wanted);
@@ -2578,6 +2631,7 @@ class LibraryController implements Listenable {
               chapterUnits: chapterUnits,
               seriesLines: seriesLines,
               newCards: newCards,
+              newCount: newCount,
               seriesGaps: seriesGaps,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
@@ -2648,7 +2702,13 @@ class LibraryController implements Listenable {
                       },
                 // Add from library chooses among editions; a provisional row
                 // opens a reader instead.
-                onBatch: append || activeCollection != null || addingTo != null
+                // Provisional rows are unfiltered; the New shelf waits for
+                // the classified editions.
+                onBatch:
+                    append ||
+                        activeCollection != null ||
+                        addingTo != null ||
+                        newOnly
                     ? null
                     : batch,
                 onProgress: progress,
@@ -2665,7 +2725,13 @@ class LibraryController implements Listenable {
                       },
                 // Add from library chooses among editions; a provisional row
                 // opens a reader instead.
-                onBatch: append || activeCollection != null || addingTo != null
+                // Provisional rows are unfiltered; the New shelf waits for
+                // the classified editions.
+                onBatch:
+                    append ||
+                        activeCollection != null ||
+                        addingTo != null ||
+                        newOnly
                     ? null
                     : batch,
                 onProgress: progress,
@@ -2955,6 +3021,7 @@ class LibraryController implements Listenable {
   _shelfBooks() {
     final query = _model.query;
     final format = _model.format;
+    final newOnly = _model.newOnly;
     final collection = _model.activeCollection?.id;
     final series = _model.activeSeries?.id;
     final sort = LibrarySort.values.byName(_model.sort.name);
@@ -2979,6 +3046,7 @@ class LibraryController implements Listenable {
           sort: sort,
           hideAdult: hideAdult,
           groupSeries: groupSeries,
+          newOnly: newOnly,
         ),
         snapshot: null,
       );
@@ -3323,9 +3391,10 @@ class LibraryController implements Listenable {
   }
 
   /// The shelf select mode chooses from, as Select all names it.
-  (String, FlutterBookFormat?, String?, String?) get _selectionShelf => (
+  (String, FlutterBookFormat?, bool, String?, String?) get _selectionShelf => (
     _model.query,
     _model.format,
+    _model.newOnly,
     _model.activeSeries?.id,
     _model.activeCollection?.id,
   );

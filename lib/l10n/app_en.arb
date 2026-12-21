@@ -1345,6 +1345,10 @@
   "@cardOpenTag": {
     "description": "The shelf card's meta line: the book is open (in Reading now)."
   },
+  "filterNew": "New",
+  "@filterNew": {
+    "description": "The library's New chip, first in the format filter row: shows only books that arrived and have not been opened or marked seen (RFD 29)."
+  },
   "cardNewBadge": "New",
   "@cardNewBadge": {
     "description": "The badge leading a shelf card's meta line: the book arrived in a connected source and has not been opened or marked seen (RFD 29)."

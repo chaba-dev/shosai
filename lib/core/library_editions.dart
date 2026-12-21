@@ -35,6 +35,7 @@ abstract interface class LibraryEditionsHost {
     bool? offerSeries,
     String? seriesId,
     List<String> offeredSeries = const [],
+    bool newOnly = false,
     required int limit,
     required int offset,
     required BigInt cancellationId,

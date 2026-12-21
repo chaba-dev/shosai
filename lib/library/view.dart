@@ -1747,6 +1747,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               model: model,
               onFormatChanged: (format) =>
                   controller.dispatch(LibraryFormatChanged(format)),
+              onNewOnlyChanged: (newOnly) =>
+                  controller.dispatch(LibraryNewOnlyChanged(newOnly)),
             ),
           if (layout == ShellLayout.phone && _shell.model.openBooks.isNotEmpty)
             Padding(

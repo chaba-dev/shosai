@@ -158,6 +158,8 @@ final class LibraryModel {
     this.coverRevision = 0,
     this.query = '',
     this.format,
+    this.newOnly = false,
+    this.newCount = 0,
     this.sort = FlutterLibrarySort.recent,
     this.layout = FlutterLibraryLayout.grid,
     this.groupSeries = true,
@@ -275,6 +277,13 @@ final class LibraryModel {
   final int coverRevision;
   final String query;
   final FlutterBookFormat? format;
+
+  /// Whether the shelf lists only New books (RFD 29), beside [format].
+  final bool newOnly;
+
+  /// How many cards in the library are New (RFD 29), before series fold and
+  /// any filter: the New chip's count, which shows the chip while above 0.
+  final int newCount;
 
   /// The shelf's order.
   final FlutterLibrarySort sort;
@@ -398,7 +407,13 @@ final class LibraryModel {
       return LibraryCollectionState.ready;
     }
     if (loading && showingScanShelf) return LibraryCollectionState.loading;
-    if (query.isEmpty && format == null) return LibraryCollectionState.empty;
+    // A collection's books are not filtered by New.
+    if (seriesHidden ||
+        (query.isEmpty &&
+            format == null &&
+            (!newOnly || activeCollection != null))) {
+      return LibraryCollectionState.empty;
+    }
     return LibraryCollectionState.noMatches;
   }
 
@@ -407,11 +422,12 @@ final class LibraryModel {
   /// The store picks the book last opened for reading whose progress is still
   /// below 1.0, so a finished book and a book never opened are both skipped,
   /// and the shelf's order cannot change it. The hero hides while a search or
-  /// a format filter is active, because the shelf is then a list of results.
+  /// a format or New filter is active, because the shelf is then a list of
+  /// results.
   /// The card dispatches the book it was built with, so a later reload cannot
   /// change which book opens.
   FlutterLibraryBook? get continueBook =>
-      query.isNotEmpty || format != null ? null : continueReading;
+      query.isNotEmpty || format != null || newOnly ? null : continueReading;
 
   LibraryModel copyWith({
     List<FlutterLibraryBook>? books,
@@ -439,6 +455,8 @@ final class LibraryModel {
     int? coverRevision,
     String? query,
     Object? format = _same,
+    bool? newOnly,
+    int? newCount,
     FlutterLibrarySort? sort,
     FlutterLibraryLayout? layout,
     bool? groupSeries,
@@ -511,6 +529,8 @@ final class LibraryModel {
     format: identical(format, _same)
         ? this.format
         : format as FlutterBookFormat?,
+    newOnly: newOnly ?? this.newOnly,
+    newCount: newCount ?? this.newCount,
     sort: sort ?? this.sort,
     layout: layout ?? this.layout,
     groupSeries: groupSeries ?? this.groupSeries,

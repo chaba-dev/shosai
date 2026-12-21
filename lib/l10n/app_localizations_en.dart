@@ -1320,6 +1320,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cardOpenTag => 'Open';
 
   @override
+  String get filterNew => 'New';
+
+  @override
   String get cardNewBadge => 'New';
 
   @override
