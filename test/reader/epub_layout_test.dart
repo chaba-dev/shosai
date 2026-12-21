@@ -83,7 +83,7 @@ void main() {
       '\u2028',
       '\u2029',
     ]) {
-      final source = 'א${separator}ב\nג\nד';
+      final source = 'א$separatorב\nג\nד';
       final book = await parsePlainText(
         utf8.encode(source),
         path: 'fixture.txt',
