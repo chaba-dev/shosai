@@ -425,7 +425,7 @@ final class LibraryFolders {
           final format =
               await detectBookFormat(path) ??
               switch (hint) {
-                BookFormat.fb2 || BookFormat.txt => hint,
+                BookFormat.fb2 || BookFormat.txt || BookFormat.markdown => hint,
                 _ => null,
               };
           if (format == null) {

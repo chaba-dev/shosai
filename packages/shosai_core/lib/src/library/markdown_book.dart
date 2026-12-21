@@ -18,7 +18,10 @@ const maxMarkdownBytes = 512 * 1024;
 const _maxChapterScalars = 64 * 1024;
 const _maxNodes = 32768;
 
-Future<EpubBook> readMarkdown(
+/// The reading payload and its first level-one heading, if one was present.
+typedef MarkdownBook = ({EpubBook book, String? embeddedTitle});
+
+Future<MarkdownBook> readMarkdown(
   String path, {
   CancellationToken? cancellation,
 }) async {
@@ -27,13 +30,20 @@ Future<EpubBook> readMarkdown(
     maxBytes: maxMarkdownBytes,
     cancellation: cancellation,
   );
-  return parseMarkdown(bytes, path: path, cancellation: cancellation);
+  return _parseMarkdown(bytes, path: path, cancellation: cancellation);
 }
 
 /// Map the markdown package's CommonMark AST on a worker isolate.
 /// Raw HTML remains literal. Links can only jump to headings in this book;
 /// linked images contribute their alt text and never request a resource.
 Future<EpubBook> parseMarkdown(
+  Uint8List bytes, {
+  required String path,
+  CancellationToken? cancellation,
+}) async =>
+    (await _parseMarkdown(bytes, path: path, cancellation: cancellation)).book;
+
+Future<MarkdownBook> _parseMarkdown(
   Uint8List bytes, {
   required String path,
   CancellationToken? cancellation,
@@ -51,7 +61,7 @@ Future<EpubBook> parseMarkdown(
   );
 }
 
-EpubBook _parse(Uint8List bytes, String fallback) {
+MarkdownBook _parse(Uint8List bytes, String fallback) {
   final String source;
   try {
     source = utf8.decode(bytes);
@@ -183,20 +193,23 @@ EpubBook _parse(Uint8List bytes, String fallback) {
     final target = headings[id];
     span.link = target == null ? null : '$target#${Uri.encodeComponent(id)}';
   }
-  return EpubBook(
-    title: firstHeading.isNotEmpty
-        ? firstHeading
-        : fallback.isNotEmpty
-        ? fallback
-        : 'Untitled',
-    author: null,
-    language: null,
-    spine: List.unmodifiable(chapters.map((chapter) => chapter.resource)),
-    toc: List.unmodifiable(toc),
-    resources: const {},
-    chapters: List.unmodifiable(chapters),
-    embeddedFonts: const {},
-    warnings: const [],
+  return (
+    embeddedTitle: firstHeading.isEmpty ? null : firstHeading,
+    book: EpubBook(
+      title: firstHeading.isNotEmpty
+          ? firstHeading
+          : fallback.isNotEmpty
+          ? fallback
+          : 'Untitled',
+      author: null,
+      language: null,
+      spine: List.unmodifiable(chapters.map((chapter) => chapter.resource)),
+      toc: List.unmodifiable(toc),
+      resources: const {},
+      chapters: List.unmodifiable(chapters),
+      embeddedFonts: const {},
+      warnings: const [],
+    ),
   );
 }
 

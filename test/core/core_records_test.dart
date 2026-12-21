@@ -233,6 +233,8 @@ void main() {
       'cBr': FlutterBookFormat.cbr,
       'FB2': FlutterBookFormat.fb2,
       'TxT': FlutterBookFormat.txt,
+      'mD': FlutterBookFormat.markdown,
+      'MARKDOWN': FlutterBookFormat.markdown,
       'jPg': null,
     };
     for (final MapEntry(:key, :value) in extensions.entries) {
@@ -254,6 +256,9 @@ void main() {
       FlutterBookFormat.txt: (File(
         '${directory.path}/source.txt',
       )..writeAsStringSync('Some text')).path,
+      FlutterBookFormat.markdown: (File(
+        '${directory.path}/source.markdown',
+      )..writeAsStringSync('# Heading\n\nSome text')).path,
     };
     final cancellation = bridge.createCancellation();
     addTearDown(() async {
@@ -3137,6 +3142,28 @@ Future<void> main(List<String> arguments) async {
       cancellationId: bridge.createCancellation(),
     );
     expect(book.chapters.single.canonicalText, 'One 📚\n\n<em>Literal</em>');
+    expect(bridge.releaseDocument(handle: opened.handle), isTrue);
+  });
+
+  test('opens Markdown without loading any image resources', () async {
+    final path = '${directory.path}/fallback.MARKDOWN';
+    await File(path).writeAsString(
+      '# First H1\n\nAn ![image label](https://invalid.example/remote.png).\n\n## Section\n\nEnd.',
+    );
+    final opened = await bridge.openDocument(
+      request: FlutterOpenRequest(localId: 'md', pathKey: path),
+      cancellationId: bridge.createCancellation(),
+    );
+    expect(
+      (opened.format, opened.title),
+      (FlutterBookFormat.markdown, 'First H1'),
+    );
+    final book = await bridge.epubBook(
+      document: opened.handle,
+      cancellationId: bridge.createCancellation(),
+    );
+    expect(book.chapters.first.canonicalText, 'First H1\nAn image label.\n');
+    expect(book.resources, isEmpty);
     expect(bridge.releaseDocument(handle: opened.handle), isTrue);
   });
 

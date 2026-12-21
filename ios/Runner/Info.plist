@@ -65,6 +65,16 @@
 			<key>LSItemContentTypes</key>
 			<array><string>public.plain-text</string></array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Markdown document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array><string>dev.shosai.markdown</string></array>
+		</dict>
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
@@ -121,6 +131,21 @@
 				<array><string>fb2</string></array>
 				<key>public.mime-type</key>
 				<string>application/x-fictionbook+xml</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>dev.shosai.markdown</string>
+			<key>UTTypeDescription</key>
+			<string>Markdown document</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.plain-text</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>md</string><string>markdown</string></array>
+				<key>public.mime-type</key>
+				<string>text/markdown</string>
 			</dict>
 		</dict>
 	</array>

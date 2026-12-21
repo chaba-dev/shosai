@@ -280,8 +280,15 @@ final class OpenDocuments {
         ));
     _checkAdmission(cancellation);
     final OpenDocument document = switch (kind) {
-      BookFormat.epub || BookFormat.fb2 || BookFormat.txt =>
-        await _openReflowable(path, kind, expected, cancellation),
+      BookFormat.epub ||
+      BookFormat.fb2 ||
+      BookFormat.txt ||
+      BookFormat.markdown => await _openReflowable(
+        path,
+        kind,
+        expected,
+        cancellation,
+      ),
       BookFormat.pdf => await _openPdf(path, expected, cancellation),
       BookFormat.cbz ||
       BookFormat.cbr => await _openCbz(path, kind, expected, cancellation),
@@ -322,6 +329,7 @@ final class OpenDocuments {
       maxBytes: switch (format) {
         BookFormat.fb2 => maxFb2Bytes,
         BookFormat.txt => maxPlainTextBytes,
+        BookFormat.markdown => maxMarkdownBytes,
         _ => maxBookInputBytes,
       },
       cancellation: cancellation,
@@ -336,6 +344,11 @@ final class OpenDocuments {
         cancellation: cancellation,
       )).book,
       BookFormat.txt => await parsePlainText(
+        bytes,
+        path: path,
+        cancellation: cancellation,
+      ),
+      BookFormat.markdown => await parseMarkdown(
         bytes,
         path: path,
         cancellation: cancellation,

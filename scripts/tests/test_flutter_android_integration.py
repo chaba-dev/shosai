@@ -26,6 +26,7 @@ class FlutterAndroidIntegrationTest(unittest.TestCase):
                     "application/epub+zip",
                     "application/pdf",
                     "application/x-fictionbook+xml",
+                    "text/markdown",
                     "application/vnd.comicbook+zip",
                     "application/x-cbz",
                     "application/vnd.comicbook-rar",

@@ -26,7 +26,13 @@ enum BookFormat {
   cbz('CBZ', ['cbz'], 'dev.shosai.cbz', BookMediaKind.archiveImages),
   cbr('CBR', ['cbr'], 'dev.shosai.cbr', BookMediaKind.archiveImages),
   fb2('FB2', ['fb2'], 'dev.shosai.fb2', BookMediaKind.reflowable),
-  txt('TXT', ['txt'], 'public.plain-text', BookMediaKind.reflowable);
+  txt('TXT', ['txt'], 'public.plain-text', BookMediaKind.reflowable),
+  markdown(
+    'Markdown',
+    ['md', 'markdown'],
+    'dev.shosai.markdown',
+    BookMediaKind.reflowable,
+  );
 
   const BookFormat(
     this.displayName,

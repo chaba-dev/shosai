@@ -59,6 +59,7 @@ final class Library {
       BookFormat.epub: EpubInspector(),
       BookFormat.fb2: Fb2Inspector(),
       BookFormat.txt: PlainTextInspector(),
+      BookFormat.markdown: MarkdownInspector(),
       BookFormat.cbz: CbzInspector(),
       BookFormat.cbr: CbzInspector(),
     },

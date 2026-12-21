@@ -22,7 +22,8 @@ class FlutterIosIntegrationTest(unittest.TestCase):
                 self.assertEqual(
                     {uti for item in documents for uti in item["LSItemContentTypes"]},
                     {"org.idpf.epub-container", "com.adobe.pdf", "dev.shosai.cbz",
-                     "dev.shosai.cbr", "dev.shosai.fb2", "public.plain-text"},
+                     "dev.shosai.cbr", "dev.shosai.fb2", "public.plain-text",
+                     "dev.shosai.markdown"},
                 )
                 # Comic archives have no system type, so both apps declare one
                 # for the .cbz extension and its MIME types.
@@ -44,6 +45,13 @@ class FlutterIosIntegrationTest(unittest.TestCase):
                     "public.mime-type": [
                         "application/vnd.comicbook-rar", "application/x-cbr",
                     ],
+                })
+                markdown = next(item for item in info["UTImportedTypeDeclarations"]
+                                if item["UTTypeIdentifier"] == "dev.shosai.markdown")
+                self.assertEqual(markdown["UTTypeConformsTo"], ["public.plain-text"])
+                self.assertEqual(markdown["UTTypeTagSpecification"], {
+                    "public.filename-extension": ["md", "markdown"],
+                    "public.mime-type": "text/markdown",
                 })
                 for item in documents:
                     self.assertEqual(item["CFBundleTypeRole"], "Viewer")

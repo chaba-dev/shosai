@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:shosai_core/shosai_core.dart';
@@ -6,6 +7,17 @@ import 'package:shosai_epub/shosai_epub.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('uses a real H1 and leaves missing titles to the library', () async {
+    final folder = await Directory.systemTemp.createTemp('shosai-md-');
+    addTearDown(() => folder.delete(recursive: true));
+    final stage = File('${folder.path}/stage-87');
+    const inspector = MarkdownInspector();
+    await stage.writeAsString('## Section only\n\nBody');
+    expect((await inspector.inspect(stage.path)).title, isNull);
+    await stage.writeAsString('# Untitled\n\nBody');
+    expect((await inspector.inspect(stage.path)).title, 'Untitled');
+  });
+
   test(
     'maps CommonMark blocks and resolves a link to the second chapter',
     () async {
