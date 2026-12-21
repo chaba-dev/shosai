@@ -3879,6 +3879,18 @@ void main() {
         });
       });
 
+      test('a collected volume keeps its Volume over the catalog position '
+          'and shows no conflict', () async {
+        final chapter = await comic('Star 1', number: '1');
+        final volume = await comic('Star v3', volume: '3');
+        await sayManga([chapter, volume]);
+        await catalogSays(volume, 'Star', position: 7);
+        expect(await shelved(await seriesOf(volume)), {
+          'Star 1': (SeriesUnit.chapter, '1'),
+          'Star v3': (SeriesUnit.volume, '3'),
+        });
+      });
+
       test('a book removed from its run stays in the series its catalog '
           'names, also once it says Manga yes', () async {
         final removed = await comic('Star v3', volume: '3');
