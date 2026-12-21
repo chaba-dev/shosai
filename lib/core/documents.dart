@@ -280,7 +280,12 @@ final class OpenDocuments {
         ));
     _checkAdmission(cancellation);
     final OpenDocument document = switch (kind) {
-      BookFormat.epub => await _openEpub(path, expected, cancellation),
+      BookFormat.epub || BookFormat.fb2 => await _openReflowable(
+        path,
+        kind,
+        expected,
+        cancellation,
+      ),
       BookFormat.pdf => await _openPdf(path, expected, cancellation),
       BookFormat.cbz ||
       BookFormat.cbr => await _openCbz(path, kind, expected, cancellation),
@@ -310,22 +315,29 @@ final class OpenDocuments {
     return FlutterDocumentHandle(registry: BigInt.one, id: _lastId);
   }
 
-  Future<OpenDocument> _openEpub(
+  Future<OpenDocument> _openReflowable(
     String path,
+    BookFormat format,
     ExpectedBook? expected,
     CancellationToken? cancellation,
   ) async {
-    final bytes = await readBookBytes(path, cancellation: cancellation);
+    final bytes = await readBookBytes(
+      path,
+      maxBytes: format == BookFormat.fb2 ? maxFb2Bytes : maxBookInputBytes,
+      cancellation: cancellation,
+    );
     final hash = await hashBookBytes(bytes, cancellation: cancellation);
     _verify(hash, expected, path);
     _checkAdmission(cancellation);
-    final book = await _parseEpub(bytes);
+    final book = format == BookFormat.fb2
+        ? (await parseFb2(bytes, path: path, cancellation: cancellation)).book
+        : await _parseEpub(bytes);
     final dropboxHash = await dropboxContentHash(_yielding(bytes));
     return OpenDocument._(
       FlutterDocumentSummary(
         handle: _nextHandle(),
         bookId: expected?.bookId,
-        format: FlutterBookFormat.epub,
+        format: format,
         title: expected?.title ?? _nonEmpty(book.title),
         logicalUnitCount: BigInt.from(book.chapters.length),
       ),

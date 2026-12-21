@@ -338,7 +338,7 @@ ColorFilter? _pageColorFilter(
   Color foreground,
 ) {
   if (format.isComic) return null;
-  if (format == FlutterBookFormat.epub) {
+  if (!format.fixedPages) {
     return ColorFilter.mode(foreground, BlendMode.srcIn);
   }
   if (background == ShosaiTokens.readerLightBackground &&

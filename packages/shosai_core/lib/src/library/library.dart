@@ -57,6 +57,7 @@ final class Library {
     required this.managedDirectory,
     Map<BookFormat, BookInspector> inspectors = const {
       BookFormat.epub: EpubInspector(),
+      BookFormat.fb2: Fb2Inspector(),
       BookFormat.cbz: CbzInspector(),
       BookFormat.cbr: CbzInspector(),
     },

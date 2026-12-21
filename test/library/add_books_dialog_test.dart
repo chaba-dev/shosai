@@ -399,7 +399,7 @@ void main() {
       if (choice.pickerCall == 'openFile') {
         final request = picker.arguments.single! as Map<Object?, Object?>;
         final types = (request['acceptedTypeGroups']! as List).single as Map;
-        expect(types['extensions'], ['pdf', 'epub', 'cbz', 'cbr']);
+        expect(types['extensions'], ['pdf', 'epub', 'cbz', 'cbr', 'fb2']);
       }
       expect(pops.pops, 1);
       expect(find.byType(ShadDialog), findsNothing);
@@ -558,6 +558,7 @@ void main() {
           'org.idpf.epub-container',
           'dev.shosai.cbz',
           'dev.shosai.cbr',
+          'dev.shosai.fb2',
         ]);
 
         // The review keeps managed storage on: the inbox copies are temporary.

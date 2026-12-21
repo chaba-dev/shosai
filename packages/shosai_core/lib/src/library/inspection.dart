@@ -15,6 +15,7 @@ import '../cancellation.dart';
 import '../errors.dart';
 import 'book.dart';
 import 'editions.dart';
+import 'fb2.dart';
 import 'files.dart';
 import 'location.dart';
 
@@ -54,6 +55,31 @@ final class BookMetadata {
 /// PDF inspector belongs to the PDF engine and is supplied by the host.
 abstract interface class BookInspector {
   Future<BookMetadata> inspect(String path, {CancellationToken? cancellation});
+}
+
+/// FictionBook metadata and cover from the same bounded parser the reader uses.
+final class Fb2Inspector implements BookInspector {
+  const Fb2Inspector();
+
+  @override
+  Future<BookMetadata> inspect(
+    String path, {
+    CancellationToken? cancellation,
+  }) async {
+    final parsed = await readFb2(path, cancellation: cancellation);
+    cancellation.throwIfCancelled();
+    final cover = parsed.cover;
+    final thumbnail = cover == null
+        ? null
+        : await _thumbnailOffIsolate(Uint8List.fromList(cover.bytes));
+    cancellation.throwIfCancelled();
+    return BookMetadata(
+      // The library applies the original filename, not the staging path.
+      title: parsed.embeddedTitle,
+      author: parsed.book.author,
+      cover: thumbnail,
+    );
+  }
 }
 
 /// EPUB metadata and cover through the Dart EPUB engine, off the calling

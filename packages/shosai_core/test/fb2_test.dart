@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' show decodePng;
@@ -9,6 +10,37 @@ import 'package:test/test.dart';
 void main() {
   Future<Fb2Book> parse(String xml) =>
       parseFb2(utf8.encode(xml), path: 'fixture.fb2');
+
+  test('inspects a staged FB2 without using its temporary name', () async {
+    final directory = await Directory.systemTemp.createTemp('shosai-fb2-');
+    addTearDown(() => directory.delete(recursive: true));
+    final stage = File('${directory.path}/stage-87');
+    const inspector = Fb2Inspector();
+    await stage.writeAsString('''
+<FictionBook xmlns:ref="http://www.w3.org/1999/xlink">
+  <description><title-info>
+    <book-title>Embedded &amp; distinct</book-title>
+    <author><nickname>Writer</nickname></author>
+    <coverpage><image ref:href="#cover"/></coverpage>
+  </title-info></description>
+  <body><p>Text</p></body>
+  <binary id="cover" content-type="image/png">$_png</binary>
+</FictionBook>''');
+    final metadata = await inspector.inspect(stage.path);
+    expect(
+      (metadata.title, metadata.author),
+      ('Embedded & distinct', 'Writer'),
+    );
+    final cover = decodePng(metadata.cover!);
+    expect((cover?.width, cover?.height), (1, 1));
+
+    await stage.writeAsString(
+      '<FictionBook><body><p>Text</p></body></FictionBook>',
+    );
+    final withoutMetadata = await inspector.inspect(stage.path);
+    expect((withoutMetadata.title, withoutMetadata.cover), (null, null));
+    expect((await readFb2(stage.path)).book.title, 'stage-87');
+  });
 
   test(
     'reads sections, metadata, inline styles and notes in reading order',

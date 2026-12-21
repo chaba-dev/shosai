@@ -418,15 +418,20 @@ final class LibraryFolders {
         item = await _serial(() async {
           await _load(cancellation: cancellation);
           checkBookPath(path);
-          final format = await detectBookFormat(path);
+          final name =
+              names?[index] ?? path.substring(path.lastIndexOf('/') + 1);
+          // A provider can hand us an extensionless copy. Keep known file
+          // signatures first, and let the inspector validate hinted text.
+          final hint = BookFormat.fromPath(name);
+          final format =
+              await detectBookFormat(path) ??
+              (hint == BookFormat.fb2 ? hint : null);
           if (format == null) {
             throw const CoreException(
               CoreErrorKind.unsupported,
               'Unsupported format.',
             );
           }
-          final name =
-              names?[index] ?? path.substring(path.lastIndexOf('/') + 1);
           final dot = name.lastIndexOf('.');
           final title = dot < 0 ? name : name.substring(0, dot);
           // The record keeps the path it was saved from. A handed path can be

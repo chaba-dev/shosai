@@ -22,8 +22,8 @@ const _fb2Namespace = 'http://www.gribuser.ru/xml/fictionbook/2.0';
 const _xlinkNamespace = 'http://www.w3.org/1999/xlink';
 final _spaces = RegExp(r'[ \t\r\n]+');
 
-/// The parsed reading payload and its admitted embedded cover, if any.
-typedef Fb2Book = ({EpubBook book, EpubResource? cover});
+/// The reading payload, embedded title (without filename fallback) and cover.
+typedef Fb2Book = ({EpubBook book, String? embeddedTitle, EpubResource? cover});
 
 Future<Fb2Book> readFb2(String path, {CancellationToken? cancellation}) async {
   final bytes = await readBookBytes(
@@ -364,6 +364,7 @@ Fb2Book _parse(Uint8List bytes, String fallback) {
       embeddedFonts: const {},
       warnings: const [],
     ),
+    embeddedTitle: title.isEmpty ? null : title,
     cover: cover,
   );
 }

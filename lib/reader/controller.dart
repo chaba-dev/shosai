@@ -863,7 +863,7 @@ final class ReaderController implements Listenable {
         if (document == null || !message.fraction.isFinite) return;
         final fraction = message.fraction.clamp(0.0, 1.0);
         final chapters = _epubSource?.book.chapters;
-        if (document.format == FlutterBookFormat.epub && chapters != null) {
+        if (!document.format.fixedPages && chapters != null) {
           final total = chapters.fold<int>(
             0,
             (sum, chapter) => sum + math.max(1, chapter.scalarCount),
@@ -3660,7 +3660,7 @@ final class ReaderController implements Listenable {
       }());
       return;
     }
-    if (document.format != FlutterBookFormat.epub) {
+    if (document.format.fixedPages) {
       final pdf = _pdfDocument;
       if (pdf == null) {
         dispatch(
@@ -3766,7 +3766,7 @@ final class ReaderController implements Listenable {
   /// fetches a book resource.
   void _linkActivated(String href, String? label) {
     final document = _model.document;
-    if (document == null || document.format != FlutterBookFormat.epub) return;
+    if (document == null || document.format.fixedPages) return;
     if (_model.busy ||
         _model.relayoutBusy ||
         _model.annotationOperations.isNotEmpty ||
@@ -5623,7 +5623,7 @@ final class ReaderController implements Listenable {
     ui.Image? ownedImage;
     final pdf = _pdfDocument;
     try {
-      if (document.format == FlutterBookFormat.epub) {
+      if (!document.format.fixedPages) {
         await _epubRelayout(
           document,
           generation,
@@ -7850,13 +7850,13 @@ final class ReaderController implements Listenable {
   }
 
   /// The same fraction is presented in the reader and saved for the shelf.
-  /// EPUB uses canonical scalars across the spine, never chapter ordinals or
-  /// layout page indexes. PDF retains fixed-page progress.
+  /// Reflowable books use canonical scalars across their chapters. Fixed-page
+  /// books retain page-based progress.
   double _bookProgress(ReaderModel model) {
     final document = model.document;
     if (document == null) return 0;
     final location = model.readingLocation;
-    if (document.format == FlutterBookFormat.epub) {
+    if (!document.format.fixedPages) {
       return _epubSource?.book.progressAt(
             location.unit,
             location.offset ?? 0,
@@ -7925,7 +7925,7 @@ final class ReaderController implements Listenable {
       ),
       marks: [
         for (final bookmark in model.bookmarks)
-          if (document.format == FlutterBookFormat.epub)
+          if (!document.format.fixedPages)
             _epubSource?.book.progressAt(
                   bookmark.unit.toInt(),
                   bookmark.offset?.toInt() ?? 0,

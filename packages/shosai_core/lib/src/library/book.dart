@@ -24,7 +24,8 @@ enum BookFormat {
   pdf('PDF', ['pdf'], 'com.adobe.pdf', BookMediaKind.rasterPages),
   epub('EPUB', ['epub'], 'org.idpf.epub-container', BookMediaKind.reflowable),
   cbz('CBZ', ['cbz'], 'dev.shosai.cbz', BookMediaKind.archiveImages),
-  cbr('CBR', ['cbr'], 'dev.shosai.cbr', BookMediaKind.archiveImages);
+  cbr('CBR', ['cbr'], 'dev.shosai.cbr', BookMediaKind.archiveImages),
+  fb2('FB2', ['fb2'], 'dev.shosai.fb2', BookMediaKind.reflowable);
 
   const BookFormat(
     this.displayName,

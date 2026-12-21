@@ -231,6 +231,7 @@ void main() {
       'ePuB': FlutterBookFormat.epub,
       'CbZ': FlutterBookFormat.cbz,
       'cBr': FlutterBookFormat.cbr,
+      'FB2': FlutterBookFormat.fb2,
       'jPg': null,
     };
     for (final MapEntry(:key, :value) in extensions.entries) {
@@ -239,11 +240,16 @@ void main() {
   });
 
   test('admitted formats keep their identity from import to reader', () async {
-    const fixtures = {
+    final fixtures = {
       FlutterBookFormat.pdf: _pdfFixture,
       FlutterBookFormat.epub: _epubFixture,
       FlutterBookFormat.cbz: 'fixtures/cbz/sample-comic.cbz',
       FlutterBookFormat.cbr: 'fixtures/cbr/sample-rar5.cbr',
+      FlutterBookFormat.fb2: (File('${directory.path}/source.fb2')
+            ..writeAsStringSync(
+              '<FictionBook><body><section><p>Some text</p></section></body></FictionBook>',
+            ))
+          .path,
     };
     final cancellation = bridge.createCancellation();
     addTearDown(() async {
@@ -3052,6 +3058,64 @@ Future<void> main(List<String> arguments) async {
     expect(bridge.isDisposed, isTrue);
     expect(bridge.releaseDocument(handle: epub.handle), isFalse);
   });
+
+  test(
+    'FB2 highlights survive importing and reopening a direct file',
+    () async {
+      final path = '${directory.path}/example.FB2';
+      await File(path).writeAsString('''
+<FictionBook>
+  <description><title-info><book-title>Embedded heading</book-title></title-info></description>
+  <body><section><p>First section</p></section>
+        <section><p>Second section 📚</p></section></body>
+</FictionBook>''');
+      final opened = await bridge.openDocument(
+        request: FlutterOpenRequest(localId: 'fb2', pathKey: path),
+        cancellationId: bridge.createCancellation(),
+      );
+      expect(opened.format, FlutterBookFormat.fb2);
+      expect(opened.logicalUnitCount, BigInt.two);
+      expect(opened.title, 'Embedded heading');
+      final book = await bridge.epubBook(
+        document: opened.handle,
+        cancellationId: bridge.createCancellation(),
+      );
+      expect(book.chapters.map((chapter) => chapter.canonicalText), [
+        'First section\n',
+        'Second section 📚\n',
+      ]);
+      final highlight = await bridge.createAnnotation(
+        document: opened.handle,
+        unit: BigInt.one,
+        start: BigInt.from(7),
+        end: BigInt.from(14),
+        displayScale: 1,
+        color: FlutterHighlightColor.blue,
+        cancellationId: bridge.createCancellation(),
+      );
+      expect(bridge.releaseDocument(handle: opened.handle), isTrue);
+      final imported = await bridge.importPaths(
+        pathKeys: [path],
+        managed: false,
+        cancellationId: bridge.createCancellation(),
+      );
+      final row = imported.items.single;
+      expect(row.error, isNull);
+      expect(row.book?.format, FlutterBookFormat.fb2);
+      final reopened = await bridge.openLibraryBook(
+        bookId: row.book!.bookId,
+        cancellationId: bridge.createCancellation(),
+      );
+      final listed = await bridge.listAnnotations(
+        document: reopened.handle,
+        scale: 1,
+        cancellationId: bridge.createCancellation(),
+      );
+      expect(listed.single.id, highlight.id);
+      expect(listed.single.quote, 'section');
+      expect(bridge.releaseDocument(handle: reopened.handle), isTrue);
+    },
+  );
 
   test('a document that cannot be opened reports why', () async {
     Future<FlutterBridgeErrorKind> failure(String path) async {
