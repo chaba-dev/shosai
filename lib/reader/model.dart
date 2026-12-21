@@ -271,8 +271,8 @@ final class ReaderTypographyPresentation {
   final FlutterPageTurn pageTurn;
   final FlutterReaderProgress progress;
 
-  /// Whether the document is reflowable (EPUB), so the EPUB controls apply.
-  bool get reflowable => format == FlutterBookFormat.epub;
+  /// Whether the document reflows, so the typography controls apply.
+  bool get reflowable => !format.fixedPages;
 
   /// Whether the document has text to search: EPUB and PDF, not a comic.
   bool get searchable => format.hasText;

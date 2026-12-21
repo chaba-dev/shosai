@@ -556,7 +556,7 @@ final class CoreRecords implements ShosaiRecords {
     final opened = _documents[document.handle];
     return AnnotatedContent(
       contentHash: opened.contentHash,
-      format: _bookFormat(document.format),
+      format: document.format,
       title: _contentTitle(document.title, opened.path),
     );
   }
@@ -701,7 +701,7 @@ final class CoreRecords implements ShosaiRecords {
     final page = await _core.library.page(
       query: query,
       bookIds: bookIds,
-      format: format == null ? null : _bookFormat(format),
+      format: format,
       sort: LibrarySort.values.byName(sort.name),
       limit: limit,
       offset: offset,
@@ -1102,20 +1102,14 @@ final class CoreRecords implements ShosaiRecords {
             text,
             kinds: const {AnnotationKind.highlight},
             cancellation: cancellation,
-            textVersion:
-                libraryTextVersions[BookFormat.values.byName(
-                  document.format.name,
-                )]!,
+            textVersion: libraryTextVersions[document.format]!,
           )
         : await _core.annotations.list(
             bookId,
             text,
             kinds: const {AnnotationKind.highlight},
             cancellation: cancellation,
-            textVersion:
-                libraryTextVersions[BookFormat.values.byName(
-                  document.format.name,
-                )]!,
+            textVersion: libraryTextVersions[document.format]!,
           );
     final originals = <String, Book?>{};
     for (final hash in resolved.map((r) => r.annotation.contentHash).toSet()) {
@@ -1243,20 +1237,14 @@ final class CoreRecords implements ShosaiRecords {
         text,
         kinds: kinds,
         cancellation: cancellation,
-        textVersion:
-            libraryTextVersions[BookFormat.values.byName(
-              document.format.name,
-            )]!,
+        textVersion: libraryTextVersions[document.format]!,
       ),
       final bookId => await _core.annotations.list(
         bookId,
         text,
         kinds: kinds,
         cancellation: cancellation,
-        textVersion:
-            libraryTextVersions[BookFormat.values.byName(
-              document.format.name,
-            )]!,
+        textVersion: libraryTextVersions[document.format]!,
       ),
     };
     // Book notes first, then page notes in reading order; notes at one
@@ -1986,10 +1974,7 @@ final class ApplicationBridge
     }
     final opened = await _documents.open(
       pdfPathFromKey(request.pathKey),
-      format: switch (request.formatHint) {
-        null => null,
-        final format => _bookFormat(format),
-      },
+      format: request.formatHint,
       cancellation: records._token(cancellationId),
     );
     return opened.summary;
@@ -2578,25 +2563,11 @@ FlutterNoteEntry _noteEntry(NoteEntry note) => FlutterNoteEntry(
   modifiedAt: note.modifiedAt,
 );
 
-BookFormat _bookFormat(FlutterBookFormat format) => switch (format) {
-  FlutterBookFormat.epub => BookFormat.epub,
-  FlutterBookFormat.pdf => BookFormat.pdf,
-  FlutterBookFormat.cbz => BookFormat.cbz,
-  FlutterBookFormat.cbr => BookFormat.cbr,
-};
-
-FlutterBookFormat _flutterFormat(BookFormat format) => switch (format) {
-  BookFormat.epub => FlutterBookFormat.epub,
-  BookFormat.pdf => FlutterBookFormat.pdf,
-  BookFormat.cbz => FlutterBookFormat.cbz,
-  BookFormat.cbr => FlutterBookFormat.cbr,
-};
-
 FlutterLibraryBook _libraryBook(Book book) => FlutterLibraryBook(
   bookId: book.id,
   title: book.title,
   author: book.author,
-  format: _flutterFormat(book.format),
+  format: book.format,
   pathKey: book.path,
   managed: book.storageKind == StorageKind.managed,
   progress: book.progress,

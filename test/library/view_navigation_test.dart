@@ -348,7 +348,7 @@ void main() {
       tester.widget<ShadIconButton>(headerAction(label));
 
   /// The format entries in the order the reference lists them.
-  const formatLabels = ['EPUB', 'PDF'];
+  const formatLabels = ['EPUB', 'PDF', 'CBZ', 'CBR'];
 
   /// The selected entry paints the accent-soft surface and the on-accent-soft
   /// text.

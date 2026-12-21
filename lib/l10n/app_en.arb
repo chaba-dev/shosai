@@ -270,19 +270,6 @@
   "@filterSettings": {
     "description": "Iced reference key: settings."
   },
-  "filterFormatEpub": "EPUB",
-  "@filterFormatEpub": {
-    "description": "Format names stay Latin in both locales, as in the Iced reference; the value is identical in every catalog on purpose."
-  },
-  "filterFormatPdf": "PDF",
-  "@filterFormatPdf": {
-    "description": "Format names stay Latin in both locales, as in the Iced reference; the value is identical in every catalog on purpose."
-  },
-  "filterFormatCbz": "CBZ",
-  "filterFormatCbr": "CBR",
-  "@filterFormatCbz": {
-    "description": "Format names stay Latin in both locales; the value is identical in every catalog on purpose. CBZ is a comic book archive."
-  },
   "addBooksAction": "Add books",
   "@addBooksAction": {
     "description": "Iced reference key: add-books. The Flutter action draws the plus as an icon, so the label carries no plus sign."

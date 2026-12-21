@@ -112,15 +112,16 @@ class _ReaderSpreadScope extends InheritedWidget {
       spread != oldWidget.spread;
 }
 
-/// Whether the reader lays its document out as EPUB pages on paper.
+/// Whether the reader lays its reflowable document out as pages on paper.
 ///
 /// Before a document arrives the open's path decides, so the page box the open
 /// is laid out for is the box the document keeps.
 bool _readerShowsPaper(ReaderModel model) {
-  final document = model.document;
-  if (document != null) return document.format == FlutterBookFormat.epub;
-  final path = model.openPath?.toLowerCase();
-  return path != null && path.endsWith('.epub');
+  final path = model.openPath;
+  final format =
+      model.document?.format ??
+      (path == null ? null : FlutterBookFormat.fromPath(path));
+  return format?.fixedPages == false;
 }
 
 /// The stage with the page box on it and the page-turn margins beside it.

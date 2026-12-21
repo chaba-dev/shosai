@@ -1418,14 +1418,8 @@ class _LibraryGridState extends State<_LibraryGrid> {
             ? l10n.librarySeriesBadge
             : _positionLabel(l10n, model, item.id) ?? item.displayFile.author,
         formats: [
-          for (final format in [
-            BookFormat.epub,
-            BookFormat.pdf,
-            BookFormat.cbz,
-            BookFormat.cbr,
-          ])
-            if (item.formats.contains(format))
-              FlutterBookFormat.values.byName(format.name),
+          for (final format in BookFormat.shelfOrder)
+            if (item.formats.contains(format)) format,
         ],
         status: series != null
             ? statusText(
@@ -1518,10 +1512,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
         ),
         title: item.title,
         author: item.author,
-        formats: [
-          if (item.format case final format?)
-            FlutterBookFormat.values.byName(format.name),
-        ],
+        formats: [?item.format],
         status: item.failure == null && item.protection != BookProtection.none
             ? const _LockedBookStatus()
             : statusText(
@@ -2658,11 +2649,7 @@ class _SourceFileCard extends StatelessWidget {
           Row(
             spacing: 6,
             children: [
-              ShellFormatBadge(
-                format: FlutterBookFormat.values.byName(
-                  file.entry.name.split('.').last.toLowerCase(),
-                ),
-              ),
+              ShellFormatBadge(format: file.format!),
               Flexible(
                 child:
                     file.failure == null &&

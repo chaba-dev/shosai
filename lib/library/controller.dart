@@ -34,7 +34,6 @@ import 'package:shosai_core/shosai_core.dart'
         CoreErrorKind,
         CoreException,
         sourceEditionKey,
-        BookFormat,
         LibrarySort,
         CancellationToken,
         CancellationCheck,
@@ -2447,15 +2446,12 @@ class LibraryController implements Listenable {
               Map<String, int>? attemptListings;
               var changed = false;
               do {
-                final pageFormat = format == null
-                    ? null
-                    : BookFormat.values.byName(format.name);
                 grouped = activeCollection != null
                     ? await editionsHost.collectionPage(
                         activeCollection.id,
                         sourceLocations: sourceLocations,
                         query: query,
-                        format: pageFormat,
+                        format: format,
                         limit: libraryPageSize,
                         offset: pageOffset + editions.length,
                         cancellationId: cancellation,
@@ -2463,7 +2459,7 @@ class LibraryController implements Listenable {
                     : await editionsHost.editionPage(
                         sourceLocations: sourceLocations,
                         query: query,
-                        format: pageFormat,
+                        format: format,
                         sort: LibrarySort.values.byName(pageSort.name),
                         // Add from library chooses among every book.
                         groupSeries: addingTo == null && pageGroups,
@@ -2947,9 +2943,7 @@ class LibraryController implements Listenable {
   )
   _shelfBooks() {
     final query = _model.query;
-    final format = _model.format == null
-        ? null
-        : BookFormat.values.byName(_model.format!.name);
+    final format = _model.format;
     final collection = _model.activeCollection?.id;
     final series = _model.activeSeries?.id;
     final sort = LibrarySort.values.byName(_model.sort.name);
@@ -4188,7 +4182,7 @@ class LibraryController implements Listenable {
                 .where((file) => file.book?.id == book.bookId)
                 .firstOrNull;
             if (admitted?.book case final current?
-                when filter == null || admitted!.format.name == filter.name) {
+                when filter == null || admitted!.format == filter) {
               opening = true;
               dispatch(
                 _LibrarySourceFileAdmitted(
@@ -4209,7 +4203,7 @@ class LibraryController implements Listenable {
           return;
         }
         final candidates = edition.files
-            .where((f) => filter == null || f.format.name == filter.name)
+            .where((f) => filter == null || f.format == filter)
             .toList();
         final selected = edition.preferred;
         final previous = visible?.preferred;
@@ -4217,7 +4211,7 @@ class LibraryController implements Listenable {
             selected == null &&
             previous != null &&
             !previous.unavailable &&
-            (filter == null || previous.format.name == filter.name) &&
+            (filter == null || previous.format == filter) &&
             !edition.files.any((file) => file.key == previous.key)) {
           // Read must not silently replace the preferred file when only
           // another format survives. A fresh explicit preference still wins.

@@ -442,9 +442,7 @@ final class OpenDocuments {
         FlutterDocumentSummary(
           handle: _nextHandle(),
           bookId: expected?.bookId,
-          format: format == BookFormat.cbr
-              ? FlutterBookFormat.cbr
-              : FlutterBookFormat.cbz,
+          format: format,
           title: expected?.title ?? info.displayTitle,
           logicalUnitCount: BigInt.from(pageCount),
           contentPath: snapshot,

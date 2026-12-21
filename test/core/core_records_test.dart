@@ -211,8 +211,8 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
-  Future<FlutterLibraryBook> import(String fixture) async {
-    final name = fixture.split('/').last;
+  Future<FlutterLibraryBook> import(String fixture, {String? filename}) async {
+    final name = filename ?? fixture.split('/').last;
     final path = '${directory.path}/$name';
     File(fixture).copySync(path);
     final cancellation = bridge.createCancellation();
@@ -224,6 +224,59 @@ void main() {
     expect(report.items.single.error, isNull);
     return report.items.single.book!;
   }
+
+  test('format registry recognises mixed-case extensions without probing', () {
+    const extensions = {
+      'pDf': FlutterBookFormat.pdf,
+      'ePuB': FlutterBookFormat.epub,
+      'CbZ': FlutterBookFormat.cbz,
+      'cBr': FlutterBookFormat.cbr,
+      'jPg': null,
+    };
+    for (final MapEntry(:key, :value) in extensions.entries) {
+      expect(FlutterBookFormat.fromPath('unused.$key'), value);
+    }
+  });
+
+  test('admitted formats keep their identity from import to reader', () async {
+    const fixtures = {
+      FlutterBookFormat.pdf: _pdfFixture,
+      FlutterBookFormat.epub: _epubFixture,
+      FlutterBookFormat.cbz: 'fixtures/cbz/sample-comic.cbz',
+      FlutterBookFormat.cbr: 'fixtures/cbr/sample-rar5.cbr',
+    };
+    final cancellation = bridge.createCancellation();
+    addTearDown(() async {
+      bridge.dispose();
+      await bridge.drain();
+    });
+    for (final format in FlutterBookFormat.values) {
+      final book = await import(
+        fixtures[format]!,
+        filename: 'fixture.${format.name.toUpperCase()}',
+      );
+      expect(book.format, format);
+      final document = await bridge.openDocument(
+        request: FlutterOpenRequest(
+          localId: book.bookId.toString(),
+          pathKey: book.pathKey,
+        ),
+        cancellationId: cancellation,
+      );
+      expect(document.format, format);
+      expect(document.logicalUnitCount, greaterThan(BigInt.zero));
+      bridge.releaseDocument(handle: document.handle);
+    }
+    for (final format in FlutterBookFormat.values) {
+      final page = await bridge.libraryPage(
+        format: format,
+        limit: 100,
+        offset: 0,
+        cancellationId: cancellation,
+      );
+      expect(page.books.single.format, format);
+    }
+  });
 
   test(
     'CBR imports, filters, snapshots and reading state survive reopening',

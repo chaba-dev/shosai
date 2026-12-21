@@ -30,6 +30,7 @@ export 'src/library/editions.dart'
         storedCatalogGenres,
         seriesListingScanned,
         seriesListingScans;
+export 'src/library/fb2.dart';
 export 'src/library/file_cache.dart';
 export 'src/library/files.dart';
 export 'src/library/folder_location.dart';
@@ -38,7 +39,9 @@ export 'src/library/library.dart';
 export 'src/library/library_settings.dart';
 export 'src/library/location.dart';
 export 'src/library/locations.dart';
+export 'src/library/markdown_book.dart';
 export 'src/library/open_books.dart';
+export 'src/library/plain_text.dart';
 export 'src/preferences.dart';
 export 'src/reading/bookmarks.dart';
 export 'src/reading/reader_settings.dart';

@@ -497,18 +497,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get filterSettings => '設定';
 
   @override
-  String get filterFormatEpub => 'EPUB';
-
-  @override
-  String get filterFormatPdf => 'PDF';
-
-  @override
-  String get filterFormatCbz => 'CBZ';
-
-  @override
-  String get filterFormatCbr => 'CBR';
-
-  @override
   String get addBooksAction => '本を追加';
 
   @override

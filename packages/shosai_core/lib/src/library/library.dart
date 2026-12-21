@@ -652,7 +652,7 @@ final class Library {
     final inspected = await _inspectStoredBook(id, path, cancellation);
     cancellation.throwIfCancelled();
     final publication = inspected.metadata.publication;
-    if ((_isComic(inspected.book.format) && !publication.comicInspected) ||
+    if ((inspected.book.format.isComic && !publication.comicInspected) ||
         (inspected.book.format == BookFormat.epub &&
             publication.epubSeries == null)) {
       return;
@@ -683,7 +683,7 @@ final class Library {
       after = window.through;
       for (final pending in window.candidates) {
         cancellation.throwIfCancelled();
-        final comic = _isComic(pending.book.format);
+        final comic = pending.book.format.isComic;
         FileGenres assign(List<GenreString> kept) =>
             table.assign(kept, comic: comic);
         var publication = pending.publication;
@@ -1029,7 +1029,7 @@ final class Library {
       author: author,
       protection: metadata.protection,
       publication: mapGenres
-          ? mapFileGenres(publication, comic: _isComic(format))
+          ? mapFileGenres(publication, comic: format.isComic)
           : publication,
       cover: cover == null || cover.isEmpty || cover.length > maxCoverBytes
           ? null
@@ -1389,9 +1389,6 @@ final class _Lock {
     return result;
   }
 }
-
-bool _isComic(BookFormat format) =>
-    format == BookFormat.cbz || format == BookFormat.cbr;
 
 /// [publication] with what the catalog says about its [work] now: its
 /// genres and its series. Null when nothing changes or the file's facts do
