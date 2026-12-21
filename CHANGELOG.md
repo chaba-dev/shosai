@@ -161,6 +161,7 @@ All notable changes to this project will be documented in this file.
 - *(fb2)* Read bounded FictionBook XML (#562)
 - *(markdown)* Map CommonMark to reflowable chapters (#563)
 - *(text)* Parse bounded UTF-8 for the reflowable reader (#567)
+- *(comics)* Expose ordered archive page lists (#552)
 
 ### 🐛 Bug Fixes
 
@@ -291,6 +292,8 @@ All notable changes to this project will be documented in this file.
 - *(series)* Show every source in Edit series, also for a series the book is not in (#539)
 - *(series)* Offer Reject for a source a split holds in Edit series (#540)
 - *(series)* Break position ties by content, not by storage place (#557)
+- *(comics)* Refuse ComicInfo with a document type declaration (#565)
+- *(series)* Learn a comic's Manga field when it is opened (#575)
 
 ### 🚜 Refactor
 
@@ -367,6 +370,11 @@ All notable changes to this project will be documented in this file.
 - *(series)* Keep a file with a series identifier out of Treat as one series (#532)
 - *(series)* Prove corrections hold when a comic's Manga field becomes known (#537)
 - *(series)* Prove a collected volume keeps its Volume over the catalog position (#558)
+- *(series)* Prove a rescan keeps a Treat as one series merge (#560)
+- *(collections)* Prove membership survives repeated group, prefer and add/remove (#561)
+- *(collections)* Prove organizing leaves books unchanged and deletion holds through reimport (#564)
+- *(series)* Prove where a card of several files stands in each series (#566)
+- *(library)* Prove organizing records survive restart, failures, moves and reimport (#574)
 
 ### ⚙️ Miscellaneous Tasks
 
