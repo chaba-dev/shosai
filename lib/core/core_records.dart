@@ -967,6 +967,32 @@ final class CoreRecords implements ShosaiRecords {
         ),
         cancellation: _token(cancellationId),
       );
+      // A comic learns its series facts, its Manga field among them, from
+      // the bytes just opened (RFD 24): a file in connected storage with no
+      // copy on the device is read for it by nothing else. It finishes while
+      // the open still owns its snapshot, before the reader can release it,
+      // and before the shelf refreshes when the reader closes. Only a book
+      // whose facts are missing reads anything, and a failure leaves it as
+      // it was.
+      if (opened.snapshotPath case final path?
+          when book.format == BookFormat.cbz || book.format == BookFormat.cbr) {
+        final cancellation = _token(cancellationId);
+        try {
+          await _core.library.learnSeriesFromOpened(bookId, path, cancellation);
+        } on Object catch (_) {
+          // A failed read leaves the book as it was, to be learned at the
+          // next open or ordinary preview; a cancellation is reported below.
+        }
+        // An open cancelled, or a bridge disposed, while it learned admits no
+        // document.
+        if (cancellation.isCancelled || _documents.isClosed) {
+          _documents.release(opened.summary.handle);
+          throw const CoreException(
+            CoreErrorKind.cancelled,
+            'The open was cancelled.',
+          );
+        }
+      }
       return opened.summary;
     } on CoreException catch (error) {
       if (error.kind == CoreErrorKind.notFound) {

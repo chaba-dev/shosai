@@ -97,6 +97,20 @@ final class CbzArchive {
   /// The archive's image pages, in natural path order.
   final List<CbzPage> pages;
 
+  /// Recorded CRC-32 and encoded byte length for every page in reading order
+  /// (RFD 28). No page data is read. Returns null for a split archive or if
+  /// any page lacks a CRC-32; a recorded zero remains a value.
+  List<({int crc32, int byteLength})>? get pageList {
+    if (_rar?.isMultiVolume == true) return null;
+    final result = <({int crc32, int byteLength})>[];
+    for (final page in pages) {
+      final crc32 = page._entry.crc;
+      if (crc32 == null) return null;
+      result.add((crc32: crc32, byteLength: page.byteLength));
+    }
+    return List.unmodifiable(result);
+  }
+
   final Map<int, CbzImageSize> _sizes = {};
 
   /// Index [source], checking limits before page extraction. File sources
@@ -152,7 +166,7 @@ final class CbzArchive {
                 nameBytes: Uint8List(0),
                 flags: entry.encrypted ? 1 : 0,
                 method: 0,
-                crc: 0,
+                crc: entry.crc32,
                 compressedSize: entry.packedSize,
                 uncompressedSize: entry.size,
                 localOffset: 0,
@@ -424,7 +438,7 @@ final class _Entry {
   final Uint8List nameBytes;
   final int flags;
   final int method;
-  final int crc;
+  final int? crc;
   final int compressedSize;
   final int uncompressedSize;
   final int localOffset;

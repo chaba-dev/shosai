@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:shosai_core/shosai_core.dart';
 import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
@@ -3009,6 +3010,14 @@ void main() {
       expect(await cards(), {'Star': 4});
     });
 
+    test('an Annual series stays apart from its base series', () async {
+      for (final n in ['1', '2']) {
+        await comic('Star $n', number: n);
+        await comic('Star Annual $n', number: n, series: 'Star Annual');
+      }
+      expect(await cards(), {'Star': 2, 'Star Annual': 2});
+    });
+
     test('a second split records only the sources the first left '
         'counting', () async {
       final b = await book(
@@ -3291,6 +3300,16 @@ void main() {
       final later = await comic('Star v3', volume: '3');
       expect(await counts(), [7]);
       expect((await shelf.seriesOf(await editionOf(later)))?.id, merged.id);
+      // A rescan derives every series table again and keeps the merge.
+      await t.execute('UPDATE series_evidence_pending SET pending = 1');
+      await t.execute('UPDATE series_generation SET value = -1');
+      await t.execute('UPDATE edition_page_state SET dirty = 1');
+      expect(await counts(), [7]);
+      final rescanned = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.single;
+      expect((rescanned.id, rescanned.runsMerged), (merged.id, true));
       await shelf.useSourceMetadata(merged.id);
       expect(await counts(), [2, 2, 2]);
       expect(
@@ -4081,6 +4100,167 @@ void main() {
     }
   });
 
+  test('a card of several files stands in each series by the files that '
+      'are members of it', () async {
+    Future<Book> comic(
+      String title,
+      String? series, {
+      String? number,
+      String? volume,
+      bool? manga = true,
+      String? calibre,
+    }) => book(
+      title: title,
+      format: 'cbz',
+      edition: null,
+      comicSeries: series,
+      comicNumber: number,
+      volume: volume,
+      manga: manga,
+      epubSeries: [
+        if (calibre != null)
+          (
+            source: EpubSeriesSource.calibre,
+            name: calibre,
+            position: '7',
+            identifier: null,
+          ),
+      ],
+    );
+    Future<String> editionOf(Book b) async =>
+        (await shelf.find(bookId: b.id, sourceLocations: const []))!.id;
+    // Groups [b] into [a]'s card where the matcher left them apart.
+    Future<String> card(Book a, Book b) async {
+      if (await editionOf(b) != await editionOf(a)) {
+        await shelf.group(await editionOf(b), await editionOf(a), sources: []);
+      }
+      return editionOf(a);
+    }
+
+    // A Moon volume with chapter 7, which names no series: ComicInfo
+    // naming two series would keep the files apart. The reader places the
+    // chapter in Sun below, so no series is common to both files.
+    final sun7 = await comic('Sun 7', null, number: '7');
+    final moonSun = await card(
+      await comic('Moon v3', 'Moon', volume: '3'),
+      sun7,
+    );
+    await comic('Moon 1', 'Moon', number: '1');
+    await comic('Sun 8', 'Sun', number: '8');
+    await comic('Sun 9', 'Sun', number: '9');
+    // Both files are chapter 2 of Agreed; one is also a member of Extra.
+    final agreed = await card(
+      await comic('Agreed 2', 'Agreed', number: '2'),
+      await comic('Agreed 2 b', 'Agreed', number: '2', calibre: 'Extra'),
+    );
+    await comic('Agreed 3', 'Agreed', number: '3');
+    final extra1 = await book(
+      title: 'Extra 1',
+      format: 'cbz',
+      edition: null,
+      epubSeries: [
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Extra',
+          position: '1',
+          identifier: null,
+        ),
+      ],
+    );
+    // Two copies of chapter 5, only one of them marked Manga.
+    final copies = await card(
+      await comic('Copy 5', 'Copy', number: '5'),
+      await comic('Copy 5 b', 'Copy', number: '5', manga: null),
+    );
+    await comic('Copy 6', 'Copy', number: '6');
+    final ids = {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+      // Extra stands under Agreed's card on the grouped shelf.
+      'Extra': (await shelf.seriesOf(await editionOf(extra1)))!.id,
+    };
+    await shelf.addToSeries(ids['Sun']!, [contentEditionKey(sun7.contentHash)]);
+    Future<(SeriesUnit?, String?)> place(String series, String card) async {
+      final page = await shelf.page(sources: [], seriesId: ids[series]!);
+      final edition = page.editions.singleWhere((e) => e.id == card);
+      expect(edition.files, hasLength(2), reason: series);
+      return (page.chapterUnits[card], page.chapterPositions[card]);
+    }
+
+    for (final series in ['Moon', 'Sun']) {
+      expect((await place(series, moonSun)).$1, SeriesUnit.other);
+    }
+    expect(await place('Agreed', agreed), (SeriesUnit.chapter, '2'));
+    expect(await place('Extra', agreed), (null, '7'));
+    expect(await place('Copy', copies), (SeriesUnit.chapter, '5'));
+  });
+
+  test('a card of volumes and a chapter stands with the Volumes, under '
+      'their number while they agree and as a conflict when not', () async {
+    Future<Book> comic(String title, {String? volume, String? number}) => book(
+      title: title,
+      format: 'cbz',
+      edition: null,
+      comicSeries: 'Star',
+      volume: volume,
+      comicNumber: number,
+      manga: true,
+    );
+    Future<String> editionOf(Book b) async =>
+        (await shelf.find(bookId: b.id, sourceLocations: const []))!.id;
+    final files = [
+      await comic('Star v3', volume: '3'),
+      await comic('Star v3 b', volume: '3'),
+      await comic('Star 21', number: '21'),
+    ];
+    final card = await editionOf(files.first);
+    for (final file in files.skip(1)) {
+      if (await editionOf(file) != card) {
+        await shelf.group(await editionOf(file), card, sources: []);
+      }
+    }
+    final five = await editionOf(await comic('Star v5', volume: '5'));
+    final series = (await shelf.seriesOf(card))!.id;
+    Future<(SeriesUnit?, String?, List<String>)> place() async {
+      final page = await shelf.page(sources: [], seriesId: series);
+      expect(
+        page.editions.singleWhere((e) => e.id == card).files,
+        hasLength(3),
+      );
+      return (
+        page.chapterUnits[card],
+        page.chapterPositions[card],
+        [
+          for (final e in page.editions)
+            if (page.chapterUnits[e.id] == SeriesUnit.volume) e.id,
+        ],
+      );
+    }
+
+    // Volume 3 twice: the card is Volume 3, before Volume 5, whatever its
+    // chapter says.
+    final (agreedUnit, agreed, agreedVolumes) = await place();
+    expect((agreedUnit, agreed), (SeriesUnit.volume, '3'));
+    expect(agreedVolumes, [card, five]);
+    // One of the volumes now reads 4, which grouping would have refused.
+    await t.execute(
+      '''UPDATE books SET publication_metadata =
+        json_set(publication_metadata, '\$.volume', '4')
+      WHERE content_hash = ?''',
+      [files[1].contentHash],
+    );
+    await t.execute('UPDATE edition_page_state SET dirty = 1');
+    final (unit, position, volumes) = await place();
+    expect(unit, SeriesUnit.volume);
+    // Both volume numbers and not the chapter's; with no sort position the
+    // card follows the numbered volumes.
+    expect(position!.split(',').toSet(), {'3', '4'});
+    expect(volumes, [five, card]);
+  });
+
   test('later series decisions stand over earlier ones', () async {
     final locations = LibraryLocations(t.store);
     final generation = await locations.connect('dropbox', 'Dropbox');
@@ -4664,6 +4844,149 @@ void main() {
       );
     },
   );
+
+  test('identical bytes imported again after removal get back every '
+      'series correction', () async {
+    final library = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      inspectors: const {BookFormat.cbz: CbzInspector()},
+    );
+    final paths = <String, String>{};
+    for (final (name, series, number) in [
+      ('A', 'Trail', '1'),
+      ('B', 'Trail', '2'),
+      ('C', 'Other', '1'),
+    ]) {
+      paths[name] = t.path('$name.cbz');
+      File(paths[name]!).writeAsBytesSync(
+        ZipEncoder().encodeBytes(
+          Archive()
+            ..addFile(
+              ArchiveFile.string(
+                'ComicInfo.xml',
+                '<ComicInfo><Title>$name</Title><Series>$series</Series>'
+                    '<Number>$number</Number><Writer>Ada</Writer></ComicInfo>',
+              ),
+            )
+            ..addFile(ArchiveFile.string('01.png', name)),
+        ),
+      );
+    }
+    Future<Map<String, Book>> import() async => {
+      for (final MapEntry(:key, :value) in paths.entries)
+        key: (await library.importFile(value, managed: false)).book!,
+    };
+    final books = await import();
+    String key(String name) => contentEditionKey(books[name]!.contentHash);
+    Future<String> card(String name) async => (await shelf.page(
+      sources: [],
+    )).editions.singleWhere((e) => e.files.single.book!.title == name).id;
+    final trail = (await shelf.seriesOf(await card('A')))!.id;
+    // A rejection, a removal, a placement and a given name.
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions([key('C')])).single,
+    );
+    await shelf.removeFromSeries(trail, [key('B')]);
+    final mine = await shelf.createSeries('Mine', [key('C')]);
+    await shelf.renameSeries(await shelf.seriesNaming(trail), 'Given');
+    // Each book's series, then each assertion it makes and whether it is
+    // rejected.
+    Future<Map<String, List<Object?>>> corrections() async => {
+      for (final name in paths.keys)
+        name: [
+          (await shelf.seriesOf(await card(name)))?.name,
+          for (final a in await shelf.seriesAssertions([key(name)]))
+            (a.name, a.rejected),
+        ],
+    };
+    final expected = {
+      'A': ['Given', ('Trail', false)],
+      'B': [null, ('Trail', false)],
+      'C': ['Mine', ('Other', true)],
+    };
+    expect(await corrections(), expected);
+
+    for (final book in books.values) {
+      await library.remove(book.id);
+    }
+    expect((await shelf.page(sources: [])).editions, isEmpty);
+    final again = await import();
+    expect(
+      {for (final b in again.values) b.contentHash},
+      {for (final b in books.values) b.contentHash},
+    );
+    expect(await corrections(), expected);
+    expect(
+      [
+        for (final e in (await shelf.page(
+          sources: [],
+          seriesId: mine,
+        )).editions)
+          e.files.single.book!.title,
+      ],
+      ['C'],
+    );
+  });
+
+  test('a moved source keeps its series placement and rejection', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    LocationEntry entry(String key) => LocationEntry(
+      key: key,
+      name: '${key.substring(3)}.cbz',
+      isDirectory: false,
+      size: 30,
+      revision: 'r1',
+      sha256: 'a' * 64,
+    );
+    Future<void> preview(LocationEntry entry) => locations.savePreview(
+      'drive',
+      generation,
+      entry,
+      const BookMetadata(
+        title: 'Moon 3',
+        author: 'Ada',
+        publication: PublicationMetadata(
+          contributors: ['Ada'],
+          comicSeries: 'Moon',
+          comicNumber: '3',
+          comicInspected: true,
+        ),
+      ),
+    );
+    final first = entry('id:Moon');
+    await locations.scan('drive', generation, [first]);
+    await preview(first);
+    final page = await shelf.page(sourceLocations: ['drive']);
+    final keys = seriesFilesOf(page.editions.single, page.listings).keys;
+    expect(keys, [contentEditionKey('a' * 64)]);
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions(keys, sourceLocations: ['drive'])).single,
+    );
+    final series = await shelf.createSeries('Mine', keys);
+
+    // The same bytes listed at another place, with the same assertion.
+    final moved = entry('id:Moved');
+    await locations.scan('drive', generation, [moved]);
+    await preview(moved);
+    final card = (await shelf.page(sourceLocations: ['drive'])).editions.single;
+    expect(card.displayFile.locator?.key, moved.key);
+    expect((await shelf.seriesOf(card.id))?.id, series);
+    expect(
+      (await shelf.page(
+        sourceLocations: ['drive'],
+        seriesId: series,
+      )).editions.single.id,
+      card.id,
+    );
+    final assertion = (await shelf.seriesAssertions(
+      keys,
+      sourceLocations: ['drive'],
+    )).single;
+    expect(assertion.name, 'Moon');
+    expect(assertion.rejected, isTrue);
+  });
 
   test('a book chosen as shown is refused once its bytes change', () async {
     final locations = LibraryLocations(t.store);

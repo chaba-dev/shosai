@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:shosai_core/shosai_core.dart';
 import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:test/test.dart';
@@ -38,6 +40,7 @@ void main() {
     String format = 'epub',
     String? hash,
     String? author = 'Ada Lee',
+    List<EpubSeriesAssertion>? epubSeries,
   }) async {
     hash ??= (++sequence).toRadixString(16).padLeft(64, '0');
     final path = '/books/$hash.$format';
@@ -57,6 +60,7 @@ void main() {
           contributors: [?author],
           edition: '2',
           language: 'en',
+          epubSeries: epubSeries,
         ).encode(),
       ],
     );
@@ -270,6 +274,34 @@ void main() {
     );
   });
 
+  test('a collection keeps its sort and members through a restart', () async {
+    final a = await book('Alpha');
+    final b = await book('Bravo');
+    await book('Outside');
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [await keyOf(a), await keyOf(b)],
+    );
+    const sort = CollectionSort(LibrarySort.title, descending: true);
+    await shelf.sortCollection(id, sort);
+    // A restart: the writer closes before the next start opens the file.
+    // Closing again at teardown is a no-op.
+    final path = t.store.path;
+    await t.store.close();
+    final reopened = await Store.open(path);
+    addTearDown(reopened.close);
+    final restarted = LibraryEditions(reopened);
+    final summary = await restarted.collection(id, sourceLocations: []);
+    expect(summary!.sort, sort);
+    expect(summary.bookCount, 2);
+    final page = await restarted.collectionPage(id, sourceLocations: []);
+    expect(page.collectionSort, sort);
+    expect(
+      [for (final e in page.editions) e.displayFile.title],
+      ['Bravo', 'Alpha'],
+    );
+  });
+
   test('a card read from its collection holds only its member files, and '
       'one collection is read by id for its page', () async {
     final epub = await book('Pair');
@@ -339,6 +371,103 @@ void main() {
       expect(await cards(id), ['Pair:epub+pdf']);
     },
   );
+
+  test('membership survives repeated grouping, preferred-file changes and '
+      'add/remove without admitting the edition\'s other file or sharing '
+      'notes', () async {
+    final epub = await book('Pair');
+    final pdf = await book('Pair', format: 'pdf');
+    final solo = await book('Solo');
+    final annotations = Annotations(t.store);
+    await annotations.createNote(pdf.id, const BookAnchor(), 'PDF note');
+    await annotations.createNote(solo.id, const BookAnchor(), 'Solo note');
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [await keyOf(epub), await keyOf(solo)],
+    );
+
+    /// Every row of the tables named [prefix]%.
+    Future<Map<String, List<Map<String, Object?>>>> rows(String prefix) async =>
+        {
+          for (final row in await t.select(
+            '''SELECT name FROM sqlite_master WHERE type = 'table'
+        AND substr(name, 1, ?1) = ?2 ORDER BY name''',
+            [prefix.length, prefix],
+          ))
+            row['name'] as String: await t.select(
+              'SELECT * FROM ${row['name']} ORDER BY rowid',
+            ),
+        };
+    Future<List<int>> noteCounts() async => [
+      for (final b in [epub, pdf, solo])
+        (await annotations.summary(b.id)).count,
+    ];
+    // Read the shelf first: the pair groups then, and the EPUB shows the
+    // PDF's note through their edition.
+    await all();
+    final notes = await noteCounts();
+    expect(notes, [1, 1, 1]);
+    expect(await t.count('annotations'), 2);
+    final annotated = await rows('annotation');
+    expect(
+      annotated.keys,
+      containsAll(['annotations', 'annotation_projections']),
+    );
+    Future<List<String>> sortedCards() async => (await cards(id))..sort();
+    const members = ['Pair:epub', 'Solo:epub'];
+    for (var cycle = 0; cycle < 3; cycle++) {
+      final pair = await card('Pair');
+      expect(
+        (await all()).singleWhere((e) => e.id == pair).files,
+        hasLength(2),
+      );
+      await shelf.prefer(pair, await keyOf(pdf));
+      await all();
+      // Taken after the shelf is read, since grouping happens on a read.
+      final shelved = await rows('shelf_');
+      expect(shelved.keys, containsAll(['shelf_editions', 'shelf_members']));
+      expect(await sortedCards(), members, reason: 'cycle $cycle');
+      expect(await shelf.collectionsOf([await keyOf(pdf)]), isEmpty);
+      // Adding a member again changes nothing.
+      final before = await snap(id);
+      await shelf.addToCollection(id, [await keyOf(epub)]);
+      expect(await snap(id), before);
+      expect(await sortedCards(), members);
+      await shelf.removeFromCollection(
+        id,
+        [pair],
+        snapshot: before,
+        sourceLocations: [],
+      );
+      expect(await cards(id), ['Solo:epub']);
+      expect(await shelf.collectionsOf([await keyOf(epub)]), isEmpty);
+      await shelf.addToCollection(id, [await keyOf(epub)]);
+      expect(await sortedCards(), members);
+      expect(await shelf.collectionsOf([await keyOf(pdf)]), isEmpty);
+      // Notes and the shelf's grouping are untouched.
+      await all();
+      expect(await rows('shelf_'), shelved, reason: 'cycle $cycle');
+      expect(await rows('annotation'), annotated, reason: 'cycle $cycle');
+      expect(await noteCounts(), notes);
+      await shelf.separate(pair, await keyOf(pdf));
+      final editions = await all();
+      final pdfCard = editions
+          .singleWhere((e) => e.files.single.format == BookFormat.pdf)
+          .id;
+      final epubCard = editions
+          .singleWhere(
+            (e) =>
+                e.displayFile.title == 'Pair' &&
+                e.files.single.format == BookFormat.epub,
+          )
+          .id;
+      expect(await sortedCards(), members);
+      expect(await shelf.collectionsOf([await keyOf(pdf)]), isEmpty);
+      await shelf.group(pdfCard, epubCard, sources: []);
+    }
+    expect(await sortedCards(), members);
+    expect(await noteCounts(), notes);
+  });
 
   test('a collapsed card shows its members as one and removes all of '
       'them', () async {
@@ -414,11 +543,16 @@ void main() {
     await t.library.remove(gone.id);
     expect(await cards(id), ['Kept:epub']);
     // The same bytes come back under another path: a member again.
-    await book('Gone again', hash: gone.contentHash);
+    final back = await book('Gone again', hash: gone.contentHash);
     expect(await cards(id), ['Gone again:epub', 'Kept:epub']);
-    // Changed bytes with the same title are a new book.
-    await book('Kept');
-    expect(await shown(id).then((p) => p.bookCount), 2);
+    // Changed bytes with the same title are a new book, not a member.
+    final changed = await book('Kept');
+    expect(await cards(id), ['Gone again:epub', 'Kept:epub']);
+    expect(
+      [for (final e in (await shown(id)).editions) e.files.single.book!.id],
+      [back.id, kept.id],
+    );
+    expect(changed.id, isNot(kept.id));
     await shelf.deleteCollection(doomed);
     expect(
       [for (final c in await shelf.collections(sourceLocations: [])) c.id],
@@ -438,6 +572,110 @@ void main() {
     expect(await t.library.get(kept.id), isNotNull);
     expect(await t.count('books'), 3);
   });
+
+  test('organizing collections and series leaves source bytes, paths, '
+      'offline copies and annotations unchanged', () async {
+    final epub = await t.importBook(
+      t.copyFixture('sample.epub', 'outside/sample.epub'),
+    );
+    final pdf = await t.importBook(
+      t.copyFixture('sample.pdf', 'outside/sample.pdf'),
+      managed: true,
+    );
+    expect(
+      File(pdf.path).resolveSymbolicLinksSync(),
+      startsWith(Directory(t.managedDirectory).resolveSymbolicLinksSync()),
+    );
+    final named = await book(
+      'Named',
+      epubSeries: [
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Told',
+          position: '1',
+          identifier: null,
+        ),
+      ],
+    );
+    // A kept offline copy, made through the cache as reading makes it.
+    final offline = await BookFileCache(t.store, t.path('cache')).withFile(
+      epub,
+      () => File(epub.path).openRead(),
+      (path) async => path,
+      keep: true,
+    );
+    expect(File(offline).readAsBytesSync(), File(epub.path).readAsBytesSync());
+    await Annotations(
+      t.store,
+    ).createNote(epub.id, const BookAnchor(), 'Margin note');
+    await all();
+    final tables = [
+      for (final row in await t.select(
+        '''SELECT name FROM sqlite_master WHERE type = 'table' AND (
+          name = 'books' OR name LIKE 'book\\_%' ESCAPE '\\'
+          OR name LIKE 'annotation%' OR name LIKE 'bookmark%'
+          OR name LIKE 'shelf\\_%' ESCAPE '\\') ORDER BY name''',
+      ))
+        row['name']! as String,
+    ];
+    expect(tables, containsAll(['books', 'book_file_cache', 'annotations']));
+    Future<Map<String, Object>> state() async => {
+      for (final file in [
+        epub.path,
+        pdf.path,
+        pdf.originalPath,
+        named.path,
+        offline,
+      ])
+        file: File(file).existsSync() ? File(file).readAsBytesSync() : 'none',
+      'managed': [for (final e in t.managedEntries()) e.path]..sort(),
+      for (final table in tables)
+        table: [
+          for (final row in await t.select('SELECT * FROM $table')) '$row',
+        ]..sort(),
+    };
+    final before = await state();
+    expect((before['book_file_cache']! as List), hasLength(1));
+    expect((before['annotations']! as List), hasLength(1));
+
+    final epubKey = await keyOf(epub);
+    final pdfKey = await keyOf(pdf);
+    final id = await shelf.createCollection('Mine', files: [epubKey, pdfKey]);
+    await shelf.renameCollection(id, 'Ours');
+    await shelf.sortCollection(
+      id,
+      const CollectionSort(LibrarySort.title, descending: true),
+    );
+    final series = await shelf.createSeries('Run', [epubKey, pdfKey]);
+    await shelf.renameSeries(await shelf.seriesNaming(series), 'Saga');
+    await shelf.removeFromSeries(series, [pdfKey]);
+    final told = await shelf.seriesAssertions([await keyOf(named)]);
+    await shelf.rejectAssertion(told.single);
+    await shelf.deleteCollection(id);
+    await all();
+
+    expect(await state(), before);
+  });
+
+  test(
+    'a deleted collection stays deleted when its book is reimported',
+    () async {
+      final path = t.copyFixture('sample.epub', 'outside/sample.epub');
+      final first = await t.importBook(path);
+      final key = await keyOf(first);
+      final kept = await shelf.createCollection('Kept', files: [key]);
+      final doomed = await shelf.createCollection('Doomed', files: [key]);
+      await shelf.deleteCollection(doomed);
+      await t.library.remove(first.id);
+      final again = await t.importBook(path);
+      expect(again.contentHash, first.contentHash);
+      expect(
+        [for (final c in await shelf.collections(sourceLocations: [])) c.name],
+        ['Kept'],
+      );
+      expect(await shelf.collectionsOf([key]), {kept});
+    },
+  );
 
   test('an unopened source joins only after verification and stays a member '
       'when its content moves', () async {
@@ -502,6 +740,65 @@ void main() {
       ),
     ]);
     expect(await titles(), ['Near by']);
+  });
+
+  test('an opened source book keeps its collection and series while its '
+      'connection is unavailable or removed, and is shown again on '
+      'reconnection', () async {
+    final opened = await t.importBook(t.copyFixture('sample.epub', 'b.epub'));
+    final locations = LibraryLocations(t.store);
+    const copy = LocationEntry(
+      key: 'id:book',
+      name: 'book.epub',
+      isDirectory: false,
+      size: 1234,
+      revision: '3',
+    );
+    final generation = await locations.connect('drive', 'Google Drive');
+    await locations.scan('drive', generation, [copy]);
+    await locations.admit('drive', generation, copy, opened.contentHash);
+    await locations.locate(opened.contentHash, (
+      locationId: 'drive',
+      key: copy.key,
+    ), generation: generation);
+    final key = await keyOf(opened);
+    final id = await shelf.createCollection('Mine', files: [key]);
+    final series = await shelf.createSeries('Kept', [key]);
+    Future<List<Object?>> records() async => [
+      await t.select('SELECT * FROM collection_members'),
+      await t.select('SELECT * FROM series_file_corrections'),
+    ];
+    final before = await records();
+    expect(before, everyElement(hasLength(1)));
+    Future<void> expectShown(LocationFailure? failure) async {
+      final card = (await shown(id)).editions.single;
+      expect(card.files.single.book!.id, opened.id);
+      expect(card.files.single.book!.locationFailure, failure);
+      expect((await all()).single.id, card.id);
+      expect((await shelf.seriesOf(card.id))!.id, series);
+      expect(
+        (await shelf.page(
+          sourceLocations: [],
+          seriesId: series,
+        )).editions.single.id,
+        card.id,
+      );
+    }
+
+    await expectShown(null);
+    // Offline, then disconnected: the book, its membership and its series
+    // stay, shown as unavailable.
+    await locations.unavailable('drive', generation, LocationFailure.offline);
+    await expectShown(LocationFailure.offline);
+    await locations.remove('drive');
+    await locations.clearCatalog('drive');
+    await expectShown(LocationFailure.revoked);
+    expect(await records(), before);
+    // The same file under a new grant is the same book again.
+    final again = await locations.connect('drive2', 'Google Drive');
+    expect(await locations.scan('drive2', again, [copy]), {copy.key});
+    await expectShown(null);
+    expect(await records(), before);
   });
 
   test('a chosen source known only by its revision joins once read, '

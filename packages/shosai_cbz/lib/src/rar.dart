@@ -14,6 +14,7 @@ typedef RarComicEntry = ({
   String name,
   int size,
   int packedSize,
+  int? crc32,
   bool directory,
   bool encrypted,
 });
@@ -46,6 +47,7 @@ final class RarComicReader {
   late final Isolate _isolate;
   SendPort? _commands;
   late final List<RarComicEntry> entries;
+  late final bool isMultiVolume;
   var _next = 0;
   var _closed = false;
 
@@ -70,10 +72,11 @@ final class RarComicReader {
       rethrow;
     }
     try {
-      final (commands, entries) =
-          await ready as (SendPort, List<RarComicEntry>);
+      final (commands, entries, isMultiVolume) =
+          await ready as (SendPort, List<RarComicEntry>, bool);
       reader._commands = commands;
       reader.entries = entries;
+      reader.isMultiVolume = isMultiVolume;
       return reader;
     } catch (_) {
       await reader.close();
@@ -184,10 +187,12 @@ Future<void> _run((Object, int, CbzLimits, SendPort) request) async {
               name: entry.name,
               size: entry.size,
               packedSize: entry.packedSize,
+              crc32: entry.crc32,
               directory: entry.isDirectory,
               encrypted: entry.isEncrypted,
             ),
         ],
+        archive.isMultiVolume,
       ),
     ));
     await for (final message in commands) {

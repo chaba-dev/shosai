@@ -34,6 +34,27 @@ Future<void> _recordOfflineLocator(core.Store store, String hash, String key) =>
       ),
     );
 
+Future<void> _removeComicManga(core.Store store, int id) => store.transaction(
+  (db) => db.execute(
+    '''UPDATE books SET publication_metadata =
+       json_remove(publication_metadata, '\$.comic_manga') WHERE id = ?''',
+    [id],
+  ),
+);
+
+Future<Object?> _comicManga(core.Store store, int id) async =>
+    (await store.read(
+      (db) => db.select(
+        "SELECT publication_metadata ->> '\$.comic_manga' AS m FROM books "
+        'WHERE id = ?',
+        [id],
+      ),
+    )).single['m'];
+
+Future<int> _seriesWithMembers(core.Store store) async => (await store.read(
+  (db) => db.select('SELECT DISTINCT series_id FROM series_file_members'),
+)).length;
+
 Future<void> _removeEpubSeries(core.Store store, int id) => store.transaction(
   (db) => db.execute(
     '''UPDATE books SET publication_metadata = json_remove(publication_metadata, '\$.epub_series')
@@ -547,6 +568,118 @@ void main() {
     bridge.dispose();
     await bridge.drain();
   });
+
+  for (final interrupt in [null, 'cancelled', 'disposed']) {
+    test(
+      interrupt == null
+          ? 'a connected comic with no copy kept learns its Manga field when '
+                'it is opened, and goes where its assertions name'
+          : 'an open $interrupt while it learns a comic\'s Manga field admits '
+                'no document and leaves the comic where it was',
+      () async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        await data.locations.connect('offline', 'Offline');
+        final books = <String, core.Book>{};
+        for (final (name, info) in [
+          ('chapter', '<Number>1</Number>'),
+          ('volume', '<Volume>3</Volume>'),
+        ]) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string(
+                'ComicInfo.xml',
+                '<ComicInfo><Series>Star</Series>$info<Writer>Ada Lee</Writer>'
+                    '<Manga>Yes</Manga></ComicInfo>',
+              ),
+            );
+          final file = File('${directory.path}/$name.cbz')
+            ..writeAsBytesSync(ZipEncoder().encode(archive));
+          books[name] = (await data.library.importFile(
+            file.path,
+            managed: false,
+          )).book!;
+        }
+        // The volume is in connected storage with no copy on the device, saved
+        // before its Manga field was, so its Volume is still a run.
+        final volume = books['volume']!;
+        await _recordOfflineLocator(
+          data.store,
+          volume.contentHash,
+          'volume.cbz',
+        );
+        final volumeFile = File(volume.path);
+        final bytes = volumeFile.readAsBytesSync();
+        volumeFile.deleteSync();
+        await _removeComicManga(data.store, volume.id);
+        await data.close();
+        dataClosed = true;
+        data = await ShosaiCore.open(directory.path, pdfEngine: _UnusedPdf());
+        dataClosed = false;
+        final bridge = ApplicationBridge(data);
+        Future<Object?> manga() => _comicManga(data.store, volume.id);
+        Future<int> seriesCount() async {
+          await bridge.editions.page(sources: [], groupSeries: true);
+          return _seriesWithMembers(data.store);
+        }
+
+        try {
+          // Nothing on the device to read at start: the volume stays a run.
+          expect(await bridge.seriesBackfill, isFalse);
+          expect(await manga(), isNull);
+          expect(await seriesCount(), 2);
+          // Opening fetches the bytes; the cache stands in for the provider.
+          await data.fileCache.withFile(
+            volume,
+            () => Stream.value(bytes),
+            (_) async {},
+          );
+          final cancellation = bridge.createCancellation();
+          // The learn's metadata read starts by asking for a temporary folder.
+          var interrupted = false;
+          final temporary = Directory.systemTemp;
+          Future<FlutterDocumentSummary> open() => IOOverrides.runZoned(
+            () => bridge.openLibraryBook(
+              bookId: volume.id,
+              cancellationId: cancellation,
+            ),
+            getSystemTempDirectory: () {
+              if (!interrupted && interrupt != null) {
+                interrupted = true;
+                if (interrupt == 'cancelled') {
+                  bridge.cancel(id: cancellation);
+                } else {
+                  bridge.dispose();
+                }
+              }
+              return temporary;
+            },
+          );
+          if (interrupt == null) {
+            final opened = await open();
+            // The reader may release the document at once: what the open
+            // learned is already kept.
+            bridge.releaseDocument(handle: opened.handle);
+            expect(await manga(), 1);
+            expect(await seriesCount(), 1);
+          } else {
+            await expectLater(open(), throwsA(anything));
+            expect(interrupted, isTrue);
+            expect(bridge.openDocumentCount, 0);
+            expect(await manga(), isNull);
+            expect(await seriesCount(), 2);
+          }
+        } finally {
+          bridge.dispose();
+          await bridge.drain();
+        }
+      },
+    );
+  }
 
   test(
     'startup fills only missing EPUB series from verified offline bytes',
