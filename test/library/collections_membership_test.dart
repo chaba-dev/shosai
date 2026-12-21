@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shosai_core/shosai_core.dart' as core;
+import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/core_records.dart';
 import 'package:shosai_flutter/core/library_connection.dart';
@@ -14,6 +15,32 @@ final class _Pdf implements PdfEngine {
   @override
   Future<PdfEngineDocument> open(String path) => throw UnimplementedError();
 }
+
+/// Adds Delta, Epsilon and Zeta beside the three books every test starts
+/// with, then gives each book in [metadata], as [encoded, title], its
+/// publication facts. A top-level function, so the transaction the store
+/// sends to its isolate holds plain values alone.
+Future<void> _addWithSeries(ShosaiCore data, List<List<String>> metadata) =>
+    data.store.transaction((db) {
+      for (final (i, title) in ['Delta', 'Epsilon', 'Zeta'].indexed) {
+        db.execute(
+          '''INSERT INTO books(title, format, file_path, storage_kind, original_path, content_hash, file_size, protection_checked) VALUES (?,'epub',?,'referenced',?,?,1024,1)''',
+          [
+            title,
+            '/books/${i + 3}.epub',
+            '/books/${i + 3}.epub',
+            '${i + 4}'.padLeft(64, '0'),
+          ],
+        );
+      }
+      for (final row in metadata) {
+        db.execute(
+          'UPDATE books SET publication_metadata = ? WHERE title = ?',
+          row,
+        );
+      }
+      db.execute('UPDATE edition_page_state SET dirty = 1');
+    });
 
 /// Adding books to collections and taking them out (RFD 24),
 /// through the library controller over a real store.
@@ -342,6 +369,48 @@ void main() {
     expect(c.model.error, isNull);
     expect(picked.single.$3, 2);
     expect(await titlesIn(empty), ['Alpha', 'Gamma']);
+  });
+
+  test('a series card adds every book on its page, also one that folds '
+      'into a bigger series', () async {
+    core.EpubSeriesAssertion named(String name, String position) => (
+      source: EpubSeriesSource.epub3,
+      name: name,
+      position: position,
+      identifier: null,
+    );
+    String metadata(String title, List<core.EpubSeriesAssertion> series) =>
+        core.PublicationMetadata(
+          title: title,
+          contributors: const ['Kim'],
+          epubSeries: series,
+        ).encode();
+    // Gamma's file names both series, and folds into Big, the one with
+    // more books.
+    final books = {
+      'Alpha': [named('Run', '1')],
+      'Beta': [named('Run', '2')],
+      'Gamma': [named('Run', '3'), named('Big', '1')],
+      'Delta': [named('Big', '2')],
+      'Epsilon': [named('Big', '3')],
+      'Zeta': [named('Big', '4')],
+    };
+    await _addWithSeries(data, [
+      for (final MapEntry(key: title, value: series) in books.entries)
+        [metadata(title, series), title],
+    ]);
+    final empty = await shelf.createCollection('Empty');
+    await start();
+    final summary = c.model.series.values.singleWhere((s) => s.name == 'Run');
+    // Run's card stands for Alpha and Beta alone; its page lists Gamma too.
+    expect(summary.assignedCount, 2);
+    expect(summary.memberCount, 3);
+    pick = (id: empty);
+    c.dispatch(LibraryCollectSeriesRequested(summary));
+    await idle();
+    expect(c.model.error, isNull);
+    expect(picked.single.$3, 3);
+    expect(await titlesIn(empty), ['Alpha', 'Beta', 'Gamma']);
   });
 
   test('select mode adds the chosen books and ends', () async {
