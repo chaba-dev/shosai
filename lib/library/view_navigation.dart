@@ -444,8 +444,10 @@ class _LibraryActivityBar extends StatelessWidget {
 /// The filter row under the header.
 ///
 /// All formats stay directly reachable; the entries size to
-/// their labels so every one of them stays readable, and the row wraps onto a
-/// second line at large text instead of clipping or dropping an entry.
+/// their labels so every one of them stays readable. On a phone the row
+/// stays on one line and scrolls sideways, with a fade at its end, as
+/// Search's applied filters do (RFD 29); elsewhere it wraps onto a second
+/// line at large text instead of clipping or dropping an entry.
 class LibraryFilterRow extends StatelessWidget {
   const LibraryFilterRow({
     super.key,
@@ -459,20 +461,46 @@ class LibraryFilterRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final inset = _collectionPadding(_layoutOf(context));
-    return Padding(
-      padding: EdgeInsets.fromLTRB(inset.left, 8, inset.right, 8),
-      child: Wrap(
-        spacing: 4,
-        runSpacing: 4,
-        children: [
-          ..._libraryFormatEntries(
-            model: model,
-            l10n: l10n,
-            onFormatChanged: onFormatChanged,
-          ),
-        ],
+    final layout = _layoutOf(context);
+    final inset = _collectionPadding(layout);
+    final entries = _libraryFormatEntries(
+      model: model,
+      l10n: l10n,
+      onFormatChanged: onFormatChanged,
+      // A phone's entries are touch targets.
+      minHeight: layout == ShellLayout.phone ? ShosaiTokens.sizeTouchTarget : 0,
+    );
+    if (layout != ShellLayout.phone) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(inset.left, 8, inset.right, 8),
+        child: Wrap(spacing: 4, runSpacing: 4, children: entries),
+      );
+    }
+    // The row scrolls under the screen's edges; its end space lets the last
+    // entry clear the fade once scrolled to it.
+    final row = SingleChildScrollView(
+      key: const ValueKey('library-filter-row'),
+      scrollDirection: Axis.horizontal,
+      // At the row's end, so the fade's side in either direction.
+      padding: EdgeInsetsDirectional.fromSTEB(
+        inset.left,
+        8,
+        inset.right + ShosaiTokens.space5,
+        8,
       ),
+      child: Row(spacing: 4, children: entries),
+    );
+    // The mask keeps only alpha: opaque ink shows the row, clear ink fades it.
+    final ink = ShellPalette.of(context).ink;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => LinearGradient(
+        begin: AlignmentDirectional.centerStart,
+        end: AlignmentDirectional.centerEnd,
+        colors: [ink, ink, ink.withValues(alpha: 0)],
+        stops: [0, 1 - math.min(1, 28 / math.max(1, bounds.width)), 1],
+      ).createShader(bounds, textDirection: Directionality.of(context)),
+      child: row,
     );
   }
 }
@@ -483,6 +511,7 @@ List<Widget> _libraryFormatEntries({
   required LibraryModel model,
   required AppLocalizations l10n,
   required ValueChanged<FlutterBookFormat?> onFormatChanged,
+  double minHeight = 0,
 }) => [
   for (final (filter, label) in <(FlutterBookFormat?, String)>[
     (null, l10n.filterAll),
@@ -496,6 +525,7 @@ List<Widget> _libraryFormatEntries({
       selected: model.format == filter,
       onPressed: () => onFormatChanged(filter),
       fillWidth: false,
+      minHeight: minHeight,
     ),
 ];
 
@@ -513,11 +543,15 @@ class LibraryNavigationButton extends StatelessWidget {
     required this.selected,
     required this.onPressed,
     required this.fillWidth,
+    this.minHeight = 0,
   });
 
   final String label;
   final bool selected;
   final VoidCallback? onPressed;
+
+  /// The least height, such as a phone's touch target.
+  final double minHeight;
 
   /// Whether the entry fills its container's width (the sidebar) or sizes to
   /// its label (the compact filter row).
@@ -562,7 +596,10 @@ class LibraryNavigationButton extends StatelessWidget {
       // disabled to assistive technology.
       enabled: onPressed != null,
       width: fillWidth ? double.infinity : null,
-      height: shosaiShadButtonHeight(context, padding: _padding),
+      height: math.max(
+        minHeight,
+        shosaiShadButtonHeight(context, padding: _padding),
+      ),
       padding: _padding,
       mainAxisAlignment: MainAxisAlignment.start,
       backgroundColor: selected ? scheme.selection : null,

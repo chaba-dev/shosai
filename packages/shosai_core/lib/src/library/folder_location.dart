@@ -52,6 +52,21 @@ final class FolderLocation implements LibrarySaveLocation {
     return resolved;
   }
 
+  /// The key this folder lists the file at [path] by, or null when it is
+  /// not in this folder.
+  Future<String?> keyFor(String path) async {
+    try {
+      final resolved = await File(path).resolveSymbolicLinks();
+      if (await Directory(directory).resolveSymbolicLinks() != _root ||
+          !p.isWithin(_root, resolved)) {
+        return null;
+      }
+      return p.relative(resolved, from: _root).split(p.separator).join('/');
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   LocationEntry _entry(String path, FileStat stat) => LocationEntry(
     key: p.relative(path, from: _root).split(p.separator).join('/'),
     name: p.basename(path),

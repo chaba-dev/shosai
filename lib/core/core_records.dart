@@ -977,6 +977,22 @@ final class CoreRecords implements ShosaiRecords {
   });
 
   @override
+  Future<void> markBookOpened({required FlutterDocumentHandle document}) =>
+      // The bytes the open verified, never a book ID a later book may reuse.
+      _guard(() async {
+        // Both digests of those bytes, so a listed copy known by either is
+        // New no longer without reading any file. The folder file opened by
+        // its own path is read alone; other copies are read at the next scan.
+        final open = _documents[document];
+        await _core.locations.markOpened(
+          open.contentHash,
+          size: open.size,
+          dropboxHash: await open.dropboxHash(),
+        );
+        await _core.folders.settleOpened(open.path);
+      });
+
+  @override
   Future<FlutterReadingState?> loadReadingState({
     required int bookId,
     required BigInt cancellationId,

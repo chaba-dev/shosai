@@ -14,6 +14,13 @@ the three reader baselines, still the original 26.7.2 captures, matched with
 zero changed pixels. That accepts 26.7.3 for these six captures only; it does
 not make the two versions generally interchangeable.
 
+The two phone Library baselines (`library-compact-390.png` and
+`library-compact-390-ja-t200.png`) were refreshed again for the phone's
+one-line format row (RFD 29) from CI run
+[50645250056](https://github.com/chaba-dev/shosai/actions/runs/50645250056),
+on macOS 26.7.3 (GitHub's `macos-26-arm64/20261215.0569.1` image). Only those
+two comparisons failed in that run.
+
 macOS 26.3.1 and 27.2 produced small text-edge rasterization differences with
 the same SDK and source. A different host OS is not interchangeable with this
 reference environment. Review new captures against this environment before

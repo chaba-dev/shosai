@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NewBadge · Shōsai design system</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<style>
+body { margin: 0; background: var(--canvas); }
+.demo { padding: var(--space-5) 48px; display: flex; flex-direction: column; gap: var(--space-4); }
+.demo h3 { margin: var(--space-3) 0 0; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); }
+.row { display: flex; align-items: center; gap: var(--space-1); }
+.row > * { flex: none; }
+.phone { width: 300px; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; padding-bottom: 2px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.line .sh-btn { color: var(--accent); }
+.demo .sh-shelf { grid-template-columns: repeat(auto-fill, minmax(118px, 156px)); }
+.stack { display: block; position: relative; isolation: isolate; width: 100%; }
+.stack .back { position: absolute; inset: 0; z-index: -1; transform: translateX(var(--space-1)); }
+.cov-navy { background: var(--brand-navy); }
+.cov-charcoal { background: var(--brand-charcoal); }
+.cov-slate { background: #4d5e86; }
+.cov-green { background: #4e755d; }
+@media (max-width: 520px) {
+  .demo { padding: var(--space-4) var(--space-3); }
+  /* Each row stays on one line and scrolls inside the frame, at touch size. */
+  .row { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+  .row::after { content: ""; flex: none; width: var(--space-5); }
+  .row .sh-btn { height: var(--touch-target); min-width: var(--touch-target); }
+  .phone { width: auto; }
+  /* The status wraps under the badges as a unit, inside its own card. */
+  .demo .sh-book__meta { flex-wrap: wrap; row-gap: var(--space-1); }
+  .demo .sh-book__meta .status { white-space: nowrap; }
+  .demo .sh-shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+  .demo .sh-book .sh-cover { font-size: 11px; line-height: 14px; padding: 8px 6px; }
+}
+</style>
+</head>
+<body>
+<main class="sh demo">
+  <span class="sh-book__meta">Proposed · RFD 29</span>
+
+  <h3>Filter row · nothing new</h3>
+  <div class="row">
+    <button class="sh-btn sh-btn--selected" aria-pressed="true">All</button><button class="sh-btn" aria-pressed="false">EPUB</button><button class="sh-btn" aria-pressed="false">PDF</button><button class="sh-btn" aria-pressed="false">CBZ</button><button class="sh-btn" aria-pressed="false">CBR</button>
+  </div>
+
+  <h3>Filter row · New off, then on</h3>
+  <div class="row">
+    <button class="sh-btn" aria-pressed="false">New <span class="sh-count">62</span></button><span class="sh-filter-divider" aria-hidden="true"></span>
+    <button class="sh-btn sh-btn--selected" aria-pressed="true">All</button><button class="sh-btn" aria-pressed="false">EPUB</button><button class="sh-btn" aria-pressed="false">PDF</button><button class="sh-btn" aria-pressed="false">CBZ</button><button class="sh-btn" aria-pressed="false">CBR</button>
+  </div>
+  <div class="row">
+    <button class="sh-btn sh-btn--selected" aria-pressed="true">New <span class="sh-count">62</span></button><span class="sh-filter-divider" aria-hidden="true"></span>
+    <button class="sh-btn sh-btn--selected" aria-pressed="true">All</button><button class="sh-btn" aria-pressed="false">EPUB</button><button class="sh-btn" aria-pressed="false">PDF</button><button class="sh-btn" aria-pressed="false">CBZ</button><button class="sh-btn" aria-pressed="false">CBR</button>
+  </div>
+
+  <h3>Phone · the row stays on one line and scrolls sideways</h3>
+  <div class="row phone">
+    <button class="sh-btn sh-btn--selected" aria-pressed="true">New <span class="sh-count">62</span></button><span class="sh-filter-divider" aria-hidden="true"></span>
+    <button class="sh-btn sh-btn--selected" aria-pressed="true">All</button><button class="sh-btn" aria-pressed="false">EPUB</button><button class="sh-btn" aria-pressed="false">PDF</button><button class="sh-btn" aria-pressed="false">CBZ</button><button class="sh-btn" aria-pressed="false">CBR</button>
+  </div>
+
+  <h3>The line above the shelf · New alone, then with a filter</h3>
+  <div class="line"><span>62 new · From Dropbox today, at 14:10 and 16:25</span><button class="sh-btn">Mark all as seen</button></div>
+  <div class="line"><span>1 matching · 62 new in the library · From Dropbox today, at 14:10 and 16:25</span><button class="sh-btn">Mark all as seen</button></div>
+
+  <h3>Cards</h3>
+  <div class="sh-shelf">
+    <div class="sh-book">
+      <span class="sh-cover cov-navy" aria-hidden="true"><span>A New Arrival</span><small>An Author</small></span>
+      <span class="sh-book__title">A New Arrival</span><span class="sh-book__meta"><span class="sh-badge sh-badge--new">New</span><span class="sh-badge">EPUB</span><span class="status">Not started</span></span>
+    </div>
+    <div class="sh-book">
+      <span class="sh-cover cov-charcoal" aria-hidden="true"><span>A Replaced File</span><small>An Author</small></span>
+      <span class="sh-book__title">A Replaced File</span><span class="sh-book__meta"><span class="sh-badge sh-badge--new">New</span><span class="sh-badge">PDF</span><span class="status">38%</span></span>
+      <div class="sh-progress" aria-label="38% read"><div class="sh-progress__fill" style="width:38%"></div></div>
+    </div>
+    <div class="sh-book">
+      <span class="stack" aria-hidden="true">
+        <span class="sh-cover back cov-green"></span>
+        <span class="sh-cover cov-slate"><span>A Series</span><small>An Author</small></span>
+      </span>
+      <span class="sh-book__title">A Series</span><span class="sh-book__meta"><span class="sh-badge sh-badge--new">3 new</span><span class="status">1 of 9 read</span></span>
+    </div>
+    <div class="sh-book" lang="ja">
+      <span class="sh-cover cov-navy" aria-hidden="true"><span>新しい本</span><small>著者</small></span>
+      <span class="sh-book__title">新しい本</span><span class="sh-book__meta"><span class="sh-badge sh-badge--new">新着</span><span class="sh-badge">EPUB</span><span class="status">未読</span></span>
+    </div>
+  </div>
+</main>
+</body>
+</html>

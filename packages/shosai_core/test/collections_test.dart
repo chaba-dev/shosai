@@ -810,7 +810,16 @@ void main() {
       sha256:
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     );
-    await oldLocations.scan('drive', generation, [entry]);
+    // As a scan at schema 31 lists the file.
+    await old.transaction((db) {
+      db.execute(
+        '''INSERT INTO library_source_files
+           (location_id, locator_key, name, size, revision, content_hash)
+           VALUES ('drive', ?, ?, ?, ?, ?)''',
+        [entry.key, entry.name, entry.size, entry.revision, entry.sha256],
+      );
+      db.execute("INSERT INTO series_listings VALUES ('drive', 1)");
+    });
     await oldLocations.readSeriesDigests(const _Unread('drive'), generation);
     await LibraryEditions(old).page(sourceLocations: ['drive']);
     await old.close();

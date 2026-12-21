@@ -51,16 +51,13 @@ void main() {
     final migrations = schemaMigrations.where((m) => m.version <= 24).toList();
     final old = await Store.open(path, migrations: migrations);
     final locations = LibraryLocations(old);
-    final generation = await locations.connect('test', 'Test');
-    await locations.scan('test', generation, [
-      const LocationEntry(
-        key: 'one',
-        name: 'One.cbz',
-        isDirectory: false,
-        size: 20,
-        revision: 'v1',
-      ),
-    ]);
+    await locations.connect('test', 'Test');
+    // As a scan at schema 24 lists the file.
+    await old.transaction(
+      (db) => db.execute('''INSERT INTO library_source_files
+           (location_id, locator_key, name, size, revision)
+           VALUES ('test', 'one', 'One.cbz', 20, 'v1')'''),
+    );
     await Preferences(old).set('device.test', 'preserved');
     await old.close();
     final upgraded = await Store.open(path);
@@ -160,7 +157,18 @@ void main() {
         size: 32,
       ),
     ];
-    await locations.scan('cloud', generation, listed);
+    // As a scan at schema 29 lists the files.
+    await old.transaction((db) {
+      for (final entry in listed) {
+        db.execute(
+          '''INSERT INTO library_source_files
+             (location_id, locator_key, name, size, revision, content_hash)
+             VALUES ('cloud', ?, ?, ?, ?, ?)''',
+          [entry.key, entry.name, entry.size, entry.revision, entry.sha256],
+        );
+      }
+      db.execute("INSERT INTO series_listings VALUES ('cloud', 1)");
+    });
     for (final entry in listed) {
       await locations.savePreview(
         'cloud',
@@ -254,6 +262,59 @@ void main() {
     expect(await inRun3(), 2);
     await shelf.removeFromSeries(runless, ['hash:$run3']);
     expect(await inRun3(), 2);
+  });
+
+  test('the schema 44 upgrade marks nothing New in an existing library, and '
+      'a connection without a kept listing scans first', () async {
+    final directory = tempDataDirectory();
+    final path = '${directory.path}/library.sqlite3';
+    final old = await Store.open(
+      path,
+      migrations: schemaMigrations.where((m) => m.version <= 43).toList(),
+    );
+    await old.transaction((db) {
+      db.execute(
+        "INSERT INTO library_locations (id, label) VALUES ('scanned', 'A'), "
+        "('empty', 'B'), ('fresh', 'C')",
+      );
+      db.execute(
+        '''INSERT INTO library_source_files (location_id, locator_key, name)
+           VALUES ('scanned', 'id:a', 'a.epub')''',
+      );
+      // A completed scan that listed nothing, which nothing tells from a
+      // folder chosen and not yet scanned.
+      db.execute("INSERT INTO series_listings VALUES ('empty', 1)");
+      // Never scanned: an admission alone says nothing of the folder.
+      db.execute(
+        '''INSERT INTO books (title, format, file_path, storage_kind,
+             original_path, content_hash, file_size)
+           VALUES ('T', 'epub', '/b.epub', 'referenced', '/b.epub', ?, 1)''',
+        ['ab' * 32],
+      );
+      db.execute(
+        '''INSERT INTO library_source_admissions
+             (location_id, locator_key, content_hash) VALUES ('fresh', 'k', ?)''',
+        ['ab' * 32],
+      );
+    });
+    await old.close();
+    final store = await Store.open(path);
+    addTearDown(store.close);
+    final locations = LibraryLocations(store);
+    final entry = LocationEntry(
+      key: 'id:b',
+      name: 'b.epub',
+      isDirectory: false,
+      size: 1,
+      revision: 'r1',
+    );
+    for (final id in ['scanned', 'empty', 'fresh']) {
+      await locations.scan(id, 1, [entry]);
+    }
+    expect(
+      {for (final f in await locations.catalog()) f.locationId: f.isNew},
+      {'scanned': true, 'empty': false, 'fresh': false},
+    );
   });
 
   test(

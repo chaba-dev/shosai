@@ -18,9 +18,11 @@
 .sh-btn[disabled] { opacity: .45; cursor: default; }
 .sh-count { font-size: 11px; line-height: 18px; font-weight: 600; padding: 0 6px; border-radius: 9px; background: var(--surface-sunken); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .sh-btn--selected .sh-count { background: var(--surface); color: var(--on-accent-soft); }
+.sh-filter-divider { width: 1px; height: 18px; margin: 0 var(--space-1); background: var(--line); flex: none; }
 
 /* Format badge */
 .sh-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border-radius: 4px; background: var(--surface-sunken); color: var(--ink-muted); font-size: 10px; line-height: 12px; font-weight: 600; letter-spacing: .04em; flex: none; }
+.sh-badge--new { background: var(--accent-soft); color: var(--on-accent-soft); letter-spacing: 0; }
 
 /* Segmented control */
 .sh-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-sunken); }
