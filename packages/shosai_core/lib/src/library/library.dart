@@ -260,74 +260,123 @@ final class Library {
       if (window == null) return changed;
       after = window.through;
       for (final entry in window.candidates) {
-        final book = entry.book;
         cancellation.throwIfCancelled();
-        try {
-          final epub = book.format == BookFormat.epub;
-          Future<PublicationMetadata?> inspect(String path) async {
-            if (epub) {
-              final metadata = await const EpubInspector(includeCover: false)
-                  .inspect(
-                    path,
-                    cancellation: cancellation,
-                    expectedHash: book.contentHash,
-                  );
-              return metadata.publication;
-            }
-            final inspected = await _inspectStoredBook(
-              book.id,
-              path,
-              cancellation,
-              inspector: const CbzInspector(
-                includeCover: false,
-                fitPublication: false,
-              ),
-            );
-            return inspected.book.contentHash == book.contentHash
-                ? inspected.metadata.publication
-                : null;
-          }
-
-          final read = entry.connected
-              ? await fileCache?.inspectCached(
-                  book,
-                  inspect,
-                  cancellation: cancellation,
-                )
-              : await inspect(book.path);
-          cancellation.throwIfCancelled();
-          if (read == null) continue;
-          final existing = publicationOf(entry.encoded, book);
-          final PublicationMetadata publication;
-          if (epub) {
-            final series = read.epubSeries;
-            if (series == null) continue;
-            final candidate = existing.withWholeEpubSeries(series);
-            if (candidate == null) continue;
-            publication = candidate;
-          } else {
-            if (!read.comicInspected) continue;
-            final candidate = existing.withComicInfo(
-              read,
-              hasStoredPublication: entry.encoded != null,
-            );
-            if (candidate == null) continue;
-            publication = candidate;
-          }
-          final updated = await _records.updatePublication(
-            book.id,
-            book.contentHash,
-            entry.encoded,
-            publication,
-          );
-          changed = changed || updated;
-        } on CoreException catch (error) {
-          if (error.kind == CoreErrorKind.cancelled) rethrow;
-          // Keep the existing metadata when the archive cannot be verified.
-        } on FileSystemException {
-          // A missing copy does not stop the rest of the batch.
-        }
+        final changedOne = await _learnSeries(
+          entry,
+          cancellation,
+          (inspect) => entry.connected
+              ? fileCache?.inspectCached<PublicationMetadata?>(
+                      entry.book,
+                      inspect,
+                      cancellation: cancellation,
+                    ) ??
+                    Future.value()
+              : inspect(entry.book.path),
+        );
+        changed = changed || changedOne;
       }
+    }
+  }
+
+  /// Learn the series assertions of book [id] from [path], bytes the reader
+  /// verified when it opened the book: a comic in connected storage learns
+  /// its Manga field when it is opened (RFD 24), making no request of its
+  /// own. Returns whether the book's metadata changed.
+  Future<bool> learnSeriesFromOpened(
+    int id,
+    String path,
+    CancellationToken cancellation,
+  ) async {
+    final window = await _records.booksMissingSeries(0, only: id);
+    if (window == null || window.candidates.isEmpty) return false;
+    return _learnSeries(
+      window.candidates.single,
+      cancellation,
+      (inspect) => inspect(path),
+    );
+  }
+
+  Future<bool> _learnSeries(
+    ({Book book, String? encoded, bool connected}) entry,
+    CancellationToken cancellation,
+    Future<PublicationMetadata?> Function(
+      Future<PublicationMetadata?> Function(String path) inspect,
+    )
+    readWith,
+  ) async {
+    final book = entry.book;
+    try {
+      final epub = book.format == BookFormat.epub;
+      Future<PublicationMetadata?> inspect(String path) async {
+        if (epub) {
+          final metadata = await const EpubInspector(includeCover: false)
+              .inspect(
+                path,
+                cancellation: cancellation,
+                expectedHash: book.contentHash,
+              );
+          return metadata.publication;
+        }
+        final inspected = await _inspectStoredBook(
+          book.id,
+          path,
+          cancellation,
+          inspector: const CbzInspector(
+            includeCover: false,
+            fitPublication: false,
+          ),
+        );
+        return inspected.book.contentHash == book.contentHash
+            ? inspected.metadata.publication
+            : null;
+      }
+
+      final read = await readWith(inspect);
+      cancellation.throwIfCancelled();
+      if (read == null) return false;
+      if (!epub && !read.comicInspected) return false;
+      // The facts were read from bytes verified as this content. A record
+      // another writer changed meanwhile, such as a catalog pass, is read
+      // again and the facts merged into it; changed content takes none.
+      var current = entry;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final existing = publicationOf(current.encoded, book);
+        final candidate = epub
+            ? switch (read.epubSeries) {
+                final series? => existing.withWholeEpubSeries(series),
+                null => null,
+              }
+            : existing.withComicInfo(
+                read,
+                hasStoredPublication: current.encoded != null,
+              );
+        if (candidate == null) return false;
+        if (await _records.updatePublication(
+          book.id,
+          book.contentHash,
+          current.encoded,
+          candidate,
+        )) {
+          return true;
+        }
+        cancellation.throwIfCancelled();
+        final again = await _records.booksMissingSeries(0, only: book.id);
+        final next = again?.candidates.singleOrNull;
+        if (next == null ||
+            next.book.contentHash != book.contentHash ||
+            next.encoded == current.encoded) {
+          return false;
+        }
+        current = next;
+      }
+      return false;
+    } on CoreException catch (error) {
+      if (error.kind == CoreErrorKind.cancelled) rethrow;
+      // Keep the existing metadata when the archive cannot be verified.
+      return false;
+    } on FileSystemException {
+      // A missing copy does not stop the rest of the batch.
+      return false;
     }
   }
 

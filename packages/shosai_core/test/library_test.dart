@@ -571,6 +571,192 @@ void main() {
     },
   );
 
+  test('a connected comic learns its Manga field from the bytes it is opened '
+      'from, and the backfill reads nothing for it', () async {
+    final t = await TempLibrary.create(
+      inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},
+    );
+    String comic(String name, String info) {
+      final archive = Archive()
+        ..addFile(ArchiveFile.string('ComicInfo.xml', info))
+        ..addFile(ArchiveFile.string('01.png', 'page'));
+      final path = t.path(name);
+      File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      return path;
+    }
+
+    final path = comic(
+      'star.cbz',
+      '<ComicInfo><Series>Star</Series><Volume>3</Volume><Writer>Ada</Writer>'
+          '<Manga>Yes</Manga></ComicInfo>',
+    );
+    final book = await t.importBook(path);
+    // A copy in connected storage, none kept on the device, saved before
+    // its Manga field was.
+    await t.execute(
+      "INSERT INTO library_locations (id, label) VALUES ('drive', 'Drive')",
+    );
+    await t.execute(
+      '''INSERT INTO book_locators (content_hash, location_id, locator_key)
+      VALUES (?, 'drive', 'id:star')''',
+      [book.contentHash],
+    );
+    await t.execute('''UPDATE books SET publication_metadata =
+      json_remove(publication_metadata, '\$.comic_manga')''');
+    // A chapter of the same series gives the volume a series without a run
+    // to join once its Manga field says yes.
+    final chapter = await t.importBook(
+      comic(
+        'star-1.cbz',
+        '<ComicInfo><Series>Star</Series><Number>1</Number>'
+            '<Writer>Ada</Writer><Manga>Yes</Manga></ComicInfo>',
+      ),
+    );
+    final shelf = LibraryEditions(t.store);
+    Future<String?> seriesOf(Book book) async => (await shelf.seriesOf(
+      (await shelf.find(bookId: book.id, sourceLocations: const []))!.id,
+    ))?.id;
+    final runless = await seriesOf(chapter);
+    expect(runless, isNotNull);
+    final placed = await seriesOf(book);
+    expect(placed, isNot(runless));
+    Future<Map<String, dynamic>> stored() async =>
+        jsonDecode(
+              (await t.select(
+                    'SELECT publication_metadata FROM books WHERE id = ?',
+                    [book.id],
+                  )).single['publication_metadata']
+                  as String,
+            )
+            as Map<String, dynamic>;
+    final before = await stored();
+    expect(before['volume'], '3');
+    expect(before, isNot(contains('comic_manga')));
+
+    // The backfill has no bytes on the device to read for it.
+    expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+    expect(await stored(), before);
+    expect(await seriesOf(book), placed);
+
+    // Other bytes than the book's, and a cancelled read, learn nothing.
+    final other = comic(
+      'other.cbz',
+      '<ComicInfo><Series>Star</Series><Manga>No</Manga></ComicInfo>',
+    );
+    expect(
+      await t.library.learnSeriesFromOpened(
+        book.id,
+        other,
+        CancellationToken(),
+      ),
+      isFalse,
+    );
+    final cancelled = CancellationToken()..cancel();
+    await expectLater(
+      t.library.learnSeriesFromOpened(book.id, path, cancelled),
+      throwsA(
+        isA<CoreException>().having(
+          (e) => e.kind,
+          'kind',
+          CoreErrorKind.cancelled,
+        ),
+      ),
+    );
+    expect(await stored(), before);
+    expect(await seriesOf(book), placed);
+
+    // The bytes the reader opened give it.
+    expect(
+      await t.library.learnSeriesFromOpened(book.id, path, CancellationToken()),
+      isTrue,
+    );
+    expect(await stored(), {...before, 'comic_manga': true});
+    expect(await seriesOf(book), runless);
+    expect(
+      await t.library.learnSeriesFromOpened(book.id, path, CancellationToken()),
+      isFalse,
+    );
+  });
+
+  test('a catalog write while an opened comic is read keeps both its facts '
+      'and the Manga field the open learned', () async {
+    final t = await TempLibrary.create(
+      inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},
+    );
+    String comic(String name, String info) {
+      final archive = Archive()
+        ..addFile(ArchiveFile.string('ComicInfo.xml', info))
+        ..addFile(ArchiveFile.string('01.png', 'page'));
+      final path = t.path(name);
+      File(path).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
+      return path;
+    }
+
+    final chapter = await t.importBook(
+      comic(
+        'star1.cbz',
+        '<ComicInfo><Series>Star</Series><Number>1</Number><Writer>Ada</Writer>'
+            '<Manga>Yes</Manga></ComicInfo>',
+      ),
+    );
+    final path = comic(
+      'star3.cbz',
+      '<ComicInfo><Series>Star</Series><Volume>3</Volume><Writer>Ada</Writer>'
+          '<Manga>Yes</Manga></ComicInfo>',
+    );
+    final volume = await t.importBook(path);
+    await t.execute(
+      '''UPDATE books SET publication_metadata =
+        json_remove(publication_metadata, '\$.comic_manga') WHERE id = ?''',
+      [volume.id],
+    );
+    final shelf = LibraryEditions(t.store);
+    Future<String?> seriesOf(Book b) async {
+      final page = await shelf.page(sources: []);
+      final edition = page.editions.singleWhere(
+        (e) => e.files.any((f) => f.book?.id == b.id),
+      );
+      return (await shelf.seriesOf(edition.id))?.id;
+    }
+
+    final run = await seriesOf(volume);
+    final runless = await seriesOf(chapter);
+    expect(run, isNot(runless));
+
+    // A catalog pass writes the same book once the open's bytes are read
+    // and before what they gave is kept.
+    const catalog = '{"book_id":"work-1","series":[{"name":"Moon"}]}';
+    Future<void>? write;
+    final temporary = Directory.systemTemp;
+    final learned = await IOOverrides.runZoned(
+      () =>
+          t.library.learnSeriesFromOpened(volume.id, path, CancellationToken()),
+      getSystemTempDirectory: () {
+        write ??= t.execute(
+          '''UPDATE books SET publication_metadata = json_set(
+            publication_metadata, '\$.catalog_series', json(?)) WHERE id = ?''',
+          [catalog, volume.id],
+        );
+        return temporary;
+      },
+    );
+    await write;
+    expect(write, isNotNull);
+    expect(learned, isTrue);
+    final stored =
+        jsonDecode(
+              (await t.select(
+                    'SELECT publication_metadata FROM books WHERE id = ?',
+                    [volume.id],
+                  )).single['publication_metadata']
+                  as String,
+            )
+            as Map<String, dynamic>;
+    expect(stored['comic_manga'], isTrue);
+    expect(stored['catalog_series'], jsonDecode(catalog));
+    expect(await seriesOf(volume), runless);
+  });
+
   test('series backfill leaves oversized ComicInfo pending', () async {
     final t = await TempLibrary.create(
       inspectors: const {BookFormat.cbz: CbzInspector(includeCover: false)},
@@ -660,12 +846,24 @@ void main() {
       );
       final comic = ArchiveFile.string(
         'ComicInfo.xml',
-        '<ComicInfo><Series>Trail</Series><Number>7</Number><Writer>Ada</Writer>'
+        '<ComicInfo><Series>Trail</Series><Number>7</Number><Volume>3</Volume>'
+            '<Writer>Ada</Writer><Manga>Yes</Manga></ComicInfo>',
+      );
+      // A chapter of the same series, which the volume joins once its
+      // Manga field says yes.
+      final chapterInfo = ArchiveFile.string(
+        'ComicInfo.xml',
+        '<ComicInfo><Series>Trail</Series><Number>1</Number><Writer>Ada</Writer>'
             '<Manga>Yes</Manga></ComicInfo>',
       );
       final path = t.path('series.cbz');
       final plainPath = t.path('plain.cbz');
-      for (final (file, info) in [(path, comic), (plainPath, null)]) {
+      final chapterPath = t.path('chapter.cbz');
+      for (final (file, info) in [
+        (path, comic),
+        (plainPath, null),
+        (chapterPath, chapterInfo),
+      ]) {
         final archive = Archive();
         if (info != null) archive.addFile(info); // First ZIP local entry.
         archive.addFile(ArchiveFile.string('01.png', 'page'));
@@ -673,8 +871,20 @@ void main() {
       }
       final book = await t.importBook(path);
       final plain = await t.importBook(plainPath);
-      await t.execute('''UPDATE books SET publication_metadata =
-      json_remove(publication_metadata, '\$.comic_manga')''');
+      final chapter = await t.importBook(chapterPath);
+      await t.execute(
+        '''UPDATE books SET publication_metadata =
+      json_remove(publication_metadata, '\$.comic_manga') WHERE id != ?''',
+        [chapter.id],
+      );
+      final shelf = LibraryEditions(t.store);
+      Future<String?> seriesOf(Book book) async => (await shelf.seriesOf(
+        (await shelf.find(bookId: book.id, sourceLocations: const []))!.id,
+      ))?.id;
+      final runless = await seriesOf(chapter);
+      expect(runless, isNotNull);
+      final placed = await seriesOf(book);
+      expect(placed, isNot(runless));
       Future<Map<String, dynamic>> stored(Book book) async =>
           jsonDecode(
                 (await t.select(
@@ -687,6 +897,7 @@ void main() {
       final before = await stored(book);
       expect(before['comic_series'], 'Trail');
       expect(before['comic_number'], '7');
+      expect(before['volume'], '3');
       expect(before['contributors'], ['Ada']);
 
       final zone = Zone.current;
@@ -710,10 +921,20 @@ void main() {
       );
       expect(failures, 1);
       expect(await stored(book), before);
+      expect(await seriesOf(book), placed);
       expect(await stored(plain), containsPair('comic_manga', false));
       expect((await stored(plain))['comic_series'], isNull);
+
+      // A missing file also leaves the volume where it was.
+      final moved = File(book.path).renameSync(t.path('moved.cbz'));
+      expect(await t.library.backfillSeries(CancellationToken()), isFalse);
+      moved.renameSync(book.path);
+      expect(await stored(book), before);
+      expect(await seriesOf(book), placed);
+
       expect(await t.library.backfillSeries(CancellationToken()), isTrue);
       expect(await stored(book), {...before, 'comic_manga': true});
+      expect(await seriesOf(book), runless);
       expect(await t.library.backfillSeries(CancellationToken()), isFalse);
 
       await failComicInfoRead(
