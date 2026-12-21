@@ -158,6 +158,9 @@ All notable changes to this project will be documented in this file.
 - *(series)* Keep the catalog's series for matched books (#546)
 - *(library)* Mark files that arrive after a connection's first scan as New (#547)
 - *(library)* Keep the phone's format row on one line and let it scroll (#553)
+- *(fb2)* Read bounded FictionBook XML (#562)
+- *(markdown)* Map CommonMark to reflowable chapters (#563)
+- *(text)* Parse bounded UTF-8 for the reflowable reader (#567)
 
 ### 🐛 Bug Fixes
 
@@ -298,6 +301,8 @@ All notable changes to this project will be documented in this file.
 - *(series)* Write earlier removals in the current form (#524)
 - *(catalog)* Take source names from the catalog and keep source rules as a legacy adapter (#525)
 - *(catalog)* Give each catalog edition a catalog identity apart from its source (#527)
+- *(formats)* Share the book format registry (#559)
+- *(reader)* Route reflowable behavior by capability (#571)
 
 ### 📚 Documentation
 
