@@ -2501,7 +2501,7 @@ final class ReaderController implements Listenable {
     ReaderLayout layout,
     double? epubHeight,
   ) {
-    if (document.format != FlutterBookFormat.epub || epubHeight == null) {
+    if (document.format.fixedPages || epubHeight == null) {
       return false;
     }
     final installed = _epubLayoutHeight;
@@ -2965,7 +2965,7 @@ final class ReaderController implements Listenable {
             : _model.unit);
     _requestedLayout = layout;
     _pdfRelayoutDeferred = false;
-    if (document.format == FlutterBookFormat.epub) {
+    if (!document.format.fixedPages) {
       // EPUB pages are paginated for the reported page height: before the
       // first report the layout waits, and the report starts it.
       final pageHeight = _epubPageHeight(height);
@@ -4114,7 +4114,7 @@ final class ReaderController implements Listenable {
     // is recolored from current model state at paint time.
     final themeChanged =
         document != null &&
-        document.format == FlutterBookFormat.epub &&
+        !document.format.fixedPages &&
         before.theme != after.theme;
     // A zoom asked again after its layout failed is laid out again: the page
     // shown is still the one before it.

@@ -126,8 +126,7 @@ class _DocumentViewState extends State<_DocumentView> {
         ),
       );
     }
-    if ((document.format == FlutterBookFormat.epub && surface == null) ||
-        (document.format != FlutterBookFormat.epub && page == null)) {
+    if (document.format.fixedPages ? page == null : surface == null) {
       return const Center(child: CircularProgressIndicator());
     }
     if (surface == null) {
@@ -181,8 +180,8 @@ class _DocumentViewState extends State<_DocumentView> {
             key: const ValueKey('reader-document-semantics'),
             container: true,
             explicitChildNodes: true,
-            label: document.format == FlutterBookFormat.epub
-                ? '$title, EPUB chapter ${model.unit + 1} of ${document.logicalUnitCount}. Selectable text.'
+            label: !document.format.fixedPages
+                ? '$title, ${document.format.displayName} chapter ${model.unit + 1} of ${document.logicalUnitCount}. Selectable text.'
                 : '$title, page ${model.unit + 1} of ${document.logicalUnitCount}. Selectable text.',
             child: TapRegion(
               onTapOutside: (event) =>
@@ -652,7 +651,7 @@ bool _canStepPage(ReaderModel model, int delta, int total) {
 /// was made for, which a requested fit replaces only once its layout lands.
 BoxFit _readerFit(ReaderModel model) {
   final typography = model.typography;
-  if (typography.format == FlutterBookFormat.epub) return BoxFit.contain;
+  if (typography.reflowable) return BoxFit.contain;
   return switch (model.installedRasterFit ?? typography.rasterFit) {
     ReaderRasterFit.columns => BoxFit.contain,
     ReaderRasterFit.fitPage => BoxFit.contain,
