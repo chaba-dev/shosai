@@ -66,16 +66,21 @@ final class CbzComicInfo {
 }
 
 /// Parse a ComicInfo.xml. Broken metadata does not prevent reading the comic.
+///
+/// A document type declaration makes the file unreadable: ComicInfo needs
+/// none, and its entities could name external files or expand without bound.
 CbzComicInfo parseComicInfo(Uint8List bytes) {
-  final XmlElement root;
+  final XmlDocument document;
   try {
-    root = XmlDocument.parse(utf8.decode(bytes)).rootElement;
+    document = XmlDocument.parse(utf8.decode(bytes));
   } on FormatException {
     return const CbzComicInfo(unreadable: true);
   } on XmlException {
     return const CbzComicInfo(unreadable: true);
   }
-  if (root.name.local.toLowerCase() != 'comicinfo') {
+  final root = document.rootElement;
+  if (document.doctypeElement != null ||
+      root.name.local.toLowerCase() != 'comicinfo') {
     return const CbzComicInfo(unreadable: true);
   }
   String? field(String name) {

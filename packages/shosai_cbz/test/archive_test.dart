@@ -359,6 +359,71 @@ void main() {
     }
   });
 
+  test('ComicInfo with a document type declaration is unreadable', () async {
+    const external =
+        '<!DOCTYPE ComicInfo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>';
+    for (final (doctype, series, unreadable) in [
+      // The declaration alone refuses the file, even when nothing uses it.
+      (external, 'Star', true),
+      (external, '&xxe;', true),
+      (
+        '<!DOCTYPE ComicInfo [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;&a;">]>',
+        '&b;',
+        true,
+      ),
+      // The same body without a declaration is read.
+      ('', 'Star', false),
+    ]) {
+      final archive = await open(
+        zip({
+          '1.png': png(1, 1),
+          'ComicInfo.xml': utf8.encode(
+            '<?xml version="1.0"?>$doctype'
+            '<ComicInfo><Series>$series</Series></ComicInfo>',
+          ),
+        }),
+      );
+      final info = await archive.comicInfo();
+      expect(info.unreadable, unreadable, reason: '$doctype$series');
+      expect(
+        info.series,
+        unreadable ? isNull : 'Star',
+        reason: '$doctype$series',
+      );
+      expect(await archive.pageSize(0), isNotNull);
+      await archive.close();
+    }
+  });
+
+  test('one series in two runs keeps each archive\'s Volume', () async {
+    final volumes = <String?>[];
+    for (final volume in ['1', '2']) {
+      final archive = await open(
+        zip({
+          '1.png': png(1, 1),
+          'ComicInfo.xml': utf8.encode(
+            '<ComicInfo><Series>Star</Series><Number>1</Number>'
+            '<Volume>$volume</Volume></ComicInfo>',
+          ),
+        }),
+      );
+      final info = await archive.comicInfo();
+      expect((info.series, info.number), ('Star', '1'));
+      volumes.add(info.volume);
+      await archive.close();
+    }
+    expect(volumes, ['1', '2']);
+  });
+
+  test('an Annual keeps its own series name', () {
+    final info = parseComicInfo(
+      utf8.encode(
+        '<ComicInfo><Series>Star Annual</Series><Number>1</Number></ComicInfo>',
+      ),
+    );
+    expect((info.series, info.number), ('Star Annual', '1'));
+  });
+
   test('the manga mark is Yes or YesAndRightToLeft only', () {
     CbzManga manga(String value) => parseComicInfo(
       utf8.encode('<ComicInfo><Manga>$value</Manga></ComicInfo>'),
