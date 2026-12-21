@@ -3291,6 +3291,16 @@ void main() {
       final later = await comic('Star v3', volume: '3');
       expect(await counts(), [7]);
       expect((await shelf.seriesOf(await editionOf(later)))?.id, merged.id);
+      // A rescan derives every series table again and keeps the merge.
+      await t.execute('UPDATE series_evidence_pending SET pending = 1');
+      await t.execute('UPDATE series_generation SET value = -1');
+      await t.execute('UPDATE edition_page_state SET dirty = 1');
+      expect(await counts(), [7]);
+      final rescanned = (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values.single;
+      expect((rescanned.id, rescanned.runsMerged), (merged.id, true));
       await shelf.useSourceMetadata(merged.id);
       expect(await counts(), [2, 2, 2]);
       expect(
