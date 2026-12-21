@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -506,6 +507,70 @@ void main() {
         .previews())[file.locator]!;
     expect(stored.hasCover, isTrue);
     expect(stored.coverPending, isFalse);
+  });
+
+  test('an unopened comic with a saved Volume and no Manga field is read '
+      'only for its ordinary cover preview', () async {
+    final sample = ZipDecoder().decodeBytes(
+      File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+    );
+    final page = sample.files.firstWhere((file) => file.name.endsWith('.png'));
+    final comic = Archive()
+      ..addFile(
+        ArchiveFile.string(
+          'ComicInfo.xml',
+          '<ComicInfo><Series>Star</Series><Volume>3</Volume>'
+              '<Writer>Ada</Writer><Manga>Yes</Manga></ComicInfo>',
+        ),
+      )
+      ..addFile(ArchiveFile.bytes('01.png', page.content));
+    final fixture = await _Fixture.create(
+      {},
+      previewers: const {BookFormat.cbz: CbzPreviewer()},
+      bytes: {'Star v3.cbz': ZipEncoder().encodeBytes(comic)},
+    );
+    final folders = fixture.folders;
+    await folders.previewSourceFiles(
+      await folders.discover(),
+      onPreviewed: (_) {},
+    );
+    Future<Map<String, Object?>> publication() async => jsonDecode(
+      (await fixture.store.read(
+            (db) => db.select(
+              'SELECT publication_metadata FROM library_source_previews',
+            ),
+          )).single['publication_metadata']
+          as String,
+    ) as Map<String, Object?>;
+    // Saved before its Manga field was: Volume 3, Manga unknown.
+    await fixture.store.transaction(
+      (db) => db.execute('''UPDATE library_source_previews SET
+        publication_metadata = json_remove(publication_metadata,
+          '\$.comic_manga')'''),
+    );
+    expect(await publication(), containsPair('volume', '3'));
+    expect(await publication(), isNot(contains('comic_manga')));
+    final reads = fixture.location.reads;
+
+    // Neither the visible pass nor the catalog pass reads it.
+    final files = await folders.discover(refresh: true);
+    await folders.previewSourceFiles(files, onPreviewed: (_) => fail('read'));
+    expect(
+      await folders.previewCatalogBatch(
+        onPreviewed: (_) => fail('read'),
+        cancellation: CancellationToken(),
+      ),
+      isNull,
+    );
+    expect(fixture.location.reads - reads, 0);
+    expect(await publication(), isNot(contains('comic_manga')));
+
+    // Its ordinary cover preview reads it once, and keeps the field.
+    final file = files.single;
+    expect(file.preview!.coverPending, isTrue);
+    expect(await folders.sourceCover(file.locator, file: file), isNotEmpty);
+    expect(fixture.location.reads - reads, 1);
+    expect(await publication(), containsPair('comic_manga', true));
   });
 
   test('unopened PDFs get their first page and own title', () async {

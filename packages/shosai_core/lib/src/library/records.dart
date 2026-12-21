@@ -454,18 +454,22 @@ final class LibraryRecords {
   Future<Book?> continueReading({bool hideAdult = false}) =>
       _store.read((db) => _continueReading(db, hideAdult: hideAdult));
 
-  /// Scan at most 50 book IDs, even when none need inspection.
+  /// Scan at most 50 book IDs, even when none need inspection. With [only],
+  /// just that book, as a reader that has its bytes at hand asks: a connected
+  /// book is then a candidate without a copy kept on the device.
   Future<
     ({
       int through,
       List<({Book book, String? encoded, bool connected})> candidates,
     })?
   >
-  booksMissingSeries(int after) => _store.read((db) {
+  booksMissingSeries(int after, {int? only}) => _store.read((db) {
     final ids = [
       for (final row in db.select(
-        'SELECT id FROM books WHERE id > ? ORDER BY id LIMIT 50',
-        [after],
+        only == null
+            ? 'SELECT id FROM books WHERE id > ? ORDER BY id LIMIT 50'
+            : 'SELECT id FROM books WHERE id = ?',
+        [only ?? after],
       ))
         row.columnAt(0) as int,
     ];
@@ -486,7 +490,7 @@ final class LibraryRecords {
               -- Read before ComicInfo was kept, or before its Manga field was.
               (publication_metadata ->> '\$.comic_inspected') IS NOT 1
               OR (publication_metadata ->> '\$.comic_manga') IS NULL)))
-          AND (NOT connected OR EXISTS (SELECT 1 FROM book_file_cache WHERE content_hash = books.content_hash))
+          AND (${only != null ? '1' : '0'} OR NOT connected OR EXISTS (SELECT 1 FROM book_file_cache WHERE content_hash = books.content_hash))
           ORDER BY id''',
           ids,
         ))
