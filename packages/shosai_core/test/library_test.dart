@@ -725,6 +725,257 @@ void main() {
     },
   );
 
+  test('a failed series backfill or refresh keeps the reader\'s collections, '
+      'series corrections and sort', () async {
+    final t = await TempLibrary.create(
+      inspectors: const {BookFormat.cbz: CbzInspector()},
+    );
+    final shelf = LibraryEditions(t.store);
+    Future<Book> comic(String name, String series, String number) {
+      final path = t.path(name);
+      File(path).writeAsBytesSync(
+        ZipEncoder().encodeBytes(
+          Archive()
+            ..addFile(
+              ArchiveFile.string(
+                'ComicInfo.xml',
+                '<ComicInfo><Series>$series</Series><Number>$number</Number>'
+                    '<Writer>Ada</Writer><Manga>Yes</Manga></ComicInfo>',
+              ),
+            )
+            ..addFile(ArchiveFile.string('01.png', name)),
+        ),
+      );
+      return t.importBook(path);
+    }
+
+    final book = await comic('series.cbz', 'Trail', '7');
+    // Two books ComicInfo puts in Road; the reader takes one out.
+    final removed = await comic('removed.cbz', 'Road', '1');
+    final stays = await comic('stays.cbz', 'Road', '2');
+    // Pending again, so the backfill reads the files.
+    await t.execute('''UPDATE books SET publication_metadata =
+      json_remove(publication_metadata, '\$.comic_manga')''');
+    final key = contentEditionKey(book.contentHash);
+    final removedKey = contentEditionKey(removed.contentHash);
+    final trail = (await shelf.seriesAssertions([key])).single;
+    expect(trail.name, 'Trail');
+    await shelf.rejectAssertion(trail);
+    Future<String> cardOf(Book b) async => (await shelf.page(
+      sourceLocations: [],
+    )).editions.singleWhere((e) => e.files.single.book!.id == b.id).id;
+    final road = (await shelf.seriesOf(await cardOf(removed)))!.id;
+    expect((await shelf.seriesOf(await cardOf(stays)))!.id, road);
+    await shelf.removeFromSeries(road, [removedKey]);
+    Future<void> expectRemovedOut() async {
+      expect(await shelf.seriesOf(await cardOf(removed)), isNull);
+      expect(
+        [
+          for (final e in (await shelf.page(
+            sourceLocations: [],
+            seriesId: road,
+          )).editions)
+            e.files.single.book!.id,
+        ],
+        [stays.id],
+      );
+    }
+
+    await expectRemovedOut();
+    final series = await shelf.createSeries('Mine', [key]);
+    await shelf.renameSeries(await shelf.seriesNaming(series), 'Given');
+    final collection = await shelf.createCollection('Kept', files: [key]);
+    const sort = CollectionSort(LibrarySort.recent, descending: true);
+    await shelf.sortCollection(collection, sort);
+
+    Future<List<Object?>> records() async => [
+      for (final table in [
+        'collections',
+        'collection_members',
+        'series_names',
+        'series_given_names',
+        'series_rejections',
+        'series_file_corrections',
+      ])
+        await t.select('SELECT * FROM $table ORDER BY 1, 2'),
+    ];
+    Future<void> expectKept() async {
+      expect((await shelf.seriesOf(await cardOf(book)))!.name, 'Given');
+      final summary = await shelf.collection(collection, sourceLocations: []);
+      expect(summary!.sort, sort);
+      expect(
+        [
+          for (final e in (await shelf.collectionPage(
+            collection,
+            sourceLocations: [],
+          )).editions)
+            e.files.single.book!.id,
+        ],
+        [book.id],
+      );
+      expect((await shelf.seriesAssertions([key])).single.rejected, isTrue);
+    }
+
+    final before = await records();
+    await expectKept();
+    final zone = Zone.current;
+    var failures = 0;
+    Future<T> failComicInfoRead<T>(Future<T> Function() read) =>
+        IOOverrides.runZoned(
+          read,
+          createFile: (name) {
+            final file = zone.run(() => File(name));
+            return [
+                      book.path,
+                      removed.path,
+                    ].any((path) => p.basename(name) == p.basename(path)) &&
+                    file.existsSync()
+                ? _ComicInfoReadFailingFile(file, () => failures++)
+                : file;
+          },
+        );
+    await failComicInfoRead(
+      () => t.library.backfillSeries(CancellationToken()),
+    );
+    for (final b in [book, removed]) {
+      await failComicInfoRead(() => t.library.refreshMetadata(b.id, b.path));
+    }
+    expect(failures, 4);
+    await expectRemovedOut();
+    expect(await records(), before);
+    await expectKept();
+  });
+
+  test(
+    'the reader\'s edits while series backfill reads a file all stand',
+    () async {
+      final t = await TempLibrary.create(
+        inspectors: const {BookFormat.cbz: CbzInspector()},
+      );
+      final shelf = LibraryEditions(t.store);
+      Future<Book> comic(String name, String info) {
+        final path = t.path(name);
+        File(path).writeAsBytesSync(
+          ZipEncoder().encodeBytes(
+            Archive()
+              ..addFile(ArchiveFile.string('ComicInfo.xml', info))
+              ..addFile(ArchiveFile.string('01.png', name)),
+          ),
+        );
+        return t.importBook(path);
+      }
+
+      final book = await comic(
+        'series.cbz',
+        '<ComicInfo><Series>Trail</Series><Number>7</Number>'
+            '<Writer>Ada</Writer><Manga>Yes</Manga></ComicInfo>',
+      );
+      final other = await comic(
+        'other.cbz',
+        '<ComicInfo><Writer>Bea</Writer></ComicInfo>',
+      );
+      // Two books ComicInfo puts in Road: the reader takes one out and
+      // names the series.
+      Future<Book> road(String number) => comic(
+        'road $number.cbz',
+        '<ComicInfo><Series>Road</Series><Number>$number</Number>'
+            '<Writer>Cy</Writer></ComicInfo>',
+      );
+      final removed = await road('1');
+      final stays = await road('2');
+      await t.execute('''UPDATE books SET publication_metadata =
+      json_remove(publication_metadata, '\$.comic_manga')''');
+      final key = contentEditionKey(book.contentHash);
+      final otherKey = contentEditionKey(other.contentHash);
+      final trail = (await shelf.seriesAssertions([key])).single;
+      Future<String> cardOf(Book b) async => (await shelf.page(
+        sourceLocations: [],
+      )).editions.singleWhere((e) => e.files.single.book!.id == b.id).id;
+      final roadSeries = (await shelf.seriesOf(await cardOf(stays)))!;
+      expect(roadSeries.name, 'Road');
+      expect((await shelf.seriesOf(await cardOf(removed)))!.id, roadSeries.id);
+      const sort = CollectionSort(LibrarySort.author, descending: true);
+      String? series;
+      String? collection;
+      Future<void> edit() async {
+        await shelf.rejectAssertion(trail);
+        series = await shelf.createSeries('Mine', [key]);
+        await shelf.addToSeries(series!, [otherKey]);
+        collection = await shelf.createCollection('Kept', files: [key]);
+        await shelf.addToCollection(collection!, [otherKey]);
+        await shelf.sortCollection(collection!, sort);
+        await shelf.removeFromSeries(roadSeries.id, [
+          contentEditionKey(removed.contentHash),
+        ]);
+        await shelf.renameSeries(
+          await shelf.seriesNaming(roadSeries.id),
+          'Given road',
+        );
+      }
+
+      // The edits land after the backfill read the book's stored record
+      // and before it writes what it read.
+      final zone = Zone.current;
+      var edited = false;
+      final changed = await IOOverrides.runZoned(
+        () => t.library.backfillSeries(CancellationToken()),
+        createFile: (name) {
+          final file = zone.run(() => File(name));
+          return p.basename(name) == p.basename(book.path) && file.existsSync()
+              ? _BeforeOpenFile(file, () async {
+                  if (edited) return;
+                  edited = true;
+                  await zone.run(edit);
+                })
+              : file;
+        },
+      );
+      expect(edited, isTrue);
+      expect(changed, isTrue);
+      // The reader's edits do not touch the book's record, so what the
+      // backfill read is applied over them.
+      for (final b in [book, other, removed, stays]) {
+        final row = (await t.select(
+          'SELECT publication_metadata FROM books WHERE id = ?',
+          [b.id],
+        )).single;
+        expect(
+          PublicationMetadata.decode(
+            row['publication_metadata'] as String,
+          ).comicManga,
+          b == book ? isTrue : isFalse,
+        );
+      }
+      expect((await shelf.seriesAssertions([key])).single.rejected, isTrue);
+      for (final b in [book, other]) {
+        expect((await shelf.seriesOf(await cardOf(b)))!.id, series);
+      }
+      // The removed book stays out of Road, which keeps its given name.
+      expect(await shelf.seriesOf(await cardOf(removed)), isNull);
+      final named = (await shelf.seriesOf(await cardOf(stays)))!;
+      expect((named.id, named.name), (roadSeries.id, 'Given road'));
+      expect(
+        (await shelf.page(sourceLocations: [], seriesId: series)).editions,
+        hasLength(2),
+      );
+      expect(
+        (await shelf.collection(collection!, sourceLocations: []))!.sort,
+        sort,
+      );
+      expect(
+        [
+          for (final e in (await shelf.collectionPage(
+            collection!,
+            sourceLocations: [],
+          )).editions)
+            e.files.single.book!.id,
+        ],
+        // By author, descending: Bea before Ada.
+        [other.id, book.id],
+      );
+    },
+  );
+
   group('import', () {
     test('reads the EPUB title, author and cover', () async {
       final t = await TempLibrary.create();
@@ -2689,6 +2940,33 @@ final class _AfterLengthFile implements File {
     final size = await _file.length();
     afterLength();
     return size;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Runs [beforeOpen] to completion before the file is opened for reading.
+final class _BeforeOpenFile implements File {
+  _BeforeOpenFile(this._file, this.beforeOpen);
+
+  final File _file;
+  final Future<void> Function() beforeOpen;
+
+  @override
+  FileStat statSync() => _file.statSync();
+
+  @override
+  Future<FileStat> stat() => _file.stat();
+
+  @override
+  RandomAccessFile openSync({FileMode mode = FileMode.read}) =>
+      _file.openSync(mode: mode);
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) async {
+    await beforeOpen();
+    return _file.open(mode: mode);
   }
 
   @override

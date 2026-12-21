@@ -270,6 +270,34 @@ void main() {
     );
   });
 
+  test('a collection keeps its sort and members through a restart', () async {
+    final a = await book('Alpha');
+    final b = await book('Bravo');
+    await book('Outside');
+    final id = await shelf.createCollection(
+      'Mine',
+      files: [await keyOf(a), await keyOf(b)],
+    );
+    const sort = CollectionSort(LibrarySort.title, descending: true);
+    await shelf.sortCollection(id, sort);
+    // A restart: the writer closes before the next start opens the file.
+    // Closing again at teardown is a no-op.
+    final path = t.store.path;
+    await t.store.close();
+    final reopened = await Store.open(path);
+    addTearDown(reopened.close);
+    final restarted = LibraryEditions(reopened);
+    final summary = await restarted.collection(id, sourceLocations: []);
+    expect(summary!.sort, sort);
+    expect(summary.bookCount, 2);
+    final page = await restarted.collectionPage(id, sourceLocations: []);
+    expect(page.collectionSort, sort);
+    expect(
+      [for (final e in page.editions) e.displayFile.title],
+      ['Bravo', 'Alpha'],
+    );
+  });
+
   test('a card read from its collection holds only its member files, and '
       'one collection is read by id for its page', () async {
     final epub = await book('Pair');
@@ -414,11 +442,16 @@ void main() {
     await t.library.remove(gone.id);
     expect(await cards(id), ['Kept:epub']);
     // The same bytes come back under another path: a member again.
-    await book('Gone again', hash: gone.contentHash);
+    final back = await book('Gone again', hash: gone.contentHash);
     expect(await cards(id), ['Gone again:epub', 'Kept:epub']);
-    // Changed bytes with the same title are a new book.
-    await book('Kept');
-    expect(await shown(id).then((p) => p.bookCount), 2);
+    // Changed bytes with the same title are a new book, not a member.
+    final changed = await book('Kept');
+    expect(await cards(id), ['Gone again:epub', 'Kept:epub']);
+    expect(
+      [for (final e in (await shown(id)).editions) e.files.single.book!.id],
+      [back.id, kept.id],
+    );
+    expect(changed.id, isNot(kept.id));
     await shelf.deleteCollection(doomed);
     expect(
       [for (final c in await shelf.collections(sourceLocations: [])) c.id],
@@ -502,6 +535,65 @@ void main() {
       ),
     ]);
     expect(await titles(), ['Near by']);
+  });
+
+  test('an opened source book keeps its collection and series while its '
+      'connection is unavailable or removed, and is shown again on '
+      'reconnection', () async {
+    final opened = await t.importBook(t.copyFixture('sample.epub', 'b.epub'));
+    final locations = LibraryLocations(t.store);
+    const copy = LocationEntry(
+      key: 'id:book',
+      name: 'book.epub',
+      isDirectory: false,
+      size: 1234,
+      revision: '3',
+    );
+    final generation = await locations.connect('drive', 'Google Drive');
+    await locations.scan('drive', generation, [copy]);
+    await locations.admit('drive', generation, copy, opened.contentHash);
+    await locations.locate(opened.contentHash, (
+      locationId: 'drive',
+      key: copy.key,
+    ), generation: generation);
+    final key = await keyOf(opened);
+    final id = await shelf.createCollection('Mine', files: [key]);
+    final series = await shelf.createSeries('Kept', [key]);
+    Future<List<Object?>> records() async => [
+      await t.select('SELECT * FROM collection_members'),
+      await t.select('SELECT * FROM series_file_corrections'),
+    ];
+    final before = await records();
+    expect(before, everyElement(hasLength(1)));
+    Future<void> expectShown(LocationFailure? failure) async {
+      final card = (await shown(id)).editions.single;
+      expect(card.files.single.book!.id, opened.id);
+      expect(card.files.single.book!.locationFailure, failure);
+      expect((await all()).single.id, card.id);
+      expect((await shelf.seriesOf(card.id))!.id, series);
+      expect(
+        (await shelf.page(
+          sourceLocations: [],
+          seriesId: series,
+        )).editions.single.id,
+        card.id,
+      );
+    }
+
+    await expectShown(null);
+    // Offline, then disconnected: the book, its membership and its series
+    // stay, shown as unavailable.
+    await locations.unavailable('drive', generation, LocationFailure.offline);
+    await expectShown(LocationFailure.offline);
+    await locations.remove('drive');
+    await locations.clearCatalog('drive');
+    await expectShown(LocationFailure.revoked);
+    expect(await records(), before);
+    // The same file under a new grant is the same book again.
+    final again = await locations.connect('drive2', 'Google Drive');
+    expect(await locations.scan('drive2', again, [copy]), {copy.key});
+    await expectShown(null);
+    expect(await records(), before);
   });
 
   test('a chosen source known only by its revision joins once read, '
