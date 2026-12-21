@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:shosai_core/shosai_core.dart';
 import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:test/test.dart';
@@ -38,6 +40,7 @@ void main() {
     String format = 'epub',
     String? hash,
     String? author = 'Ada Lee',
+    List<EpubSeriesAssertion>? epubSeries,
   }) async {
     hash ??= (++sequence).toRadixString(16).padLeft(64, '0');
     final path = '/books/$hash.$format';
@@ -57,6 +60,7 @@ void main() {
           contributors: [?author],
           edition: '2',
           language: 'en',
+          epubSeries: epubSeries,
         ).encode(),
       ],
     );
@@ -438,6 +442,110 @@ void main() {
     expect(await t.library.get(kept.id), isNotNull);
     expect(await t.count('books'), 3);
   });
+
+  test('organizing collections and series leaves source bytes, paths, '
+      'offline copies and annotations unchanged', () async {
+    final epub = await t.importBook(
+      t.copyFixture('sample.epub', 'outside/sample.epub'),
+    );
+    final pdf = await t.importBook(
+      t.copyFixture('sample.pdf', 'outside/sample.pdf'),
+      managed: true,
+    );
+    expect(
+      File(pdf.path).resolveSymbolicLinksSync(),
+      startsWith(Directory(t.managedDirectory).resolveSymbolicLinksSync()),
+    );
+    final named = await book(
+      'Named',
+      epubSeries: [
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Told',
+          position: '1',
+          identifier: null,
+        ),
+      ],
+    );
+    // A kept offline copy, made through the cache as reading makes it.
+    final offline = await BookFileCache(t.store, t.path('cache')).withFile(
+      epub,
+      () => File(epub.path).openRead(),
+      (path) async => path,
+      keep: true,
+    );
+    expect(File(offline).readAsBytesSync(), File(epub.path).readAsBytesSync());
+    await Annotations(
+      t.store,
+    ).createNote(epub.id, const BookAnchor(), 'Margin note');
+    await all();
+    final tables = [
+      for (final row in await t.select(
+        '''SELECT name FROM sqlite_master WHERE type = 'table' AND (
+          name = 'books' OR name LIKE 'book\\_%' ESCAPE '\\'
+          OR name LIKE 'annotation%' OR name LIKE 'bookmark%'
+          OR name LIKE 'shelf\\_%' ESCAPE '\\') ORDER BY name''',
+      ))
+        row['name']! as String,
+    ];
+    expect(tables, containsAll(['books', 'book_file_cache', 'annotations']));
+    Future<Map<String, Object>> state() async => {
+      for (final file in [
+        epub.path,
+        pdf.path,
+        pdf.originalPath,
+        named.path,
+        offline,
+      ])
+        file: File(file).existsSync() ? File(file).readAsBytesSync() : 'none',
+      'managed': [for (final e in t.managedEntries()) e.path]..sort(),
+      for (final table in tables)
+        table: [
+          for (final row in await t.select('SELECT * FROM $table')) '$row',
+        ]..sort(),
+    };
+    final before = await state();
+    expect((before['book_file_cache']! as List), hasLength(1));
+    expect((before['annotations']! as List), hasLength(1));
+
+    final epubKey = await keyOf(epub);
+    final pdfKey = await keyOf(pdf);
+    final id = await shelf.createCollection('Mine', files: [epubKey, pdfKey]);
+    await shelf.renameCollection(id, 'Ours');
+    await shelf.sortCollection(
+      id,
+      const CollectionSort(LibrarySort.title, descending: true),
+    );
+    final series = await shelf.createSeries('Run', [epubKey, pdfKey]);
+    await shelf.renameSeries(await shelf.seriesNaming(series), 'Saga');
+    await shelf.removeFromSeries(series, [pdfKey]);
+    final told = await shelf.seriesAssertions([await keyOf(named)]);
+    await shelf.rejectAssertion(told.single);
+    await shelf.deleteCollection(id);
+    await all();
+
+    expect(await state(), before);
+  });
+
+  test(
+    'a deleted collection stays deleted when its book is reimported',
+    () async {
+      final path = t.copyFixture('sample.epub', 'outside/sample.epub');
+      final first = await t.importBook(path);
+      final key = await keyOf(first);
+      final kept = await shelf.createCollection('Kept', files: [key]);
+      final doomed = await shelf.createCollection('Doomed', files: [key]);
+      await shelf.deleteCollection(doomed);
+      await t.library.remove(first.id);
+      final again = await t.importBook(path);
+      expect(again.contentHash, first.contentHash);
+      expect(
+        [for (final c in await shelf.collections(sourceLocations: [])) c.name],
+        ['Kept'],
+      );
+      expect(await shelf.collectionsOf([key]), {kept});
+    },
+  );
 
   test('an unopened source joins only after verification and stays a member '
       'when its content moves', () async {
