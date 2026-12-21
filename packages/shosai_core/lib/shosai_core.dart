@@ -39,6 +39,7 @@ export 'src/library/library_settings.dart';
 export 'src/library/location.dart';
 export 'src/library/locations.dart';
 export 'src/library/open_books.dart';
+export 'src/library/plain_text.dart';
 export 'src/preferences.dart';
 export 'src/reading/bookmarks.dart';
 export 'src/reading/reader_settings.dart';
