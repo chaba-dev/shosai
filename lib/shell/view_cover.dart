@@ -263,6 +263,37 @@ class ShellFormatBadge extends StatelessWidget {
   }
 }
 
+/// The NewBadge (RFD 29): the FormatBadge's shape and `ui-badge` type on
+/// `accent-soft`, untracked so a word in any language reads as a word. It
+/// leads a card's meta line, before the format badge.
+class ShellNewBadge extends StatelessWidget {
+  const ShellNewBadge({super.key, required this.label});
+
+  /// *New*, or a series card's count of New books (*3 new*).
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ShadTheme.of(context).colorScheme;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+      decoration: BoxDecoration(
+        color: colors.accent,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        style: shosaiInterfaceStyleForText(
+          shellInterfaceStyle(10, 12, weight: FontWeight.w600),
+          label,
+        ).copyWith(color: colors.accentForeground),
+      ),
+    );
+  }
+}
+
 /// A generated cover's author in `ui-label`: 11/14 capitals tracked by
 /// 0.08em. `ui-label` is for Latin text, so a Japanese author, which has no
 /// capitals to set, reads in `ui-caption`: 12/16 at weight 400, untracked.

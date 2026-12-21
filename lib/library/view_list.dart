@@ -99,6 +99,7 @@ class _LibraryListRow extends StatelessWidget {
     this.series,
     required this.author,
     required this.formats,
+    this.newBadge,
     required this.status,
     required this.progress,
     this.lastRead,
@@ -119,6 +120,9 @@ class _LibraryListRow extends StatelessWidget {
   final Widget? series;
   final String? author;
   final List<FlutterBookFormat> formats;
+
+  /// The NewBadge leading the formats (RFD 29): *New*, or a series' count.
+  final String? newBadge;
 
   /// The reading state, a lock, or where an unopened file is.
   final Widget status;
@@ -183,6 +187,7 @@ class _LibraryListRow extends StatelessWidget {
       spacing: 4,
       runSpacing: 4,
       children: [
+        if (newBadge case final label?) ShellNewBadge(label: label),
         for (final format in formats) ShellFormatBadge(format: format),
       ],
     );

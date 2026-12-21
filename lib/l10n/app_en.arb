@@ -1345,6 +1345,15 @@
   "@cardOpenTag": {
     "description": "The shelf card's meta line: the book is open (in Reading now)."
   },
+  "cardNewBadge": "New",
+  "@cardNewBadge": {
+    "description": "The badge leading a shelf card's meta line: the book arrived in a connected source and has not been opened or marked seen (RFD 29)."
+  },
+  "cardNewCount": "{count} new",
+  "@cardNewCount": {
+    "description": "The badge on a series card: how many of the books it folds are New (RFD 29).",
+    "placeholders": {"count": {"type": "int"}}
+  },
   "shellOpenBooks": "{count, plural, =1{1 open book} other{{count} open books}}",
   "@shellOpenBooks": {
     "description": "The phone reader's open-book count button (its tooltip and accessible name) and the tab switcher's title.",

@@ -549,6 +549,7 @@ class LibraryController implements Listenable {
             chapterPositions: const {},
             chapterUnits: const {},
             seriesLines: const {},
+            newCards: const {},
             seriesGaps: const {},
             bookCount: null,
             hasMore: false,
@@ -622,6 +623,7 @@ class LibraryController implements Listenable {
             chapterPositions: const {},
             chapterUnits: const {},
             seriesLines: const {},
+            newCards: const {},
             seriesGaps: const {},
             continueReading: null,
             bookCount: null,
@@ -1630,6 +1632,10 @@ class LibraryController implements Listenable {
                 if (message.append) ..._model.seriesLines,
                 ...message.seriesLines,
               }),
+              newCards: Map.unmodifiable({
+                if (message.append) ..._model.newCards,
+                ...message.newCards,
+              }),
               seriesGaps: message.append
                   ? _model.seriesGaps
                   : message.seriesGaps,
@@ -2383,6 +2389,7 @@ class LibraryController implements Listenable {
           final chapterPositions = <String, String>{};
           final chapterUnits = <String, SeriesUnit>{};
           final seriesLines = <String, SeriesLine>{};
+          final newCards = <String, int>{};
           var seriesGaps = const <SeriesUnit, SeriesGaps>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
@@ -2441,6 +2448,7 @@ class LibraryController implements Listenable {
               chapterPositions.clear();
               chapterUnits.clear();
               seriesLines.clear();
+              newCards.clear();
               editionSnapshot = null;
               editionSort = null;
               Map<String, int>? attemptListings;
@@ -2494,6 +2502,7 @@ class LibraryController implements Listenable {
                 chapterPositions.addAll(grouped.chapterPositions);
                 chapterUnits.addAll(grouped.chapterUnits);
                 seriesLines.addAll(grouped.seriesLines);
+                newCards.addAll(grouped.newCards);
               } while (grouped.hasMore &&
                   grouped.editions.isNotEmpty &&
                   editions.length < wanted);
@@ -2568,6 +2577,7 @@ class LibraryController implements Listenable {
               chapterPositions: chapterPositions,
               chapterUnits: chapterUnits,
               seriesLines: seriesLines,
+              newCards: newCards,
               seriesGaps: seriesGaps,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
@@ -2852,6 +2862,7 @@ class LibraryController implements Listenable {
         chapterPositions: const {},
         chapterUnits: const {},
         seriesLines: const {},
+        newCards: const {},
         seriesGaps: const {},
         continueReading: null,
         bookCount: null,
@@ -3258,6 +3269,7 @@ class LibraryController implements Listenable {
         chapterPositions: const {},
         chapterUnits: const {},
         seriesLines: const {},
+        newCards: const {},
         seriesGaps: const {},
         continueReading: null,
         bookCount: null,

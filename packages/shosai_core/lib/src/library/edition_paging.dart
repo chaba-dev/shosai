@@ -242,6 +242,86 @@ String _seriesNameMatch(String id) =>
     '''($id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
       $id IN (SELECT edition_id FROM series_chapters WHERE series_id IN ($_matchingSeriesIds)))''';
 
+/// The editions on the shelf that are New (RFD 29): one holding a listed
+/// file that is New, or a book whose bytes are New. Read live, as New
+/// changes without changing what the shelf holds.
+final _newEditionIds =
+    '''SELECT pf.id FROM edition_page_files pf
+    WHERE (pf.location, pf.locator) IN (${LibraryLocations.newFilesSql})
+    UNION SELECT m.edition_id FROM shelf_members m
+    WHERE m.file_key IN (SELECT 'hash:' || digest
+      FROM (${LibraryLocations.newContentSql}))''';
+
+/// How many New books each card in [editions] shows: one for a New book,
+/// and for a series card the New books it folds; cards with none are left
+/// out.
+Map<String, int> _newCards(
+  Database db,
+  List<BookEdition> editions,
+  Map<String, SeriesSummary> series,
+) {
+  // The New mark arrived at schema 44. Stores open migrated, so only upgrade
+  // tests that build an older shelf with this code page one without it.
+  if (db.userVersion < 44) return const {};
+  // A book card is New when a file it shows is: a collection's card shows
+  // only its member files.
+  final files = [
+    for (final e in editions)
+      if (!series.containsKey(e.id))
+        for (final f in e.files)
+          [e.id, f.locator?.locationId, f.locator?.key, f.book?.contentHash],
+  ];
+  final result = <String, int>{
+    for (final row in db.select(
+      '''SELECT DISTINCT value ->> 0 FROM json_each(?1) j
+      WHERE EXISTS (SELECT 1 FROM library_source_files f
+          WHERE f.location_id = j.value ->> 1 AND f.locator_key = j.value ->> 2
+            AND ${LibraryLocations.isNewFileSql})
+        OR (j.value ->> 3) IN (${LibraryLocations.newContentSql})''',
+      [jsonEncode(files)],
+    ))
+      row.columnAt(0) as String: 1,
+  };
+  if (series.isEmpty) return result;
+  // Each New book counts on the one series card it folds into: the series
+  // with the most chapters, then by name and id, as the shelf assigns it.
+  // Ranked from persisted chapters, since another connection may have
+  // folded the shelf.
+  final cards = {for (final e in series.entries) e.value.id: e.key};
+  final fresh = [
+    for (final row in db.select(
+      'SELECT DISTINCT edition_id FROM series_chapters '
+      'WHERE edition_id IN ($_newEditionIds)',
+    ))
+      row.columnAt(0) as String,
+  ];
+  if (fresh.isEmpty) return result;
+  for (final row in db.select(
+    '''WITH fresh AS (SELECT value AS id FROM json_each(?1)),
+    candidates AS MATERIALIZED (
+      SELECT DISTINCT series_id FROM series_chapters
+      WHERE edition_id IN (SELECT id FROM fresh)
+    ), counts AS (
+      SELECT series_id, count(*) AS members FROM series_chapters
+      WHERE series_id IN candidates GROUP BY series_id
+    ), names AS MATERIALIZED (
+      SELECT * FROM ($_seriesNames) WHERE id IN candidates
+    ), ranked AS (
+      SELECT c.series_id, row_number() OVER (PARTITION BY c.edition_id
+          ORDER BY counts.members DESC, names.name, c.series_id) AS rank
+      FROM series_chapters c JOIN counts USING (series_id)
+      JOIN names ON names.id = c.series_id
+      WHERE c.edition_id IN (SELECT id FROM fresh)
+    ) SELECT series_id, count(*) FROM ranked
+    WHERE rank = 1 AND series_id IN (SELECT value FROM json_each(?2))
+    GROUP BY series_id''',
+    [jsonEncode(fresh), jsonEncode(cards.keys.toList())],
+  )) {
+    result[cards[row.columnAt(0) as String]!] = row.columnAt(1) as int;
+  }
+  return result;
+}
+
 EditionPage _indexedPage(
   Database db,
   Set<String>? allowed,
@@ -353,6 +433,7 @@ EditionPage _indexedPage(
         ], hideAdult: hideAdult);
   return EditionPage(
     List.unmodifiable(editions),
+    newCards: Map.unmodifiable(_newCards(db, editions, summaries)),
     seriesLines: Map.unmodifiable(lines),
     series: Map.unmodifiable(summaries),
     chapterPositions: Map.unmodifiable(positions),

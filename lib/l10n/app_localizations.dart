@@ -2203,6 +2203,18 @@ abstract class AppLocalizations {
   /// **'Open'**
   String get cardOpenTag;
 
+  /// The badge leading a shelf card's meta line: the book arrived in a connected source and has not been opened or marked seen (RFD 29).
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get cardNewBadge;
+
+  /// The badge on a series card: how many of the books it folds are New (RFD 29).
+  ///
+  /// In en, this message translates to:
+  /// **'{count} new'**
+  String cardNewCount(int count);
+
   /// The phone reader's open-book count button (its tooltip and accessible name) and the tab switcher's title.
   ///
   /// In en, this message translates to:
