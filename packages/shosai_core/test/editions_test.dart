@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:shosai_core/shosai_core.dart';
 import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
@@ -4843,6 +4844,149 @@ void main() {
       );
     },
   );
+
+  test('identical bytes imported again after removal get back every '
+      'series correction', () async {
+    final library = Library(
+      t.store,
+      managedDirectory: t.managedDirectory,
+      inspectors: const {BookFormat.cbz: CbzInspector()},
+    );
+    final paths = <String, String>{};
+    for (final (name, series, number) in [
+      ('A', 'Trail', '1'),
+      ('B', 'Trail', '2'),
+      ('C', 'Other', '1'),
+    ]) {
+      paths[name] = t.path('$name.cbz');
+      File(paths[name]!).writeAsBytesSync(
+        ZipEncoder().encodeBytes(
+          Archive()
+            ..addFile(
+              ArchiveFile.string(
+                'ComicInfo.xml',
+                '<ComicInfo><Title>$name</Title><Series>$series</Series>'
+                    '<Number>$number</Number><Writer>Ada</Writer></ComicInfo>',
+              ),
+            )
+            ..addFile(ArchiveFile.string('01.png', name)),
+        ),
+      );
+    }
+    Future<Map<String, Book>> import() async => {
+      for (final MapEntry(:key, :value) in paths.entries)
+        key: (await library.importFile(value, managed: false)).book!,
+    };
+    final books = await import();
+    String key(String name) => contentEditionKey(books[name]!.contentHash);
+    Future<String> card(String name) async => (await shelf.page(
+      sources: [],
+    )).editions.singleWhere((e) => e.files.single.book!.title == name).id;
+    final trail = (await shelf.seriesOf(await card('A')))!.id;
+    // A rejection, a removal, a placement and a given name.
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions([key('C')])).single,
+    );
+    await shelf.removeFromSeries(trail, [key('B')]);
+    final mine = await shelf.createSeries('Mine', [key('C')]);
+    await shelf.renameSeries(await shelf.seriesNaming(trail), 'Given');
+    // Each book's series, then each assertion it makes and whether it is
+    // rejected.
+    Future<Map<String, List<Object?>>> corrections() async => {
+      for (final name in paths.keys)
+        name: [
+          (await shelf.seriesOf(await card(name)))?.name,
+          for (final a in await shelf.seriesAssertions([key(name)]))
+            (a.name, a.rejected),
+        ],
+    };
+    final expected = {
+      'A': ['Given', ('Trail', false)],
+      'B': [null, ('Trail', false)],
+      'C': ['Mine', ('Other', true)],
+    };
+    expect(await corrections(), expected);
+
+    for (final book in books.values) {
+      await library.remove(book.id);
+    }
+    expect((await shelf.page(sources: [])).editions, isEmpty);
+    final again = await import();
+    expect(
+      {for (final b in again.values) b.contentHash},
+      {for (final b in books.values) b.contentHash},
+    );
+    expect(await corrections(), expected);
+    expect(
+      [
+        for (final e in (await shelf.page(
+          sources: [],
+          seriesId: mine,
+        )).editions)
+          e.files.single.book!.title,
+      ],
+      ['C'],
+    );
+  });
+
+  test('a moved source keeps its series placement and rejection', () async {
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('drive', 'Drive');
+    LocationEntry entry(String key) => LocationEntry(
+      key: key,
+      name: '${key.substring(3)}.cbz',
+      isDirectory: false,
+      size: 30,
+      revision: 'r1',
+      sha256: 'a' * 64,
+    );
+    Future<void> preview(LocationEntry entry) => locations.savePreview(
+      'drive',
+      generation,
+      entry,
+      const BookMetadata(
+        title: 'Moon 3',
+        author: 'Ada',
+        publication: PublicationMetadata(
+          contributors: ['Ada'],
+          comicSeries: 'Moon',
+          comicNumber: '3',
+          comicInspected: true,
+        ),
+      ),
+    );
+    final first = entry('id:Moon');
+    await locations.scan('drive', generation, [first]);
+    await preview(first);
+    final page = await shelf.page(sourceLocations: ['drive']);
+    final keys = seriesFilesOf(page.editions.single, page.listings).keys;
+    expect(keys, [contentEditionKey('a' * 64)]);
+    await shelf.rejectAssertion(
+      (await shelf.seriesAssertions(keys, sourceLocations: ['drive'])).single,
+    );
+    final series = await shelf.createSeries('Mine', keys);
+
+    // The same bytes listed at another place, with the same assertion.
+    final moved = entry('id:Moved');
+    await locations.scan('drive', generation, [moved]);
+    await preview(moved);
+    final card = (await shelf.page(sourceLocations: ['drive'])).editions.single;
+    expect(card.displayFile.locator?.key, moved.key);
+    expect((await shelf.seriesOf(card.id))?.id, series);
+    expect(
+      (await shelf.page(
+        sourceLocations: ['drive'],
+        seriesId: series,
+      )).editions.single.id,
+      card.id,
+    );
+    final assertion = (await shelf.seriesAssertions(
+      keys,
+      sourceLocations: ['drive'],
+    )).single;
+    expect(assertion.name, 'Moon');
+    expect(assertion.rejected, isTrue);
+  });
 
   test('a book chosen as shown is refused once its bytes change', () async {
     final locations = LibraryLocations(t.store);
