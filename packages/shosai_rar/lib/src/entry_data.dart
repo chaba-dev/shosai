@@ -213,9 +213,11 @@ class ArchiveContents {
     required this.format,
     required this.entries,
     required this.isEncrypted,
+    required this.isMultiVolume,
   });
 
   final RarFormat format;
   final List<EntryData> entries;
   final bool isEncrypted;
+  final bool isMultiVolume;
 }

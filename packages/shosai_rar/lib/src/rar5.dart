@@ -60,6 +60,7 @@ class Rar5Reader {
   final List<EntryData> _entries = [];
 
   int _totalBytes = 0;
+  bool _isMultiVolume = false;
   bool _encrypted = false;
   bool _splitPending = false;
   Uint8List? _headerKey;
@@ -97,6 +98,7 @@ class Rar5Reader {
       format: RarFormat.rar5,
       entries: _entries,
       isEncrypted: _encrypted,
+      isMultiVolume: _isMultiVolume,
     );
   }
 
@@ -176,6 +178,7 @@ class Rar5Reader {
     }
     final partOfSet = archiveFlags & _volumeFlag != 0;
     if (index == 0) {
+      _isMultiVolume = partOfSet;
       if (volumeNumber != null && volumeNumber != 0) {
         throw RarCorruptException(
           'the first supplied volume is numbered $volumeNumber',
