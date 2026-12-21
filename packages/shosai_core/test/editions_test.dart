@@ -254,6 +254,49 @@ void main() {
     );
   });
 
+  test('a format filter lists a series\' books on their own cards', () async {
+    for (final n in ['1', '2', '3']) {
+      await book(
+        title: 'Moon $n',
+        format: 'cbz',
+        comicSeries: 'Moon',
+        comicNumber: n,
+      );
+    }
+    await book(title: 'Lone', format: 'cbz');
+    await book(title: 'Paper', format: 'pdf');
+    Future<void> expectShelf(
+      BookFormat? format,
+      Set<String> cards,
+      Set<String> series,
+    ) async {
+      final page = await shelf.page(
+        sources: [],
+        groupSeries: true,
+        format: format,
+      );
+      expect({
+        for (final e in page.editions)
+          page.series[e.id]?.name ?? e.displayFile.title,
+      }, cards);
+      expect({for (final s in page.series.values) s.name}, series);
+    }
+
+    // Unfiltered, Moon folds into one card.
+    await expectShelf(null, {'Moon', 'Lone', 'Paper'}, {'Moon'});
+    // Filtered to CBZ, every matching book has its own card, Moon's too.
+    await expectShelf(BookFormat.cbz, {
+      'Moon 1',
+      'Moon 2',
+      'Moon 3',
+      'Lone',
+    }, {});
+    // A filter its books do not match leaves no trace of the series.
+    await expectShelf(BookFormat.pdf, {'Paper'}, {});
+    // Clearing the filter folds it again.
+    await expectShelf(null, {'Moon', 'Lone', 'Paper'}, {'Moon'});
+  });
+
   test(
     'groups all files before pagination, search, filters and counts',
     () async {
