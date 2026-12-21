@@ -649,8 +649,7 @@ class _ReachableSelectableSurface extends StatelessWidget {
             ),
           );
         }
-        if (document.format == FlutterBookFormat.epub ||
-            fit == BoxFit.contain) {
+        if (!document.format.fixedPages || fit == BoxFit.contain) {
           return KeyedSubtree(
             key: presentationKey,
             child: gestures(

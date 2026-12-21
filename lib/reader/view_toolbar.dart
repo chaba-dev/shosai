@@ -32,9 +32,9 @@ String? _currentSectionTitle(ReaderModel model, AppLocalizations l10n) {
       return entry.title.trim();
     }
   }
-  return model.document!.format == FlutterBookFormat.epub
-      ? l10n.readerChapterNumber(model.unit + 1)
-      : l10n.readerPageNumber(model.readingLocation.unit + 1);
+  return model.document!.format.fixedPages
+      ? l10n.readerPageNumber(model.readingLocation.unit + 1)
+      : l10n.readerChapterNumber(model.unit + 1);
 }
 
 /// Whether the chrome may start a new action: a document is open and no open,
@@ -636,7 +636,7 @@ Widget _readerBookProgressTrack(
     valueLabel: _readerStatusLabel(
       AppLocalizations.of(context),
       model.progress,
-      total: document.format == FlutterBookFormat.epub ? 0 : total,
+      total: document.format.fixedPages ? total : 0,
       short: false,
     ),
     onJump: total > 0 && !model.busy
@@ -672,7 +672,7 @@ String? _unitStepValue(BuildContext context, ReaderModel model, int delta) {
   final unit = _unitStep(model, delta);
   if (total <= 0 || unit < 0 || unit >= total) return null;
   final l10n = AppLocalizations.of(context);
-  if (model.document?.format == FlutterBookFormat.epub) {
+  if (model.document?.format.fixedPages == false) {
     return l10n.readerChapterNumber(unit + 1);
   }
   // A spread's place names both of its pages and counts the second as read,
@@ -704,7 +704,7 @@ class _ReaderPlaceLabel extends StatelessWidget {
     final document = model.document;
     final total =
         document != null &&
-            (document.format != FlutterBookFormat.epub ||
+            (document.format.fixedPages ||
                 model.progress.displayUnit == ReaderDisplayUnit.chapter)
         ? document.logicalUnitCount.toInt()
         : 0;

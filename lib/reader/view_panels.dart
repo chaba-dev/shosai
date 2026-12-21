@@ -588,7 +588,7 @@ class _ReaderContentsPanelState extends State<_ReaderContentsPanel> {
     void Function(ReaderMessage) dispatch,
   ) {
     final total = document.logicalUnitCount.toInt();
-    final chapter = document.format == FlutterBookFormat.epub;
+    final chapter = !document.format.fixedPages;
     final busy = model.busy || model.relayoutBusy;
     final muted = shellInterfaceStyle(12, 16).copyWith(color: palette.inkMuted);
     return Column(
