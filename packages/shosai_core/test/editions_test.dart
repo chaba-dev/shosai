@@ -3009,6 +3009,14 @@ void main() {
       expect(await cards(), {'Star': 4});
     });
 
+    test('an Annual series stays apart from its base series', () async {
+      for (final n in ['1', '2']) {
+        await comic('Star $n', number: n);
+        await comic('Star Annual $n', number: n, series: 'Star Annual');
+      }
+      expect(await cards(), {'Star': 2, 'Star Annual': 2});
+    });
+
     test('a second split records only the sources the first left '
         'counting', () async {
       final b = await book(
