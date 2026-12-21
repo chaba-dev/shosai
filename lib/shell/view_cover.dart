@@ -251,7 +251,7 @@ class ShellFormatBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
-        format.name.toUpperCase(),
+        format.displayName,
         maxLines: 1,
         style: shellInterfaceStyle(
           10,

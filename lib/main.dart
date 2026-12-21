@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:shosai_core/shosai_core.dart' show GenreAliasTable;
+import 'package:shosai_core/shosai_core.dart' show BookFormat, GenreAliasTable;
 import 'package:shosai_flutter/app_theme.dart';
 import 'package:shosai_flutter/core/app_diagnostics.dart';
 import 'package:shosai_flutter/core/core_records.dart';
@@ -273,7 +273,7 @@ Future<ReaderPickedDocument?> pickReaderDocument({
         label:
             localizations?.importBooksType ??
             lookupAppLocalizations(const Locale('en')).importBooksType,
-        extensions: const ['pdf', 'epub', 'cbz', 'cbr'],
+        extensions: BookFormat.supportedExtensions,
       ),
     ],
   );

@@ -1,6 +1,8 @@
 /// Library records.
 library;
 
+import 'package:path/path.dart' as p;
+
 import '../errors.dart';
 import 'location.dart';
 
@@ -15,37 +17,66 @@ typedef CatalogAcquisition = ({
 /// A file's opening requirement, never its password.
 enum BookProtection { none, drm, password }
 
-/// Formats the library admits.
+enum BookMediaKind { rasterPages, reflowable, archiveImages }
+
+/// Formats the library admits. The enum name is the stable database key.
 enum BookFormat {
-  pdf,
-  epub,
-  cbz,
-  cbr;
+  pdf('PDF', ['pdf'], 'com.adobe.pdf', BookMediaKind.rasterPages),
+  epub('EPUB', ['epub'], 'org.idpf.epub-container', BookMediaKind.reflowable),
+  cbz('CBZ', ['cbz'], 'dev.shosai.cbz', BookMediaKind.archiveImages),
+  cbr('CBR', ['cbr'], 'dev.shosai.cbr', BookMediaKind.archiveImages);
+
+  const BookFormat(
+    this.displayName,
+    this.extensions,
+    this.iosTypeIdentifier,
+    this.mediaKind,
+  );
+
+  final String displayName;
+  final List<String> extensions;
+  final String iosTypeIdentifier;
+  final BookMediaKind mediaKind;
+
+  bool get fixedPages => mediaKind != BookMediaKind.reflowable;
+  bool get hasText => !isComic;
+  bool get isComic => mediaKind == BookMediaKind.archiveImages;
+
+  static final supportedExtensions = List<String>.unmodifiable(
+    values.expand((format) => format.extensions),
+  );
+
+  static final iosTypeIdentifiers = List<String>.unmodifiable(
+    values.map((format) => format.iosTypeIdentifier),
+  );
+
+  /// The shelf leads with EPUB, then shows other formats in registry order.
+  static final shelfOrder = List<BookFormat>.unmodifiable([
+    epub,
+    ...values.where((format) => format != epub),
+  ]);
+
+  static final _byExtension = {
+    for (final format in values)
+      for (final extension in format.extensions) extension: format,
+  };
 
   /// The format for a file extension (without the dot), ignoring case.
   static BookFormat? fromExtension(String extension) =>
-      switch (extension.toLowerCase()) {
-        'pdf' => BookFormat.pdf,
-        'epub' => BookFormat.epub,
-        'cbz' => BookFormat.cbz,
-        'cbr' => BookFormat.cbr,
-        _ => null,
-      };
+      _byExtension[extension.toLowerCase()];
 
-  static BookFormat fromDatabase(String value) => switch (value) {
-    'pdf' => BookFormat.pdf,
-    'epub' => BookFormat.epub,
-    'cbz' => BookFormat.cbz,
-    'cbr' => BookFormat.cbr,
-    _ => throw CoreException.malformed('Unknown stored book format "$value".'),
-  };
+  /// Select by the filename only; this does not open or probe the file.
+  static BookFormat? fromPath(String path) {
+    final extension = p.extension(path);
+    return extension.isEmpty ? null : fromExtension(extension.substring(1));
+  }
 
-  String get displayName => switch (this) {
-    BookFormat.pdf => 'PDF',
-    BookFormat.epub => 'EPUB',
-    BookFormat.cbz => 'CBZ',
-    BookFormat.cbr => 'CBR',
-  };
+  static BookFormat fromDatabase(String value) {
+    for (final format in values) {
+      if (format.name == value) return format;
+    }
+    throw CoreException.malformed('Unknown stored book format "$value".');
+  }
 }
 
 /// Where the library expects a book's bytes to live.

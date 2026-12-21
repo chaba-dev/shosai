@@ -9,6 +9,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:shosai_core/shosai_core.dart' show BookFormat;
 import 'package:shosai_epub/shosai_epub.dart' show EpubBook;
 
 abstract interface class FlutterBridge {
@@ -437,21 +438,7 @@ class FlutterAnnotationTextRange {
           end == other.end;
 }
 
-enum FlutterBookFormat {
-  pdf,
-  epub,
-  cbz,
-  cbr;
-
-  /// Whether the book is a sequence of fixed pages (a PDF or a comic) the
-  /// reader renders and zooms, rather than reflowable text.
-  bool get fixedPages => this != epub;
-
-  /// Whether the book has text to select, highlight, annotate and search.
-  bool get hasText => !isComic;
-
-  bool get isComic => this == cbz || this == cbr;
-}
+typedef FlutterBookFormat = BookFormat;
 
 class FlutterBookmark {
   final int id;

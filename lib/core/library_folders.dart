@@ -63,7 +63,7 @@ final class LibrarySourceFile {
   BookProtection get protection => preview?.protection ?? BookProtection.none;
 
   BookFormat? get format =>
-      BookFormat.fromExtension(entry.name.split('.').last.toLowerCase());
+      BookFormat.fromExtension(entry.name.split('.').last);
 
   /// Whether a preview may still be read: a book, reachable, not yet read.
   bool get previewable =>
@@ -71,7 +71,7 @@ final class LibrarySourceFile {
       format != null &&
       (preview == null || (_comic && preview!.comicPreview == 0));
 
-  bool get _comic => format == BookFormat.cbz || format == BookFormat.cbr;
+  bool get _comic => format?.isComic ?? false;
 
   LibrarySourceFile _withSource(String source) => LibrarySourceFile(
     locationId,

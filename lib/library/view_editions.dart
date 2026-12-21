@@ -183,18 +183,9 @@ class _EditionCard extends StatelessWidget {
                               spacing: 6,
                               runSpacing: _cardMetadataRunSpacing,
                               children: [
-                                for (final format in [
-                                  BookFormat.epub,
-                                  BookFormat.pdf,
-                                  BookFormat.cbz,
-                                  BookFormat.cbr,
-                                ])
+                                for (final format in BookFormat.shelfOrder)
                                   if (edition.formats.contains(format))
-                                    ShellFormatBadge(
-                                      format: FlutterBookFormat.values.byName(
-                                        format.name,
-                                      ),
-                                    ),
+                                    ShellFormatBadge(format: format),
                               ],
                             ),
                           if (series == null &&
@@ -341,13 +332,8 @@ class LibraryQuickPicker extends StatelessWidget {
                 ).copyWith(color: palette.inkMuted),
               ),
               const SizedBox(height: 16),
-              for (final type in [
-                BookFormat.epub,
-                BookFormat.pdf,
-                BookFormat.cbz,
-                BookFormat.cbr,
-              ])
-                if (format == null || type.name == format!.name)
+              for (final type in BookFormat.shelfOrder)
+                if (format == null || type == format)
                   for (final file in edition.files.where(
                     (f) => f.format == type,
                   ))
@@ -385,10 +371,7 @@ class LibraryQuickPicker extends StatelessWidget {
                                           Row(
                                             spacing: 8,
                                             children: [
-                                              ShellFormatBadge(
-                                                format: FlutterBookFormat.values
-                                                    .byName(type.name),
-                                              ),
+                                              ShellFormatBadge(format: type),
                                               if (edition.preferredKey ==
                                                   file.key)
                                                 Flexible(

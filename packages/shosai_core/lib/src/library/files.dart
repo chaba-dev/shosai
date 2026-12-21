@@ -84,10 +84,7 @@ void checkBookPath(String path) {
 /// header, an EPUB's leading uncompressed `mimetype` entry, or a ZIP whose
 /// directory lists images, a comic).
 Future<BookFormat?> detectBookFormat(String path) async {
-  final extension = p.extension(path);
-  final byExtension = extension.isEmpty
-      ? null
-      : BookFormat.fromExtension(extension.substring(1));
+  final byExtension = BookFormat.fromPath(path);
   if (byExtension != null) return byExtension;
   // Probe only a regular file: opening a FIFO or device could block.
   _statSync(File(path), path);
