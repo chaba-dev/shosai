@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../../catalog.dart';
 import '../library/book.dart' show CatalogAcquisition;
@@ -741,6 +742,94 @@ List<CatalogAuthor> catalogAuthors(
             ),
           ),
     );
+  });
+}
+
+/// The rows of a kana author index (RFD 23): あ, か, さ, た, な, は, ま, や,
+/// ら and わ, then [other] for a reading that starts with no kana.
+enum CatalogKanaRow { a, ka, sa, ta, na, ha, ma, ya, ra, wa, other }
+
+/// The row [reading] files under. Katakana, half-width included, file as
+/// hiragana, and voiced, semi-voiced and small kana under their plain kana:
+/// ゴ and ｺﾞ under か, ぱ under は, ゃ under や, ヴ under あ, ヷ and ん under
+/// わ.
+CatalogKanaRow catalogKanaRow(String reading) {
+  if (reading.isEmpty) return CatalogKanaRow.other;
+  // Compatibility decomposition takes the voicing mark off a precomposed
+  // kana (ヷ to ワ) and widens a half-width one (ｶ to カ).
+  var c = unorm.nfkd(String.fromCharCode(reading.runes.first)).runes.first;
+  // Katakana ァ to ヶ sit 0x60 above their hiragana.
+  if (c >= 0x30a1 && c <= 0x30f6) c -= 0x60;
+  return switch (c) {
+    >= 0x3041 && <= 0x304a => CatalogKanaRow.a,
+    >= 0x304b && <= 0x3054 || 0x3095 || 0x3096 => CatalogKanaRow.ka,
+    >= 0x3055 && <= 0x305e => CatalogKanaRow.sa,
+    >= 0x305f && <= 0x3069 => CatalogKanaRow.ta,
+    >= 0x306a && <= 0x306e => CatalogKanaRow.na,
+    >= 0x306f && <= 0x307d => CatalogKanaRow.ha,
+    >= 0x307e && <= 0x3082 => CatalogKanaRow.ma,
+    >= 0x3083 && <= 0x3088 => CatalogKanaRow.ya,
+    >= 0x3089 && <= 0x308d => CatalogKanaRow.ra,
+    >= 0x308e && <= 0x3093 => CatalogKanaRow.wa,
+    _ => CatalogKanaRow.other,
+  };
+}
+
+/// The authors with a kana reading whose reading files under [row], in the
+/// catalog's sort order. Only Aozora Bunko gives authors a reading, so this
+/// is its author index. With [orthography], an author counts only the books
+/// with an edition in it, such as 新字新仮名, and appears only with one.
+List<CatalogAuthor> catalogKanaAuthors(
+  String path,
+  CatalogKanaRow row, {
+  String? orthography,
+  required int limit,
+  required int offset,
+  required bool adult,
+}) {
+  if (!File(path).existsSync()) return const [];
+  return _read(path, (db) {
+    final rows = db.select(
+      '''SELECT a.id, a.name, a.name_reading,
+      COUNT(*) AS n FROM authors a
+      JOIN book_authors ba ON ba.author_id=a.id
+      WHERE a.name_reading <> ''
+      ${adult ? '' : 'AND ${_notAdult('ba.book_id')}'}
+      ${orthography == null ? '' : '''AND EXISTS (SELECT 1 FROM editions e
+        WHERE e.book_id=ba.book_id AND e.variant_label=?)'''}
+      GROUP BY a.id ORDER BY a.sort_name COLLATE NOCASE, a.id''',
+      [?orthography],
+    );
+    return List.unmodifiable(
+      rows
+          .where((r) => catalogKanaRow(r['name_reading'] as String) == row)
+          .skip(offset)
+          .take(limit)
+          .map(
+            (r) => (
+              id: r['id'] as String,
+              name: r['name'] as String,
+              books: r['n'] as int,
+            ),
+          ),
+    );
+  });
+}
+
+/// The orthographies the kana author index can filter by: the Aozora Bunko
+/// orthographies that label an edition of a work by an author with a kana
+/// reading, in [aozoraOrthographies] order, modern spelling first.
+List<String> catalogKanaOrthographies(String path) {
+  if (!File(path).existsSync()) return const [];
+  return _read(path, (db) {
+    final found = {
+      for (final r in db.select('''SELECT DISTINCT e.variant_label
+            FROM editions e WHERE EXISTS (SELECT 1 FROM book_authors ba
+              JOIN authors a ON a.id=ba.author_id
+              WHERE ba.book_id=e.book_id AND a.name_reading <> '')'''))
+        r['variant_label'] as String,
+    };
+    return List.unmodifiable(aozoraOrthographies.where(found.contains));
   });
 }
 

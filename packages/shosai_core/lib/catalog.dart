@@ -17,6 +17,11 @@ export 'src/catalog/catalog_profile.dart';
 export 'src/catalog/catalog_profile_import.dart';
 export 'src/catalog/indexed_catalogs.dart';
 
+/// Aozora Bunko's orthographies in the order a work lists its editions:
+/// modern spelling first. The importer orders editions by it, and the kana
+/// author index lists its orthography filter in it.
+const aozoraOrthographies = ['新字新仮名', '新字旧仮名', '旧字新仮名', '旧字旧仮名', 'その他'];
+
 const catalogDatabaseVersion = 5;
 const catalogFormatVersion = 2;
 
