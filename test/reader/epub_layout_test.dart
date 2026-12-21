@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -6,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:characters/characters.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shosai_core/shosai_core.dart' show parsePlainText;
 import 'package:shosai_epub/shosai_epub.dart';
 import 'package:shosai_flutter/reader/epub/content.dart';
 import 'package:shosai_flutter/reader/epub/flow.dart';
@@ -45,6 +47,129 @@ void main() {
 
   ChapterLayoutSpec spec({double width = 640, double height = 800}) =>
       ChapterLayoutSpec(width: width, height: height, typography: typography);
+
+  test(
+    'plain-text newlines produce one blank line and stable page starts',
+    () async {
+      for (final source in ['A\n\nB', 'A\n\nB\n', 'א\n\nב', 'א\n\nב\n']) {
+        final book = await parsePlainText(
+          utf8.encode(source),
+          path: 'fixture.txt',
+        );
+        final chapter = book.chapters.single;
+        expect(chapter.canonicalText, source);
+        final flow = layoutChapterFlow(
+          chapter: chapter,
+          spec: spec(),
+          images: const {},
+        );
+        final lines = flow.blocks.expand((block) => block.text!.lines).toList();
+        expect(lines.map((line) => line.canonicalStart), [0, 2, 3]);
+        final pages = paginateFlow(
+          flow: flow,
+          pageHeight: lines.first.height + 0.1,
+          pageWidth: 640,
+        );
+        expect(pages.pages.map((page) => page.canonicalStart), [0, 2, 3]);
+      }
+    },
+  );
+
+  test('bidi plain-text hard separators preserve each glyph range', () async {
+    for (final separator in [
+      '\u000b',
+      '\u000c',
+      '\u0085',
+      '\u2028',
+      '\u2029',
+    ]) {
+      final source = 'א$separatorב\nג\nד';
+      final book = await parsePlainText(
+        utf8.encode(source),
+        path: 'fixture.txt',
+      );
+      final chapter = book.chapters.single;
+      expect(chapter.canonicalText, source);
+      final flow = layoutChapterFlow(
+        chapter: chapter,
+        spec: spec(),
+        images: const {},
+      );
+      final lines = flow.blocks.single.text!.lines;
+      final reason = 'separator U+${separator.codeUnitAt(0).toRadixString(16)}';
+      final breaks = separator != '\u0085'; // Flutter does not break at NEL.
+      expect(
+        lines.map((line) => (line.canonicalStart, line.canonicalEnd)),
+        breaks ? [(0, 1), (2, 3), (4, 5), (6, 7)] : [(0, 3), (4, 5), (6, 7)],
+        reason: reason,
+      );
+      final pages = paginateFlow(
+        flow: flow,
+        pageHeight: lines.first.height + 0.1,
+        pageWidth: 640,
+      );
+      expect(
+        pages.pages.map((page) => page.canonicalStart),
+        breaks ? [0, 2, 4, 6] : [0, 4, 6],
+        reason: reason,
+      );
+    }
+  });
+
+  test('a standalone carriage return in bidi EPUB stays on its line', () {
+    final book = openEpubBytes(
+      buildTestEpub(
+        chapters: {
+          'OPS/Text/chapter-1.xhtml':
+              '<pre>&#x5d0;\n&#13;&#x5d1;\n&#x5d2;</pre>',
+        },
+        nav: '<ol></ol>',
+      ),
+    );
+    final chapter = book.chapters.single;
+    expect(chapter.canonicalText, 'א\n\rב\nג\n');
+    final flow = layoutChapterFlow(
+      chapter: chapter,
+      spec: spec(),
+      images: const {},
+    );
+    expect(
+      flow.blocks.single.text!.lines.map(
+        (line) => (line.canonicalStart, line.canonicalEnd),
+      ),
+      [(0, 1), (2, 4), (5, 6)],
+    );
+  });
+
+  test(
+    'plain-text chapter cuts keep the terminating newline with its line',
+    () async {
+      final short = '${'a' * 4095}\n\n';
+      final soft = await parsePlainText(
+        utf8.encode(short),
+        path: 'fixture.txt',
+      );
+      expect(soft.chapters.single.canonicalText, short);
+      final flow = layoutChapterFlow(
+        chapter: soft.chapters.single,
+        spec: spec(width: 125000),
+        images: const {},
+      );
+      final lines = flow.blocks.single.text!.lines;
+      expect(lines.map((line) => line.canonicalStart), [0, 4096]);
+
+      final fullLine = '${'a' * 8192}\n';
+      final hard = await parsePlainText(
+        utf8.encode('${fullLine}X'),
+        path: 'fixture.txt',
+      );
+      expect(hard.chapters.map((chapter) => chapter.canonicalText), [
+        fullLine,
+        'X',
+      ]);
+      expect(hard.spine, ['text/0', 'text/8193']);
+    },
+  );
 
   test('a laid-out chapter paginates into ordered, non-overlapping pages', () {
     final chapter = conformance.chapters[2];

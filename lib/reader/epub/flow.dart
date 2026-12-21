@@ -2418,7 +2418,8 @@ List<({int start, int end})> _lineBounds({
         text.length,
       );
       var endUnit = (end - markerOffset).clamp(0, text.length);
-      while (endUnit > startUnit && text.codeUnitAt(endUnit - 1) == 0x0A) {
+      while (endUnit > startUnit &&
+          _isHardLineBreak(text.codeUnitAt(endUnit - 1))) {
         endUnit--;
       }
       bounds[index] = (start: bounds[index].start, end: endUnit + markerOffset);
@@ -2426,36 +2427,29 @@ List<({int start, int end})> _lineBounds({
     return bounds;
   }
 
+  bool hardBreakAt(int offset) =>
+      offset >= markerOffset &&
+      offset < totalLength &&
+      _isHardLineBreak(text.codeUnitAt(offset - markerOffset));
   var cursor = 0;
   for (var index = 0; index < metrics.length; index++) {
-    var range = cursor < totalLength
+    final range = cursor < totalLength && !hardBreakAt(cursor)
         ? painter.getLineBoundary(TextPosition(offset: cursor))
         : TextRange(start: cursor, end: cursor);
-    var start = math.max(range.start, cursor);
-    var end = math.max(range.end, cursor);
-    if (end <= start) {
-      // The cursor sits on a hard newline (which the boundary API excludes);
-      // skip separators and re-probe so the next visual line is found.
-      var probe = cursor;
-      while (probe < totalLength && text.codeUnitAt(probe) == 0x0A) {
-        probe++;
-      }
-      if (probe < totalLength) {
-        range = painter.getLineBoundary(TextPosition(offset: probe));
-        start = math.max(range.start, probe);
-        end = math.max(range.end, probe);
-        cursor = probe;
-      }
-    }
-    if (end <= start) {
-      // An empty trailing line: keep the metric's box with no text range.
-      end = start;
-    }
+    final start = math.max(range.start, cursor);
+    final end = math.max(range.end, start);
     bounds.add((start: start, end: end));
-    cursor = math.max(cursor, end);
+    // The boundary API leaves the newline out of the range. Consume only
+    // this line's terminator; a second newline is a line of its own.
+    cursor = hardBreakAt(end) ? end + 1 : end;
   }
   return bounds;
 }
+
+bool _isHardLineBreak(int unit) => switch (unit) {
+  0x0A || 0x0B || 0x0C || 0x2028 || 0x2029 => true,
+  _ => false,
+};
 
 /// Whether [text] contains right-to-left letters or bidi control characters,
 /// where a visual edge probe would not give the logical line boundary.
