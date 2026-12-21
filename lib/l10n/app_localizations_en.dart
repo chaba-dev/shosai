@@ -363,6 +363,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get librarySeriesEditDone => 'Done';
 
   @override
+  String get librarySeriesEditOpen => 'Open series';
+
+  @override
+  String get librarySeriesEditHere => 'This page';
+
+  @override
   String get libraryGenreEditEllipsis => 'Edit genres…';
 
   @override

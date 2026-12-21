@@ -3417,6 +3417,156 @@ void main() {
   }
 
   for (final (dark, width) in [(false, 1280.0), (true, 390.0)]) {
+    testWidgets('Edit series opens a series folded inside another '
+        '(dark=$dark, width=$width)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      if (width < 600) {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      }
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      // The phone reads at double text size: the card's actions stack.
+      if (width < 600) {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      }
+      // Inner = {House, Towers} inside Barset = {House, Towers, Warden}: both
+      // books fold into Barset, so Inner has no card of its own.
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        await _importSeriesEpub(
+          data,
+          directory,
+          'House',
+          'Barset',
+          '1',
+          alsoIn: ('Inner', '1'),
+        );
+        await _importSeriesEpub(
+          data,
+          directory,
+          'Towers',
+          'Barset',
+          '2',
+          alsoIn: ('Inner', '2'),
+        );
+        await _importSeriesEpub(data, directory, 'Warden', 'Barset', '3');
+      });
+      final bridge = ApplicationBridge(data);
+      LibraryCollection view() =>
+          tester.widget<LibraryCollection>(find.byType(LibraryCollection));
+      LibraryModel model() => view().model;
+      Future<void> waitFor(bool Function() ready) async {
+        for (var i = 0; i < 40 && !ready(); i++) {
+          await tester.runAsync(() async {
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          });
+        }
+        expect(ready(), isTrue);
+      }
+
+      Future<void> tap(Finder finder) async {
+        await tester.runAsync(() async {
+          await tester.tap(finder);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        });
+      }
+
+      Future<void> settle() => tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () =>
+            find.byType(LibraryCollection).evaluate().isNotEmpty &&
+            model().loaded &&
+            !model().busy &&
+            model().series.isNotEmpty,
+      );
+      final folded = {for (final s in model().series.values) s.name};
+      expect(folded, {'Barset'});
+      await tester.runAsync(() async {
+        view().openSeries!(model().series.values.first);
+      });
+      await waitFor(
+        () =>
+            model().activeSeries?.name == 'Barset' &&
+            !model().busy &&
+            model().editions?.length == 3,
+      );
+      final house = model().editions!.singleWhere(
+        (e) => e.displayFile.title == 'House',
+      );
+      await tap(find.byKey(ValueKey('edition-read-as-${house.id}')));
+      await _waitForPicker(tester);
+      await tap(find.byKey(const ValueKey('edition-edit-series')));
+      await waitFor(
+        () => find
+            .byKey(const ValueKey('series-edit-open'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      await settle();
+      // Barset's page is open, so only Inner offers to open.
+      expect(find.byKey(const ValueKey('series-edit-here')), findsOneWidget);
+      expect(find.byKey(const ValueKey('series-edit-open')), findsOneWidget);
+      final inner = find.ancestor(
+        of: find.text('Inner'),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('series-edit-'),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: inner.first,
+          matching: find.byKey(const ValueKey('series-edit-open')),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      final theme = dark ? 'dark' : 'light';
+      await captureHarnessArtifact(
+        tester,
+        'series-edit-open-$theme-${width.toInt()}',
+      );
+      await tap(find.byKey(const ValueKey('series-edit-open')));
+      await waitFor(
+        () =>
+            find.byKey(const ValueKey('series-edit-done')).evaluate().isEmpty &&
+            model().activeSeries?.name == 'Inner' &&
+            !model().busy &&
+            model().editions?.length == 2,
+      );
+      expect(
+        {for (final e in model().editions!) e.displayFile.title},
+        {'House', 'Towers'},
+      );
+      expect(model().error, isNull);
+      await settle();
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'series-edit-opened-$theme-${width.toInt()}',
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+        dataClosed = true;
+      });
+    });
+  }
+
+  for (final (dark, width) in [(false, 1280.0), (true, 390.0)]) {
     testWidgets('Edit series shows a source naming a series the book left '
         '(dark=$dark, width=$width)', (tester) async {
       HarnessView(size: Size(width, 900)).apply(tester);
@@ -4244,6 +4394,113 @@ void main() {
     expect(picks, 1);
     await _until(() => line() == 'Mine null');
   });
+
+  for (final (remove, alone) in [(false, false), (true, false), (true, true)]) {
+    test('Open series in Edit series survives a refresh as it closes '
+        '(remove=$remove, alone=$alone)', () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      await _importSeriesEpub(
+        data,
+        directory,
+        'House',
+        'Barset',
+        '1',
+        alsoIn: ('Inner', '1'),
+      );
+      // Alone, House is Barset's only book, which removing it empties.
+      if (alone) {
+        await _importSeriesEpub(data, directory, 'Towers', 'Inner', '2');
+      } else {
+        await _importSeriesEpub(
+          data,
+          directory,
+          'Towers',
+          'Barset',
+          '2',
+          alsoIn: ('Inner', '2'),
+        );
+        await _importSeriesEpub(data, directory, 'Warden', 'Barset', '3');
+      }
+      final bridge = ApplicationBridge(data);
+      late LibraryController controller;
+      controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+        pickEdition: (_, _, {series}) async =>
+            const EditionChoice(EditionAction.editSeries),
+        seriesEditor: (request) async {
+          await _until(() {
+            final state = request.current();
+            return state?.lines != null && !state!.working;
+          });
+          core.SeriesSummary named(String name) => request
+              .current()!
+              .lines!
+              .singleWhere((l) => l.series.name == name)
+              .series;
+          expect(request.here, named('Barset').id);
+          if (remove) {
+            request.remove(named('Barset').id);
+            await _until(() {
+              final state = request.current()!;
+              return !state.working && state.lines!.length == 1;
+            });
+          }
+          request.open(named('Inner'));
+          // A refresh holds the shelf as the dialog closes.
+          controller.dispatch(const LibraryRefreshed());
+          return SeriesEditOutcome.openSeries;
+        },
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      final barset = (await bridge.editions.seriesChoices()).singleWhere(
+        (s) => s.name == 'Barset',
+      );
+      controller.dispatch(
+        LibrarySeriesSelected(
+          core.SeriesSummary(barset.id, barset.name, 0, barset.memberCount, 0),
+        ),
+      );
+      await _until(
+        () =>
+            controller.model.activeSeries?.name == 'Barset' &&
+            !controller.model.busy &&
+            controller.model.editions?.length == (alone ? 1 : 3),
+      );
+      final house = controller.model.editions!.singleWhere(
+        (e) => e.displayFile.title == 'House',
+      );
+      controller.dispatch(LibraryEditionOpened(house, choose: true));
+      await _until(
+        () =>
+            controller.model.activeSeries?.name == 'Inner' &&
+            !controller.model.busy &&
+            !controller.model.loading &&
+            controller.model.seriesEdit == null,
+      );
+      await bridge.drain();
+      expect(controller.model.activeSeries?.name, 'Inner');
+      expect(
+        {for (final e in controller.model.editions!) e.displayFile.title},
+        {'House', 'Towers'},
+      );
+      expect(controller.model.error, isNull);
+      if (remove) {
+        final left = (await bridge.editions.seriesChoices()).where(
+          (s) => s.name == 'Barset',
+        );
+        expect(left.map((s) => s.memberCount), alone ? isEmpty : [2]);
+      }
+    });
+  }
 
   test('a book menu choice is refused after a rescan replaces it', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));

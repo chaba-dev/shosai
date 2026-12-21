@@ -332,6 +332,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get librarySeriesEditDone => '完了';
 
   @override
+  String get librarySeriesEditOpen => 'シリーズを開く';
+
+  @override
+  String get librarySeriesEditHere => 'このページ';
+
+  @override
   String get libraryGenreEditEllipsis => 'ジャンルを編集…';
 
   @override

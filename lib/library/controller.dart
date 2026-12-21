@@ -150,6 +150,14 @@ class LibraryController implements Listenable {
   /// A correction in the open _Edit series_ succeeded, so the shelf reads
   /// again when it closes.
   bool _seriesEditChanged = false;
+
+  /// The series the open _Edit series_ leaves for, named once it closes.
+  SeriesSummary? _seriesEditOpen;
+
+  /// The series _Edit series_ left for, shown once nothing holds the shelf,
+  /// a refresh included. Another place the reader goes, or a cancel, drops
+  /// it.
+  SeriesSummary? _queuedSeriesOpen;
   final LibrarySeriesNamer? _nameSeries;
   final LibrarySeriesSplitNamer? _nameSplit;
   final LibraryCollectionNamer? _nameCollection;
@@ -581,6 +589,7 @@ class LibraryController implements Listenable {
           return;
         }
         _viewChosen = true;
+        _queuedSeriesOpen = null;
         final settings = _model.settings?.copyWith(libraryView: view);
         _emit(
           _model.copyWith(view: view, settings: settings ?? _model.settings),
@@ -951,6 +960,7 @@ class LibraryController implements Listenable {
       case LibraryOperationCancelled():
         _adapterRevision += 1;
         _queuedSeriesAdd = null;
+        _queuedSeriesOpen = null;
         _seriesPreparation?.cancel();
         _keepCancellation?.cancel();
         _sourceCancellation?.cancel();
@@ -1325,6 +1335,8 @@ class LibraryController implements Listenable {
         _correctSeriesEdit(
           (editions, files) => editions.removeFromSeries(seriesId, files),
         );
+      case LibrarySeriesEditOpenRequested(:final series):
+        if (_model.seriesEdit != null) _seriesEditOpen = series;
       case _LibrarySeriesEditRead(:final revision, :final error):
         _activeEffects -= 1;
         if (!_closing &&
@@ -1363,6 +1375,8 @@ class LibraryController implements Listenable {
         _seriesEditChanged = false;
         final late = _seriesEditLateError;
         _seriesEditLateError = null;
+        final opening = _seriesEditOpen;
+        _seriesEditOpen = null;
         final owned = !_closing && _ownsAdapter(message.revision);
         // A correction that failed after the dialog closed is the shelf's to
         // report, as is the effect's own failure.
@@ -1383,8 +1397,18 @@ class LibraryController implements Listenable {
             {message.edition.id: message.files},
           );
         }
+        final opens =
+            owned &&
+            outcome == SeriesEditOutcome.openSeries &&
+            opening != null &&
+            error == null;
+        // It waits, as Add does, for anything holding the shelf.
+        if (opens) _queuedSeriesOpen = opening;
         dispatch(const _LibraryEffectFinished());
         if (_closing) break;
+        // A series page opened already reads the shelf with every
+        // correction.
+        if (opens && _queuedSeriesOpen == null) break;
         // The shelf shows every correction written, also after a cancel.
         if (changed) {
           if (_model.activeSeries != null) _leaveEmptySeries = true;
@@ -1731,13 +1755,15 @@ class LibraryController implements Listenable {
           }
           // A series page a decision emptied returns to All books; its
           // count ignores the filter.
+          // A series _Edit series_ left for goes there instead, once nothing
+          // holds the shelf.
           if (gone) {
             _leaveEmptySeries = false;
-            _showSeries(null);
+            _leaveEmptyPage();
           } else if (!message.cached && !message.append && _leaveEmptySeries) {
             _leaveEmptySeries = false;
             if (_model.activeSeries != null && message.page.bookCount == 0) {
-              _showSeries(null);
+              _leaveEmptyPage();
             }
           }
         }
@@ -1865,6 +1891,10 @@ class LibraryController implements Listenable {
           if (_queuedSeriesAdd case final add? when !_model.busy) {
             _queuedSeriesAdd = null;
             dispatch(add);
+          }
+          if (_queuedSeriesOpen case final series? when !_model.busy) {
+            _queuedSeriesOpen = null;
+            if (_model.activeSeries?.id != series.id) _showSeries(series);
           }
         }
         _disposeBridgeIfIdle();
@@ -3231,8 +3261,22 @@ class LibraryController implements Listenable {
       ? _localizations().libraryCollectionChanged
       : safeError(failure, _localizations());
 
+  /// Leaves a series page that is gone or empty: for the series _Edit
+  /// series_ left for, which waits while the shelf is held, else All books.
+  void _leaveEmptyPage() {
+    switch (_queuedSeriesOpen) {
+      case final series? when !_model.busy:
+        _showSeries(series);
+      case _?:
+        break;
+      case null:
+        _showSeries(null);
+    }
+  }
+
   void _showSeries(SeriesSummary? series) {
     _leaveEmptySeries = false;
+    _queuedSeriesOpen = null;
     // A failed group or ungroup belongs to the shelf it was tried on, as a
     // failed sort does to the collection a series is opened from.
     final seriesFailure =
@@ -3850,6 +3894,9 @@ class LibraryController implements Listenable {
                     dispatch(LibrarySeriesEditAssertionToggled(assertion)),
                 remove: (seriesId) =>
                     dispatch(LibrarySeriesEditRemoveRequested(seriesId)),
+                open: (series) =>
+                    dispatch(LibrarySeriesEditOpenRequested(series)),
+                here: _model.activeSeries?.id,
               ),
             );
           }

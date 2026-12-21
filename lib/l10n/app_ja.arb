@@ -89,6 +89,8 @@
   "librarySeriesEditRejected": "却下済み",
   "librarySeriesEditAddAnother": "別のシリーズに追加…",
   "librarySeriesEditDone": "完了",
+  "librarySeriesEditOpen": "シリーズを開く",
+  "librarySeriesEditHere": "このページ",
   "libraryGenreEditEllipsis": "ジャンルを編集…",
   "libraryGenreEditTitle": "ジャンルを編集",
   "libraryGenreEditSourceCatalog": "カタログから",
