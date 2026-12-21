@@ -14,6 +14,8 @@ enum MobiVariant { mobi6, kf8 }
 
 typedef MobiMetadata = ({MobiVariant variant, String title, String? author});
 
+typedef MobiText = ({MobiMetadata metadata, String text});
+
 const _maxFileBytes = 32 * 1024 * 1024;
 const _maxHeaderBytes = 1024 * 1024;
 const _maxTextBytes = 16 * 1024 * 1024;
@@ -26,7 +28,28 @@ Future<MobiMetadata> inspectMobi(
   Uint8List bytes, {
   required String path,
   CancellationToken? cancellation,
-}) async {
+}) => _readMobi(bytes, path, cancellation, (input, fallback) {
+  final (metadata, _, _) = _inspect(input, fallback);
+  return metadata;
+});
+
+/// Return the raw decoded text stream. This is untrusted markup, not a reader
+/// chapter. KF8 in particular still requires flow and spine reconstruction.
+Future<MobiText> decodeMobiText(
+  Uint8List bytes, {
+  required String path,
+  CancellationToken? cancellation,
+}) => _readMobi(bytes, path, cancellation, (input, fallback) {
+  final (metadata, header, flags) = _inspect(input, fallback);
+  return (metadata: metadata, text: _decode(input, header, flags));
+});
+
+Future<T> _readMobi<T>(
+  Uint8List bytes,
+  String path,
+  CancellationToken? cancellation,
+  T Function(Uint8List, String) read,
+) async {
   cancellation.throwIfCancelled();
   if (bytes.length > _maxFileBytes) {
     throw const CoreException.limitExceeded('The Kindle file is too large.');
@@ -37,12 +60,15 @@ Future<MobiMetadata> inspectMobi(
       : bytes;
   final fallback = p.basenameWithoutExtension(path).trim();
   return runCancellable(
-    () => _inspect(input, fallback),
+    () => read(input, fallback),
     cancellation: cancellation,
   );
 }
 
-MobiMetadata _inspect(Uint8List bytes, String fallback) {
+(MobiMetadata metadata, ByteData header, int flags) _inspect(
+  Uint8List bytes,
+  String fallback,
+) {
   // The Palm database has a 78-byte header followed by eight-byte index
   // entries. The first two offsets bound record zero, independently of its
   // own claims about the MOBI and EXTH header lengths.
@@ -181,9 +207,117 @@ MobiMetadata _inspect(Uint8List bytes, String fallback) {
     }
     title ??= readText(nameOffset, nameLength);
   }
-  return (
+  final metadata = (
     variant: variant,
     title: title ?? (fallback.isEmpty ? 'Untitled' : fallback),
     author: author,
   );
+  final flags = headerEnd >= 244 ? record.getUint16(242) : 0;
+  return (metadata, record, flags);
+}
+
+String _decode(Uint8List bytes, ByteData header, int flags) {
+  final database = ByteData.sublistView(bytes);
+  final records = database.getUint16(76);
+  final compressed = header.getUint16(0) == 2;
+  final textRecords = header.getUint16(8);
+  final recordSize = header.getUint16(10);
+  final textLength = header.getUint32(4);
+  if (recordSize == 0 ||
+      recordSize > 4096 ||
+      textLength > recordSize * textRecords) {
+    throw _malformed;
+  }
+  final text = Uint8List(textLength);
+  var pos = 0;
+  for (var index = 1; index <= textRecords; index++) {
+    final start = database.getUint32(78 + index * 8);
+    final end = index + 1 == records
+        ? bytes.length
+        : database.getUint32(78 + (index + 1) * 8);
+    final payloadEnd = _withoutTrailer(bytes, start, end, flags);
+    final capacity = textLength - pos;
+    final limit = pos + (capacity < recordSize ? capacity : recordSize);
+    if (compressed) {
+      pos = _expand(bytes, start, payloadEnd, text, pos, limit);
+    } else {
+      final length = payloadEnd - start;
+      if (length > limit - pos) throw _malformed;
+      text.setRange(pos, pos + length, bytes, start);
+      pos += length;
+    }
+  }
+  if (pos != text.length) throw _malformed;
+  try {
+    return utf8.decode(text);
+  } on FormatException {
+    throw _malformed;
+  }
+}
+
+int _withoutTrailer(Uint8List bytes, int start, int end, int flags) {
+  // Each bit above bit 0 denotes one trailing entry, whose reverse varint
+  // gives its full length including the varint itself. Skip without parsing
+  // its contents. The low bit then denotes up to three overlap bytes plus
+  // one byte containing that count.
+  for (var entries = flags >> 1; entries != 0; entries >>= 1) {
+    if ((entries & 1) == 0) continue;
+    var size = 0;
+    var terminated = false;
+    for (var count = 0; count < 4 && end - 1 - count >= start; count++) {
+      final byte = bytes[end - 1 - count];
+      size |= (byte & 0x7f) << (7 * count);
+      if ((byte & 0x80) == 0) continue;
+      if (size < count + 1 || size > end - start) throw _malformed;
+      end -= size;
+      terminated = true;
+      break;
+    }
+    if (!terminated) throw _malformed;
+  }
+  if ((flags & 1) != 0) {
+    if (end <= start) throw _malformed;
+    end -= (bytes[end - 1] & 3) + 1;
+    if (end < start) throw _malformed;
+  }
+  return end;
+}
+
+int _expand(
+  Uint8List bytes,
+  int cursor,
+  int end,
+  Uint8List text,
+  int pos,
+  int limit,
+) {
+  final start = pos;
+  while (cursor < end) {
+    final token = bytes[cursor++];
+    if (token >= 1 && token <= 8) {
+      if (token > end - cursor || token > limit - pos) throw _malformed;
+      text.setRange(pos, pos + token, bytes, cursor);
+      cursor += token;
+      pos += token;
+    } else if (token < 0x80) {
+      if (pos == limit) throw _malformed;
+      text[pos++] = token;
+    } else if (token < 0xc0) {
+      if (cursor == end) throw _malformed;
+      final pair = ((token & 0x3f) << 8) | bytes[cursor++];
+      final distance = pair >> 3;
+      final length = (pair & 7) + 3;
+      if (distance == 0 || distance > pos - start || length > limit - pos) {
+        throw _malformed;
+      }
+      for (var index = 0; index < length; index++, pos++) {
+        text[pos] = text[pos - distance];
+      }
+    } else {
+      if (limit - pos < 2) throw _malformed;
+      text[pos++] = 32;
+      text[pos++] = token ^ 0x80;
+    }
+  }
+  return pos;
 }
