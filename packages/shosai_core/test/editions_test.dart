@@ -4081,6 +4081,167 @@ void main() {
     }
   });
 
+  test('a card of several files stands in each series by the files that '
+      'are members of it', () async {
+    Future<Book> comic(
+      String title,
+      String? series, {
+      String? number,
+      String? volume,
+      bool? manga = true,
+      String? calibre,
+    }) => book(
+      title: title,
+      format: 'cbz',
+      edition: null,
+      comicSeries: series,
+      comicNumber: number,
+      volume: volume,
+      manga: manga,
+      epubSeries: [
+        if (calibre != null)
+          (
+            source: EpubSeriesSource.calibre,
+            name: calibre,
+            position: '7',
+            identifier: null,
+          ),
+      ],
+    );
+    Future<String> editionOf(Book b) async =>
+        (await shelf.find(bookId: b.id, sourceLocations: const []))!.id;
+    // Groups [b] into [a]'s card where the matcher left them apart.
+    Future<String> card(Book a, Book b) async {
+      if (await editionOf(b) != await editionOf(a)) {
+        await shelf.group(await editionOf(b), await editionOf(a), sources: []);
+      }
+      return editionOf(a);
+    }
+
+    // A Moon volume with chapter 7, which names no series: ComicInfo
+    // naming two series would keep the files apart. The reader places the
+    // chapter in Sun below, so no series is common to both files.
+    final sun7 = await comic('Sun 7', null, number: '7');
+    final moonSun = await card(
+      await comic('Moon v3', 'Moon', volume: '3'),
+      sun7,
+    );
+    await comic('Moon 1', 'Moon', number: '1');
+    await comic('Sun 8', 'Sun', number: '8');
+    await comic('Sun 9', 'Sun', number: '9');
+    // Both files are chapter 2 of Agreed; one is also a member of Extra.
+    final agreed = await card(
+      await comic('Agreed 2', 'Agreed', number: '2'),
+      await comic('Agreed 2 b', 'Agreed', number: '2', calibre: 'Extra'),
+    );
+    await comic('Agreed 3', 'Agreed', number: '3');
+    final extra1 = await book(
+      title: 'Extra 1',
+      format: 'cbz',
+      edition: null,
+      epubSeries: [
+        (
+          source: EpubSeriesSource.calibre,
+          name: 'Extra',
+          position: '1',
+          identifier: null,
+        ),
+      ],
+    );
+    // Two copies of chapter 5, only one of them marked Manga.
+    final copies = await card(
+      await comic('Copy 5', 'Copy', number: '5'),
+      await comic('Copy 5 b', 'Copy', number: '5', manga: null),
+    );
+    await comic('Copy 6', 'Copy', number: '6');
+    final ids = {
+      for (final s in (await shelf.page(
+        sources: [],
+        groupSeries: true,
+      )).series.values)
+        s.name: s.id,
+      // Extra stands under Agreed's card on the grouped shelf.
+      'Extra': (await shelf.seriesOf(await editionOf(extra1)))!.id,
+    };
+    await shelf.addToSeries(ids['Sun']!, [contentEditionKey(sun7.contentHash)]);
+    Future<(SeriesUnit?, String?)> place(String series, String card) async {
+      final page = await shelf.page(sources: [], seriesId: ids[series]!);
+      final edition = page.editions.singleWhere((e) => e.id == card);
+      expect(edition.files, hasLength(2), reason: series);
+      return (page.chapterUnits[card], page.chapterPositions[card]);
+    }
+
+    for (final series in ['Moon', 'Sun']) {
+      expect((await place(series, moonSun)).$1, SeriesUnit.other);
+    }
+    expect(await place('Agreed', agreed), (SeriesUnit.chapter, '2'));
+    expect(await place('Extra', agreed), (null, '7'));
+    expect(await place('Copy', copies), (SeriesUnit.chapter, '5'));
+  });
+
+  test('a card of volumes and a chapter stands with the Volumes, under '
+      'their number while they agree and as a conflict when not', () async {
+    Future<Book> comic(String title, {String? volume, String? number}) => book(
+      title: title,
+      format: 'cbz',
+      edition: null,
+      comicSeries: 'Star',
+      volume: volume,
+      comicNumber: number,
+      manga: true,
+    );
+    Future<String> editionOf(Book b) async =>
+        (await shelf.find(bookId: b.id, sourceLocations: const []))!.id;
+    final files = [
+      await comic('Star v3', volume: '3'),
+      await comic('Star v3 b', volume: '3'),
+      await comic('Star 21', number: '21'),
+    ];
+    final card = await editionOf(files.first);
+    for (final file in files.skip(1)) {
+      if (await editionOf(file) != card) {
+        await shelf.group(await editionOf(file), card, sources: []);
+      }
+    }
+    final five = await editionOf(await comic('Star v5', volume: '5'));
+    final series = (await shelf.seriesOf(card))!.id;
+    Future<(SeriesUnit?, String?, List<String>)> place() async {
+      final page = await shelf.page(sources: [], seriesId: series);
+      expect(
+        page.editions.singleWhere((e) => e.id == card).files,
+        hasLength(3),
+      );
+      return (
+        page.chapterUnits[card],
+        page.chapterPositions[card],
+        [
+          for (final e in page.editions)
+            if (page.chapterUnits[e.id] == SeriesUnit.volume) e.id,
+        ],
+      );
+    }
+
+    // Volume 3 twice: the card is Volume 3, before Volume 5, whatever its
+    // chapter says.
+    final (agreedUnit, agreed, agreedVolumes) = await place();
+    expect((agreedUnit, agreed), (SeriesUnit.volume, '3'));
+    expect(agreedVolumes, [card, five]);
+    // One of the volumes now reads 4, which grouping would have refused.
+    await t.execute(
+      '''UPDATE books SET publication_metadata =
+        json_set(publication_metadata, '\$.volume', '4')
+      WHERE content_hash = ?''',
+      [files[1].contentHash],
+    );
+    await t.execute('UPDATE edition_page_state SET dirty = 1');
+    final (unit, position, volumes) = await place();
+    expect(unit, SeriesUnit.volume);
+    // Both volume numbers and not the chapter's; with no sort position the
+    // card follows the numbered volumes.
+    expect(position!.split(',').toSet(), {'3', '4'});
+    expect(volumes, [five, card]);
+  });
+
   test('later series decisions stand over earlier ones', () async {
     final locations = LibraryLocations(t.store);
     final generation = await locations.connect('dropbox', 'Dropbox');
