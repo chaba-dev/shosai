@@ -245,11 +245,11 @@ void main() {
       FlutterBookFormat.epub: _epubFixture,
       FlutterBookFormat.cbz: 'fixtures/cbz/sample-comic.cbz',
       FlutterBookFormat.cbr: 'fixtures/cbr/sample-rar5.cbr',
-      FlutterBookFormat.fb2: (File('${directory.path}/source.fb2')
-            ..writeAsStringSync(
-              '<FictionBook><body><section><p>Some text</p></section></body></FictionBook>',
-            ))
-          .path,
+      FlutterBookFormat.fb2:
+          (File('${directory.path}/source.fb2')..writeAsStringSync(
+                '<FictionBook><body><section><p>Some text</p></section></body></FictionBook>',
+              ))
+              .path,
     };
     final cancellation = bridge.createCancellation();
     addTearDown(() async {
