@@ -1228,6 +1228,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cardOpenTag => '開いた本';
 
   @override
+  String get filterNew => '新着';
+
+  @override
   String get cardNewBadge => '新着';
 
   @override

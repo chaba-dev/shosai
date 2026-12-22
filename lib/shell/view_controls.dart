@@ -3,16 +3,19 @@ part of 'view.dart';
 /// A count inside a toggle (`sh-count`): how many items it holds, in
 /// tabular figures on a `surface-sunken` capsule. Callers hide it at zero.
 class ShellCount extends StatelessWidget {
-  const ShellCount({super.key, required this.count});
+  const ShellCount({super.key, required this.count, this.selected = false});
 
   final int count;
+
+  /// In a selected control, whose `accent-soft` fill it sits on `surface`.
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final palette = ShellPalette.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: palette.surfaceSunken,
+        color: selected ? palette.surface : palette.surfaceSunken,
         borderRadius: BorderRadius.circular(9),
       ),
       child: Padding(

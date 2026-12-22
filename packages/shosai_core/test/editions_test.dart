@@ -234,6 +234,149 @@ void main() {
     expect(await counts(), isEmpty);
   });
 
+  test('the New filter keeps New books and the series that fold them, and '
+      'the first page counts the library\'s New cards before any filter '
+      '(RFD 29)', () async {
+    Future<Book> issue(String n) => book(
+      title: 'Run $n',
+      format: 'cbz',
+      comicSeries: 'Run',
+      comicNumber: n,
+    );
+    Future<void> markNew(Book b) => t.execute(
+      "INSERT INTO library_new_digests (kind, digest) VALUES ('sha256', ?)",
+      [b.contentHash],
+    );
+    await issue('1');
+    final two = await issue('2');
+    final three = await issue('3');
+    // Named otherwise, but in the series: a search for it finds it by name.
+    final star = await book(
+      title: 'Star',
+      format: 'cbz',
+      comicSeries: 'Run',
+      comicNumber: '4',
+    );
+    // A series with nothing New.
+    await book(
+      title: 'Old 1',
+      format: 'cbz',
+      comicSeries: 'Old',
+      comicNumber: '1',
+    );
+    await book(
+      title: 'Old 2',
+      format: 'cbz',
+      comicSeries: 'Old',
+      comicNumber: '2',
+    );
+    final lone = await book(title: 'Lone');
+    final adult = await book(title: 'Hidden', genres: ['adult']);
+    await book(title: 'Seen');
+    for (final b in [two, three, star, lone, adult]) {
+      await markNew(b);
+    }
+    List<String> titles(EditionPage page) =>
+        [for (final e in page.editions) e.displayFile.title]..sort();
+
+    final all = await shelf.page(sources: [], groupSeries: true);
+    // Two New issues fold into one card, but the count is of New cards
+    // before folding.
+    expect(all.newCount, 5);
+    expect(
+      (await shelf.page(
+        sources: [],
+        groupSeries: true,
+        hideAdult: true,
+      )).newCount,
+      4,
+    );
+    // A format or text filter does not narrow the count.
+    expect(
+      (await shelf.page(
+        sources: [],
+        format: BookFormat.epub,
+        query: 'Lone',
+      )).newCount,
+      5,
+    );
+    expect(
+      (await shelf.page(sources: [], groupSeries: true, offset: 1)).newCount,
+      isNull,
+    );
+    final fresh = await shelf.page(
+      sources: [],
+      groupSeries: true,
+      newOnly: true,
+    );
+    // Under Group series a series keeps its one card, with its New count;
+    // one with nothing New is not listed.
+    expect(fresh.series.values.map((s) => s.name), ['Run']);
+    expect(fresh.editions, hasLength(3));
+    expect(fresh.newCards[fresh.series.keys.single], 3);
+    // Without it, every New book has its own card.
+    expect(titles(await shelf.page(sources: [], newOnly: true)), [
+      'Hidden',
+      'Lone',
+      'Run 2',
+      'Run 3',
+      'Star',
+    ]);
+    // With text too: New books the text finds, by title or series name.
+    expect(titles(await shelf.page(sources: [], query: 'Run', newOnly: true)), [
+      'Run 2',
+      'Run 3',
+      'Star',
+    ]);
+    expect(
+      (await shelf.shelfBooks(
+        sourceLocations: [],
+        query: 'Run',
+        newOnly: true,
+      )).length,
+      3,
+    );
+    expect(
+      titles(
+        await shelf.page(
+          sources: [],
+          format: BookFormat.cbz,
+          newOnly: true,
+          hideAdult: true,
+        ),
+      ),
+      ['Run 2', 'Run 3', 'Star'],
+    );
+    // Select all under the filter chooses the same books.
+    expect(
+      (await shelf.shelfBooks(
+        sourceLocations: [],
+        newOnly: true,
+        groupSeries: false,
+      )).length,
+      5,
+    );
+    // Opening a New book changes the New shelf's snapshot, so paging that
+    // read its first page restarts rather than skipping one.
+    final first = await shelf.page(sources: [], newOnly: true, limit: 1);
+    await LibraryLocations(
+      t.store,
+    ).markOpened(first.editions.single.displayFile.book!.contentHash);
+    expect(
+      (await shelf.page(
+        sources: [],
+        newOnly: true,
+        limit: 1,
+        offset: 1,
+      )).snapshot,
+      isNot(first.snapshot),
+    );
+    await LibraryLocations(t.store).markAllSeen();
+    final seen = await shelf.page(sources: [], newOnly: true);
+    expect(seen.editions, isEmpty);
+    expect(seen.newCount, 0);
+  });
+
   test('hiding adult books hides a series with an adult chapter', () async {
     for (final (run, issue, genres) in [
       ('Clear', '1', null),

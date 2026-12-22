@@ -637,6 +637,7 @@ class LibraryCollection extends StatelessWidget {
       key: ValueKey((
         model.query,
         model.format,
+        model.newOnly,
         model.sort,
         model.activeSeries?.id,
         model.activeCollection?.id,

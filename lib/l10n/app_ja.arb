@@ -349,6 +349,7 @@
   "libraryListLastReadSemantics": "最後に読んだ日 {date}",
   "libraryListAddedSemantics": "追加日 {date}",
   "cardOpenTag": "開いた本",
+  "filterNew": "新着",
   "cardNewBadge": "新着",
   "cardNewCount": "新着{count}冊",
   "shellOpenBooks": "読書中の本 {count}冊",

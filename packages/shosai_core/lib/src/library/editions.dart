@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha1;
+
 import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 
 import '../annotations/quote.dart';
@@ -855,6 +857,7 @@ final class EditionPage {
     this.collectionSort,
     this.seriesLines = const {},
     this.newCards = const {},
+    this.newCount,
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -864,6 +867,11 @@ final class EditionPage {
   /// edition id: one for a New book, and for a series card the New books it
   /// folds. Cards with none are absent.
   final Map<String, int> newCards;
+
+  /// How many cards in the library are New (RFD 29), counted before series
+  /// fold and before any format, text or New filter, on a shelf's first
+  /// page; null on later pages and collection pages.
+  final int? newCount;
 
   /// Series cards keyed by their representative edition. Only that edition,
   /// not its sibling chapters, is included in [editions].
@@ -992,7 +1000,8 @@ final class LibraryEditions {
   /// Shelves can omit suggestions and use [find] when an edition is opened.
   /// The default retains the detailed page contract for explicit callers.
   /// [offerSeries], which defaults to [groupSeries], lists series candidates
-  /// on the first unfiltered page.
+  /// on the first unfiltered page. [newOnly] lists only New books (RFD 29);
+  /// while [groupSeries] is on, a series with New books keeps its card.
   Future<EditionPage> page({
     List<BookLocator>? sources,
     List<String>? sourceLocations,
@@ -1007,6 +1016,7 @@ final class LibraryEditions {
     bool hideAdult = false,
     bool includePossibleMatches = true,
     List<String> offeredSeries = const [],
+    bool newOnly = false,
   }) {
     if (limit < 1 ||
         limit > 500 ||
@@ -1035,6 +1045,7 @@ final class LibraryEditions {
         offerSeries: offerSeries ?? groupSeries,
         seriesId: seriesId,
         offeredSeries: offeredSeries,
+        newOnly: newOnly,
       ),
     );
   }

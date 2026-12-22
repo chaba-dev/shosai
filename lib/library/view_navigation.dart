@@ -453,27 +453,57 @@ class LibraryFilterRow extends StatelessWidget {
     super.key,
     required this.model,
     required this.onFormatChanged,
+    required this.onNewOnlyChanged,
   });
 
   final LibraryModel model;
   final ValueChanged<FlutterBookFormat?> onFormatChanged;
+
+  /// Turns the New filter (RFD 29) on or off.
+  final ValueChanged<bool> onNewOnlyChanged;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final layout = _layoutOf(context);
     final inset = _collectionPadding(layout);
-    final entries = _libraryFormatEntries(
-      model: model,
-      l10n: l10n,
-      onFormatChanged: onFormatChanged,
-      // A phone's entries are touch targets.
-      minHeight: layout == ShellLayout.phone ? ShosaiTokens.sizeTouchTarget : 0,
-    );
+    // A phone's entries are touch targets.
+    final minHeight = layout == ShellLayout.phone
+        ? ShosaiTokens.sizeTouchTarget
+        : 0.0;
+    final entries = [
+      // While anything in the library is New the row starts with the New
+      // chip and a divider (RFD 29). A collection's books are not filtered
+      // by it.
+      if (model.newCount > 0 && model.activeCollection == null) ...[
+        LibraryNavigationButton(
+          key: const ValueKey('library-new-chip'),
+          label: l10n.filterNew,
+          count: model.newCount,
+          toggle: true,
+          selected: model.newOnly,
+          onPressed: () => onNewOnlyChanged(!model.newOnly),
+          fillWidth: false,
+          minHeight: minHeight,
+        ),
+        const _FilterDivider(),
+      ],
+      ..._libraryFormatEntries(
+        model: model,
+        l10n: l10n,
+        onFormatChanged: onFormatChanged,
+        minHeight: minHeight,
+      ),
+    ];
     if (layout != ShellLayout.phone) {
       return Padding(
         padding: EdgeInsets.fromLTRB(inset.left, 8, inset.right, 8),
-        child: Wrap(spacing: 4, runSpacing: 4, children: entries),
+        child: Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: entries,
+        ),
       );
     }
     // The row scrolls under the screen's edges; its end space lets the last
@@ -503,6 +533,20 @@ class LibraryFilterRow extends StatelessWidget {
       child: row,
     );
   }
+}
+
+/// `sh-filter-divider`: a `line` rule 18 px tall between the New chip and
+/// the formats.
+class _FilterDivider extends StatelessWidget {
+  const _FilterDivider();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 1,
+    height: 18,
+    margin: const EdgeInsets.symmetric(horizontal: ShosaiTokens.space1),
+    color: ShellPalette.of(context).line,
+  );
 }
 
 /// One format entry per retained filter, in the reference's order. Format
@@ -538,11 +582,20 @@ class LibraryNavigationButton extends StatelessWidget {
     required this.onPressed,
     required this.fillWidth,
     this.minHeight = 0,
+    this.count,
+    this.toggle = false,
   });
 
   final String label;
   final bool selected;
   final VoidCallback? onPressed;
+
+  /// A ShellCount after the label, such as the New chip's (RFD 29).
+  final int? count;
+
+  /// Whether the entry is an on/off toggle, announced as toggled while
+  /// [selected], rather than one choice of several.
+  final bool toggle;
 
   /// The least height, such as a phone's touch target.
   final double minHeight;
@@ -583,7 +636,8 @@ class LibraryNavigationButton extends StatelessWidget {
     final scheme = ShadTheme.of(context).colorScheme;
     final foreground = selected ? scheme.accentForeground : scheme.foreground;
     final hover = selected ? scheme.selection : scheme.muted;
-    return ShadButton.raw(
+    final count = this.count;
+    final button = ShadButton.raw(
       variant: ShadButtonVariant.ghost,
       // A null callback alone leaves a Shad button looking active; the entry
       // has to carry its disabled state so it dims and reports itself
@@ -605,6 +659,10 @@ class LibraryNavigationButton extends StatelessWidget {
         if (focused) _revealFocused(context);
       },
       onPressed: onPressed,
+      gap: ShosaiTokens.space1,
+      trailing: count == null
+          ? null
+          : ShellCount(count: count, selected: selected),
       child: Flexible(
         // A Shad button lays its content out in a Row, whose non-flexible
         // children receive an unbounded width; the label has to be a flexible
@@ -618,6 +676,12 @@ class LibraryNavigationButton extends StatelessWidget {
         ),
       ),
     );
+    // One node, so the toggled state is heard with the label.
+    return toggle
+        ? MergeSemantics(
+            child: Semantics(toggled: selected, child: button),
+          )
+        : button;
   }
 }
 
