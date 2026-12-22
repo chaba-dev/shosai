@@ -2,15 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:shosai_core/catalog.dart' show aozoraOrthographies;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'import_gutenberg.dart' show readCsvRows;
 
 const _source = 'aozora';
 const _list = 'list_person_all_extended_utf8.csv';
-
-/// Orthographies in the order a work lists its editions: modern spelling first.
-const _orthographies = ['新字新仮名', '新字旧仮名', '旧字新仮名', '旧字旧仮名', 'その他'];
 
 /// Credited roles in byline order. Every role is on the byline, as Aozora's
 /// cards list them; a translator also finds the work in search.
@@ -164,7 +162,7 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
     if (!_id.hasMatch(id) ||
         !_id.hasMatch(person) ||
         !_roles.contains(role) ||
-        !_orthographies.contains(field('文字遣い種別')) ||
+        !aozoraOrthographies.contains(field('文字遣い種別')) ||
         !card.startsWith('https://www.aozora.gr.jp/cards/') ||
         DateTime.tryParse(released)?.toIso8601String().substring(0, 10) !=
             released ||
@@ -243,9 +241,9 @@ Future<({int works, int editions, int joined, int skipped})> importAozora(
         group.map((r) => r.orthography).toSet().length == group.length) {
       works.add(
         group..sort(
-          (a, b) => _orthographies
+          (a, b) => aozoraOrthographies
               .indexOf(a.orthography)
-              .compareTo(_orthographies.indexOf(b.orthography)),
+              .compareTo(aozoraOrthographies.indexOf(b.orthography)),
         ),
       );
     } else {
