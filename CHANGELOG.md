@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-21
+## [0.1.0] - 2026-12-22
 
 ### 🚀 Features
 
@@ -162,6 +162,9 @@ All notable changes to this project will be documented in this file.
 - *(markdown)* Map CommonMark to reflowable chapters (#563)
 - *(text)* Parse bounded UTF-8 for the reflowable reader (#567)
 - *(comics)* Expose ordered archive page lists (#552)
+- *(catalog)* List Aozora Bunko authors by kana row (#585)
+- *(mobi)* Inspect bounded Kindle book metadata (#568)
+- *(mobi)* Decode bounded PalmDOC text records (#569)
 
 ### 🐛 Bug Fixes
 
