@@ -41,7 +41,76 @@ Uint8List _fixture({int version = 6, bool metadata = true}) {
   return bytes;
 }
 
+Uint8List _withText(
+  List<int> first,
+  List<int> second, {
+  required int textLength,
+  int flags = 0,
+  int compression = 2,
+}) {
+  final bytes = Uint8List(510 + first.length + second.length);
+  bytes.setRange(0, 510, _fixture());
+  ByteData.sublistView(bytes)
+    ..setUint32(94, 510 + first.length)
+    ..setUint16(_firstRecord, compression)
+    ..setUint32(_firstRecord + 4, textLength)
+    ..setUint16(_firstRecord + 10, 4096)
+    ..setUint16(_firstRecord + 242, flags);
+  bytes.setRange(510, 510 + first.length, first);
+  bytes.setRange(510 + first.length, bytes.length, second);
+  return bytes;
+}
+
 void main() {
+  test(
+    'expands PalmDOC records and joins split UTF-8 after stripping trailers',
+    () async {
+      final bytes = _withText(
+        [0x61, 0x80, 0x08, 0xea, 1, 0xc3, 0xa9, 1, 0x11, 0x82],
+        [1, 0xa9, 0, 0x22, 0x82],
+        textLength: 8,
+        flags: 3,
+      );
+      final book = await decodeMobiText(bytes, path: 'fixture.mobi');
+      expect(book.text, 'aaaa jé');
+
+      final uncompressed = _withText(
+        [0xc3],
+        [0xa9],
+        textLength: 2,
+        compression: 1,
+      );
+      expect(
+        (await decodeMobiText(uncompressed, path: 'fixture.mobi')).text,
+        'é',
+      );
+    },
+  );
+
+  test(
+    'refuses short records, invalid references, and incorrect lengths',
+    () async {
+      for (final bytes in [
+        _withText([2, 0xc3], [0x61], textLength: 3),
+        _withText([0x61], [0x80, 0x08], textLength: 4),
+        _withText([0x61, 0x80, 0x0f], [0x62], textLength: 3),
+        _withText([0x61], [0x62], textLength: 4),
+        _withText([0x61, 0x89], [0x62, 0x81], textLength: 2, flags: 2),
+      ]) {
+        await expectLater(
+          decodeMobiText(bytes, path: 'fixture.mobi'),
+          throwsA(
+            isA<CoreException>().having(
+              (e) => e.kind,
+              'kind',
+              CoreErrorKind.malformed,
+            ),
+          ),
+        );
+      }
+    },
+  );
+
   test(
     'distinguishes standalone MOBI 6 and KF8 and reads UTF-8 EXTH',
     () async {
