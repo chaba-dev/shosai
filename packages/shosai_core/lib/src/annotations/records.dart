@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../errors.dart';
+import '../library/book.dart';
 import '../library/records.dart';
 import '../store/store.dart';
 import 'annotation.dart';
@@ -289,7 +290,7 @@ void adoptPendingBookmarkNotes(
       '${format.toUpperCase()}.',
     );
   }
-  final epub = format == 'epub';
+  final reflowable = !BookFormat.fromDatabase(format).fixedPages;
   for (final note in notes) {
     final unit = note.columnAt(0) as int;
     db.execute(
@@ -302,9 +303,9 @@ void adoptPendingBookmarkNotes(
         version.id,
         version.format,
         note.columnAt(2),
-        epub ? unit : null,
-        epub ? (note.columnAt(1) as int? ?? 0) : null,
-        epub ? null : unit,
+        reflowable ? unit : null,
+        reflowable ? (note.columnAt(1) as int? ?? 0) : null,
+        reflowable ? null : unit,
         note.columnAt(3),
         note.columnAt(3),
       ],
@@ -374,15 +375,17 @@ StoredAnnotation _create(
 ) {
   final book = _owner(db, owner);
   final anchor = annotation.anchor;
-  final format = switch (anchor) {
-    EpubAnchor() || EpubPlaceAnchor() => 'epub',
-    PdfAnchor() || PdfPageAnchor() => 'pdf',
-    BookAnchor() => book.format,
+  final format = book.format;
+  final bookFormat = BookFormat.fromDatabase(format);
+  final compatible = switch (anchor) {
+    EpubAnchor() || EpubPlaceAnchor() => !bookFormat.fixedPages,
+    PdfAnchor() || PdfPageAnchor() => bookFormat == BookFormat.pdf,
+    BookAnchor() => true,
   };
-  if (format != book.format) {
+  if (!compatible) {
     throw CoreException.invalidRequest(
-      'A ${format.toUpperCase()} annotation cannot belong to a '
-      '${book.format.toUpperCase()} book.',
+      'This annotation uses a location that cannot belong to a '
+      '${bookFormat.displayName} book.',
     );
   }
   final version = _ensureVersion(db, book);
@@ -463,11 +466,14 @@ StoredAnnotation _annotation(Row row, NormalizationAllowance allowance) {
   final exact = row.columnAt(4) as String?;
   final system = row.columnAt(9) as String?;
   final color = row.columnAt(7) as String?;
+  final reflowable = !BookFormat.fromDatabase(
+    row.columnAt(2) as String,
+  ).fixedPages;
   return StoredAnnotation(
     id: row.columnAt(0) as String,
     contentHash: row.columnAt(1) as String,
-    anchor: switch ((_kind(row.columnAt(21) as String), row.columnAt(2))) {
-      (AnnotationKind.highlight, 'epub') => EpubAnchor(
+    anchor: switch ((_kind(row.columnAt(21) as String), reflowable)) {
+      (AnnotationKind.highlight, true) => EpubAnchor(
         spineIndex: row.columnAt(11) as int,
         resourcePath: row.columnAt(12) as String,
         start: row.columnAt(13) as int,
@@ -479,7 +485,7 @@ StoredAnnotation _annotation(Row row, NormalizationAllowance allowance) {
         end: row.columnAt(17) as int?,
         rectangles: decodeRectangles(row.columnAt(18) as Uint8List),
       ),
-      (AnnotationKind.pageNote, 'epub') => EpubPlaceAnchor(
+      (AnnotationKind.pageNote, true) => EpubPlaceAnchor(
         spineIndex: row.columnAt(11) as int,
         resourcePath: row.columnAt(12) as String?,
         offset: row.columnAt(13) as int,

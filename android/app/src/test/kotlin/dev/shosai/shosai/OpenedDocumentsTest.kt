@@ -19,6 +19,7 @@ class OpenedDocumentsTest {
         for (type in listOf(
             "application/epub+zip",
             "application/pdf",
+            "application/x-fictionbook+xml",
             "application/vnd.comicbook+zip",
             "application/x-cbz",
             "application/vnd.comicbook-rar",

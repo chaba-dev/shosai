@@ -18,7 +18,7 @@ extension on ReaderController {
       return;
     }
     final source = _epubSource;
-    if (document.format != FlutterBookFormat.epub ||
+    if (document.format.fixedPages ||
         source == null ||
         _epubSourceGeneration != _model.generation ||
         unit >= source.book.chapters.length) {

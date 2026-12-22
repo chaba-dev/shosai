@@ -1374,6 +1374,38 @@ void main() {
       expect(File('${target.path}/Paper.epub.pdf').readAsBytesSync(), pdf);
     });
 
+    test(
+      'staged FB2 uses the provider name only when bytes have no signature',
+      () async {
+        final target = await connect();
+        final pdf = File('packages/shosai_core/test/fixtures/sample.pdf')
+            .readAsBytesSync();
+        final report = await folders.saveHandedBooks(
+          [
+            hand(
+              'document',
+              '<FictionBook><body><section><p>Text</p></section></body></FictionBook>'
+                  .codeUnits,
+            ),
+            hand('document-2', pdf),
+            hand('document-3', '<not-a-book/>'.codeUnits),
+          ],
+          names: ['Reading.FB2', 'Renamed.fb2', 'Broken.fb2'],
+        );
+        expect(report.imported, 2);
+        expect(report.failed, 1);
+        expect(report.items.map((item) => item.book?.format), [
+          BookFormat.fb2,
+          BookFormat.pdf,
+          null,
+        ]);
+        expect(target.listSync().map((e) => e.uri.pathSegments.last).toSet(), {
+          'Reading.fb2',
+          'Renamed.pdf',
+        });
+      },
+    );
+
     test('a failed file is reported and the rest are still saved', () async {
       final target = await connect();
       final report = await folders.saveHandedBooks([

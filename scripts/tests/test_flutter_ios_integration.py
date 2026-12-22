@@ -21,7 +21,8 @@ class FlutterIosIntegrationTest(unittest.TestCase):
                 documents = info["CFBundleDocumentTypes"]
                 self.assertEqual(
                     {uti for item in documents for uti in item["LSItemContentTypes"]},
-                    {"org.idpf.epub-container", "com.adobe.pdf", "dev.shosai.cbz", "dev.shosai.cbr"},
+                    {"org.idpf.epub-container", "com.adobe.pdf", "dev.shosai.cbz",
+                     "dev.shosai.cbr", "dev.shosai.fb2"},
                 )
                 # Comic archives have no system type, so both apps declare one
                 # for the .cbz extension and its MIME types.
