@@ -18,6 +18,7 @@ import 'editions.dart';
 import 'fb2.dart';
 import 'files.dart';
 import 'location.dart';
+import 'markdown_book.dart';
 import 'plain_text.dart';
 
 /// Largest cover thumbnail the library stores.
@@ -56,6 +57,20 @@ final class BookMetadata {
 /// PDF inspector belongs to the PDF engine and is supplied by the host.
 abstract interface class BookInspector {
   Future<BookMetadata> inspect(String path, {CancellationToken? cancellation});
+}
+
+/// Validates Markdown and uses its first H1, never its staging filename.
+final class MarkdownInspector implements BookInspector {
+  const MarkdownInspector();
+
+  @override
+  Future<BookMetadata> inspect(
+    String path, {
+    CancellationToken? cancellation,
+  }) async {
+    final parsed = await readMarkdown(path, cancellation: cancellation);
+    return BookMetadata(title: parsed.embeddedTitle);
+  }
 }
 
 /// Validates TXT with the reader's parser before the library admits it.

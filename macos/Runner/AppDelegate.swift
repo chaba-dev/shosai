@@ -56,7 +56,8 @@ final class OpenedDocuments {
 
   func receive(_ urls: [URL]) {
     for url in urls where url.isFileURL &&
-      ["epub", "pdf", "cbz", "cbr", "fb2", "txt"].contains(url.pathExtension.lowercased()) {
+      ["epub", "pdf", "cbz", "cbr", "fb2", "txt", "md", "markdown"]
+        .contains(url.pathExtension.lowercased()) {
       guard outstanding < 256 else { break }
       outstanding += 1
       worker.async { [self] in

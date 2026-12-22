@@ -1420,6 +1420,27 @@ void main() {
       expect(report.items.last.error, isNotNull);
     });
 
+    test(
+      'staged Markdown accepts both suffixes and preserves title precedence',
+      () async {
+        final report = await folders.saveHandedBooks(
+          [
+            hand('document', '# First heading\n\nBody'.codeUnits),
+            hand('second', 'Only prose'.codeUnits),
+          ],
+          names: ['Notebook.mD', 'Fallback.MARKDOWN'],
+        );
+        expect((report.imported, report.failed), (2, 0));
+        expect(
+          report.items.map((item) => (item.book?.format, item.book?.title)),
+          [
+            (BookFormat.markdown, 'First heading'),
+            (BookFormat.markdown, 'Fallback'),
+          ],
+        );
+      },
+    );
+
     test('a failed file is reported and the rest are still saved', () async {
       final target = await connect();
       final report = await folders.saveHandedBooks([

@@ -406,6 +406,8 @@ void main() {
           'cbr',
           'fb2',
           'txt',
+          'md',
+          'markdown',
         ]);
       }
       expect(pops.pops, 1);
@@ -567,6 +569,7 @@ void main() {
           'dev.shosai.cbr',
           'dev.shosai.fb2',
           'public.plain-text',
+          'dev.shosai.markdown',
         ]);
 
         // The review keeps managed storage on: the inbox copies are temporary.
