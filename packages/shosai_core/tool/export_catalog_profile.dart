@@ -77,7 +77,7 @@ final _thumbnailPath = RegExp(r'^thumbnails/[0-9a-f]{40}\.jpg$');
 ///
 /// With [source], the catalog holds only the works with an edition from that
 /// source, each with only that source's editions, and its vocabulary names
-/// only that source. A work this source started that another source's
+/// only that source and the categories its works name. A work this source started that another source's
 /// import joined takes its title, details, subjects, categories and series
 /// from [before], the database as it was before that import, and the
 /// export fails when [before] lacks it; every other work keeps the merged
@@ -230,6 +230,9 @@ void exportCatalogProfile(
           );
 
     final publications = <String>[];
+    // The categories this catalog's publications name. A source's catalog
+    // lists only these, so another source's categories never change it.
+    final usedCategories = <Object?>{};
     for (final book in rows('SELECT * FROM books ORDER BY id')) {
       final id = book['id'] as String;
       if (!editions.containsKey(id)) continue;
@@ -253,6 +256,9 @@ void exportCatalogProfile(
       final subjects = own?.subjects ?? mergedSubjects;
       final categories = own?.categories ?? mergedCategories;
       final series = own?.series ?? mergedSeries;
+      for (final row in categories[id] ?? const <Row>[]) {
+        usedCategories.add(row['category_id']);
+      }
       final pointers = [
         for (final row in allEditions[id]!)
           if (alsoIn[row['source_id']] case final catalog?)
@@ -374,7 +380,13 @@ void exportCatalogProfile(
     write(
       'vocabulary.json',
       _Field.vocabulary,
-      utf8.encode('${jsonEncode(vocabulary)}\n'),
+      utf8.encode(
+        '${jsonEncode({
+          ...vocabulary,
+          if (source != null) 'categories': [for (final category in vocabulary['categories']!)
+              if (usedCategories.contains(category['id'])) category],
+        })}\n',
+      ),
     );
     var part = <String>[];
     var size = 0;
@@ -436,6 +448,7 @@ Map<String, Object?> _edition(Row row, String title, String language) {
     'href': row['acquisition_url'],
     'type': switch (row['acquisition_format']) {
       'epub' => 'application/epub+zip',
+      'pdf' => 'application/pdf',
       'xhtml' => 'application/xhtml+xml',
       final other => throw FormatException('Unknown format: $other'),
     },
