@@ -165,6 +165,10 @@ All notable changes to this project will be documented in this file.
 - *(catalog)* List Aozora Bunko authors by kana row (#585)
 - *(mobi)* Inspect bounded Kindle book metadata (#568)
 - *(mobi)* Decode bounded PalmDOC text records (#569)
+- *(library)* Show the New badge on shelf cards (#573)
+- *(library)* Filter the shelf to New books with a New chip (#577)
+- *(library)* Say what is New above the New shelf, with Mark all as seen (#584)
+- *(series)* Open each series from Edit series (#580)
 
 ### 🐛 Bug Fixes
 
@@ -297,6 +301,7 @@ All notable changes to this project will be documented in this file.
 - *(series)* Break position ties by content, not by storage place (#557)
 - *(comics)* Refuse ComicInfo with a document type declaration (#565)
 - *(series)* Learn a comic's Manga field when it is opened (#575)
+- *(series)* Show a card's differing positions as alternatives (#576)
 
 ### 🚜 Refactor
 
@@ -378,6 +383,9 @@ All notable changes to this project will be documented in this file.
 - *(collections)* Prove organizing leaves books unchanged and deletion holds through reimport (#564)
 - *(series)* Prove where a card of several files stands in each series (#566)
 - *(library)* Prove organizing records survive restart, failures, moves and reimport (#574)
+- *(series)* Prove where a series card sorts in each order (#581)
+- *(series)* Prove a format filter unfolds series cards (#582)
+- *(series)* Prove collecting a series adds a book folded elsewhere (#583)
 
 ### ⚙️ Miscellaneous Tasks
 
