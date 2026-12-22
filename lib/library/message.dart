@@ -325,6 +325,12 @@ final class LibrarySeriesEditRemoveRequested extends LibraryMessage {
   final String seriesId;
 }
 
+/// In _Edit series_, leave for the page of [series] once the dialog closes.
+final class LibrarySeriesEditOpenRequested extends LibraryMessage {
+  const LibrarySeriesEditOpenRequested(this.series);
+  final SeriesSummary series;
+}
+
 /// The files _Edit series_ decides about, read as it opened.
 final class _LibrarySeriesEditPrepared extends LibraryMessage {
   const _LibrarySeriesEditPrepared(

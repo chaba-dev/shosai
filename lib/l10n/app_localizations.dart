@@ -633,6 +633,18 @@ abstract class AppLocalizations {
   /// **'Done'**
   String get librarySeriesEditDone;
 
+  /// On a series in Edit series: closes Edit series and opens that series' page, so a series folded inside another stays reachable from its books (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'Open series'**
+  String get librarySeriesEditOpen;
+
+  /// On the series in Edit series whose page is already open, in place of Open series (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'This page'**
+  String get librarySeriesEditHere;
+
   /// A book menu action that opens Edit genres: the book's genres, audiences and form, which the reader can correct (RFD 25).
   ///
   /// In en, this message translates to:
