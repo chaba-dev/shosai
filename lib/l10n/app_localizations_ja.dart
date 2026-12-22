@@ -1228,6 +1228,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cardOpenTag => '開いた本';
 
   @override
+  String get cardNewBadge => '新着';
+
+  @override
+  String cardNewCount(int count) {
+    return '新着$count冊';
+  }
+
+  @override
   String shellOpenBooks(int count) {
     return '読書中の本 $count冊';
   }

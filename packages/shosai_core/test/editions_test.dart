@@ -165,6 +165,75 @@ void main() {
     expect((await shelf.page(sources: [], hideAdult: true)).bookCount, 1);
   });
 
+  test('a page counts the New books each card shows (RFD 29)', () async {
+    Future<Book> issue(String run, String n, {List<String>? genres}) => book(
+      title: '$run $n',
+      format: 'cbz',
+      comicSeries: run,
+      comicNumber: n,
+      genres: genres,
+    );
+    Future<void> markNew(Book b) => t.execute(
+      "INSERT INTO library_new_digests (kind, digest) VALUES ('sha256', ?)",
+      [b.contentHash],
+    );
+    await issue('Run', '1');
+    final two = await issue('Run', '2');
+    final three = await issue('Run', '3');
+    final adult = await issue('Run', '4', genres: ['adult']);
+    final lone = await book(title: 'Lone');
+    await book(title: 'Seen');
+    for (final b in [two, three, adult, lone]) {
+      await markNew(b);
+    }
+    // A listed file that arrived after the location's first scan is New.
+    final locations = LibraryLocations(t.store);
+    final generation = await locations.connect('cloud', 'Cloud');
+    await locations.scan('cloud', generation, []);
+    await locations.scan('cloud', generation, [
+      const LocationEntry(
+        key: 'id:arrived',
+        name: 'Arrived.epub',
+        isDirectory: false,
+        size: 10,
+        revision: '1',
+      ),
+    ]);
+    Future<Map<String, int>> counts({
+      bool hideAdult = false,
+      LibraryEditions? on,
+    }) async {
+      final page = await (on ?? shelf).page(
+        sourceLocations: ['cloud'],
+        groupSeries: true,
+        hideAdult: hideAdult,
+      );
+      String name(String id) =>
+          page.series[id]?.name ??
+          page.editions.firstWhere((e) => e.id == id).displayFile.title;
+      return {
+        for (final MapEntry(:key, :value) in page.newCards.entries)
+          name(key): value,
+      };
+    }
+
+    expect(await counts(), {'Run': 3, 'Lone': 1, 'Arrived': 1});
+    // Another connection reads the shelf this one folded.
+    final other = await Store.open('${t.directory.path}/library.sqlite3');
+    addTearDown(other.close);
+    expect(await counts(on: LibraryEditions(other)), {
+      'Run': 3,
+      'Lone': 1,
+      'Arrived': 1,
+    });
+    // Hiding adult books hides the series with its adult chapter.
+    expect(await counts(hideAdult: true), {'Lone': 1, 'Arrived': 1});
+    await locations.markOpened(three.contentHash);
+    expect((await counts())['Run'], 2);
+    await locations.markAllSeen();
+    expect(await counts(), isEmpty);
+  });
+
   test('hiding adult books hides a series with an adult chapter', () async {
     for (final (run, issue, genres) in [
       ('Clear', '1', null),

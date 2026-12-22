@@ -35,6 +35,7 @@ final class LibraryShelf {
     required this.openTag,
     required this.editionCards,
     required this.seriesLine,
+    required this.newBadge,
   });
 
   /// The shelf for [available] px of content width at [layout]: three
@@ -50,6 +51,7 @@ final class LibraryShelf {
     bool openTag = false,
     bool editionCards = false,
     bool seriesLine = false,
+    bool newBadge = false,
   }) {
     final columnGap = switch (layout) {
       ShellLayout.phone => 14.0,
@@ -69,6 +71,7 @@ final class LibraryShelf {
       openTag: openTag,
       editionCards: editionCards,
       seriesLine: seriesLine,
+      newBadge: newBadge,
     );
   }
 
@@ -87,6 +90,10 @@ final class LibraryShelf {
   /// Whether a book on the shelf names its series under its title (RFD 24),
   /// so every card keeps a run for that line and the rows stay level.
   final bool seriesLine;
+
+  /// Whether a card on the shelf leads its badges with *New* (RFD 29), so
+  /// every card keeps a run for the badges it pushes onto another line.
+  final bool newBadge;
 
   bool get phone => layout == ShellLayout.phone;
 
@@ -241,7 +248,13 @@ double _cardMetadataBox(BuildContext context, LibraryShelf shelf) {
             _cardBadgePaddingVertical * 2 +
             _cardMetadataRunSpacing
       : 0.0;
-  return _cardMetadataRuns(context) + formats + tag;
+  // A New badge before them can push another badge onto a run of its own.
+  final fresh = shelf.editionCards && shelf.newBadge
+      ? _lineHeight(context, shellInterfaceStyle(10, 12)) +
+            _cardBadgePaddingVertical * 2 +
+            _cardMetadataRunSpacing
+      : 0.0;
+  return _cardMetadataRuns(context) + formats + fresh + tag;
 }
 
 /// The badge and status runs of the meta line.
@@ -1421,6 +1434,11 @@ class _LibraryGridState extends State<_LibraryGrid> {
           for (final format in BookFormat.shelfOrder)
             if (item.formats.contains(format)) format,
         ],
+        newBadge: switch (model.newCards[item.id]) {
+          null => null,
+          final count when series != null => l10n.cardNewCount(count),
+          _ => l10n.cardNewBadge,
+        },
         status: series != null
             ? statusText(
                 l10n.librarySeriesProgress(
@@ -1641,6 +1659,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
           available,
           editionCards: widget.model.editions != null,
           seriesLine: widget.model.seriesLines.isNotEmpty,
+          newBadge: widget.model.newCards.isNotEmpty,
           openTag: widget.model.books.any(
             (book) => widget.openBookIds.contains(book.bookId),
           ),

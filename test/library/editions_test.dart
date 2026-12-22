@@ -1091,6 +1091,151 @@ void main() {
     });
   }
 
+  for (final (width, list, dark) in [
+    (1024.0, false, false),
+    (390.0, false, true),
+    (1024.0, true, false),
+  ]) {
+    testWidgets('New cards carry the New badge, and a series counts its New '
+        'books (RFD 29; width=$width, list=$list, dark=$dark)', (tester) async {
+      HarnessView(size: Size(width, 900)).apply(tester);
+      tester.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.runAsync(() async {
+        await data.store.transaction((db) => db.execute('DELETE FROM books'));
+        final source = Directory('${directory.path}/new')..createSync();
+        final sample = ZipDecoder().decodeBytes(
+          File('fixtures/cbz/sample-comic.cbz').readAsBytesSync(),
+        );
+        final image = sample.files.firstWhere((f) => f.name.endsWith('.png'));
+        void write(String title, String series) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('01.png', image.size, image.content))
+            ..addFile(
+              ArchiveFile.string('ComicInfo.xml', '''<ComicInfo>
+              <Title>$title</Title>$series<Writer>Ada Lee</Writer>
+              </ComicInfo>'''),
+            );
+          File('${source.path}/$title.cbz')
+              .writeAsBytesSync(ZipEncoder().encode(archive));
+        }
+
+        String issue(int n) => '<Series>Night Run</Series><Number>$n</Number>';
+        // Known at the connection's first scan: not New.
+        write('Harbour', '');
+        write('Night Run 1', issue(1));
+        await data.folders.add(
+          LibraryConnection('test', 'Test', 'folder', {
+            'kind': 'path',
+            'grant': source.path,
+          }),
+        );
+        await data.folders.discover();
+        write('Night Run 2', issue(2));
+        write('Night Run 3', issue(3));
+        write('Arrived', '');
+        await data.folders.discover(refresh: true);
+        if (list) {
+          await core.LibrarySettingsStore(data.store)
+              .saveLayout(core.LibraryLayout.list);
+        }
+      });
+      final count = find.text('2 new');
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => count.evaluate().isNotEmpty,
+      );
+      LibraryModel model() => tester
+          .widget<LibraryCollection>(find.byType(LibraryCollection))
+          .model;
+      expect(model().series.values.map((s) => s.name), ['Night Run']);
+      expect(count, findsOneWidget);
+      // The one New book outside the series; Harbour was there before.
+      expect(find.text('New'), findsOneWidget);
+      expect(model().newCards.values.toList()..sort(), [1, 2]);
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(
+        tester,
+        'new-badge-${list ? 'list' : 'grid'}-${width.round()}'
+        '${dark ? '-dark' : ''}',
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+      });
+    });
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('a narrow New card keeps New and two formats inside its '
+        'meta line (RFD 29; scale=$scale)', (tester) async {
+      HarnessView(size: const Size(360, 900)).apply(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.runAsync(
+        () => data.store.transaction((db) {
+          db.execute('DELETE FROM books');
+          for (final (i, format) in [(1, 'epub'), (2, 'pdf')]) {
+            final hash = '$i'.padLeft(64, '0');
+            db.execute(
+              '''INSERT INTO books(title, author, format, file_path, storage_kind,
+              original_path, content_hash, file_size, publication_metadata)
+              VALUES ('Arrived', 'Ada Lee', ?, ?, 'referenced', ?, ?, 1024, ?)''',
+              [
+                format,
+                '/books/$i.$format',
+                '/books/$i.$format',
+                hash,
+                const core.PublicationMetadata(
+                  title: 'Arrived',
+                  contributors: ['Ada Lee'],
+                  edition: '1',
+                  identifiers: ['urn:isbn:9780000000002'],
+                ).encode(),
+              ],
+            );
+            db.execute("INSERT INTO library_new_digests VALUES ('sha256', ?)", [
+              hash,
+            ]);
+          }
+        }),
+      );
+      final badge = find.text('New');
+      final bridge = ApplicationBridge(data);
+      await renderHarnessState(
+        tester,
+        productionApp(bridgeFactory: () => bridge),
+        ready: () => badge.evaluate().isNotEmpty,
+      );
+      final card = find.ancestor(of: badge, matching: find.byType(ShadButton));
+      final bounds = tester.getRect(card.first);
+      for (final text in ['New', 'EPUB', 'PDF']) {
+        final label = find.descendant(
+          of: card.first,
+          matching: find.text(text),
+        );
+        expect(label, findsOneWidget, reason: text);
+        expect(
+          bounds.contains(tester.getRect(label).bottomRight),
+          isTrue,
+          reason: '$text inside the card',
+        );
+      }
+      expect(tester.takeException(), isNull);
+      await captureHarnessArtifact(tester, 'new-badge-narrow-$scale');
+      await tester.runAsync(() async {
+        await tester.pumpWidget(const SizedBox());
+        await bridge.drain();
+        await data.close();
+      });
+    });
+  }
+
   for (final dark in [false, true]) {
     testWidgets('ComicInfo series opens a separate shelf (dark=$dark)', (
       tester,

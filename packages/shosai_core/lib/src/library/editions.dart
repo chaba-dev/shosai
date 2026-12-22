@@ -854,10 +854,16 @@ final class EditionPage {
     this.activeSeries,
     this.collectionSort,
     this.seriesLines = const {},
+    this.newCards = const {},
   });
   final List<BookEdition> editions;
   final bool hasMore;
   final int bookCount;
+
+  /// How many New books (RFD 29) each card on this page shows, by its
+  /// edition id: one for a New book, and for a series card the New books it
+  /// folds. Cards with none are absent.
+  final Map<String, int> newCards;
 
   /// Series cards keyed by their representative edition. Only that edition,
   /// not its sibling chapters, is included in [editions].

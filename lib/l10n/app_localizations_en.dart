@@ -1320,6 +1320,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cardOpenTag => 'Open';
 
   @override
+  String get cardNewBadge => 'New';
+
+  @override
+  String cardNewCount(int count) {
+    return '$count new';
+  }
+
+  @override
   String shellOpenBooks(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
