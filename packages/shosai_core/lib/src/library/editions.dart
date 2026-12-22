@@ -841,6 +841,33 @@ final class SeriesGaps {
 /// The most gap ranges one shelf names.
 const seriesGapRanges = 8;
 
+/// When the New files (RFD 29) listed by one connection arrived, by their
+/// added times to the minute, for the line above the New shelf.
+final class NewArrivals {
+  const NewArrivals(
+    this.location,
+    this.times, {
+    required this.first,
+    required this.complete,
+  });
+
+  /// The connection's location id.
+  final String location;
+
+  /// The distinct added minutes, in UTC, newest first; at most
+  /// [newArrivalTimes]. Empty when no New file has an added time.
+  final List<DateTime> times;
+
+  /// The earliest added minute, in UTC; null when [times] is empty.
+  final DateTime? first;
+
+  /// Whether [times] holds every distinct added minute.
+  final bool complete;
+}
+
+/// The most distinct added minutes [NewArrivals] lists for one connection.
+const newArrivalTimes = 8;
+
 final class EditionPage {
   const EditionPage(
     this.editions, {
@@ -858,6 +885,8 @@ final class EditionPage {
     this.seriesLines = const {},
     this.newCards = const {},
     this.newCount,
+    this.newMatching,
+    this.newArrivals = const [],
   });
   final List<BookEdition> editions;
   final bool hasMore;
@@ -872,6 +901,15 @@ final class EditionPage {
   /// fold and before any format, text or New filter, on a shelf's first
   /// page; null on later pages and collection pages.
   final int? newCount;
+
+  /// How many cards the New shelf lists under its format or text filter, on
+  /// its first page; null without the New filter or without another filter.
+  final int? newMatching;
+
+  /// When the library's New files arrived, by connection, latest arrival
+  /// first, on the New shelf's first page; empty on other pages. Hidden
+  /// adult books' files are left out, as their cards are.
+  final List<NewArrivals> newArrivals;
 
   /// Series cards keyed by their representative edition. Only that edition,
   /// not its sibling chapters, is included in [editions].

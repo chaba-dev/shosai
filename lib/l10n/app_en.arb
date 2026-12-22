@@ -1358,6 +1358,67 @@
     "description": "The badge on a series card: how many of the books it folds are New (RFD 29).",
     "placeholders": {"count": {"type": "int"}}
   },
+  "newLineCount": "{count} new",
+  "@newLineCount": {
+    "description": "The line above the New shelf (RFD 29): how many cards in the library are New.",
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "newLineMatching": "{matching} matching · {count} new in the library",
+  "@newLineMatching": {
+    "description": "The line above the New shelf (RFD 29) while a format or text filter also narrows it: the cards that match, then the library's New count.",
+    "placeholders": {"matching": {"type": "int"}, "count": {"type": "int"}}
+  },
+  "newLineFrom": "From {source} {when}",
+  "@newLineFrom": {
+    "description": "The line above the New shelf (RFD 29): the connection New books came from and when they arrived, such as 'From Dropbox today, at 14:10 and 16:25'.",
+    "placeholders": {"source": {"type": "String"}, "when": {"type": "String"}}
+  },
+  "newLineFromSource": "From {source}",
+  "@newLineFromSource": {
+    "description": "The line above the New shelf (RFD 29): a connection New books came from, when its source gave no added time for them.",
+    "placeholders": {"source": {"type": "String"}}
+  },
+  "newLineDayAt": "{day}, at {times}",
+  "@newLineDayAt": {
+    "description": "When New books arrived, on one day at a few times, such as 'today, at 14:10 and 16:25'.",
+    "placeholders": {"day": {"type": "String"}, "times": {"type": "String"}}
+  },
+  "newLineDayBetween": "{day}, between {start} and {end}",
+  "@newLineDayBetween": {
+    "description": "When New books arrived, on one day at many times, such as 'today, between 9:02 and 16:25'.",
+    "placeholders": {"day": {"type": "String"}, "start": {"type": "String"}, "end": {"type": "String"}}
+  },
+  "newLineDaysBetween": "between {start} and {end}",
+  "@newLineDaysBetween": {
+    "description": "When New books arrived, over several days, such as 'between Dec 18 and today'.",
+    "placeholders": {"start": {"type": "String"}, "end": {"type": "String"}}
+  },
+  "newLineToday": "today",
+  "@newLineToday": {
+    "description": "The day New books arrived: today."
+  },
+  "newLineYesterday": "yesterday",
+  "@newLineYesterday": {
+    "description": "The day New books arrived: yesterday."
+  },
+  "newLineOnDate": "on {date}",
+  "@newLineOnDate": {
+    "description": "The one day New books arrived, when it is neither today nor yesterday, such as 'on Dec 18'.",
+    "placeholders": {"date": {"type": "String"}}
+  },
+  "newLineTimes": "{times} and {last}",
+  "@newLineTimes": {
+    "description": "The last of the times New books arrived on one day, after the others, such as '9:02, 14:10 and 16:25'.",
+    "placeholders": {"times": {"type": "String"}, "last": {"type": "String"}}
+  },
+  "newLineTimesSeparator": ", ",
+  "@newLineTimesSeparator": {
+    "description": "Between two times New books arrived, except before the last."
+  },
+  "markAllSeen": "Mark all as seen",
+  "@markAllSeen": {
+    "description": "The action ending the line above the New shelf (RFD 29): clears every New mark on this device."
+  },
   "shellOpenBooks": "{count, plural, =1{1 open book} other{{count} open books}}",
   "@shellOpenBooks": {
     "description": "The phone reader's open-book count button (its tooltip and accessible name) and the tab switcher's title.",

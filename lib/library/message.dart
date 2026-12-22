@@ -474,6 +474,18 @@ final class LibraryNewOnlyChanged extends LibraryMessage {
   final bool newOnly;
 }
 
+/// _Mark all as seen_ (RFD 29): clear every New mark on this device,
+/// including those of books a filter hides.
+final class LibraryMarkAllSeenRequested extends LibraryMessage {
+  const LibraryMarkAllSeenRequested();
+}
+
+/// _Mark all as seen_ finished, or failed with [error].
+final class _LibraryMarkedAllSeen extends LibraryMessage {
+  const _LibraryMarkedAllSeen(this.error);
+  final String? error;
+}
+
 /// The shelf's order changed; page one reloads in the new order.
 final class LibrarySortChanged extends LibraryMessage {
   const LibrarySortChanged(this.sort);
@@ -608,6 +620,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.seriesLines = const {},
     this.newCards = const {},
     this.newCount,
+    this.newLine,
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.editionSnapshot,
@@ -642,6 +655,10 @@ final class _LibraryLoaded extends LibraryMessage {
   /// The library's New count from the load's first page; null when no page
   /// read counted it, such as an append or a collection's page.
   final int? newCount;
+
+  /// What the line above the New shelf says, from the load's first page;
+  /// null without the New filter and on an append.
+  final LibraryNewLine? newLine;
 
   /// The gaps each shelf of the open manga series names, from its first page.
   final Map<SeriesUnit, SeriesGaps> seriesGaps;

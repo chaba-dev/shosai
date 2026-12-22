@@ -334,6 +334,72 @@ int _newCount(Database db, String? adultIds) {
       as int;
 }
 
+/// When the New files on the shelf arrived, by connection, latest first
+/// (RFD 29): listed files, and files admitted before the reader opened them,
+/// from the [permitted] connections. Files of hidden adult books ([adultIds])
+/// are left out. A connection whose New files have no added time is listed
+/// with none, last.
+List<NewArrivals> _newArrivals(
+  Database db,
+  List<String> permitted,
+  String? adultIds,
+) {
+  const minuteSql = "strftime('%Y-%m-%dT%H:%M:00Z', added_at)";
+  final visible = '''SELECT id FROM edition_pages WHERE id IN ($_newEditionIds)
+      ${adultIds == null ? '' : 'AND id NOT IN ($adultIds)'}''';
+  final rows = db.select(
+    '''WITH arrived AS MATERIALIZED (
+      SELECT DISTINCT location_id AS location, $minuteSql AS minute
+      FROM library_source_files
+      WHERE (location_id, locator_key) IN (${LibraryLocations.newFilesSql})
+        AND (location_id, locator_key) IN (
+          SELECT location, locator FROM edition_page_files
+          WHERE id IN ($visible))
+      UNION SELECT location_id, $minuteSql FROM library_source_admissions
+      WHERE location_id IN (SELECT value FROM json_each(?1))
+        AND content_hash IN (${LibraryLocations.newContentSql})
+        AND 'hash:' || content_hash IN (
+          SELECT file_key FROM shelf_members WHERE edition_id IN ($visible))
+    ), ranked AS (
+      SELECT location, minute,
+        row_number() OVER (PARTITION BY location ORDER BY minute DESC) AS rank,
+        count(minute) OVER (PARTITION BY location) AS total,
+        min(minute) OVER (PARTITION BY location) AS first,
+        max(minute) OVER (PARTITION BY location) AS last
+      FROM arrived
+    ) SELECT location, minute, total, first FROM ranked
+    WHERE rank <= $newArrivalTimes
+    ORDER BY last DESC NULLS LAST, location, rank''',
+    [jsonEncode(permitted)],
+  );
+  // In order of the rows: latest arrival first.
+  final times = <String, List<DateTime>>{};
+  final firsts = <String, (DateTime?, bool)>{};
+  for (final row in rows) {
+    final location = row.columnAt(0) as String;
+    final listed = times[location] ??= [];
+    if (row.columnAt(1) case final String minute) {
+      listed.add(DateTime.parse(minute));
+    }
+    firsts[location] ??= (
+      switch (row.columnAt(3)) {
+        final String first => DateTime.parse(first),
+        _ => null,
+      },
+      (row.columnAt(2) as int) <= newArrivalTimes,
+    );
+  }
+  return [
+    for (final MapEntry(key: location, value: listed) in times.entries)
+      NewArrivals(
+        location,
+        List.unmodifiable(listed),
+        first: firsts[location]!.$1,
+        complete: firsts[location]!.$2,
+      ),
+  ];
+}
+
 EditionPage _indexedPage(
   Database db,
   Set<String>? allowed,
@@ -454,9 +520,41 @@ EditionPage _indexedPage(
           for (final edition in editions)
             if (!summaries.containsKey(edition.id)) edition.id,
         ], hideAdult: hideAdult);
+  // The line above the New shelf (RFD 29) names the matching cards only
+  // while another filter narrows it; a filter unfolds series.
+  final narrowed = format != null || _normalized(query).isNotEmpty;
+  final newLine = newOnly && offset == 0 && db.userVersion >= 44;
   return EditionPage(
     List.unmodifiable(editions),
     newCount: offset == 0 ? _newCount(db, hideAdult ? adultIds : null) : null,
+    newMatching: newLine && narrowed
+        ? db
+                  .select(
+                    seriesId != null
+                        ? '''SELECT count(*) FROM series_chapters c
+                        JOIN edition_pages p ON p.id = c.edition_id
+                        WHERE c.series_id = ? AND ${conditions.join(' AND ')}'''
+                        : '''SELECT count(*) FROM edition_pages
+                        WHERE ${conditions.join(' AND ')}''',
+                    [?seriesId, ...arguments],
+                  )
+                  .single
+                  .columnAt(0)
+              as int
+        : null,
+    newArrivals: newLine
+        ? List.unmodifiable(
+            _newArrivals(
+              db,
+              locations ??
+                  {
+                    for (final key in allowed!)
+                      (jsonDecode(key) as List).first as String,
+                  }.toList(),
+              hideAdult ? adultIds : null,
+            ),
+          )
+        : const [],
     newCards: Map.unmodifiable(_newCards(db, editions, summaries, newSeries)),
     seriesLines: Map.unmodifiable(lines),
     series: Map.unmodifiable(summaries),

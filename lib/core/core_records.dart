@@ -1774,6 +1774,12 @@ final class ApplicationBridge
       records._core.librarySettings.loadHideAdult();
 
   @override
+  Future<void> markAllSeen() => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    await records._core.locations.markAllSeen();
+  });
+
+  @override
   Future<BookGenres> bookGenres(String hash) => records._guard(() async {
     if (records._closed) throw const CoreException.cancelled();
     return records._core.library.bookGenres(hash);
