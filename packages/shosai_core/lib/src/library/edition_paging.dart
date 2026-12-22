@@ -202,6 +202,7 @@ const _fileContentKeySql = '''('hash:' || coalesce(f.value ->> '\$[14][7]',
   bool hideAdult, {
   required bool groupSeries,
   required String? seriesId,
+  bool newOnly = false,
 }) {
   final needle = _normalized(query);
   final conditions = <String>[if (hideAdult) 'id NOT IN (${_adultIds(db)})'];
@@ -218,12 +219,18 @@ const _fileContentKeySql = '''('hash:' || coalesce(f.value ->> '\$[14][7]',
     );
     arguments.add(needle);
   }
+  // Under New, series stay folded while Group series is on (RFD 29).
   final folds = groupSeries && needle.isEmpty && format == null;
   if (folds || seriesId != null || needle.isNotEmpty) _reconcileSeries(db);
   if (needle.isNotEmpty) {
     conditions[conditions.length - 1] =
         '(${conditions.last} OR ${_seriesNameMatch('id')})';
     arguments.addAll([needle, needle, needle, needle]);
+  }
+  // The New filter (RFD 29) keeps the New books. A store from before the
+  // New mark has nothing New.
+  if (newOnly) {
+    conditions.add(db.userVersion < 44 ? '0' : 'id IN ($_newEditionIds)');
   }
   return (conditions: conditions, arguments: arguments, folds: folds);
 }
@@ -242,6 +249,157 @@ String _seriesNameMatch(String id) =>
     '''($id IN (SELECT edition_id FROM series_evidence WHERE instr(search_name, ?) > 0) OR
       $id IN (SELECT edition_id FROM series_chapters WHERE series_id IN ($_matchingSeriesIds)))''';
 
+/// The editions on the shelf that are New (RFD 29): one holding a listed
+/// file that is New, or a book whose bytes are New. Read live, as New
+/// changes without changing what the shelf holds.
+final _newEditionIds =
+    '''SELECT pf.id FROM edition_page_files pf
+    WHERE (pf.location, pf.locator) IN (${LibraryLocations.newFilesSql})
+    UNION SELECT m.edition_id FROM shelf_members m
+    WHERE m.file_key IN (SELECT 'hash:' || digest
+      FROM (${LibraryLocations.newContentSql}))''';
+
+/// How many New books each series card on a folded shelf folds, by series
+/// id; cards with none are left out. A New book folded into a card is not
+/// standalone, and counts on the card it is assigned to: of its series
+/// cards, the one with the most chapters, then by name and id. Read from the
+/// persisted fold, as another connection may have folded the shelf.
+Map<String, int> _newSeriesCards(Database db) {
+  if (db.userVersion < 44) return const {};
+  return {
+    for (final row in db.select('''WITH fresh AS MATERIALIZED (
+        SELECT id FROM ($_newEditionIds)
+        WHERE id NOT IN (SELECT id FROM series_standalone)
+      ), ranked AS (
+        SELECT c.series_id, row_number() OVER (PARTITION BY c.edition_id
+            ORDER BY s.member_count DESC, s.name, s.id) AS rank
+        FROM series_chapters c JOIN series_cards s ON s.id = c.series_id
+        WHERE c.edition_id IN (SELECT id FROM fresh)
+      ) SELECT series_id, count(*) FROM ranked WHERE rank = 1
+      GROUP BY series_id'''))
+      row.columnAt(0) as String: row.columnAt(1) as int,
+  };
+}
+
+/// How many New books each card in [editions] shows: one for a New book,
+/// and for a series card the New books it folds; cards with none are left
+/// out.
+Map<String, int> _newCards(
+  Database db,
+  List<BookEdition> editions,
+  Map<String, SeriesSummary> series,
+  Map<String, int> newSeries,
+) {
+  // The New mark arrived at schema 44. Stores open migrated, so only upgrade
+  // tests that build an older shelf with this code page one without it.
+  if (db.userVersion < 44) return const {};
+  // A book card is New when a file it shows is: a collection's card shows
+  // only its member files.
+  final files = [
+    for (final e in editions)
+      if (!series.containsKey(e.id))
+        for (final f in e.files)
+          [e.id, f.locator?.locationId, f.locator?.key, f.book?.contentHash],
+  ];
+  final result = <String, int>{
+    for (final row in db.select(
+      '''SELECT DISTINCT value ->> 0 FROM json_each(?1) j
+      WHERE EXISTS (SELECT 1 FROM library_source_files f
+          WHERE f.location_id = j.value ->> 1 AND f.locator_key = j.value ->> 2
+            AND ${LibraryLocations.isNewFileSql})
+        OR (j.value ->> 3) IN (${LibraryLocations.newContentSql})''',
+      [jsonEncode(files)],
+    ))
+      row.columnAt(0) as String: 1,
+  };
+  if (series.isEmpty) return result;
+  for (final MapEntry(key: card, value: summary) in series.entries) {
+    if (newSeries[summary.id] case final count?) result[card] = count;
+  }
+  return result;
+}
+
+/// How many cards in the library are New (RFD 29), before series fold and
+/// any format, text or New filter; hidden adult books ([adultIds]) are not
+/// counted.
+int _newCount(Database db, String? adultIds) {
+  if (db.userVersion < 44) return 0;
+  return db
+          .select(
+            '''SELECT count(*) FROM edition_pages WHERE id IN ($_newEditionIds)
+            ${adultIds == null ? '' : 'AND id NOT IN ($adultIds)'}''',
+          )
+          .single
+          .columnAt(0)
+      as int;
+}
+
+/// When the New files on the shelf arrived, by connection, latest first
+/// (RFD 29): listed files, and files admitted before the reader opened them,
+/// from the [permitted] connections. Files of hidden adult books ([adultIds])
+/// are left out. A connection whose New files have no added time is listed
+/// with none, last.
+List<NewArrivals> _newArrivals(
+  Database db,
+  List<String> permitted,
+  String? adultIds,
+) {
+  const minuteSql = "strftime('%Y-%m-%dT%H:%M:00Z', added_at)";
+  final visible = '''SELECT id FROM edition_pages WHERE id IN ($_newEditionIds)
+      ${adultIds == null ? '' : 'AND id NOT IN ($adultIds)'}''';
+  final rows = db.select(
+    '''WITH arrived AS MATERIALIZED (
+      SELECT DISTINCT location_id AS location, $minuteSql AS minute
+      FROM library_source_files
+      WHERE (location_id, locator_key) IN (${LibraryLocations.newFilesSql})
+        AND (location_id, locator_key) IN (
+          SELECT location, locator FROM edition_page_files
+          WHERE id IN ($visible))
+      UNION SELECT location_id, $minuteSql FROM library_source_admissions
+      WHERE location_id IN (SELECT value FROM json_each(?1))
+        AND content_hash IN (${LibraryLocations.newContentSql})
+        AND 'hash:' || content_hash IN (
+          SELECT file_key FROM shelf_members WHERE edition_id IN ($visible))
+    ), ranked AS (
+      SELECT location, minute,
+        row_number() OVER (PARTITION BY location ORDER BY minute DESC) AS rank,
+        count(minute) OVER (PARTITION BY location) AS total,
+        min(minute) OVER (PARTITION BY location) AS first,
+        max(minute) OVER (PARTITION BY location) AS last
+      FROM arrived
+    ) SELECT location, minute, total, first FROM ranked
+    WHERE rank <= $newArrivalTimes
+    ORDER BY last DESC NULLS LAST, location, rank''',
+    [jsonEncode(permitted)],
+  );
+  // In order of the rows: latest arrival first.
+  final times = <String, List<DateTime>>{};
+  final firsts = <String, (DateTime?, bool)>{};
+  for (final row in rows) {
+    final location = row.columnAt(0) as String;
+    final listed = times[location] ??= [];
+    if (row.columnAt(1) case final String minute) {
+      listed.add(DateTime.parse(minute));
+    }
+    firsts[location] ??= (
+      switch (row.columnAt(3)) {
+        final String first => DateTime.parse(first),
+        _ => null,
+      },
+      (row.columnAt(2) as int) <= newArrivalTimes,
+    );
+  }
+  return [
+    for (final MapEntry(key: location, value: listed) in times.entries)
+      NewArrivals(
+        location,
+        List.unmodifiable(listed),
+        first: firsts[location]!.$1,
+        complete: firsts[location]!.$2,
+      ),
+  ];
+}
+
 EditionPage _indexedPage(
   Database db,
   Set<String>? allowed,
@@ -257,6 +415,7 @@ EditionPage _indexedPage(
   required bool offerSeries,
   required String? seriesId,
   required List<String> offeredSeries,
+  required bool newOnly,
 }) {
   _reconcilePages(db, allowed, locations);
   final (:conditions, :arguments, :folds) = _shelfFilter(
@@ -266,6 +425,7 @@ EditionPage _indexedPage(
     hideAdult,
     groupSeries: groupSeries,
     seriesId: seriesId,
+    newOnly: newOnly,
   );
   // Offers name series to group, so the first unfiltered page of All books
   // makes them whether or not it folds series into cards.
@@ -274,7 +434,8 @@ EditionPage _indexedPage(
       seriesId == null &&
       offset == 0 &&
       _normalized(query).isEmpty &&
-      format == null;
+      format == null &&
+      !newOnly;
   if (offers && !folds) _reconcileSeries(db);
   final adultIds = hideAdult ? _adultIds(db) : '';
   final order = switch (sort) {
@@ -282,6 +443,8 @@ EditionPage _indexedPage(
     LibrarySort.author => 'missing_author, author, title, id',
     LibrarySort.title => 'title, id',
   };
+  // Read once for the cards the shelf lists and the counts they show.
+  final newSeries = folds ? _newSeriesCards(db) : const <String, int>{};
   final rows = seriesId != null
       ? db.select(
           '''SELECT p.payload, c.position, c.unit, NULL AS series_id
@@ -298,7 +461,8 @@ EditionPage _indexedPage(
       ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
       ${folds ? '''UNION ALL
         SELECT representative, id, title, author, missing_author, recent, id FROM series_cards
-        ${hideAdult ? 'WHERE id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($adultIds))' : ''}''' : ''}
+        WHERE 1 ${hideAdult ? 'AND id NOT IN (SELECT series_id FROM series_chapters WHERE edition_id IN ($adultIds))' : ''}
+        ${newOnly ? 'AND id IN (SELECT value FROM json_each(?))' : ''}''' : ''}
       ORDER BY $order LIMIT ? OFFSET ?
     ) SELECT p.payload, NULL AS position, NULL AS unit, v.series_id, s.name,
         s.assigned_count, s.member_count, s.finished,
@@ -309,11 +473,17 @@ EditionPage _indexedPage(
       FROM visible v JOIN edition_pages p ON p.id = v.edition_id
       LEFT JOIN series_cards s ON s.id = v.series_id
       ORDER BY v.${order.replaceAll(', ', ', v.')}''',
-          [...arguments, limit + 1, offset],
+          [
+            ...arguments,
+            if (folds && newOnly) jsonEncode(newSeries.keys.toList()),
+            limit + 1,
+            offset,
+          ],
         );
   final editions = <BookEdition>[];
   final summaries = <String, SeriesSummary>{};
-  final positions = <String, String>{};
+  final positions = <String, List<String>>{};
+  final alternatives = <String, List<SeriesPosition>>{};
   final units = <String, SeriesUnit>{};
   for (final row in rows.take(limit)) {
     final edition = _decodeEdition(row['payload'] as String);
@@ -338,7 +508,13 @@ EditionPage _indexedPage(
       );
     }
     if (row['position'] case final String position) {
-      positions[edition.id] = position;
+      final values = _positionValues(position);
+      positions[edition.id] = List.unmodifiable([
+        for (final p in values) p.value,
+      ]);
+      if (values.map((p) => p.unit).toSet().length > 1) {
+        alternatives[edition.id] = values;
+      }
     }
     if (row['unit'] case final String unit) {
       units[edition.id] = SeriesUnit.values.byName(unit);
@@ -351,12 +527,47 @@ EditionPage _indexedPage(
           for (final edition in editions)
             if (!summaries.containsKey(edition.id)) edition.id,
         ], hideAdult: hideAdult);
+  // The line above the New shelf (RFD 29) names the matching cards only
+  // while another filter narrows it; a filter unfolds series.
+  final narrowed = format != null || _normalized(query).isNotEmpty;
+  final newLine = newOnly && offset == 0 && db.userVersion >= 44;
   return EditionPage(
     List.unmodifiable(editions),
+    newCount: offset == 0 ? _newCount(db, hideAdult ? adultIds : null) : null,
+    newMatching: newLine && narrowed
+        ? db
+                  .select(
+                    seriesId != null
+                        ? '''SELECT count(*) FROM series_chapters c
+                        JOIN edition_pages p ON p.id = c.edition_id
+                        WHERE c.series_id = ? AND ${conditions.join(' AND ')}'''
+                        : '''SELECT count(*) FROM edition_pages
+                        WHERE ${conditions.join(' AND ')}''',
+                    [?seriesId, ...arguments],
+                  )
+                  .single
+                  .columnAt(0)
+              as int
+        : null,
+    newArrivals: newLine
+        ? List.unmodifiable(
+            _newArrivals(
+              db,
+              locations ??
+                  {
+                    for (final key in allowed!)
+                      (jsonDecode(key) as List).first as String,
+                  }.toList(),
+              hideAdult ? adultIds : null,
+            ),
+          )
+        : const [],
+    newCards: Map.unmodifiable(_newCards(db, editions, summaries, newSeries)),
     seriesLines: Map.unmodifiable(lines),
     series: Map.unmodifiable(summaries),
     chapterPositions: Map.unmodifiable(positions),
     chapterUnits: Map.unmodifiable(units),
+    chapterAlternatives: Map.unmodifiable(alternatives),
     // Gaps are numbers not in the library, so a search or format filter,
     // which narrows what is shown, names none; only hidden adult books are
     // left out, as their shelf is.
@@ -365,7 +576,8 @@ EditionPage _indexedPage(
             offset == 0 &&
             units.isNotEmpty &&
             _normalized(query).isEmpty &&
-            format == null
+            format == null &&
+            !newOnly
         ? Map.unmodifiable(
             _seriesGaps(
               db.select(
@@ -392,11 +604,33 @@ EditionPage _indexedPage(
     activeSeries: seriesId == null
         ? null
         : _seriesSummary(db, 'SELECT ?1', seriesId, hideAdult: hideAdult),
-    snapshot: db
-        .select('SELECT generation FROM edition_page_state')
-        .single
-        .columnAt(0)
-        .toString(),
+    // What is New changes without changing what the shelf holds, so a New
+    // shelf's snapshot also names its New editions: opening one moves later
+    // pages' offsets, and paging restarts.
+    snapshot: [
+      db
+          .select('SELECT generation FROM edition_page_state')
+          .single
+          .columnAt(0)
+          .toString(),
+      if (newOnly && db.userVersion >= 44)
+        sha1
+            .convert(
+              utf8.encode(
+                db
+                            .select(
+                              '''SELECT group_concat(id, ' ') FROM (SELECT id
+                          FROM edition_pages WHERE id IN ($_newEditionIds)
+                          ORDER BY id)''',
+                            )
+                            .single
+                            .columnAt(0)
+                        as String? ??
+                    '',
+              ),
+            )
+            .toString(),
+    ].join(':'),
     bookCount: switch ((seriesId, hideAdult)) {
       (final String id, _) =>
         db

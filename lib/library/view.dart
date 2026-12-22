@@ -17,6 +17,7 @@ import 'package:shosai_core/shosai_core.dart'
         GenreTaxonomyValue,
         genreKinds,
         BookEdition,
+        NewArrivals,
         CollectionSummary,
         CollectionSort,
         LibrarySort,
@@ -42,6 +43,7 @@ import 'package:shosai_flutter/core/records.dart';
 import 'package:shosai_flutter/core/user_data_save.dart';
 import 'package:shosai_flutter/shared/pdf_password_dialog.dart';
 import 'package:shosai_flutter/shared/protected_book_dialog.dart';
+import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/connection_credentials.dart';
@@ -1747,6 +1749,8 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
               model: model,
               onFormatChanged: (format) =>
                   controller.dispatch(LibraryFormatChanged(format)),
+              onNewOnlyChanged: (newOnly) =>
+                  controller.dispatch(LibraryNewOnlyChanged(newOnly)),
             ),
           if (layout == ShellLayout.phone && _shell.model.openBooks.isNotEmpty)
             Padding(
@@ -2043,6 +2047,9 @@ class _ProductShellState extends State<ProductShell> with RestorationMixin {
                   )
                 : LibraryCollection(
                     model: model,
+                    markAllSeen: () => controller.dispatch(
+                      const LibraryMarkAllSeenRequested(),
+                    ),
                     openBookIds: {
                       for (final open in _shell.model.openBooks) open.id,
                     },

@@ -278,6 +278,34 @@ final class LibraryLocations {
     ],
   );
 
+  /// SQL that is true when the listed file aliased `f` (a
+  /// `library_source_files` row) is New (RFD 29).
+  static const isNewFileSql = _isNew;
+
+  /// SQL selecting the SHA-256 of every content whose bytes are New, under
+  /// either name the device has for them (RFD 29).
+  static const newContentSql =
+      '''SELECT digest FROM library_new_digests WHERE kind = 'sha256'
+    UNION SELECT p.sha256 FROM library_new_digests n
+    JOIN library_digest_pairs p ON p.dropbox = n.digest WHERE n.kind = 'dropbox' ''';
+
+  /// SQL selecting the location and key of every New listed file, driven
+  /// from what is New so that a library with nothing New reads little.
+  static const newFilesSql =
+      '''SELECT location_id, locator_key FROM library_source_files
+      WHERE is_new = 1
+    UNION SELECT location_id, locator_key FROM library_source_files
+      WHERE content_hash IN ($newContentSql)
+    UNION SELECT location_id, locator_key FROM library_source_files
+      WHERE dropbox_content_hash IN ($_newDropboxSql)''';
+
+  /// SQL selecting the Dropbox hash of every content whose bytes are New,
+  /// under either name.
+  static const _newDropboxSql =
+      '''SELECT digest FROM library_new_digests WHERE kind = 'dropbox'
+    UNION SELECT p.dropbox FROM library_new_digests n
+    JOIN library_digest_pairs p ON p.sha256 = n.digest WHERE n.kind = 'sha256' ''';
+
   /// The content hashes of books whose bytes are New: read into the library
   /// to be opened, and not yet opened.
   Future<Set<String>> newContents() => _store.read(
@@ -2147,17 +2175,11 @@ void _learnDigests(Database db, Iterable<(String, String, int?)> digests) {
 /// Whether the listed file aliased `f` is New: New before its digest was
 /// known, or holding bytes that are New under any name the device has for
 /// them.
-const _isNew = '''(f.is_new = 1
-    OR EXISTS (SELECT 1 FROM library_new_digests
-               WHERE kind = 'sha256' AND digest = f.content_hash)
-    OR EXISTS (SELECT 1 FROM library_new_digests
-               WHERE kind = 'dropbox' AND digest = f.dropbox_content_hash)
-    OR EXISTS (SELECT 1 FROM library_digest_pairs p JOIN library_new_digests n
-               ON n.kind = 'sha256' AND n.digest = p.sha256
-               WHERE p.dropbox = f.dropbox_content_hash)
-    OR EXISTS (SELECT 1 FROM library_digest_pairs p JOIN library_new_digests n
-               ON n.kind = 'dropbox' AND n.digest = p.dropbox
-               WHERE p.sha256 = f.content_hash))''';
+// The digest sets are uncorrelated, so a shelf-wide read evaluates each once.
+const _isNew =
+    '''(f.is_new = 1
+    OR f.content_hash IN (${LibraryLocations.newContentSql})
+    OR f.dropbox_content_hash IN (${LibraryLocations._newDropboxSql}))''';
 
 final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 

@@ -1774,6 +1774,12 @@ final class ApplicationBridge
       records._core.librarySettings.loadHideAdult();
 
   @override
+  Future<void> markAllSeen() => records._guard(() async {
+    if (records._closed) throw const CoreException.cancelled();
+    await records._core.locations.markAllSeen();
+  });
+
+  @override
   Future<BookGenres> bookGenres(String hash) => records._guard(() async {
     if (records._closed) throw const CoreException.cancelled();
     return records._core.library.bookGenres(hash);
@@ -1832,6 +1838,7 @@ final class ApplicationBridge
     bool? offerSeries,
     String? seriesId,
     List<String> offeredSeries = const [],
+    bool newOnly = false,
     required int limit,
     required int offset,
     required BigInt cancellationId,
@@ -1848,6 +1855,7 @@ final class ApplicationBridge
         offerSeries: offerSeries,
         seriesId: seriesId,
         offeredSeries: offeredSeries,
+        newOnly: newOnly,
         limit: limit,
         offset: offset,
         hideAdult: hideAdult,

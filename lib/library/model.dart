@@ -18,6 +18,15 @@ typedef LibraryCollectionNamer = Future<String?> Function(
   String? refusal,
 });
 
+/// What the line above the New shelf says (RFD 29): how many cards match
+/// another filter, if one is on; when the New files arrived, by connection;
+/// and the connections, to name them as the reader did.
+typedef LibraryNewLine = ({
+  int? matching,
+  List<NewArrivals> arrivals,
+  List<LibraryConnection> sources,
+});
+
 /// What the reader picked in the collection picker: a collection's [id], or
 /// null for a new one they will name.
 typedef CollectionPick = ({String? id});
@@ -143,7 +152,9 @@ final class LibraryModel {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.chapterAlternatives = const {},
     this.seriesLines = const {},
+    this.newCards = const {},
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.view = FlutterLibraryView.books,
@@ -157,6 +168,9 @@ final class LibraryModel {
     this.coverRevision = 0,
     this.query = '',
     this.format,
+    this.newOnly = false,
+    this.newCount = 0,
+    this.newLine,
     this.sort = FlutterLibrarySort.recent,
     this.layout = FlutterLibraryLayout.grid,
     this.groupSeries = true,
@@ -199,15 +213,24 @@ final class LibraryModel {
   final List<BookEdition>? editions;
   final SeriesSummary? activeSeries;
   final Map<String, SeriesSummary> series;
-  final Map<String, String> chapterPositions;
+  final Map<String, List<String>> chapterPositions;
 
   /// The shelf each listed edition of a manga series stands on (RFD 24);
   /// empty on every other page.
   final Map<String, SeriesUnit> chapterUnits;
 
+  /// Each card of the open manga series whose values count in different
+  /// units, with those units (RFD 24); empty on every other page.
+  final Map<String, List<SeriesPosition>> chapterAlternatives;
+
   /// The series line under each book card listed outside a series page
   /// (RFD 24), by edition.
   final Map<String, SeriesLine> seriesLines;
+
+  /// How many New books (RFD 29) each listed card shows, by edition: one
+  /// for a book, the New books it folds for a series; cards with none are
+  /// left out.
+  final Map<String, int> newCards;
 
   /// The gaps each shelf of the open manga series names (RFD 24); empty on
   /// every other page.
@@ -269,6 +292,17 @@ final class LibraryModel {
   final int coverRevision;
   final String query;
   final FlutterBookFormat? format;
+
+  /// Whether the shelf lists only New books (RFD 29), beside [format].
+  final bool newOnly;
+
+  /// How many cards in the library are New (RFD 29), before series fold and
+  /// any filter: the New chip's count, which shows the chip while above 0.
+  final int newCount;
+
+  /// What the line above the New shelf says; null while New is off, and
+  /// until the New shelf's first page is read.
+  final LibraryNewLine? newLine;
 
   /// The shelf's order.
   final FlutterLibrarySort sort;
@@ -392,7 +426,13 @@ final class LibraryModel {
       return LibraryCollectionState.ready;
     }
     if (loading && showingScanShelf) return LibraryCollectionState.loading;
-    if (query.isEmpty && format == null) return LibraryCollectionState.empty;
+    // A collection's books are not filtered by New.
+    if (seriesHidden ||
+        (query.isEmpty &&
+            format == null &&
+            (!newOnly || activeCollection != null))) {
+      return LibraryCollectionState.empty;
+    }
     return LibraryCollectionState.noMatches;
   }
 
@@ -401,11 +441,12 @@ final class LibraryModel {
   /// The store picks the book last opened for reading whose progress is still
   /// below 1.0, so a finished book and a book never opened are both skipped,
   /// and the shelf's order cannot change it. The hero hides while a search or
-  /// a format filter is active, because the shelf is then a list of results.
+  /// a format or New filter is active, because the shelf is then a list of
+  /// results.
   /// The card dispatches the book it was built with, so a later reload cannot
   /// change which book opens.
   FlutterLibraryBook? get continueBook =>
-      query.isNotEmpty || format != null ? null : continueReading;
+      query.isNotEmpty || format != null || newOnly ? null : continueReading;
 
   LibraryModel copyWith({
     List<FlutterLibraryBook>? books,
@@ -416,9 +457,11 @@ final class LibraryModel {
     Object? editions = _same,
     Object? activeSeries = _same,
     Map<String, SeriesSummary>? series,
-    Map<String, String>? chapterPositions,
+    Map<String, List<String>>? chapterPositions,
     Map<String, SeriesUnit>? chapterUnits,
+    Map<String, List<SeriesPosition>>? chapterAlternatives,
     Map<String, SeriesLine>? seriesLines,
+    Map<String, int>? newCards,
     Map<SeriesUnit, SeriesGaps>? seriesGaps,
     List<SeriesCandidate>? seriesCandidates,
     FlutterLibraryView? view,
@@ -432,6 +475,9 @@ final class LibraryModel {
     int? coverRevision,
     String? query,
     Object? format = _same,
+    bool? newOnly,
+    int? newCount,
+    Object? newLine = _same,
     FlutterLibrarySort? sort,
     FlutterLibraryLayout? layout,
     bool? groupSeries,
@@ -479,7 +525,9 @@ final class LibraryModel {
     series: series ?? this.series,
     chapterPositions: chapterPositions ?? this.chapterPositions,
     chapterUnits: chapterUnits ?? this.chapterUnits,
+    chapterAlternatives: chapterAlternatives ?? this.chapterAlternatives,
     seriesLines: seriesLines ?? this.seriesLines,
+    newCards: newCards ?? this.newCards,
     seriesGaps: seriesGaps ?? this.seriesGaps,
     seriesCandidates: seriesCandidates ?? this.seriesCandidates,
     view: view ?? this.view,
@@ -503,6 +551,11 @@ final class LibraryModel {
     format: identical(format, _same)
         ? this.format
         : format as FlutterBookFormat?,
+    newOnly: newOnly ?? this.newOnly,
+    newCount: newCount ?? this.newCount,
+    newLine: identical(newLine, _same)
+        ? this.newLine
+        : newLine as LibraryNewLine?,
     sort: sort ?? this.sort,
     layout: layout ?? this.layout,
     groupSeries: groupSeries ?? this.groupSeries,
@@ -581,6 +634,9 @@ enum LibraryFailure {
   /// The open collection's sort could not be saved; the reader's next sort
   /// saved there ends it.
   collectionSort,
+
+  /// _Mark all as seen_ could not be saved; Retry marks again.
+  seen,
 }
 
 const _same = Object();

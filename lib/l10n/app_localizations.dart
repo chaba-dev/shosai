@@ -633,6 +633,18 @@ abstract class AppLocalizations {
   /// **'Done'**
   String get librarySeriesEditDone;
 
+  /// On a series in Edit series: closes Edit series and opens that series' page, so a series folded inside another stays reachable from its books (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'Open series'**
+  String get librarySeriesEditOpen;
+
+  /// On the series in Edit series whose page is already open, in place of Open series (RFD 24).
+  ///
+  /// In en, this message translates to:
+  /// **'This page'**
+  String get librarySeriesEditHere;
+
   /// A book menu action that opens Edit genres: the book's genres, audiences and form, which the reader can correct (RFD 25).
   ///
   /// In en, this message translates to:
@@ -2202,6 +2214,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open'**
   String get cardOpenTag;
+
+  /// The library's New chip, first in the format filter row: shows only books that arrived and have not been opened or marked seen (RFD 29).
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get filterNew;
+
+  /// The badge leading a shelf card's meta line: the book arrived in a connected source and has not been opened or marked seen (RFD 29).
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get cardNewBadge;
+
+  /// The badge on a series card: how many of the books it folds are New (RFD 29).
+  ///
+  /// In en, this message translates to:
+  /// **'{count} new'**
+  String cardNewCount(int count);
+
+  /// The line above the New shelf (RFD 29): how many cards in the library are New.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} new'**
+  String newLineCount(int count);
+
+  /// The line above the New shelf (RFD 29) while a format or text filter also narrows it: the cards that match, then the library's New count.
+  ///
+  /// In en, this message translates to:
+  /// **'{matching} matching · {count} new in the library'**
+  String newLineMatching(int matching, int count);
+
+  /// The line above the New shelf (RFD 29): the connection New books came from and when they arrived, such as 'From Dropbox today, at 14:10 and 16:25'.
+  ///
+  /// In en, this message translates to:
+  /// **'From {source} {when}'**
+  String newLineFrom(String source, String when);
+
+  /// The line above the New shelf (RFD 29): a connection New books came from, when its source gave no added time for them.
+  ///
+  /// In en, this message translates to:
+  /// **'From {source}'**
+  String newLineFromSource(String source);
+
+  /// When New books arrived, on one day at a few times, such as 'today, at 14:10 and 16:25'.
+  ///
+  /// In en, this message translates to:
+  /// **'{day}, at {times}'**
+  String newLineDayAt(String day, String times);
+
+  /// When New books arrived, on one day at many times, such as 'today, between 9:02 and 16:25'.
+  ///
+  /// In en, this message translates to:
+  /// **'{day}, between {start} and {end}'**
+  String newLineDayBetween(String day, String start, String end);
+
+  /// When New books arrived, over several days, such as 'between Dec 18 and today'.
+  ///
+  /// In en, this message translates to:
+  /// **'between {start} and {end}'**
+  String newLineDaysBetween(String start, String end);
+
+  /// The day New books arrived: today.
+  ///
+  /// In en, this message translates to:
+  /// **'today'**
+  String get newLineToday;
+
+  /// The day New books arrived: yesterday.
+  ///
+  /// In en, this message translates to:
+  /// **'yesterday'**
+  String get newLineYesterday;
+
+  /// The one day New books arrived, when it is neither today nor yesterday, such as 'on Dec 18'.
+  ///
+  /// In en, this message translates to:
+  /// **'on {date}'**
+  String newLineOnDate(String date);
+
+  /// The last of the times New books arrived on one day, after the others, such as '9:02, 14:10 and 16:25'.
+  ///
+  /// In en, this message translates to:
+  /// **'{times} and {last}'**
+  String newLineTimes(String times, String last);
+
+  /// Between two times New books arrived, except before the last.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get newLineTimesSeparator;
+
+  /// The action ending the line above the New shelf (RFD 29): clears every New mark on this device.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark all as seen'**
+  String get markAllSeen;
 
   /// The phone reader's open-book count button (its tooltip and accessible name) and the tab switcher's title.
   ///

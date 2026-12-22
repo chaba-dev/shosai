@@ -186,6 +186,7 @@ LibraryShelf _collectionShelf(ShellLayout layout, double available) {
     openTag: false,
     editionCards: false,
     seriesLine: false,
+    newBadge: false,
   );
 }
 

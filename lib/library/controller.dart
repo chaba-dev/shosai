@@ -8,9 +8,11 @@ import 'package:shosai_core/shosai_core.dart'
         BookLocator,
         BookEdition,
         EditionPage,
+        NewArrivals,
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,
+        SeriesPosition,
         SeriesLine,
         SeriesAssertion,
         SeriesEditLine,
@@ -40,6 +42,7 @@ import 'package:shosai_core/shosai_core.dart'
         LocationFailure;
 import 'package:shosai_flutter/core/core_records.dart' show ApplicationBridge;
 import 'package:shosai_flutter/android_document_import_adapter.dart';
+import 'package:shosai_flutter/core/library_connection.dart';
 import 'package:shosai_flutter/core/library_folders.dart';
 import 'package:shosai_flutter/core/library_editions.dart';
 import 'package:shosai_flutter/core/records.dart';
@@ -150,6 +153,14 @@ class LibraryController implements Listenable {
   /// A correction in the open _Edit series_ succeeded, so the shelf reads
   /// again when it closes.
   bool _seriesEditChanged = false;
+
+  /// The series the open _Edit series_ leaves for, named once it closes.
+  SeriesSummary? _seriesEditOpen;
+
+  /// The series _Edit series_ left for, shown once nothing holds the shelf,
+  /// a refresh included. Another place the reader goes, or a cancel, drops
+  /// it.
+  SeriesSummary? _queuedSeriesOpen;
   final LibrarySeriesNamer? _nameSeries;
   final LibrarySeriesSplitNamer? _nameSplit;
   final LibraryCollectionNamer? _nameCollection;
@@ -469,6 +480,8 @@ class LibraryController implements Listenable {
             // are now.
             _emit(_model.copyWith(error: null, failure: LibraryFailure.none));
             _load();
+          case LibraryFailure.seen:
+            _markAllSeen();
           case LibraryFailure.series:
             if (_failedSeriesDecision case final decision?) {
               dispatch(decision);
@@ -508,6 +521,54 @@ class LibraryController implements Listenable {
         );
         _loadRevision += 1;
         _load();
+      case LibraryNewOnlyChanged(:final newOnly):
+        if (newOnly == _model.newOnly) return;
+        // The cards on screen were read under the other filter: until the
+        // new first page arrives none of them can be chosen, and a failed or
+        // cancelled read leaves Retry, not the old cards.
+        _chosenFiles.clear();
+        _selectionSnapshot = null;
+        _emit(
+          _model.copyWith(
+            newOnly: newOnly,
+            newLine: null,
+            seriesHidden: false,
+            selection: _model.selection == null ? null : <String>{},
+            selectionAnchor: null,
+            selectingThrough: false,
+            editions: const <BookEdition>[],
+            books: const [],
+            sourceFiles: const [],
+            series: const {},
+            chapterPositions: const {},
+            chapterUnits: const {},
+            seriesLines: const {},
+            newCards: const {},
+            seriesGaps: const {},
+            bookCount: null,
+            hasMore: false,
+          ),
+        );
+        _loadRevision += 1;
+        _load();
+      case LibraryMarkAllSeenRequested():
+        _markAllSeen();
+      case _LibraryMarkedAllSeen(:final error):
+        if (error != null || _model.failure == LibraryFailure.seen) {
+          _emit(
+            _model.copyWith(
+              error: error,
+              failure: error == null
+                  ? LibraryFailure.none
+                  : LibraryFailure.seen,
+            ),
+          );
+        }
+        // With nothing New any more, the load turns the New filter off.
+        if (error == null) {
+          _loadRevision += 1;
+          _load();
+        }
       case LibrarySortChanged():
         if (message.sort == _model.sort) return;
         _sortChosen = true;
@@ -548,7 +609,9 @@ class LibraryController implements Listenable {
             series: const {},
             chapterPositions: const {},
             chapterUnits: const {},
+            chapterAlternatives: const {},
             seriesLines: const {},
+            newCards: const {},
             seriesGaps: const {},
             bookCount: null,
             hasMore: false,
@@ -581,6 +644,7 @@ class LibraryController implements Listenable {
           return;
         }
         _viewChosen = true;
+        _queuedSeriesOpen = null;
         final settings = _model.settings?.copyWith(libraryView: view);
         _emit(
           _model.copyWith(view: view, settings: settings ?? _model.settings),
@@ -621,7 +685,9 @@ class LibraryController implements Listenable {
             series: const {},
             chapterPositions: const {},
             chapterUnits: const {},
+            chapterAlternatives: const {},
             seriesLines: const {},
+            newCards: const {},
             seriesGaps: const {},
             continueReading: null,
             bookCount: null,
@@ -951,6 +1017,7 @@ class LibraryController implements Listenable {
       case LibraryOperationCancelled():
         _adapterRevision += 1;
         _queuedSeriesAdd = null;
+        _queuedSeriesOpen = null;
         _seriesPreparation?.cancel();
         _keepCancellation?.cancel();
         _sourceCancellation?.cancel();
@@ -1325,6 +1392,8 @@ class LibraryController implements Listenable {
         _correctSeriesEdit(
           (editions, files) => editions.removeFromSeries(seriesId, files),
         );
+      case LibrarySeriesEditOpenRequested(:final series):
+        if (_model.seriesEdit != null) _seriesEditOpen = series;
       case _LibrarySeriesEditRead(:final revision, :final error):
         _activeEffects -= 1;
         if (!_closing &&
@@ -1363,6 +1432,8 @@ class LibraryController implements Listenable {
         _seriesEditChanged = false;
         final late = _seriesEditLateError;
         _seriesEditLateError = null;
+        final opening = _seriesEditOpen;
+        _seriesEditOpen = null;
         final owned = !_closing && _ownsAdapter(message.revision);
         // A correction that failed after the dialog closed is the shelf's to
         // report, as is the effect's own failure.
@@ -1383,8 +1454,18 @@ class LibraryController implements Listenable {
             {message.edition.id: message.files},
           );
         }
+        final opens =
+            owned &&
+            outcome == SeriesEditOutcome.openSeries &&
+            opening != null &&
+            error == null;
+        // It waits, as Add does, for anything holding the shelf.
+        if (opens) _queuedSeriesOpen = opening;
         dispatch(const _LibraryEffectFinished());
         if (_closing) break;
+        // A series page opened already reads the shelf with every
+        // correction.
+        if (opens && _queuedSeriesOpen == null) break;
         // The shelf shows every correction written, also after a cancel.
         if (changed) {
           if (_model.activeSeries != null) _leaveEmptySeries = true;
@@ -1626,10 +1707,25 @@ class LibraryController implements Listenable {
                 if (message.append) ..._model.chapterUnits,
                 ...message.chapterUnits,
               }),
+              chapterAlternatives: Map.unmodifiable({
+                if (message.append) ..._model.chapterAlternatives,
+                ...message.chapterAlternatives,
+              }),
               seriesLines: Map.unmodifiable({
                 if (message.append) ..._model.seriesLines,
                 ...message.seriesLines,
               }),
+              newCards: Map.unmodifiable({
+                if (message.append) ..._model.newCards,
+                ...message.newCards,
+              }),
+              // A cached page's zero is not acted on until the authoritative
+              // read, so it must not hide the chip of a filter left on.
+              newCount:
+                  message.cached && _model.newOnly && message.newCount == 0
+                  ? null
+                  : message.newCount,
+              newLine: message.append ? _model.newLine : message.newLine,
               seriesGaps: message.append
                   ? _model.seriesGaps
                   : message.seriesGaps,
@@ -1650,6 +1746,10 @@ class LibraryController implements Listenable {
                         (message.page.bookCount ?? 0) > 0 &&
                         _model.query.isEmpty &&
                         _model.format == null &&
+                        // A New shelf whose New books fold into hidden
+                        // series offers the same way back.
+                        (!_model.newOnly ||
+                            (message.newCount ?? _model.newCount) > 0) &&
                         _model.activeCollection == null &&
                         _model.activeSeries == null &&
                         _model.addingTo == null &&
@@ -1731,14 +1831,26 @@ class LibraryController implements Listenable {
           }
           // A series page a decision emptied returns to All books; its
           // count ignores the filter.
+          // A series _Edit series_ left for goes there instead, once nothing
+          // holds the shelf.
           if (gone) {
             _leaveEmptySeries = false;
-            _showSeries(null);
+            _leaveEmptyPage();
           } else if (!message.cached && !message.append && _leaveEmptySeries) {
             _leaveEmptySeries = false;
             if (_model.activeSeries != null && message.page.bookCount == 0) {
-              _showSeries(null);
+              _leaveEmptyPage();
             }
+          }
+          // With nothing New any more the New filter turns off and the
+          // shelf returns (RFD 29).
+          if (!gone &&
+              !message.cached &&
+              _model.newOnly &&
+              message.newCount == 0) {
+            _emit(_model.copyWith(newOnly: false, hasMore: false));
+            _loadRevision += 1;
+            _load();
           }
         }
       case _LibraryCollectionMissing():
@@ -1865,6 +1977,10 @@ class LibraryController implements Listenable {
           if (_queuedSeriesAdd case final add? when !_model.busy) {
             _queuedSeriesAdd = null;
             dispatch(add);
+          }
+          if (_queuedSeriesOpen case final series? when !_model.busy) {
+            _queuedSeriesOpen = null;
+            if (_model.activeSeries?.id != series.id) _showSeries(series);
           }
         }
         _disposeBridgeIfIdle();
@@ -2268,6 +2384,7 @@ class LibraryController implements Listenable {
     final revision = ++_loadRevision;
     final query = _model.query;
     final format = _model.format;
+    final newOnly = _model.newOnly;
     final sort = _model.sort;
     final activeSeries = _model.activeSeries;
     final activeCollection = _model.activeCollection;
@@ -2380,9 +2497,13 @@ class LibraryController implements Listenable {
                 );
           List<BookEdition>? editions;
           final series = <String, SeriesSummary>{};
-          final chapterPositions = <String, String>{};
+          final chapterPositions = <String, List<String>>{};
           final chapterUnits = <String, SeriesUnit>{};
+          final chapterAlternatives = <String, List<SeriesPosition>>{};
           final seriesLines = <String, SeriesLine>{};
+          final newCards = <String, int>{};
+          int? newCount;
+          LibraryNewLine? newLine;
           var seriesGaps = const <SeriesUnit, SeriesGaps>{};
           var seriesCandidates = const <SeriesCandidate>[];
           String? editionSnapshot;
@@ -2440,7 +2561,9 @@ class LibraryController implements Listenable {
               series.clear();
               chapterPositions.clear();
               chapterUnits.clear();
+              chapterAlternatives.clear();
               seriesLines.clear();
+              newCards.clear();
               editionSnapshot = null;
               editionSort = null;
               Map<String, int>? attemptListings;
@@ -2466,6 +2589,7 @@ class LibraryController implements Listenable {
                         offerSeries: addingTo == null,
                         seriesId: activeSeries?.id,
                         offeredSeries: offeredSeries,
+                        newOnly: newOnly,
                         limit: libraryPageSize,
                         offset: pageOffset + editions.length,
                         cancellationId: cancellation,
@@ -2487,13 +2611,23 @@ class LibraryController implements Listenable {
                 if (pageOffset + editions.length == 0) {
                   seriesCandidates = grouped.seriesCandidates;
                   seriesGaps = grouped.seriesGaps;
+                  newLine = activeCollection == null && newOnly
+                      ? (
+                          matching: grouped.newMatching,
+                          arrivals: grouped.newArrivals,
+                          sources: const <LibraryConnection>[],
+                        )
+                      : null;
                 }
                 currentSeries = grouped.activeSeries;
                 editions.addAll(grouped.editions);
                 series.addAll(grouped.series);
                 chapterPositions.addAll(grouped.chapterPositions);
                 chapterUnits.addAll(grouped.chapterUnits);
+                chapterAlternatives.addAll(grouped.chapterAlternatives);
                 seriesLines.addAll(grouped.seriesLines);
+                newCards.addAll(grouped.newCards);
+                newCount = grouped.newCount ?? newCount;
               } while (grouped.hasMore &&
                   grouped.editions.isNotEmpty &&
                   editions.length < wanted);
@@ -2552,6 +2686,17 @@ class LibraryController implements Listenable {
                   : null,
             );
           }
+          // The line above the New shelf names the connections the New
+          // books came from, as the reader named them.
+          if (newLine case (:final matching, :final arrivals, sources: _)
+              when arrivals.isNotEmpty && host is LibraryFoldersHost) {
+            newLine = (
+              matching: matching,
+              arrivals: arrivals,
+              sources: await (host as LibraryFoldersHost).folders
+                  .sourceConnections(),
+            );
+          }
           discovery.throwIfCancelled();
           dispatch(
             _LibraryLoaded(
@@ -2567,7 +2712,11 @@ class LibraryController implements Listenable {
               series: series,
               chapterPositions: chapterPositions,
               chapterUnits: chapterUnits,
+              chapterAlternatives: chapterAlternatives,
               seriesLines: seriesLines,
+              newCards: newCards,
+              newCount: newCount,
+              newLine: newLine,
               seriesGaps: seriesGaps,
               seriesCandidates: seriesCandidates,
               editionSnapshot: editionSnapshot,
@@ -2638,7 +2787,13 @@ class LibraryController implements Listenable {
                       },
                 // Add from library chooses among editions; a provisional row
                 // opens a reader instead.
-                onBatch: append || activeCollection != null || addingTo != null
+                // Provisional rows are unfiltered; the New shelf waits for
+                // the classified editions.
+                onBatch:
+                    append ||
+                        activeCollection != null ||
+                        addingTo != null ||
+                        newOnly
                     ? null
                     : batch,
                 onProgress: progress,
@@ -2655,7 +2810,13 @@ class LibraryController implements Listenable {
                       },
                 // Add from library chooses among editions; a provisional row
                 // opens a reader instead.
-                onBatch: append || activeCollection != null || addingTo != null
+                // Provisional rows are unfiltered; the New shelf waits for
+                // the classified editions.
+                onBatch:
+                    append ||
+                        activeCollection != null ||
+                        addingTo != null ||
+                        newOnly
                     ? null
                     : batch,
                 onProgress: progress,
@@ -2851,7 +3012,9 @@ class LibraryController implements Listenable {
         series: const {},
         chapterPositions: const {},
         chapterUnits: const {},
+        chapterAlternatives: const {},
         seriesLines: const {},
+        newCards: const {},
         seriesGaps: const {},
         continueReading: null,
         bookCount: null,
@@ -2944,6 +3107,7 @@ class LibraryController implements Listenable {
   _shelfBooks() {
     final query = _model.query;
     final format = _model.format;
+    final newOnly = _model.newOnly;
     final collection = _model.activeCollection?.id;
     final series = _model.activeSeries?.id;
     final sort = LibrarySort.values.byName(_model.sort.name);
@@ -2968,6 +3132,7 @@ class LibraryController implements Listenable {
           sort: sort,
           hideAdult: hideAdult,
           groupSeries: groupSeries,
+          newOnly: newOnly,
         ),
         snapshot: null,
       );
@@ -3222,6 +3387,27 @@ class LibraryController implements Listenable {
     }());
   }
 
+  /// Clears every New mark on this device (RFD 29), including those of
+  /// books a filter hides.
+  void _markAllSeen() {
+    final host = _bridge;
+    if (_closing || _model.busy || host is! LibraryEditionsHost) return;
+    _beginEffect();
+    unawaited(() async {
+      String? error;
+      try {
+        await (host as LibraryEditionsHost).markAllSeen();
+      } catch (failure) {
+        error = safeError(failure, _localizations());
+      } finally {
+        // The result is dropped once the library closes; the effect still
+        // settles, so closing can finish.
+        dispatch(_LibraryMarkedAllSeen(error));
+        dispatch(const _LibraryEffectFinished());
+      }
+    }());
+  }
+
   /// A change refused because the collection changed or went away asks the
   /// reader to look again.
   String _collectionError(Object failure) =>
@@ -3231,8 +3417,22 @@ class LibraryController implements Listenable {
       ? _localizations().libraryCollectionChanged
       : safeError(failure, _localizations());
 
+  /// Leaves a series page that is gone or empty: for the series _Edit
+  /// series_ left for, which waits while the shelf is held, else All books.
+  void _leaveEmptyPage() {
+    switch (_queuedSeriesOpen) {
+      case final series? when !_model.busy:
+        _showSeries(series);
+      case _?:
+        break;
+      case null:
+        _showSeries(null);
+    }
+  }
+
   void _showSeries(SeriesSummary? series) {
     _leaveEmptySeries = false;
+    _queuedSeriesOpen = null;
     // A failed group or ungroup belongs to the shelf it was tried on, as a
     // failed sort does to the collection a series is opened from.
     final seriesFailure =
@@ -3257,7 +3457,9 @@ class LibraryController implements Listenable {
         series: const {},
         chapterPositions: const {},
         chapterUnits: const {},
+        chapterAlternatives: const {},
         seriesLines: const {},
+        newCards: const {},
         seriesGaps: const {},
         continueReading: null,
         bookCount: null,
@@ -3311,9 +3513,10 @@ class LibraryController implements Listenable {
   }
 
   /// The shelf select mode chooses from, as Select all names it.
-  (String, FlutterBookFormat?, String?, String?) get _selectionShelf => (
+  (String, FlutterBookFormat?, bool, String?, String?) get _selectionShelf => (
     _model.query,
     _model.format,
+    _model.newOnly,
     _model.activeSeries?.id,
     _model.activeCollection?.id,
   );
@@ -3850,6 +4053,9 @@ class LibraryController implements Listenable {
                     dispatch(LibrarySeriesEditAssertionToggled(assertion)),
                 remove: (seriesId) =>
                     dispatch(LibrarySeriesEditRemoveRequested(seriesId)),
+                open: (series) =>
+                    dispatch(LibrarySeriesEditOpenRequested(series)),
+                here: _model.activeSeries?.id,
               ),
             );
           }

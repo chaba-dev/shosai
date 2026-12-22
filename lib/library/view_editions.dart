@@ -69,6 +69,7 @@ class _EditionCard extends StatelessWidget {
     final palette = ShellPalette.of(context);
     final l10n = AppLocalizations.of(context);
     final series = this.series;
+    final fresh = model.newCards[edition.id];
     final status = series != null
         ? l10n.librarySeriesProgress(series.finishedCount, series.assignedCount)
         : held
@@ -173,7 +174,11 @@ class _EditionCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: _cardMetadataRunSpacing,
                         children: [
-                          if (series != null)
+                          // A series counts its New books in place of the
+                          // series badge (RFD 29).
+                          if (series != null && fresh != null)
+                            ShellNewBadge(label: l10n.cardNewCount(fresh))
+                          else if (series != null)
                             Text(
                               l10n.librarySeriesBadge,
                               style: _cardMetaStyle(context),
@@ -183,6 +188,8 @@ class _EditionCard extends StatelessWidget {
                               spacing: 6,
                               runSpacing: _cardMetadataRunSpacing,
                               children: [
+                                if (fresh != null)
+                                  ShellNewBadge(label: l10n.cardNewBadge),
                                 for (final format in BookFormat.shelfOrder)
                                   if (edition.formats.contains(format))
                                     ShellFormatBadge(format: format),

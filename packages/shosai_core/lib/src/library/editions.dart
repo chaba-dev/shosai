@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha1;
+
 import 'package:shosai_epub/shosai_epub.dart' show EpubSeriesSource;
 
 import '../annotations/quote.dart';
@@ -839,6 +841,33 @@ final class SeriesGaps {
 /// The most gap ranges one shelf names.
 const seriesGapRanges = 8;
 
+/// When the New files (RFD 29) listed by one connection arrived, by their
+/// added times to the minute, for the line above the New shelf.
+final class NewArrivals {
+  const NewArrivals(
+    this.location,
+    this.times, {
+    required this.first,
+    required this.complete,
+  });
+
+  /// The connection's location id.
+  final String location;
+
+  /// The distinct added minutes, in UTC, newest first; at most
+  /// [newArrivalTimes]. Empty when no New file has an added time.
+  final List<DateTime> times;
+
+  /// The earliest added minute, in UTC; null when [times] is empty.
+  final DateTime? first;
+
+  /// Whether [times] holds every distinct added minute.
+  final bool complete;
+}
+
+/// The most distinct added minutes [NewArrivals] lists for one connection.
+const newArrivalTimes = 8;
+
 final class EditionPage {
   const EditionPage(
     this.editions, {
@@ -848,21 +877,56 @@ final class EditionPage {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.chapterAlternatives = const {},
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.listings = const {},
     this.activeSeries,
     this.collectionSort,
     this.seriesLines = const {},
+    this.newCards = const {},
+    this.newCount,
+    this.newMatching,
+    this.newArrivals = const [],
   });
   final List<BookEdition> editions;
   final bool hasMore;
   final int bookCount;
 
+  /// How many New books (RFD 29) each card on this page shows, by its
+  /// edition id: one for a New book, and for a series card the New books it
+  /// folds. Cards with none are absent.
+  final Map<String, int> newCards;
+
+  /// How many cards in the library are New (RFD 29), counted before series
+  /// fold and before any format, text or New filter, on a shelf's first
+  /// page; null on later pages and collection pages.
+  final int? newCount;
+
+  /// How many cards the New shelf lists under its format or text filter, on
+  /// its first page; null without the New filter or without another filter.
+  final int? newMatching;
+
+  /// When the library's New files arrived, by connection, latest arrival
+  /// first, on the New shelf's first page; empty on other pages. Hidden
+  /// adult books' files are left out, as their cards are.
+  final List<NewArrivals> newArrivals;
+
   /// Series cards keyed by their representative edition. Only that edition,
   /// not its sibling chapters, is included in [editions].
   final Map<String, SeriesSummary> series;
-  final Map<String, String> chapterPositions;
+
+  /// On a series page, each listed card's position there: one value, or
+  /// every distinct value its files give where they differ (RFD 24), in
+  /// order. Values the files spell differently but number alike are one; a
+  /// value given in two units, such as Book 2 and Chapter 2, is two.
+  final Map<String, List<String>> chapterPositions;
+
+  /// In a manga series, each card whose values count in different units,
+  /// such as Book 2 and Chapter 2 (RFD 24): those values with their units,
+  /// in the order of [chapterPositions], as _Edit series_ names them. Such a
+  /// card stands with Other.
+  final Map<String, List<SeriesPosition>> chapterAlternatives;
 
   /// In a manga series, the shelf each listed edition stands on (RFD 24):
   /// pages list Volumes, then Chapters, then Other. Empty in every
@@ -986,7 +1050,8 @@ final class LibraryEditions {
   /// Shelves can omit suggestions and use [find] when an edition is opened.
   /// The default retains the detailed page contract for explicit callers.
   /// [offerSeries], which defaults to [groupSeries], lists series candidates
-  /// on the first unfiltered page.
+  /// on the first unfiltered page. [newOnly] lists only New books (RFD 29);
+  /// while [groupSeries] is on, a series with New books keeps its card.
   Future<EditionPage> page({
     List<BookLocator>? sources,
     List<String>? sourceLocations,
@@ -1001,6 +1066,7 @@ final class LibraryEditions {
     bool hideAdult = false,
     bool includePossibleMatches = true,
     List<String> offeredSeries = const [],
+    bool newOnly = false,
   }) {
     if (limit < 1 ||
         limit > 500 ||
@@ -1029,6 +1095,7 @@ final class LibraryEditions {
         offerSeries: offerSeries ?? groupSeries,
         seriesId: seriesId,
         offeredSeries: offeredSeries,
+        newOnly: newOnly,
       ),
     );
   }

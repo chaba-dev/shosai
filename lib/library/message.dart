@@ -212,7 +212,7 @@ final class _LibrarySelectAllLoaded extends LibraryMessage {
   );
   final int revision;
   final Set<String> selection;
-  final (String, FlutterBookFormat?, String?, String?) shelf;
+  final (String, FlutterBookFormat?, bool, String?, String?) shelf;
 
   /// Every book the shelf lists, with its files as decisions name them.
   final Map<String, SeriesFiles> books;
@@ -323,6 +323,12 @@ final class LibrarySeriesEditAssertionToggled extends LibraryMessage {
 final class LibrarySeriesEditRemoveRequested extends LibraryMessage {
   const LibrarySeriesEditRemoveRequested(this.seriesId);
   final String seriesId;
+}
+
+/// In _Edit series_, leave for the page of [series] once the dialog closes.
+final class LibrarySeriesEditOpenRequested extends LibraryMessage {
+  const LibrarySeriesEditOpenRequested(this.series);
+  final SeriesSummary series;
 }
 
 /// The files _Edit series_ decides about, read as it opened.
@@ -468,6 +474,24 @@ final class LibraryFormatChanged extends LibraryMessage {
   final FlutterBookFormat? format;
 }
 
+/// The New chip (RFD 29) turned the New filter on or off.
+final class LibraryNewOnlyChanged extends LibraryMessage {
+  const LibraryNewOnlyChanged(this.newOnly);
+  final bool newOnly;
+}
+
+/// _Mark all as seen_ (RFD 29): clear every New mark on this device,
+/// including those of books a filter hides.
+final class LibraryMarkAllSeenRequested extends LibraryMessage {
+  const LibraryMarkAllSeenRequested();
+}
+
+/// _Mark all as seen_ finished, or failed with [error].
+final class _LibraryMarkedAllSeen extends LibraryMessage {
+  const _LibraryMarkedAllSeen(this.error);
+  final String? error;
+}
+
 /// The shelf's order changed; page one reloads in the new order.
 final class LibrarySortChanged extends LibraryMessage {
   const LibrarySortChanged(this.sort);
@@ -599,7 +623,11 @@ final class _LibraryLoaded extends LibraryMessage {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.chapterAlternatives = const {},
     this.seriesLines = const {},
+    this.newCards = const {},
+    this.newCount,
+    this.newLine,
     this.seriesGaps = const {},
     this.seriesCandidates = const [],
     this.editionSnapshot,
@@ -626,9 +654,19 @@ final class _LibraryLoaded extends LibraryMessage {
   final bool cached;
   final List<BookEdition>? editions;
   final Map<String, SeriesSummary> series;
-  final Map<String, String> chapterPositions;
+  final Map<String, List<String>> chapterPositions;
   final Map<String, SeriesUnit> chapterUnits;
+  final Map<String, List<SeriesPosition>> chapterAlternatives;
   final Map<String, SeriesLine> seriesLines;
+  final Map<String, int> newCards;
+
+  /// The library's New count from the load's first page; null when no page
+  /// read counted it, such as an append or a collection's page.
+  final int? newCount;
+
+  /// What the line above the New shelf says, from the load's first page;
+  /// null without the New filter and on an append.
+  final LibraryNewLine? newLine;
 
   /// The gaps each shelf of the open manga series names, from its first page.
   final Map<SeriesUnit, SeriesGaps> seriesGaps;

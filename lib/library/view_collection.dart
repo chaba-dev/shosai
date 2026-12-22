@@ -35,6 +35,7 @@ final class LibraryShelf {
     required this.openTag,
     required this.editionCards,
     required this.seriesLine,
+    required this.newBadge,
   });
 
   /// The shelf for [available] px of content width at [layout]: three
@@ -50,6 +51,7 @@ final class LibraryShelf {
     bool openTag = false,
     bool editionCards = false,
     bool seriesLine = false,
+    bool newBadge = false,
   }) {
     final columnGap = switch (layout) {
       ShellLayout.phone => 14.0,
@@ -69,6 +71,7 @@ final class LibraryShelf {
       openTag: openTag,
       editionCards: editionCards,
       seriesLine: seriesLine,
+      newBadge: newBadge,
     );
   }
 
@@ -87,6 +90,10 @@ final class LibraryShelf {
   /// Whether a book on the shelf names its series under its title (RFD 24),
   /// so every card keeps a run for that line and the rows stay level.
   final bool seriesLine;
+
+  /// Whether a card on the shelf leads its badges with *New* (RFD 29), so
+  /// every card keeps a run for the badges it pushes onto another line.
+  final bool newBadge;
 
   bool get phone => layout == ShellLayout.phone;
 
@@ -241,7 +248,13 @@ double _cardMetadataBox(BuildContext context, LibraryShelf shelf) {
             _cardBadgePaddingVertical * 2 +
             _cardMetadataRunSpacing
       : 0.0;
-  return _cardMetadataRuns(context) + formats + tag;
+  // A New badge before them can push another badge onto a run of its own.
+  final fresh = shelf.editionCards && shelf.newBadge
+      ? _lineHeight(context, shellInterfaceStyle(10, 12)) +
+            _cardBadgePaddingVertical * 2 +
+            _cardMetadataRunSpacing
+      : 0.0;
+  return _cardMetadataRuns(context) + formats + fresh + tag;
 }
 
 /// The badge and status runs of the meta line.
@@ -302,10 +315,17 @@ double _textHeight(
 }
 
 /// The label of [edition]'s position in the open series: _Volume 3_ or
-/// _Chapter 21_ in a manga series (RFD 24), _Book 3_ in every other.
+/// _Chapter 21_ in a manga series (RFD 24), _Book 3_ in every other. A card
+/// whose files give differing positions names each as an alternative, as
+/// _Edit series_ does: _Volume 3 or 4_, and _Book 2 or Chapter 2_ where
+/// they count in different units.
 String? _positionLabel(AppLocalizations l10n, LibraryModel model, String id) {
-  final position = model.chapterPositions[id];
-  if (position == null) return null;
+  if (model.chapterAlternatives[id] case final alternatives?) {
+    return _seriesEditPositions(l10n, alternatives);
+  }
+  final positions = model.chapterPositions[id];
+  if (positions == null || positions.isEmpty) return null;
+  final position = _positionAlternatives(l10n, positions);
   return switch (model.chapterUnits[id]) {
     SeriesUnit.volume => l10n.librarySeriesVolumePosition(position),
     SeriesUnit.chapter => l10n.librarySeriesChapterPosition(position),
@@ -537,6 +557,7 @@ class LibraryCollection extends StatelessWidget {
     required this.retry,
     required this.addFirstBooks,
     required this.cancelImport,
+    this.markAllSeen,
   });
 
   final LibraryModel model;
@@ -598,6 +619,10 @@ class LibraryCollection extends StatelessWidget {
   /// foreground operation.
   final VoidCallback cancelImport;
 
+  /// _Mark all as seen_ at the end of the line above the New shelf (RFD 29);
+  /// null shows no line.
+  final VoidCallback? markAllSeen;
+
   @override
   Widget build(BuildContext context) => switch (model.collectionState) {
     LibraryCollectionState.loading => LibrarySkeletonGrid(
@@ -619,11 +644,13 @@ class LibraryCollection extends StatelessWidget {
       retry: retry,
       addFirstBooks: addFirstBooks,
       cancelImport: cancelImport,
+      markAllSeen: markAllSeen,
     ),
     LibraryCollectionState.ready => _LibraryGrid(
       key: ValueKey((
         model.query,
         model.format,
+        model.newOnly,
         model.sort,
         model.activeSeries?.id,
         model.activeCollection?.id,
@@ -650,9 +677,30 @@ class LibraryCollection extends StatelessWidget {
       loadCover: loadCover,
       loadSourceCover: loadSourceCover,
       retry: retry,
+      markAllSeen: markAllSeen,
     ),
   };
 }
+
+/// The line above the New shelf (RFD 29), first in the shelf's scroll so it
+/// scrolls with the shelf, when New is on and the line has been read.
+List<Widget> _newSummary(
+  LibraryModel model,
+  VoidCallback? markAllSeen,
+  double spacing,
+) => [
+  if (markAllSeen != null &&
+      model.newOnly &&
+      model.newCount > 0 &&
+      model.activeCollection == null &&
+      model.newLine != null)
+    SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: spacing),
+        child: LibraryNewSummary(model: model, onMarkAllSeen: markAllSeen),
+      ),
+    ),
+];
 
 /// The section head above the shelf (`sh-section`): *All books*, or *Search
 /// results* while a search is active, in `ed-section` with a `line` rule
@@ -1199,6 +1247,7 @@ class _LibraryGrid extends StatefulWidget {
     required this.loadCover,
     required this.loadSourceCover,
     required this.retry,
+    required this.markAllSeen,
   });
 
   final LibraryModel model;
@@ -1226,6 +1275,7 @@ class _LibraryGrid extends StatefulWidget {
   final bool Function(int) loadCover;
   final bool Function(BookLocator)? loadSourceCover;
   final VoidCallback retry;
+  final VoidCallback? markAllSeen;
 
   @override
   State<_LibraryGrid> createState() => _LibraryGridState();
@@ -1421,6 +1471,11 @@ class _LibraryGridState extends State<_LibraryGrid> {
           for (final format in BookFormat.shelfOrder)
             if (item.formats.contains(format)) format,
         ],
+        newBadge: switch (model.newCards[item.id]) {
+          null => null,
+          final count when series != null => l10n.cardNewCount(count),
+          _ => l10n.cardNewBadge,
+        },
         status: series != null
             ? statusText(
                 l10n.librarySeriesProgress(
@@ -1641,6 +1696,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
           available,
           editionCards: widget.model.editions != null,
           seriesLine: widget.model.seriesLines.isNotEmpty,
+          newBadge: widget.model.newCards.isNotEmpty,
           openTag: widget.model.books.any(
             (book) => widget.openBookIds.contains(book.bookId),
           ),
@@ -1654,6 +1710,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
               padding: padding.copyWith(bottom: 0),
               sliver: SliverMainAxisGroup(
                 slivers: [
+                  ..._newSummary(widget.model, widget.markAllSeen, spacing),
                   ..._phoneSeriesTitle(context, widget.model, layout),
                   if (error != null)
                     SliverToBoxAdapter(
@@ -2139,6 +2196,7 @@ class _LibraryEmptyCollection extends StatelessWidget {
     required this.retry,
     required this.addFirstBooks,
     required this.cancelImport,
+    this.markAllSeen,
   });
 
   final LibraryModel model;
@@ -2157,6 +2215,7 @@ class _LibraryEmptyCollection extends StatelessWidget {
 
   final VoidCallback addFirstBooks;
   final VoidCallback cancelImport;
+  final VoidCallback? markAllSeen;
 
   @override
   Widget build(BuildContext context) {
@@ -2196,9 +2255,16 @@ class _LibraryEmptyCollection extends StatelessWidget {
     final showSort =
         (inCollection && sortCollection != null || folded) &&
         model.selection == null;
+    final summary = _newSummary(model, markAllSeen, _sectionSpacing(layout));
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        // Under New, the line above the shelf stays above its notice too.
+        if (summary.isNotEmpty)
+          SliverPadding(
+            padding: _collectionPadding(layout).copyWith(bottom: 0),
+            sliver: SliverMainAxisGroup(slivers: summary),
+          ),
         // An open series filtered to nothing keeps its name above the notice.
         if (seriesTitle.isNotEmpty || showSort)
           SliverPadding(

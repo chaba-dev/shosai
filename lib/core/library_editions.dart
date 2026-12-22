@@ -12,6 +12,10 @@ abstract interface class LibraryEditionsHost {
   /// The saved Hide 18+ choice every shelf query applies.
   Future<bool> hideAdultBooks();
 
+  /// Clears every New mark on this device (RFD 29's _Mark all as seen_),
+  /// including those of books a filter hides.
+  Future<void> markAllSeen();
+
   /// What each source says book [hash] is, with the reader's corrections
   /// (RFD 25).
   Future<BookGenres> bookGenres(String hash);
@@ -35,6 +39,7 @@ abstract interface class LibraryEditionsHost {
     bool? offerSeries,
     String? seriesId,
     List<String> offeredSeries = const [],
+    bool newOnly = false,
     required int limit,
     required int offset,
     required BigInt cancellationId,
@@ -162,13 +167,16 @@ final class SeriesEditState {
   final String? error;
 }
 
-/// What the reader left _Edit series_ for.
-enum SeriesEditOutcome { done, addToAnother }
+/// What the reader left _Edit series_ for: [openSeries] opens the series
+/// the request's [SeriesEditRequest.open] named last.
+enum SeriesEditOutcome { done, addToAnother, openSeries }
 
 /// One _Edit series_ dialog for the book titled [title]. It shows [current]
 /// and rebuilds on [changes]; [toggle] rejects an assertion, or restores a
-/// rejected one, and [remove] takes the book out of a series, each run by
-/// the controller.
+/// rejected one, [remove] takes the book out of a series, and [open] names
+/// the series whose page the dialog leaves for, each run by the controller.
+/// [here] is the series whose page is open, which the dialog does not open
+/// again.
 final class SeriesEditRequest {
   const SeriesEditRequest({
     required this.title,
@@ -176,12 +184,16 @@ final class SeriesEditRequest {
     required this.current,
     required this.toggle,
     required this.remove,
+    required this.open,
+    this.here,
   });
   final String title;
   final Listenable changes;
   final SeriesEditState? Function() current;
   final void Function(SeriesAssertion assertion) toggle;
   final void Function(String seriesId) remove;
+  final void Function(SeriesSummary series) open;
+  final String? here;
 }
 
 typedef LibrarySeriesEditor = Future<SeriesEditOutcome?> Function(

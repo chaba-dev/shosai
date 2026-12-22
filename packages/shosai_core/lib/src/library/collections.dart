@@ -275,6 +275,7 @@ extension LibraryCollections on LibraryEditions {
       final editions = _memberEditions(rows.take(limit));
       return EditionPage(
         List.unmodifiable(editions),
+        newCards: Map.unmodifiable(_newCards(db, editions, const {}, const {})),
         seriesLines: Map.unmodifiable(
           _seriesLines(
             db,

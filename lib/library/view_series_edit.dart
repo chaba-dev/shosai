@@ -1041,6 +1041,16 @@ class _SeriesEditDialog extends StatelessWidget {
                         onRemove: enabled
                             ? () => request.remove(line.series.id)
                             : null,
+                        here: line.series.id == request.here,
+                        onOpen: enabled
+                            ? () {
+                                request.open(line.series);
+                                Navigator.pop<SeriesEditOutcome>(
+                                  context,
+                                  SeriesEditOutcome.openSeries,
+                                );
+                              }
+                            : null,
                       ),
                     for (final id in leftIds)
                       _SeriesEditCard(
@@ -1053,40 +1063,39 @@ class _SeriesEditDialog extends StatelessWidget {
                         onToggle: enabled ? request.toggle : null,
                         member: false,
                         onRemove: null,
+                        here: false,
+                        onOpen: null,
                       ),
                   ],
                 ),
         ),
         const SizedBox(height: 12),
-        Row(
+        // Add and Done share a line while they fit and stack when enlarged
+        // text does not.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 8,
           children: [
-            Expanded(
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: ShadButton.ghost(
-                  key: const ValueKey('series-edit-add'),
-                  height: shosaiShadButtonHeight(context),
-                  // Its text starts where the cards do.
-                  padding: EdgeInsets.zero,
-                  foregroundColor: palette.accent,
-                  hoverForegroundColor: palette.accent,
-                  leading: Icon(
-                    LucideIcons.plus,
-                    size: 16,
-                    color: palette.accent,
-                  ),
-                  onPressed: enabled
-                      ? () => Navigator.pop<SeriesEditOutcome>(
-                          context,
-                          SeriesEditOutcome.addToAnother,
-                        )
-                      : null,
-                  child: Text(
-                    lines?.isEmpty ?? true
-                        ? l10n.librarySeriesAddEllipsis
-                        : l10n.librarySeriesEditAddAnother,
-                  ),
-                ),
+            ShadButton.ghost(
+              key: const ValueKey('series-edit-add'),
+              height: shosaiShadButtonHeight(context),
+              // Its text starts where the cards do.
+              padding: EdgeInsets.zero,
+              foregroundColor: palette.accent,
+              hoverForegroundColor: palette.accent,
+              leading: Icon(LucideIcons.plus, size: 16, color: palette.accent),
+              onPressed: enabled
+                  ? () => Navigator.pop<SeriesEditOutcome>(
+                      context,
+                      SeriesEditOutcome.addToAnother,
+                    )
+                  : null,
+              child: Text(
+                lines?.isEmpty ?? true
+                    ? l10n.librarySeriesAddEllipsis
+                    : l10n.librarySeriesEditAddAnother,
               ),
             ),
             ShadButton(
@@ -1109,7 +1118,9 @@ class _SeriesEditDialog extends StatelessWidget {
 /// One series in _Edit series_: its name and the book's position in it, a
 /// warning where its sources disagree on the position, each source's
 /// assertion with **Reject** or **Restore**, and **Remove from series**
-/// while the book is in it.
+/// while the book is in it, beside **Open series**, or _This page_ for the
+/// series whose page is open, so a series folded inside another stays
+/// reachable from its books.
 class _SeriesEditCard extends StatelessWidget {
   const _SeriesEditCard({
     super.key,
@@ -1121,6 +1132,8 @@ class _SeriesEditCard extends StatelessWidget {
     required this.onToggle,
     required this.member,
     required this.onRemove,
+    required this.here,
+    required this.onOpen,
   });
 
   final String name;
@@ -1142,6 +1155,12 @@ class _SeriesEditCard extends StatelessWidget {
 
   /// Null while a correction is written.
   final VoidCallback? onRemove;
+
+  /// The series' page is the one open, so it is not offered again.
+  final bool here;
+
+  /// Leaves for the series' page; null while a correction is written.
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -1254,19 +1273,43 @@ class _SeriesEditCard extends StatelessWidget {
               if (assertions.isNotEmpty) rule,
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: ShadButton.ghost(
-                    key: const ValueKey('series-edit-remove'),
-                    height: shosaiShadButtonHeight(context),
-                    // Its text starts where the sources' names do.
-                    padding: EdgeInsets.zero,
-                    foregroundColor: danger,
-                    hoverForegroundColor: danger,
-                    hoverBackgroundColor: danger.withValues(alpha: .08),
-                    onPressed: onRemove,
-                    child: Text(l10n.librarySeriesRemove),
-                  ),
+                // Both actions share a line while they fit and stack, at the
+                // card's start, when enlarged text does not.
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    ShadButton.ghost(
+                      key: const ValueKey('series-edit-remove'),
+                      height: shosaiShadButtonHeight(context),
+                      // Its text starts where the sources' names do.
+                      padding: EdgeInsets.zero,
+                      foregroundColor: danger,
+                      hoverForegroundColor: danger,
+                      hoverBackgroundColor: danger.withValues(alpha: .08),
+                      onPressed: onRemove,
+                      child: Text(l10n.librarySeriesRemove),
+                    ),
+                    if (here)
+                      Text(
+                        l10n.librarySeriesEditHere,
+                        key: const ValueKey('series-edit-here'),
+                        style: shellInterfaceStyle(
+                          13,
+                          19,
+                        ).copyWith(color: palette.inkMuted),
+                      )
+                    else
+                      ShadButton.ghost(
+                        key: const ValueKey('series-edit-open'),
+                        height: shosaiShadButtonHeight(context),
+                        // Its text ends where the sources' buttons do.
+                        padding: EdgeInsets.zero,
+                        onPressed: onOpen,
+                        child: Text(l10n.librarySeriesEditOpen),
+                      ),
+                  ],
                 ),
               ),
             ] else
@@ -1375,26 +1418,30 @@ String _seriesEditPosition(
   _ => l10n.librarySeriesPosition(value),
 };
 
+/// The values of a conflicting position as alternatives: _6 or 7_, _3, 4 or
+/// 5_; one value alone.
+String _positionAlternatives(AppLocalizations l10n, List<String> values) =>
+    values.length < 2
+    ? values.single
+    : l10n.librarySeriesEditEither(
+        values.sublist(0, values.length - 1).join(', '),
+        values.last,
+      );
+
 /// [positions] as one label: _Book 6 or 7_ where they share a unit, _Book 2
 /// or Chapter 2_ where they do not.
 String _seriesEditPositions(
   AppLocalizations l10n,
   List<SeriesPosition> positions,
 ) {
-  String either(List<String> values) => values.length < 2
-      ? values.single
-      : l10n.librarySeriesEditEither(
-          values.sublist(0, values.length - 1).join(', '),
-          values.last,
-        );
   final unit = positions.first.unit;
   return positions.every((p) => p.unit == unit)
       ? _seriesEditPosition(
           l10n,
           unit,
-          either([for (final p in positions) p.value]),
+          _positionAlternatives(l10n, [for (final p in positions) p.value]),
         )
-      : either([
+      : _positionAlternatives(l10n, [
           for (final p in positions) _seriesEditPosition(l10n, p.unit, p.value),
         ]);
 }
