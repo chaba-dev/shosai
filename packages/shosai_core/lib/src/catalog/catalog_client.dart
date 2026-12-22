@@ -26,6 +26,8 @@ export 'catalog_database.dart'
         CatalogFacets,
         CatalogTaxonomyValue,
         CatalogAuthor,
+        CatalogKanaRow,
+        catalogKanaRow,
         catalogMoreByAuthorLimit,
         catalogAdultAudience,
         CatalogFilters,
@@ -349,6 +351,45 @@ final class CatalogClient {
     final database = _database;
     return runCancellable(
       () => catalogAuthors(database, query, limit, offset, adult: adult),
+      cancellation: cancellation,
+    );
+  }
+
+  /// The authors whose kana reading files under [row]: see
+  /// [catalogKanaAuthors].
+  Future<List<CatalogAuthor>> kanaAuthors(
+    CatalogKanaRow row, {
+    String? orthography,
+    int limit = 30,
+    int offset = 0,
+    bool adult = false,
+    CancellationToken? cancellation,
+  }) {
+    _checkOpen();
+    if (limit < 1 || limit > 100 || offset < 0) {
+      throw ArgumentError('Invalid catalog page');
+    }
+    final database = _database;
+    return runCancellable(
+      () => catalogKanaAuthors(
+        database,
+        row,
+        orthography: orthography,
+        limit: limit,
+        offset: offset,
+        adult: adult,
+      ),
+      cancellation: cancellation,
+    );
+  }
+
+  /// The orthographies the kana author index offers: see
+  /// [catalogKanaOrthographies].
+  Future<List<String>> kanaOrthographies({CancellationToken? cancellation}) {
+    _checkOpen();
+    final database = _database;
+    return runCancellable(
+      () => catalogKanaOrthographies(database),
       cancellation: cancellation,
     );
   }

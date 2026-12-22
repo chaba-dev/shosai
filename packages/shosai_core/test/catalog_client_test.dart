@@ -836,6 +836,152 @@ void main() {
   });
 
   test(
+    'the kana author index files authors by the row of their reading',
+    () async {
+      // Readings that sit on either side of a row's edge: voiced kana file
+      // under their plain kana, katakana (half-width too) as hiragana, ヴ
+      // under あ, and a precomposed voiced kana where its decomposed form is.
+      expect(
+        [
+          for (final reading in [
+            'ゴ',
+            'ぱ',
+            'ヴェ',
+            'ゃ',
+            'ろ',
+            'わ',
+            'ん',
+            'の',
+            'ま',
+            'Ａ',
+            '',
+            'ヷ',
+            'ワ\u3099',
+            'ヸ',
+            'ヹ',
+            'ヺ',
+            'ｶﾞ',
+            'ゕ',
+          ])
+            catalogKanaRow(reading),
+        ],
+        [
+          CatalogKanaRow.ka,
+          CatalogKanaRow.ha,
+          CatalogKanaRow.a,
+          CatalogKanaRow.ya,
+          CatalogKanaRow.ra,
+          CatalogKanaRow.wa,
+          CatalogKanaRow.wa,
+          CatalogKanaRow.na,
+          CatalogKanaRow.ma,
+          CatalogKanaRow.other,
+          CatalogKanaRow.other,
+          CatalogKanaRow.wa,
+          CatalogKanaRow.wa,
+          CatalogKanaRow.wa,
+          CatalogKanaRow.wa,
+          CatalogKanaRow.wa,
+          CatalogKanaRow.ka,
+          CatalogKanaRow.ka,
+        ],
+      );
+      expect(await client.kanaAuthors(CatalogKanaRow.na), isEmpty);
+      expect(await client.kanaOrthographies(), isEmpty);
+      expect(await client.refresh(), CatalogRefresh.installed);
+      final db = sqlite3.open('${root.path}/device/catalog/catalog.sqlite3');
+      String edition(String id, String book, String label, int order) =>
+          "('aozora', '$id', '$book', 'T', '$label', $order, 'ja', "
+          "'https://www.aozora.gr.jp/$id', 'R', "
+          "'https://www.aozora.gr.jp/$id.html', 'xhtml', NULL, NULL)";
+      db.execute('''INSERT INTO authors VALUES
+        ('goto', '後藤 宙外', 'ごとうちゅうがい', 'ごとうちゅうがい'),
+        ('kawai', '河井 酔茗', 'かわいすいめい', 'かわいすいめい'),
+        ('poe', 'ポー エドガー・アラン', 'ぽーえどがーあらん', 'ポーエドガー・アラン'),
+        ('verne', 'ヴェルヌ ジュール', 'うえるぬじゆーる', 'ヴェルヌジュール'),
+        ('latin', 'Ａ', 'ａ', 'Ａ'),
+        ('zulu', 'Zulu', 'Zulu', 'Zulu'), ('beta', 'beta', 'beta', 'beta'),
+        ('blank', '名', '名', '');
+      INSERT INTO books VALUES ('g1', 'G1'), ('g2', 'G2'), ('k1', 'K1'),
+        ('p1', 'P1'), ('v1', 'V1'), ('l1', 'L1'), ('z1', 'Z1'), ('b1', 'B1'),
+        ('n1', 'N1');
+      INSERT INTO book_authors VALUES ('g1', 'goto', 0), ('g2', 'goto', 0),
+        ('k1', 'kawai', 0), ('p1', 'poe', 0), ('v1', 'verne', 0),
+        ('l1', 'latin', 0), ('z1', 'zulu', 0), ('b1', 'beta', 0),
+        ('n1', 'blank', 0);
+      INSERT INTO editions VALUES ${[edition('g1', 'g1', '旧字旧仮名', 0), edition('g2a', 'g2', '新字新仮名', 0), edition('g2b', 'g2', '旧字旧仮名', 1), edition('k1', 'k1', '旧字旧仮名', 0), edition('p1', 'p1', '新字新仮名', 0), edition('v1', 'v1', '新字旧仮名', 0), edition('l1', 'l1', 'その他', 0), edition('z1', 'z1', 'その他', 0), edition('b1', 'b1', 'その他', 0), edition('n1', 'n1', '旧字新仮名', 0)].join(', ')};
+      INSERT INTO genres VALUES ('adult', 'audience', 'Adult', '成人向け', 5);
+      INSERT INTO book_genres VALUES ('g1', 'adult', 0)''');
+      db.close();
+      Future<List<(String, int)>> row(
+        CatalogKanaRow row, {
+        String? orthography,
+        bool adult = true,
+        int offset = 0,
+      }) async => [
+        for (final a in await client.kanaAuthors(
+          row,
+          orthography: orthography,
+          adult: adult,
+          offset: offset,
+        ))
+          (a.id, a.books),
+      ];
+      // In reading order; an author without a reading, here Austen, is not
+      // in the index.
+      expect(await row(CatalogKanaRow.ka), [('kawai', 1), ('goto', 2)]);
+      expect(await row(CatalogKanaRow.ka, offset: 1), [('goto', 2)]);
+      expect(await row(CatalogKanaRow.ha), [('poe', 1)]);
+      expect(await row(CatalogKanaRow.a), [('verne', 1)]);
+      expect(await row(CatalogKanaRow.na), [('soseki', 1)]);
+      // Sort keys compare without case, as the other author lists do; an
+      // empty reading is no reading.
+      expect(await row(CatalogKanaRow.other), [
+        ('beta', 1),
+        ('zulu', 1),
+        ('latin', 1),
+      ]);
+      expect(await row(CatalogKanaRow.wa), isEmpty);
+      // An orthography counts only the books with an edition in it, and
+      // leaves out authors with none.
+      expect(await row(CatalogKanaRow.ka, orthography: '新字新仮名'), [('goto', 1)]);
+      expect(await row(CatalogKanaRow.ka, orthography: '旧字旧仮名'), [
+        ('kawai', 1),
+        ('goto', 2),
+      ]);
+      expect(
+        [
+          for (final a in await client.kanaAuthors(CatalogKanaRow.ka, limit: 1))
+            a.id,
+        ],
+        ['kawai'],
+      );
+      // Adult books are left out unless asked for, and by default.
+      expect(
+        [
+          for (final a in await client.kanaAuthors(CatalogKanaRow.ka))
+            (a.id, a.books),
+        ],
+        [('kawai', 1), ('goto', 1)],
+      );
+      expect(await row(CatalogKanaRow.ka, adult: false), [
+        ('kawai', 1),
+        ('goto', 1),
+      ]);
+      // Aozora's order, modern spelling first and その他 last, not the
+      // labels' code point order; the translation's label, whose author has
+      // no reading, is not an orthography, nor is 旧字新仮名, held only by an
+      // author whose reading is empty.
+      expect(await client.kanaOrthographies(), [
+        '新字新仮名',
+        '新字旧仮名',
+        '旧字旧仮名',
+        'その他',
+      ]);
+    },
+  );
+
+  test(
     'a catalog from an earlier database version is replaced without waiting a day',
     () async {
       await client.refresh();
