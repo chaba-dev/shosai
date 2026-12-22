@@ -283,7 +283,7 @@ void main() {
               else if (i % 2 == 0)
                 _file('doc-$i', mime: 'application/vnd.google-apps.document')
               else
-                (_file('text-$i', mime: 'text/plain')..['name'] = 'notes.txt'),
+                (_file('text-$i', mime: 'text/plain')..['name'] = 'notes.log'),
           ],
           if (end < count) 'nextPageToken': '$end',
         });

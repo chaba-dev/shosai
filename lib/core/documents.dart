@@ -276,16 +276,12 @@ final class OpenDocuments {
         await detectBookFormat(path) ??
         (throw const CoreException(
           CoreErrorKind.unsupported,
-          'The file is not an EPUB, a PDF or a comic archive.',
+          'The file is not a supported book format.',
         ));
     _checkAdmission(cancellation);
     final OpenDocument document = switch (kind) {
-      BookFormat.epub || BookFormat.fb2 => await _openReflowable(
-        path,
-        kind,
-        expected,
-        cancellation,
-      ),
+      BookFormat.epub || BookFormat.fb2 || BookFormat.txt =>
+        await _openReflowable(path, kind, expected, cancellation),
       BookFormat.pdf => await _openPdf(path, expected, cancellation),
       BookFormat.cbz ||
       BookFormat.cbr => await _openCbz(path, kind, expected, cancellation),
@@ -323,15 +319,29 @@ final class OpenDocuments {
   ) async {
     final bytes = await readBookBytes(
       path,
-      maxBytes: format == BookFormat.fb2 ? maxFb2Bytes : maxBookInputBytes,
+      maxBytes: switch (format) {
+        BookFormat.fb2 => maxFb2Bytes,
+        BookFormat.txt => maxPlainTextBytes,
+        _ => maxBookInputBytes,
+      },
       cancellation: cancellation,
     );
     final hash = await hashBookBytes(bytes, cancellation: cancellation);
     _verify(hash, expected, path);
     _checkAdmission(cancellation);
-    final book = format == BookFormat.fb2
-        ? (await parseFb2(bytes, path: path, cancellation: cancellation)).book
-        : await _parseEpub(bytes);
+    final book = switch (format) {
+      BookFormat.fb2 => (await parseFb2(
+        bytes,
+        path: path,
+        cancellation: cancellation,
+      )).book,
+      BookFormat.txt => await parsePlainText(
+        bytes,
+        path: path,
+        cancellation: cancellation,
+      ),
+      _ => await _parseEpub(bytes),
+    };
     final dropboxHash = await dropboxContentHash(_yielding(bytes));
     return OpenDocument._(
       FlutterDocumentSummary(

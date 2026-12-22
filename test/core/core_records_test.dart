@@ -232,6 +232,7 @@ void main() {
       'CbZ': FlutterBookFormat.cbz,
       'cBr': FlutterBookFormat.cbr,
       'FB2': FlutterBookFormat.fb2,
+      'TxT': FlutterBookFormat.txt,
       'jPg': null,
     };
     for (final MapEntry(:key, :value) in extensions.entries) {
@@ -245,11 +246,14 @@ void main() {
       FlutterBookFormat.epub: _epubFixture,
       FlutterBookFormat.cbz: 'fixtures/cbz/sample-comic.cbz',
       FlutterBookFormat.cbr: 'fixtures/cbr/sample-rar5.cbr',
-      FlutterBookFormat.fb2: (File('${directory.path}/source.fb2')
-            ..writeAsStringSync(
-              '<FictionBook><body><section><p>Some text</p></section></body></FictionBook>',
-            ))
-          .path,
+      FlutterBookFormat.fb2:
+          (File('${directory.path}/source.fb2')..writeAsStringSync(
+                '<FictionBook><body><section><p>Some text</p></section></body></FictionBook>',
+              ))
+              .path,
+      FlutterBookFormat.txt: (File(
+        '${directory.path}/source.txt',
+      )..writeAsStringSync('Some text')).path,
     };
     final cancellation = bridge.createCancellation();
     addTearDown(() async {
@@ -977,7 +981,7 @@ void main() {
     File('${source.path}/excluded.epub')
         .writeAsStringSync('outside selected root');
     for (var i = 0; i < 110; i++) {
-      File('${selected.path}/ignore-$i.txt').writeAsStringSync('ignored');
+      File('${selected.path}/ignore-$i.log').writeAsStringSync('ignored');
     }
     await core.folders.add(
       LibraryConnection('source', 'My books', 'folder', {
@@ -3116,6 +3120,25 @@ Future<void> main(List<String> arguments) async {
       expect(bridge.releaseDocument(handle: reopened.handle), isTrue);
     },
   );
+
+  test('opens TXT as literal text with a filename title', () async {
+    final path = '${directory.path}/Field notes.TXT';
+    await File(path).writeAsString('One 📚\r\n\r\n<em>Literal</em>');
+    final opened = await bridge.openDocument(
+      request: FlutterOpenRequest(localId: 'txt', pathKey: path),
+      cancellationId: bridge.createCancellation(),
+    );
+    expect(
+      (opened.format, opened.title),
+      (FlutterBookFormat.txt, 'Field notes'),
+    );
+    final book = await bridge.epubBook(
+      document: opened.handle,
+      cancellationId: bridge.createCancellation(),
+    );
+    expect(book.chapters.single.canonicalText, 'One 📚\n\n<em>Literal</em>');
+    expect(bridge.releaseDocument(handle: opened.handle), isTrue);
+  });
 
   test('a document that cannot be opened reports why', () async {
     Future<FlutterBridgeErrorKind> failure(String path) async {

@@ -1527,7 +1527,7 @@ void main() {
 
     test('reports unsupported and unreadable files', () async {
       final t = await TempLibrary.create();
-      final text = t.path('notes.txt');
+      final text = t.path('notes.log');
       File(text).writeAsStringSync('plain text');
       final broken = t.path('broken.epub');
       File(broken).writeAsStringSync('not a zip');
@@ -1539,7 +1539,7 @@ void main() {
         managed: false,
       );
 
-      expect(unsupported.error, 'Unsupported format: .txt');
+      expect(unsupported.error, 'Unsupported format: .log');
       expect(malformed.error, contains('cannot be read'));
       expect(missing.error, contains('does not exist'));
       expect(await t.count('books'), 0);
@@ -1644,7 +1644,7 @@ void main() {
       final t = await TempLibrary.create();
       t.copyFixture('sample.epub', 'shelf/novel.epub');
       t.copyFixture('sample.pdf', 'shelf/papers/paper.pdf');
-      File(t.path('shelf/readme.txt')).writeAsStringSync('skip me');
+      File(t.path('shelf/readme.log')).writeAsStringSync('skip me');
 
       final report = await t.library.importDirectory(
         t.path('shelf'),

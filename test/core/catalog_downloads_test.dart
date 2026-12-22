@@ -1406,6 +1406,20 @@ void main() {
       },
     );
 
+    test('staged TXT uses its provider name and validates UTF-8', () async {
+      final report = await folders.saveHandedBooks(
+        [
+          hand('document', 'Line one\n  Line two'.codeUnits),
+          hand('bad', [0xff]),
+        ],
+        names: ['Field notes.TXT', 'Broken.txt'],
+      );
+      expect((report.imported, report.failed), (1, 1));
+      expect(report.items.first.book?.format, BookFormat.txt);
+      expect(report.items.first.book?.title, 'Field notes');
+      expect(report.items.last.error, isNotNull);
+    });
+
     test('a failed file is reported and the rest are still saved', () async {
       final target = await connect();
       final report = await folders.saveHandedBooks([
