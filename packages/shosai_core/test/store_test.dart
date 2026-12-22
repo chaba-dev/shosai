@@ -769,6 +769,168 @@ void main() {
     );
   });
 
+  test(
+    'schema 46 preserves library records and admits reflowable text',
+    () async {
+      final path = '${tempDataDirectory().path}/library.sqlite3';
+      final old = await Store.open(
+        path,
+        migrations: schemaMigrations.where((m) => m.version <= 45).toList(),
+      );
+      await old.transaction((db) {
+        db.execute(
+          '''INSERT INTO books
+          (id, title, format, file_path, storage_kind, original_path, content_hash, file_size, progress)
+          VALUES (17, 'Fixture', 'epub', '/old.epub', 'referenced', '/old.epub', ?, 32, 0.4)''',
+          ['a' * 64],
+        );
+        db.execute('INSERT INTO book_file_cache VALUES (?, ?, 32, 1, 9)', [
+          'a' * 64,
+          'epub',
+        ]);
+        db.execute('INSERT INTO annotation_documents VALUES (?, ?)', [
+          'd' * 36,
+          'epub',
+        ]);
+        db.execute(
+          '''INSERT INTO annotation_document_versions
+          (id, document_id, format, content_hash, title) VALUES (?, ?, 'epub', ?, 'Fixture')''',
+          ['v' * 36, 'd' * 36, 'a' * 64],
+        );
+        for (final (key, body) in [('z', 'First note'), ('n', 'Second note')]) {
+          db.execute(
+            '''INSERT INTO annotations
+            (id, version_id, format, kind, anchor_version, body, epub_spine_index, epub_scalar_start, created_at)
+            VALUES (?, ?, 'epub', 'page', 1, ?, 2, 7, '2026-12-22T00:00:00Z')''',
+            [key * 36, 'v' * 36, body],
+          );
+        }
+        db.execute('INSERT INTO hybrid_clock VALUES (1, 293, 2)');
+        db.execute(
+          '''INSERT INTO added_catalogs
+          (id, kind, stamp_ms, stamp_counter, stamp_device, sort_key, sort_ms, sort_counter, sort_device)
+          VALUES ('fixture', 'shosai', 293, 1, ?, 'a', 293, 2, ?)''',
+          [
+            '12345678-1234-1234-1234-123456789abc',
+            '12345678-1234-1234-1234-123456789abc',
+          ],
+        );
+      });
+      const tables = [
+        'books',
+        'book_file_cache',
+        'annotation_documents',
+        'annotation_document_versions',
+        'annotations',
+        'hybrid_clock',
+        'added_catalogs',
+      ];
+      final before = await old.read(
+        (db) => {
+          for (final table in tables)
+            table: db
+                .select('SELECT * FROM $table')
+                .map((row) => row.values.toList())
+                .toList(),
+        },
+      );
+      expect((await Annotations(old).summary(17)).latest, 'Second note');
+      await old.close();
+      // Exercise the upgrade with SQLite scanning unordered copies backwards.
+      final migration = schemaMigrations.singleWhere((m) => m.version == 46);
+      final store = await Store.open(
+        path,
+        migrations: [
+          ...schemaMigrations.where((m) => m.version < 46),
+          Migration(
+            migration.version,
+            migration.name,
+            'PRAGMA reverse_unordered_selects = ON;\n${migration.sql}\n'
+            'PRAGMA reverse_unordered_selects = OFF;',
+            rebuildsReferencedTables: migration.rebuildsReferencedTables,
+          ),
+        ],
+      );
+      addTearDown(store.close);
+      expect(store.schemaVersion, greaterThanOrEqualTo(46));
+      expect((await Annotations(store).summary(17)).latest, 'Second note');
+      final after = await store.read(
+        (db) => {
+          for (final table in tables)
+            table: db
+                .select('SELECT * FROM $table')
+                .map((row) => row.values.toList())
+                .toList(),
+        },
+      );
+      expect(after, before);
+      await store.transaction((db) {
+        for (final (index, format) in ['fb2', 'txt', 'markdown'].indexed) {
+          final id = index + 20;
+          final hash = id.toRadixString(16).padLeft(64, '0');
+          final document = 'd$id'.padRight(36, '0');
+          final version = 'v$id'.padRight(36, '0');
+          db.execute(
+            '''INSERT INTO books
+            (id, title, format, file_path, storage_kind, original_path, content_hash, file_size)
+            VALUES (?, 'Fixture', ?, ?, 'referenced', ?, ?, 23)''',
+            [id, format, '$id.$format', '$id.$format', hash],
+          );
+          db.execute('INSERT INTO book_file_cache VALUES (?, ?, 23, 0, 12)', [
+            hash,
+            format,
+          ]);
+          db.execute('INSERT INTO annotation_documents VALUES (?, ?)', [
+            document,
+            format,
+          ]);
+          db.execute(
+            '''INSERT INTO annotation_document_versions
+            (id, document_id, format, content_hash, title) VALUES (?, ?, ?, ?, 'Fixture')''',
+            [version, document, format, hash],
+          );
+          db.execute(
+            '''INSERT INTO annotations
+            (id, version_id, format, kind, anchor_version, body, epub_spine_index, epub_scalar_start)
+            VALUES (?, ?, ?, 'page', 1, 'New note', 3, 11)''',
+            ['n$id'.padRight(36, '0'), version, format],
+          );
+        }
+      });
+      for (final (sql, error) in const [
+        (
+          "UPDATE annotations SET epub_scalar_start = NULL WHERE format = 'txt'",
+          'CHECK constraint failed',
+        ),
+        (
+          "UPDATE annotations SET format = 'fb2' WHERE format = 'markdown'",
+          'FOREIGN KEY constraint failed',
+        ),
+      ]) {
+        await expectLater(
+          store.transaction((db) => db.execute(sql)),
+          throwsA(
+            isA<CoreException>().having(
+              (e) => e.message,
+              'message',
+              contains(error),
+            ),
+          ),
+        );
+      }
+      expect(
+        await store.read((db) => db.select('PRAGMA foreign_key_check').length),
+        0,
+      );
+      expect(
+        await store.read(
+          (db) => db.select('PRAGMA integrity_check').single.columnAt(0),
+        ),
+        'ok',
+      );
+    },
+  );
+
   test('later migrations apply in order on an older database', () async {
     final directory = tempDataDirectory();
     final path = '${directory.path}/library.sqlite3';
