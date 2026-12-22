@@ -1398,7 +1398,83 @@ UPDATE library_locations SET first_scanned_at = strftime('%Y-%m-%dT%H:%M:%fZ', '
   WHERE removed = 0 AND EXISTS (SELECT 1 FROM library_source_files f
                                 WHERE f.location_id = library_locations.id);
 '''),
+  Migration(45, 'added catalogs', '''
+-- This device's hybrid logical clock (RFD 11): the last stamp it gave, so
+-- the next is greater even when the wall clock goes back. One row.
+CREATE TABLE hybrid_clock (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    wall_ms INTEGER NOT NULL CHECK (wall_ms >= 0),
+    counter INTEGER NOT NULL CHECK (counter >= 0)
+) STRICT;
+-- The catalogs the reader added (RFD 30), stored as RFD 11 synchronizes a
+-- table before sync exists. A Shōsai catalog is named by its source ID; a
+-- catalog added by address by a UUID minted at the add, with its name, its
+-- address and the stamp of that add, which never change. An address with a
+-- key in it stays on its device and has no record here, and whether an
+-- indexed catalog is downloaded is this device's own state, also not here.
+-- Each stamp is (wall time in ms, counter, device id) compared in that
+-- order; the device id is the lowercase UUID of the device that gave it.
+-- stamp is the newest add, rename or
+-- removal, and removed is its tombstone: the row stays so an older change
+-- cannot bring the catalog back. sort_key places the catalog in the
+-- reader's order, compared as text, with equal keys ordered by id, and
+-- sort_stamp is the newest write of the key alone.
+CREATE TABLE added_catalogs (
+    id              TEXT PRIMARY KEY NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('shosai', 'address')),
+    name            TEXT CHECK (length(name) BETWEEN 1 AND 256),
+    address         TEXT CHECK (length(address) BETWEEN 1 AND 4096),
+    created_ms      INTEGER CHECK (created_ms >= 0),
+    created_counter INTEGER CHECK (created_counter >= 0),
+    created_device  TEXT CHECK (created_device GLOB '$_deviceGlob'),
+    stamp_ms        INTEGER NOT NULL CHECK (stamp_ms >= 0),
+    stamp_counter   INTEGER NOT NULL CHECK (stamp_counter >= 0),
+    stamp_device    TEXT NOT NULL CHECK (stamp_device GLOB '$_deviceGlob'),
+    removed         INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
+    sort_key        TEXT NOT NULL CHECK (length(sort_key) BETWEEN 1 AND 256
+                    AND sort_key NOT GLOB '*[^0-9A-Za-z]*'),
+    sort_ms         INTEGER NOT NULL CHECK (sort_ms >= 0),
+    sort_counter    INTEGER NOT NULL CHECK (sort_counter >= 0),
+    sort_device     TEXT NOT NULL CHECK (sort_device GLOB '$_deviceGlob'),
+    CHECK (kind = 'shosai' AND length(id) BETWEEN 1 AND 64
+           AND id NOT GLOB '*[^a-z0-9-]*' AND id NOT GLOB '$_uuid4Glob'
+           AND name IS NULL AND address IS NULL AND created_ms IS NULL
+           AND created_counter IS NULL AND created_device IS NULL
+        OR kind = 'address' AND id GLOB '$_uuid4Glob'
+           AND name IS NOT NULL AND address IS NOT NULL
+           AND created_ms IS NOT NULL AND created_counter IS NOT NULL
+           AND created_device IS NOT NULL)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX added_catalogs_order ON added_catalogs(sort_key, id)
+    WHERE removed = 0;
+-- A catalog's identity, address and creation stamp never change: a new
+-- address is a new catalog.
+CREATE TRIGGER added_catalogs_identity BEFORE UPDATE
+    OF id, kind, address, created_ms, created_counter, created_device
+    ON added_catalogs
+    WHEN OLD.id IS NOT NEW.id OR OLD.kind IS NOT NEW.kind
+      OR OLD.address IS NOT NEW.address OR OLD.created_ms IS NOT NEW.created_ms
+      OR OLD.created_counter IS NOT NEW.created_counter
+      OR OLD.created_device IS NOT NEW.created_device
+BEGIN
+    SELECT RAISE(ABORT, 'an added catalog keeps its identity');
+END;
+'''),
 ];
+
+/// A lowercase UUID of any version, as a device id is written.
+const _deviceGlob =
+    '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-'
+    '[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-'
+    '[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
+    '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]';
+
+/// A lowercase version 4 UUID, the spelling of a catalog added by address.
+const _uuid4Glob =
+    '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-'
+    '[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-4[0-9a-f][0-9a-f][0-9a-f]-'
+    '[89ab][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
+    '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]';
 
 /// A random version 4 UUID, evaluated once per row.
 const _uuid = '''lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4'
