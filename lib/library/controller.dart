@@ -12,6 +12,7 @@ import 'package:shosai_core/shosai_core.dart'
         SeriesSummary,
         SeriesCandidate,
         SeriesUnit,
+        SeriesPosition,
         SeriesLine,
         SeriesAssertion,
         SeriesEditLine,
@@ -600,6 +601,7 @@ class LibraryController implements Listenable {
             series: const {},
             chapterPositions: const {},
             chapterUnits: const {},
+            chapterAlternatives: const {},
             seriesLines: const {},
             newCards: const {},
             seriesGaps: const {},
@@ -674,6 +676,7 @@ class LibraryController implements Listenable {
             series: const {},
             chapterPositions: const {},
             chapterUnits: const {},
+            chapterAlternatives: const {},
             seriesLines: const {},
             newCards: const {},
             seriesGaps: const {},
@@ -1680,6 +1683,10 @@ class LibraryController implements Listenable {
                 if (message.append) ..._model.chapterUnits,
                 ...message.chapterUnits,
               }),
+              chapterAlternatives: Map.unmodifiable({
+                if (message.append) ..._model.chapterAlternatives,
+                ...message.chapterAlternatives,
+              }),
               seriesLines: Map.unmodifiable({
                 if (message.append) ..._model.seriesLines,
                 ...message.seriesLines,
@@ -2460,8 +2467,9 @@ class LibraryController implements Listenable {
                 );
           List<BookEdition>? editions;
           final series = <String, SeriesSummary>{};
-          final chapterPositions = <String, String>{};
+          final chapterPositions = <String, List<String>>{};
           final chapterUnits = <String, SeriesUnit>{};
+          final chapterAlternatives = <String, List<SeriesPosition>>{};
           final seriesLines = <String, SeriesLine>{};
           final newCards = <String, int>{};
           int? newCount;
@@ -2523,6 +2531,7 @@ class LibraryController implements Listenable {
               series.clear();
               chapterPositions.clear();
               chapterUnits.clear();
+              chapterAlternatives.clear();
               seriesLines.clear();
               newCards.clear();
               editionSnapshot = null;
@@ -2585,6 +2594,7 @@ class LibraryController implements Listenable {
                 series.addAll(grouped.series);
                 chapterPositions.addAll(grouped.chapterPositions);
                 chapterUnits.addAll(grouped.chapterUnits);
+                chapterAlternatives.addAll(grouped.chapterAlternatives);
                 seriesLines.addAll(grouped.seriesLines);
                 newCards.addAll(grouped.newCards);
                 newCount = grouped.newCount ?? newCount;
@@ -2672,6 +2682,7 @@ class LibraryController implements Listenable {
               series: series,
               chapterPositions: chapterPositions,
               chapterUnits: chapterUnits,
+              chapterAlternatives: chapterAlternatives,
               seriesLines: seriesLines,
               newCards: newCards,
               newCount: newCount,
@@ -2971,6 +2982,7 @@ class LibraryController implements Listenable {
         series: const {},
         chapterPositions: const {},
         chapterUnits: const {},
+        chapterAlternatives: const {},
         seriesLines: const {},
         newCards: const {},
         seriesGaps: const {},
@@ -3401,6 +3413,7 @@ class LibraryController implements Listenable {
         series: const {},
         chapterPositions: const {},
         chapterUnits: const {},
+        chapterAlternatives: const {},
         seriesLines: const {},
         newCards: const {},
         seriesGaps: const {},

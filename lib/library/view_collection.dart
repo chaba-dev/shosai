@@ -315,10 +315,17 @@ double _textHeight(
 }
 
 /// The label of [edition]'s position in the open series: _Volume 3_ or
-/// _Chapter 21_ in a manga series (RFD 24), _Book 3_ in every other.
+/// _Chapter 21_ in a manga series (RFD 24), _Book 3_ in every other. A card
+/// whose files give differing positions names each as an alternative, as
+/// _Edit series_ does: _Volume 3 or 4_, and _Book 2 or Chapter 2_ where
+/// they count in different units.
 String? _positionLabel(AppLocalizations l10n, LibraryModel model, String id) {
-  final position = model.chapterPositions[id];
-  if (position == null) return null;
+  if (model.chapterAlternatives[id] case final alternatives?) {
+    return _seriesEditPositions(l10n, alternatives);
+  }
+  final positions = model.chapterPositions[id];
+  if (positions == null || positions.isEmpty) return null;
+  final position = _positionAlternatives(l10n, positions);
   return switch (model.chapterUnits[id]) {
     SeriesUnit.volume => l10n.librarySeriesVolumePosition(position),
     SeriesUnit.chapter => l10n.librarySeriesChapterPosition(position),

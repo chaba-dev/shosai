@@ -1375,26 +1375,30 @@ String _seriesEditPosition(
   _ => l10n.librarySeriesPosition(value),
 };
 
+/// The values of a conflicting position as alternatives: _6 or 7_, _3, 4 or
+/// 5_; one value alone.
+String _positionAlternatives(AppLocalizations l10n, List<String> values) =>
+    values.length < 2
+    ? values.single
+    : l10n.librarySeriesEditEither(
+        values.sublist(0, values.length - 1).join(', '),
+        values.last,
+      );
+
 /// [positions] as one label: _Book 6 or 7_ where they share a unit, _Book 2
 /// or Chapter 2_ where they do not.
 String _seriesEditPositions(
   AppLocalizations l10n,
   List<SeriesPosition> positions,
 ) {
-  String either(List<String> values) => values.length < 2
-      ? values.single
-      : l10n.librarySeriesEditEither(
-          values.sublist(0, values.length - 1).join(', '),
-          values.last,
-        );
   final unit = positions.first.unit;
   return positions.every((p) => p.unit == unit)
       ? _seriesEditPosition(
           l10n,
           unit,
-          either([for (final p in positions) p.value]),
+          _positionAlternatives(l10n, [for (final p in positions) p.value]),
         )
-      : either([
+      : _positionAlternatives(l10n, [
           for (final p in positions) _seriesEditPosition(l10n, p.unit, p.value),
         ]);
 }

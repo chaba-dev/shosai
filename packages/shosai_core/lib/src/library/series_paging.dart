@@ -1248,7 +1248,7 @@ extension SeriesCorrections on LibraryEditions {
             WHERE s.series_id = x.series_id) AS series_manga
             FROM $members x) m)
         WHERE value IS NOT NULL
-        GROUP BY series_id, u, coalesce(k, value)
+        GROUP BY series_id, u, k IS NULL, coalesce(k, value)
         ORDER BY series_id, min(k) IS NULL, min(k), 3''',
       [shown],
     )) {
@@ -1316,7 +1316,10 @@ extension SeriesCorrections on LibraryEditions {
             ),
             positions: switch (position) {
               null => const [],
-              _ when spelled.isEmpty => [(unit: unit, value: position)],
+              _ when spelled.isEmpty => [
+                for (final p in _positionValues(position))
+                  (unit: p.unit ?? unit, value: p.value),
+              ],
               _ => spelled,
             },
             unit: unit,
@@ -2621,10 +2624,33 @@ String _splitSql(Database db, String id) =>
 const _splitMade = '''SELECT series_id FROM series_split_results
     UNION SELECT series_id FROM series_split_members''';
 
+/// The values a series_chapters.position holds: one, or each value a card's
+/// files give where they differ, as a JSON array. A card with no single unit
+/// keeps each value as a `[unit, value]` pair. A card is kept as plain text
+/// only when every value it has carries a sort key, and a value with a sort
+/// key is a number, which never opens with a bracket; any other position,
+/// even a single one, is kept as an array. So text that opens with a bracket
+/// is always an array built here.
+List<SeriesPosition> _positionValues(String position) {
+  if (!position.startsWith('[')) return [(unit: null, value: position)];
+  return List.unmodifiable(<SeriesPosition>[
+    for (final value in jsonDecode(position) as List<Object?>)
+      switch (value) {
+        final String value => (unit: null, value: value),
+        [final String? unit, final String value] => (
+          unit: unit == null ? null : SeriesUnit.values.byName(unit),
+          value: value,
+        ),
+        _ => throw StateError('Not a series position: $value'),
+      },
+  ]);
+}
+
 /// Each card's place in each series it stands in (RFD 24), as series_chapters
 /// keeps it, worked out from [members], series_file_members rows or a
 /// selection of them. [seriesManga] says, for a `chapters` row, whether its
-/// series is a manga series.
+/// series is a manga series. A card whose files give differing positions
+/// keeps each value, in order, as a JSON array ([_positionValues]).
 String _chapterSelect(String members, String seriesManga) =>
     '''
     WITH common_series AS (
@@ -2647,7 +2673,7 @@ String _chapterSelect(String members, String seriesManga) =>
       -- A Book position cannot be hidden by volume/chapter precedence. Any
       -- differing unit/value pair beside it makes this card unresolved.
       SELECT series_id, edition_id, max(unit = 'book') AND count(DISTINCT
-        json_array(unit, coalesce(unit_key, unit_position)))
+        json_array(unit, unit_key IS NULL, coalesce(unit_key, unit_position)))
         FILTER (WHERE unit_position IS NOT NULL) > 1 AS book_conflict
       FROM members GROUP BY series_id, edition_id
     ), ranked_units AS (
@@ -2656,13 +2682,24 @@ String _chapterSelect(String members, String seriesManga) =>
       SELECT *, CASE WHEN disagree OR book_conflict THEN NULL
         WHEN max(unit = 'volume') OVER card THEN 'volume'
         WHEN max(unit = 'chapter') OVER card THEN 'chapter'
-        WHEN max(unit = 'book') OVER card THEN 'book' END AS card_unit
+        WHEN max(unit = 'book') OVER card THEN 'book' END AS card_unit,
+        -- Values the files spell differently but number alike, such as 6
+        -- and 6.0, are one value of a conflict. A value with no number is
+        -- one value with each spelling, even one that reads like a key.
+        min(position) OVER (PARTITION BY series_id, edition_id,
+          position_key IS NULL, coalesce(position_key, position))
+          AS position_value,
+        min(unit_position) OVER (PARTITION BY series_id, edition_id, unit,
+          unit_key IS NULL, coalesce(unit_key, unit_position)) AS unit_value
       FROM members JOIN unit_conflicts USING (series_id, edition_id)
       WINDOW card AS (PARTITION BY series_id, edition_id)
     ), chapters AS (SELECT series_id, edition_id,
            CASE WHEN count(DISTINCT position_key) <= 1 AND
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
-                THEN min(position) ELSE group_concat(DISTINCT position) END AS position,
+                THEN min(position)
+                ELSE json_group_array(DISTINCT position_value ORDER BY
+                  position_key IS NULL, position_key, position_value)
+                  FILTER (WHERE position_value IS NOT NULL) END AS position,
            CASE WHEN count(DISTINCT position_key) = 1 AND
                      count(DISTINCT position) FILTER (WHERE position_key IS NULL) = 0
                      AND NOT max(disagree)
@@ -2672,12 +2709,19 @@ String _chapterSelect(String members, String seriesManga) =>
            max(position_kind = 'component') AS components,
            max(position_kind = 'decimal') AS decimals,
            max(manga) AS manga, min(card_unit) AS unit,
-           CASE WHEN max(disagree OR book_conflict) THEN group_concat(DISTINCT unit_position)
+           -- A card with no single unit keeps each value with its unit:
+           -- Book 2 and Chapter 2 are two values.
+           CASE WHEN max(disagree OR book_conflict) THEN nullif(json_group_array(
+                  DISTINCT json_array(unit, unit_value) ORDER BY
+                  unit_key IS NULL, unit_key, unit_value, unit)
+                  FILTER (WHERE unit_value IS NOT NULL), '[]')
                 WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) <= 1 AND
                      count(DISTINCT unit_position) FILTER (
                        WHERE unit = card_unit AND unit_key IS NULL) = 0
                 THEN min(unit_position) FILTER (WHERE unit = card_unit)
-                ELSE group_concat(DISTINCT unit_position) FILTER (WHERE unit = card_unit)
+                ELSE json_group_array(DISTINCT unit_value ORDER BY
+                  unit_key IS NULL, unit_key, unit_value)
+                  FILTER (WHERE unit = card_unit AND unit_value IS NOT NULL)
            END AS unit_position,
            CASE WHEN count(DISTINCT unit_key) FILTER (WHERE unit = card_unit) = 1 AND
                      count(DISTINCT unit_position) FILTER (
@@ -2759,11 +2803,16 @@ void _reconcileSeries(Database db) {
     UNION ALL
     -- A placed comic keeps its own Number and unit. EPUB positions belong
     -- only to the destination series, including its aliases.
+    -- Each value keeps the key of the row it comes from: an assertion's
+    -- position that reads as no number has none, whatever the Number says.
     SELECT m.series_id, m.edition_id,
       m.file_key, NULL,
-      NULL, f.manga, coalesce(s.unit, c.unit), coalesce(s.unit_position, c.unit_position),
-      coalesce(s.unit_key, c.unit_key), coalesce(s.position, c.position),
-      coalesce(s.position_key, c.position_key), p.title,
+      NULL, f.manga,
+      iif(s.unit_position IS NOT NULL, s.unit, c.unit),
+      iif(s.unit_position IS NOT NULL, s.unit_position, c.unit_position),
+      iif(s.unit_position IS NOT NULL, s.unit_key, c.unit_key),
+      iif(s.position IS NOT NULL, s.position, c.position),
+      iif(s.position IS NOT NULL, s.position_key, c.position_key), p.title,
       (SELECT max(x.value ->> '\$[14][12]') FROM json_each(p.payload, '\$[3]') x),
       (SELECT coalesce(max((x.value ->> '\$[14][10]') >= 1), 0)
         FROM json_each(p.payload, '\$[3]') x), s.position_kind

@@ -617,6 +617,7 @@ final class _LibraryLoaded extends LibraryMessage {
     this.series = const {},
     this.chapterPositions = const {},
     this.chapterUnits = const {},
+    this.chapterAlternatives = const {},
     this.seriesLines = const {},
     this.newCards = const {},
     this.newCount,
@@ -647,8 +648,9 @@ final class _LibraryLoaded extends LibraryMessage {
   final bool cached;
   final List<BookEdition>? editions;
   final Map<String, SeriesSummary> series;
-  final Map<String, String> chapterPositions;
+  final Map<String, List<String>> chapterPositions;
   final Map<String, SeriesUnit> chapterUnits;
+  final Map<String, List<SeriesPosition>> chapterAlternatives;
   final Map<String, SeriesLine> seriesLines;
   final Map<String, int> newCards;
 

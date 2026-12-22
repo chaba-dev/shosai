@@ -482,7 +482,8 @@ EditionPage _indexedPage(
         );
   final editions = <BookEdition>[];
   final summaries = <String, SeriesSummary>{};
-  final positions = <String, String>{};
+  final positions = <String, List<String>>{};
+  final alternatives = <String, List<SeriesPosition>>{};
   final units = <String, SeriesUnit>{};
   for (final row in rows.take(limit)) {
     final edition = _decodeEdition(row['payload'] as String);
@@ -507,7 +508,13 @@ EditionPage _indexedPage(
       );
     }
     if (row['position'] case final String position) {
-      positions[edition.id] = position;
+      final values = _positionValues(position);
+      positions[edition.id] = List.unmodifiable([
+        for (final p in values) p.value,
+      ]);
+      if (values.map((p) => p.unit).toSet().length > 1) {
+        alternatives[edition.id] = values;
+      }
     }
     if (row['unit'] case final String unit) {
       units[edition.id] = SeriesUnit.values.byName(unit);
@@ -560,6 +567,7 @@ EditionPage _indexedPage(
     series: Map.unmodifiable(summaries),
     chapterPositions: Map.unmodifiable(positions),
     chapterUnits: Map.unmodifiable(units),
+    chapterAlternatives: Map.unmodifiable(alternatives),
     // Gaps are numbers not in the library, so a search or format filter,
     // which narrows what is shown, names none; only hidden adult books are
     // left out, as their shelf is.
