@@ -462,9 +462,10 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(decodeCalls, 0);
     expect(bridge.releasedDocuments, [_documentHandle]);
-    expect(bridge.releasedCancellations, [BigInt.one]);
+    expect(bridge.releasedCancellations, [BigInt.two, BigInt.one]);
     expect(bridge.disposeCount, 1);
     expect(bridge.events, [
+      'cancellation', // Notes read completed while the first render waited.
       'cancel',
       'buffer',
       'cancellation',
@@ -536,9 +537,10 @@ void main() {
     expect(decodeCalls, 0);
     expect(bridge.releasedBuffers, [_bufferHandle]);
     expect(bridge.releasedDocuments, [_documentHandle]);
-    expect(bridge.releasedCancellations, [BigInt.one]);
+    expect(bridge.releasedCancellations, [BigInt.two, BigInt.one]);
     expect(bridge.disposeCount, 1);
     expect(bridge.events, [
+      'cancellation', // Notes read completed while the first render waited.
       'cancel',
       'buffer',
       'cancellation',
@@ -8843,6 +8845,7 @@ class _FakeBridge with BridgePdfEngine, BridgeRecords implements FlutterBridge {
   var renderCalls = 0;
   var updateCalls = 0;
   var deleteCalls = 0;
+  var _nextCancellation = BigInt.one;
   final selectionLayouts = <ReaderLayout>[];
   Completer<FlutterSelectionSurface>? selectionCompleter;
   FlutterBookFormat? completedFormat;
@@ -8968,7 +8971,9 @@ class _FakeBridge with BridgePdfEngine, BridgeRecords implements FlutterBridge {
         message: 'too many cancellation tokens',
       );
     }
-    return BigInt.one;
+    final id = _nextCancellation;
+    _nextCancellation += BigInt.one;
+    return id;
   }
 
   @override

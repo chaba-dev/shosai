@@ -75,6 +75,7 @@ final class ReaderController implements Listenable {
     this._bookOpener,
     ReaderDocumentPickerAdapter? documentPickerAdapter,
     ReaderExportSink? exportSink,
+    this._pdfAnnotationSavePicker,
     ReaderDisplaySink? displaySink,
     void Function(bool shown)? systemBars,
     ReaderNoticeReporter? noticeReporter,
@@ -234,6 +235,7 @@ final class ReaderController implements Listenable {
   final ReaderBookOpener? _bookOpener;
   final ReaderDocumentPickerAdapter _documentPickerAdapter;
   final ReaderExportSink _exportSink;
+  final PdfAnnotationSavePicker? _pdfAnnotationSavePicker;
   final ReaderDisplaySink _displaySink;
   final void Function(bool shown) _systemBars;
   final ReaderNoticeReporter _reportNotice;
@@ -395,6 +397,9 @@ final class ReaderController implements Listenable {
   int _notesRevision = 0;
   int _libraryNotesRevision = 0;
   BigInt? _libraryNotesCancellation;
+  // The scale used to resolve rectangles for the installed annotation list.
+  // Columns uses page points even when the retained raster layout is zoomed.
+  double _annotationGeometryScale = 1;
   String _searchQuery = '';
   String? _searchError;
   int _searchCurrentIndex = 0;
@@ -419,6 +424,7 @@ final class ReaderController implements Listenable {
   /// open's own load runs does not start a second one.
   bool _contentsLoading = false;
   int _exportRevision = 0;
+  Object? _pdfExportOwner;
   int _documentPickerRevision = 0;
   bool _documentPickerActive = false;
   double _typographyFontSize;
@@ -665,6 +671,7 @@ final class ReaderController implements Listenable {
           ReaderAnnotationNavigated() ||
           ReaderAnnotationOriginalOpened() ||
           ReaderAnnotationReloadRequested() ||
+          ReaderNotesReloadRequested() ||
           ReaderAnnotationAssociationRequested() ||
           ReaderSearchRequested() ||
           ReaderBookmarkToggled() ||
@@ -1061,6 +1068,8 @@ final class ReaderController implements Listenable {
         _typographyChanged(message);
       case ReaderBookmarkExportRequested():
         _bookmarkExportRequested();
+      case ReaderPdfAnnotationExportRequested():
+        _pdfAnnotationExportRequested();
       case ReaderSearchResultStepRequested():
         _searchResultStepRequested(message.delta);
       case ReaderOpenBookRequested():
@@ -1123,6 +1132,27 @@ final class ReaderController implements Listenable {
         _activeBridgeOperations -= 1;
         _recoverIfIdle();
         _disposeBridgeIfIdle();
+      case _ReaderPdfAnnotationStageFinished():
+        _activeBridgeOperations -= 1;
+        _recoverIfIdle();
+        _disposeBridgeIfIdle();
+      case _ReaderPdfAnnotationExportFinished():
+        if (!_closing && identical(message.owner, _pdfExportOwner)) {
+          _pdfExportOwner = null;
+          _emit(_model.copyWith(exportState: ReaderExportState.idle));
+          if (message.result case final result? when !_routeLeft) {
+            final failed = result is PdfAnnotationExportFailedNotice;
+            _reportNotice(
+              NoticeRequest(
+                text: result,
+                kind: failed ? NoticeKind.failure : NoticeKind.success,
+                lifetime: failed
+                    ? NoticeLifetime.persistent
+                    : NoticeLifetime.brief,
+              ),
+            );
+          }
+        }
       case _ReaderBookmarkExportFailed():
         if (_isCurrent(message.generation) &&
             message.revision == _exportRevision) {
@@ -1229,6 +1259,7 @@ final class ReaderController implements Listenable {
             _model.copyWith(
               notes: message.items,
               notesBusy: false,
+              notesReady: true,
               noteEdit: _editWithin('reader-place-note-', [
                 for (final note in message.items) note.id,
               ]),
@@ -1296,6 +1327,7 @@ final class ReaderController implements Listenable {
           _emit(
             _model.copyWith(
               notesBusy: false,
+              notesReady: message.persistence ? null : false,
               toolError: error,
               persistenceError: message.persistence ? error : _unchanged,
             ),
@@ -1481,6 +1513,8 @@ final class ReaderController implements Listenable {
         );
       case ReaderAnnotationReloadRequested():
         _annotationReloadRequested();
+      case ReaderNotesReloadRequested():
+        _notesRequested(retry: true);
       case ReaderAnnotationAssociationRequested():
         _associationRequested();
       case _ReaderAssociationSourcesLoaded():
@@ -1773,10 +1807,11 @@ final class ReaderController implements Listenable {
     dispatch(ReaderPageStepRequested(delta));
   }
 
-  void _openRequested(ReaderOpenRequested message) {
+  void _openRequested(ReaderOpenRequested message, {bool resuming = false}) {
     final path = message.path.trim();
     if (path.isEmpty || _closing) return;
     if (_recovering) {
+      if (!resuming) _pdfExportOwner = null;
       _recoveryPath = path;
       _recoveryBookId = message.bookId;
       _emit(_model.copyWith(openPath: path, openBookId: message.bookId));
@@ -1797,6 +1832,7 @@ final class ReaderController implements Listenable {
       return;
     }
 
+    if (!resuming) _pdfExportOwner = null;
     _recoveryPath = path;
     _recoveryBookId = message.bookId;
     _pdfChoiceExplicit = false;
@@ -1897,6 +1933,7 @@ final class ReaderController implements Listenable {
         searchBusy: false,
         bookmarkBusy: false,
         notesBusy: false,
+        notesReady: false,
         toolError: null,
         persistenceError: null,
         openPanel: null,
@@ -1905,7 +1942,9 @@ final class ReaderController implements Listenable {
           status: ReaderContentsStatus.loading,
         ),
         pageInput: const ReaderPageInputPresentation(),
-        exportState: ReaderExportState.idle,
+        exportState: _pdfExportOwner == null
+            ? ReaderExportState.idle
+            : ReaderExportState.busy,
         exportError: null,
         relayoutBusy: false,
         relayoutPending: false,
@@ -2331,6 +2370,7 @@ final class ReaderController implements Listenable {
       document: message.document.handle,
     );
     _pdfDocument = message.pdfDocument;
+    _annotationGeometryScale = message.layout.scale;
     _comicChoices = message.comicChoices ?? _noComicChoices;
     // A comic reads with its own Pages and continuous choices; any other
     // book with the Settings ones, which a comic never changes.
@@ -4281,14 +4321,30 @@ final class ReaderController implements Listenable {
   }
 
   /// Loads the book's page notes and book notes into the model.
-  void _notesRequested() {
+  void _notesRequested({bool retry = false}) {
     final document = _model.document;
-    if (document?.bookId == null || _closing || _suspended) return;
+    if (document == null ||
+        _closing ||
+        _suspended ||
+        _model.notesBusy ||
+        (retry &&
+            (_model.notesReady ||
+                _model.busy ||
+                _model.annotationOperations.isNotEmpty))) {
+      return;
+    }
+    // A PDF opened as a file can still have notes keyed to its content.
+    if (document.bookId == null &&
+        (document.format != FlutterBookFormat.pdf ||
+            _pdfAnnotationSavePicker == null)) {
+      return;
+    }
+    if (retry) _emit(_model.copyWith(toolError: null));
     final revision = ++_notesRevision;
     _startNotesEffect(
       generation: _model.generation,
       revision: revision,
-      document: document!,
+      document: document,
     );
   }
 
@@ -4384,6 +4440,7 @@ final class ReaderController implements Listenable {
     final document = _model.document;
     if (document?.bookId == null ||
         _model.notesBusy ||
+        _model.annotationOperations.isNotEmpty ||
         _activeNoteEditor != null ||
         _closing ||
         _suspended ||
@@ -4467,6 +4524,7 @@ final class ReaderController implements Listenable {
     if (document?.bookId == null ||
         trimmed.isEmpty ||
         _model.notesBusy ||
+        _model.annotationOperations.isNotEmpty ||
         _closing ||
         _suspended ||
         _recovering) {
@@ -4487,6 +4545,7 @@ final class ReaderController implements Listenable {
     final document = _model.document;
     if (document?.bookId == null ||
         _model.notesBusy ||
+        _model.annotationOperations.isNotEmpty ||
         _closing ||
         _suspended ||
         _recovering) {
@@ -4503,7 +4562,7 @@ final class ReaderController implements Listenable {
 
   /// Runs [mutation], if any, then lists the book's notes again.
   ///
-  /// Notes belong to library books. A mutation is a book write: its failure
+  /// Only library books can mutate place notes. A book write failure
   /// is a persistence error, while a list that fails after it committed is
   /// only a tool error.
   void _startNotesEffect({
@@ -4513,7 +4572,7 @@ final class ReaderController implements Listenable {
     String? editCard,
     Future<Object?> Function(BigInt cancellation, ReaderText text)? mutation,
   }) {
-    final bookId = document.bookId!;
+    final bookId = mutation == null ? null : document.bookId!;
     late final BigInt cancellation;
     try {
       cancellation = _bridge.createCancellation();
@@ -4524,7 +4583,7 @@ final class ReaderController implements Listenable {
       return;
     }
     _toolCancellations.add(cancellation);
-    if (mutation != null) {
+    if (bookId != null) {
       _notesMutationCancellation = cancellation;
       _beginBookWrite(bookId);
     }
@@ -4566,7 +4625,7 @@ final class ReaderController implements Listenable {
           ),
         );
       } finally {
-        if (mutation != null) {
+        if (bookId != null) {
           _finishBookWrite(
             bookId,
             failureKind: 'notes',
@@ -4688,6 +4747,76 @@ final class ReaderController implements Listenable {
         );
       } finally {
         dispatch(_ReaderBookmarkExportFinished());
+      }
+    }());
+  }
+
+  void _pdfAnnotationExportRequested() {
+    final document = _model.document;
+    final source = document?.contentPath;
+    final save = _pdfAnnotationSavePicker;
+    if (document?.format != FlutterBookFormat.pdf ||
+        source == null ||
+        save == null ||
+        !_model.annotationsReady ||
+        !_model.notesReady ||
+        _model.annotationOperations.isNotEmpty ||
+        _model.notesBusy ||
+        _model.relayoutBusy ||
+        _model.relayoutPending ||
+        _model.exportState == ReaderExportState.busy ||
+        _closing ||
+        _suspended ||
+        _recovering) {
+      return;
+    }
+    // Export the same immutable records the panel shows. Resolving them
+    // again can write projection caches, even if the picker is cancelled.
+    final highlights = _model.annotations;
+    final notes = _model.notes;
+    final geometryScale = _annotationGeometryScale;
+    final owner = _pdfExportOwner = Object();
+    // The save chooser can suspend and resume this same book. Book changes
+    // retire its owner; a generation change by itself does not.
+    bool current() =>
+        !_closing && !_routeLeft && identical(_pdfExportOwner, owner);
+    // The adapter can await staging allocation before calling the writer.
+    // Hold the source through that gap, but never through the save chooser.
+    _activeBridgeOperations++;
+    var staging = true;
+    void releaseSource() {
+      if (!staging) return;
+      staging = false;
+      dispatch(const _ReaderPdfAnnotationStageFinished());
+    }
+
+    _emit(
+      _model.copyWith(exportState: ReaderExportState.busy, exportError: null),
+    );
+    unawaited(() async {
+      NoticeText? result;
+      try {
+        var skipped = 0;
+        final saved = await save((stage) async {
+          try {
+            if (!current()) return;
+            skipped = await writeAnnotatedPdf(
+              source: source,
+              stage: stage,
+              highlights: highlights,
+              notes: notes,
+              geometryScale: geometryScale,
+            );
+          } finally {
+            releaseSource();
+          }
+        }, current);
+        if (saved) result = PdfAnnotationExportSavedNotice(skipped);
+      } catch (_) {
+        result = const PdfAnnotationExportFailedNotice();
+      } finally {
+        releaseSource();
+        dispatch(_ReaderPdfAnnotationExportFinished(owner, result));
       }
     }());
   }
@@ -5776,6 +5905,7 @@ final class ReaderController implements Listenable {
     }
     final oldImage = _model.pageImage;
     _renderedRasterScale = message.rasterScale;
+    _annotationGeometryScale = message.layout.scale;
     final installedFit = _activeRelayoutIntent?.rasterFit ?? _rasterFit;
     _activeRelayoutIntent = null;
     final explicitLocation =
@@ -7195,6 +7325,7 @@ final class ReaderController implements Listenable {
         _model.busy ||
         !_model.annotationsReady ||
         _model.annotationOperations.isNotEmpty ||
+        _model.notesBusy ||
         _model.relayoutBusy ||
         _associationPickerActive ||
         _closing) {
@@ -7265,7 +7396,7 @@ final class ReaderController implements Listenable {
         annotations = await _records.listAnnotations(
           document: document,
           text: _readerText(document, cancellation),
-          scale: _model.layout.scale,
+          scale: _annotationGeometryScale,
           cancellationId: cancellation,
         );
       } catch (caught) {
@@ -7483,7 +7614,11 @@ final class ReaderController implements Listenable {
     switch (message.outcome) {
       case FlutterAnnotationAssociationOutcome.associated ||
           FlutterAnnotationAssociationOutcome.alreadyAssociated:
+        // Association can project place notes as well as highlights. Retire
+        // the current note list before either new list can enable export.
+        _emit(_model.copyWith(notesReady: false));
         _setAnnotations(const [], annotationsReady: false);
+        _notesRequested();
         unawaited(_reloadAssociatedAnnotationsEffect(sources));
     }
   }
@@ -7495,7 +7630,7 @@ final class ReaderController implements Listenable {
       final annotations = await _records.listAnnotations(
         document: sources.document,
         text: _readerText(sources.document, sources.cancellation),
-        scale: _model.layout.scale,
+        scale: _annotationGeometryScale,
         cancellationId: sources.cancellation,
       );
       dispatch(
@@ -7735,7 +7870,10 @@ final class ReaderController implements Listenable {
     final path = _recoveryPath;
     if (!_suspended && _reopenForRecovery && path != null) {
       _reopenForRecovery = false;
-      _openRequested(ReaderOpenRequested(path, bookId: _recoveryBookId));
+      _openRequested(
+        ReaderOpenRequested(path, bookId: _recoveryBookId),
+        resuming: true,
+      );
     }
   }
 

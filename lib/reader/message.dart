@@ -477,6 +477,10 @@ final class ReaderBookmarkExportRequested extends ReaderMessage {
   const ReaderBookmarkExportRequested();
 }
 
+final class ReaderPdfAnnotationExportRequested extends ReaderMessage {
+  const ReaderPdfAnnotationExportRequested();
+}
+
 /// Steps the current search result by [delta] (±1) without re-querying (RD-11).
 final class ReaderSearchResultStepRequested extends ReaderMessage {
   const ReaderSearchResultStepRequested({required this.delta});
@@ -890,6 +894,10 @@ final class ReaderAnnotationAssociationRequested extends ReaderMessage {
 
 final class ReaderAnnotationReloadRequested extends ReaderMessage {
   const ReaderAnnotationReloadRequested();
+}
+
+final class ReaderNotesReloadRequested extends ReaderMessage {
+  const ReaderNotesReloadRequested();
 }
 
 final class _ReaderAssociationSourcesLoaded extends ReaderMessage {
@@ -1366,6 +1374,17 @@ final class _ReaderBookmarkExportFailed extends ReaderMessage {
   final int generation;
   final int revision;
   final String error;
+}
+
+final class _ReaderPdfAnnotationStageFinished extends ReaderMessage {
+  const _ReaderPdfAnnotationStageFinished();
+}
+
+final class _ReaderPdfAnnotationExportFinished extends ReaderMessage {
+  const _ReaderPdfAnnotationExportFinished(this.owner, this.result);
+
+  final Object owner;
+  final NoticeText? result;
 }
 
 final class _ReaderDocumentPickerCompleted extends ReaderMessage {
