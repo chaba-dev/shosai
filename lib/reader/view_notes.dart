@@ -27,7 +27,10 @@ class _ReaderNotesPanel extends StatelessWidget {
             (sum, book) => sum + book.notes.length,
           )
         : model.annotations.length + model.notes.length;
-    final canWrite = enabled && model.document?.bookId != null;
+    final canWrite =
+        enabled &&
+        model.document?.bookId != null &&
+        model.annotationOperations.isEmpty;
     // As in the Contents panel, a short window (a scaled interface, a
     // keyboard) scrolls the panel as a whole, so its heading and foot stay
     // reachable; otherwise only the cards scroll between them.
@@ -66,6 +69,43 @@ class _ReaderNotesPanel extends StatelessWidget {
           closeLabel: l10n.readerCloseNotes,
           onClose: () => dispatch(const ReaderPanelToggled(ReaderPanel.notes)),
           actions: [
+            if (supportsAnnotatedPdfSave &&
+                !allBooks &&
+                model.document?.format == FlutterBookFormat.pdf &&
+                model.document?.contentPath != null) ...[
+              if (!model.notesReady && !model.notesBusy)
+                _ReaderToolButton(
+                  key: const ValueKey('reader-notes-reload'),
+                  icon: LucideIcons.refreshCw,
+                  label: l10n.readerRetryNotes,
+                  onPressed: enabled && model.annotationOperations.isEmpty
+                      ? () => dispatch(const ReaderNotesReloadRequested())
+                      : null,
+                ),
+              if (count > 0)
+                _ReaderToolButton(
+                  key: const ValueKey('reader-pdf-annotation-export'),
+                  icon: defaultTargetPlatform == TargetPlatform.android
+                      ? LucideIcons.share2
+                      : LucideIcons.download,
+                  label: model.exportState == ReaderExportState.busy
+                      ? l10n.readerPreparingAnnotatedPdf
+                      : defaultTargetPlatform == TargetPlatform.android
+                      ? l10n.readerShareAnnotatedPdf
+                      : l10n.readerExportAnnotatedPdf,
+                  onPressed:
+                      enabled &&
+                          model.annotationsReady &&
+                          model.notesReady &&
+                          model.annotationOperations.isEmpty &&
+                          model.exportState != ReaderExportState.busy &&
+                          !model.notesBusy &&
+                          !model.relayoutPending
+                      ? () =>
+                            dispatch(const ReaderPdfAnnotationExportRequested())
+                      : null,
+                ),
+            ],
             // Highlights saved against an earlier version of the book can be
             // associated with this one; a failed load can be retried.
             if (model.document != null)
@@ -77,7 +117,10 @@ class _ReaderNotesPanel extends StatelessWidget {
                 label: model.annotationsReady
                     ? l10n.readerAssociateHighlights
                     : l10n.readerRetryHighlights,
-                onPressed: enabled && model.annotationOperations.isEmpty
+                onPressed:
+                    enabled &&
+                        model.annotationOperations.isEmpty &&
+                        (!model.annotationsReady || !model.notesBusy)
                     ? () => dispatch(
                         model.annotationsReady
                             ? const ReaderAnnotationAssociationRequested()
@@ -352,6 +395,7 @@ class _ReaderNotesPanel extends StatelessWidget {
     required bool pdf,
   }) {
     final unit = note.unit?.toInt();
+    final writable = model.document?.bookId != null;
     // An orphaned note's stored place is not in this edition.
     final found = switch (note.resolution) {
       FlutterAnnotationResolution.exact ||
@@ -363,7 +407,7 @@ class _ReaderNotesPanel extends StatelessWidget {
     return _ReaderNoteCard(
       key: ValueKey('reader-place-note-${note.id}'),
       id: 'reader-place-note-${note.id}',
-      edit: _editOf('reader-place-note-${note.id}'),
+      edit: writable ? _editOf('reader-place-note-${note.id}') : null,
       dispatch: dispatch,
       leading: Icon(
         unit == null ? LucideIcons.book : LucideIcons.file,
@@ -379,7 +423,8 @@ class _ReaderNotesPanel extends StatelessWidget {
               : l10n.readerPageNoteTitle}'
           '${_annotationResolutionSuffix(l10n, note.resolution)}',
       body: note.body,
-      enabled: enabled && !model.notesBusy,
+      enabled:
+          enabled && !model.notesBusy && model.annotationOperations.isEmpty,
       // A page note opens its place; the book is already open where it was
       // left, so a book note, or a page note whose place is lost, opens its
       // editor instead.
@@ -397,9 +442,11 @@ class _ReaderNotesPanel extends StatelessWidget {
               ),
             )
           : null,
-      onSave: (body) => dispatch(ReaderNoteSaved(note.id, body)),
+      onSave: writable
+          ? (body) => dispatch(ReaderNoteSaved(note.id, body))
+          : null,
       deleteLabel: l10n.readerDeleteNote,
-      onDelete: () => dispatch(ReaderNoteDeleted(note.id)),
+      onDelete: writable ? () => dispatch(ReaderNoteDeleted(note.id)) : null,
     );
   }
 
@@ -566,13 +613,13 @@ class _ReaderNoteCard extends StatefulWidget {
   final bool clearable;
   final bool enabled;
 
-  /// Opens the card's place; null opens the editor instead.
+  /// Opens the card's place; null opens the editor on a writable card.
   final VoidCallback? onOpen;
   final VoidCallback? onOriginal;
-  final void Function(String body) onSave;
+  final void Function(String body)? onSave;
   final VoidCallback? onRecolor;
   final String deleteLabel;
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
 
   @override
   State<_ReaderNoteCard> createState() => _ReaderNoteCardState();
@@ -654,7 +701,7 @@ class _ReaderNoteCardState extends State<_ReaderNoteCard> {
     final body = _draft?.text;
     if (!widget.enabled || body == null) return;
     if (body.trim().isEmpty && !widget.clearable) return;
-    widget.onSave(body);
+    widget.onSave?.call(body);
   }
 
   @override
@@ -664,6 +711,8 @@ class _ReaderNoteCardState extends State<_ReaderNoteCard> {
     final draft = _draft;
     final hasBody = widget.body?.trim().isNotEmpty ?? false;
     final quote = widget.quote?.trim();
+    final writable = widget.onSave != null;
+    final open = widget.onOpen ?? (writable ? _edit : null);
     final card = DecoratedBox(
       decoration: BoxDecoration(
         color: palette.surface,
@@ -677,7 +726,7 @@ class _ReaderNoteCardState extends State<_ReaderNoteCard> {
       child: InkWell(
         key: ValueKey('${widget.id}-open'),
         borderRadius: BorderRadius.circular(ShosaiTokens.radiusMd),
-        onTap: !widget.enabled || draft != null ? null : widget.onOpen ?? _edit,
+        onTap: !widget.enabled || draft != null ? null : open,
         child: Padding(
           padding: const EdgeInsets.all(ShosaiTokens.space3),
           child: Column(
@@ -705,14 +754,15 @@ class _ReaderNoteCardState extends State<_ReaderNoteCard> {
                       ),
                     ),
                   ),
-                  _ReaderToolButton(
-                    key: ValueKey('${widget.id}-actions'),
-                    icon: LucideIcons.ellipsis,
-                    label: l10n.readerNoteActions,
-                    onPressed: widget.enabled && draft == null
-                        ? _openMenu
-                        : null,
-                  ),
+                  if (writable)
+                    _ReaderToolButton(
+                      key: ValueKey('${widget.id}-actions'),
+                      icon: LucideIcons.ellipsis,
+                      label: l10n.readerNoteActions,
+                      onPressed: widget.enabled && draft == null
+                          ? _openMenu
+                          : null,
+                    ),
                 ],
               ),
               if (quote != null && quote.isNotEmpty)
@@ -757,6 +807,12 @@ class _ReaderNoteCardState extends State<_ReaderNoteCard> {
         ),
       ),
     );
+    final surface = MouseRegion(
+      onEnter: open == null ? null : (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: card,
+    );
+    if (!writable) return surface;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.contextMenu): _openMenu,
@@ -793,11 +849,7 @@ class _ReaderNoteCardState extends State<_ReaderNoteCard> {
               child: Text(widget.deleteLabel),
             ),
           ],
-          child: MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
-            child: card,
-          ),
+          child: surface,
         ),
       ),
     );

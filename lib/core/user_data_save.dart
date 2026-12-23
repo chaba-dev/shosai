@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 const _channel = MethodChannel('dev.shosai/user_data_save');
 const _fileName = 'shosai-user-data.json';
 const _stagePrefix = '.shosai-user-export-';
+const _pdfShareDirectory = 'annotated-pdf-share';
 
 bool get _mobile => Platform.isAndroid || Platform.isIOS;
 
@@ -27,6 +28,17 @@ Future<void> reclaimUserDataExports() async {
           await entry.delete(recursive: true);
         } on FileSystemException {
           // A purge or a failed cleanup must not prevent startup.
+        }
+      }
+    }
+    if (Platform.isAndroid) {
+      final shares = Directory('${cache.path}/$_pdfShareDirectory');
+      if (!await shares.exists()) return;
+      final cutoff = DateTime.now().subtract(const Duration(days: 1));
+      await for (final entry in shares.list(followLinks: false)) {
+        if (entry is Directory &&
+            (await entry.stat()).modified.isBefore(cutoff)) {
+          await entry.delete(recursive: true);
         }
       }
     }
@@ -52,16 +64,76 @@ Future<bool> saveUserData(Future<void> Function(String) write) async {
     if (location == null) {
       return await _channel.invokeMethod<bool>('save', file.path) ?? false;
     }
-    await _publishDesktop(file.path, location.path);
+    await _publishDesktop(file.path, location.path, false);
     return true;
   } finally {
     await directory.delete(recursive: true);
   }
 }
 
+bool get supportsAnnotatedPdfSave =>
+    _mobile || Platform.isLinux || Platform.isMacOS;
+
+/// Opening Android's share sheet does not confirm that a copy was saved.
+enum PdfAnnotationExportOutcome { cancelled, saved, shareOpened }
+
+/// An annotated PDF must be a new file, even if an overwrite is confirmed in
+/// the desktop picker. In particular a portal can alias the original PDF.
+Future<PdfAnnotationExportOutcome> saveAnnotatedPdf(
+  Future<void> Function(String) write,
+  bool Function() isCurrent,
+) async {
+  if (!supportsAnnotatedPdfSave) {
+    throw UnsupportedError('New PDF copy destination unavailable');
+  }
+  if (!isCurrent()) return PdfAnnotationExportOutcome.cancelled;
+  const name = 'shosai-annotated.pdf';
+  final cache = _mobile ? await getTemporaryDirectory() : Directory.systemTemp;
+  final parent = Platform.isAndroid
+      ? await Directory('${cache.path}/$_pdfShareDirectory')
+            .create(recursive: true)
+      : cache;
+  final directory = await parent.createTemp(_stagePrefix);
+  final file = File('${directory.path}/$name');
+  var offeredForShare = false;
+  try {
+    if (!isCurrent()) return PdfAnnotationExportOutcome.cancelled;
+    await write(file.path);
+    if (!isCurrent()) return PdfAnnotationExportOutcome.cancelled;
+    if (Platform.isAndroid) {
+      // A receiver may open its read-only URI after the chooser returns.
+      await _channel.invokeMethod<void>('sharePdf', file.path);
+      offeredForShare = true;
+      return PdfAnnotationExportOutcome.shareOpened;
+    }
+    if (Platform.isIOS) {
+      // A folder picker creates nothing. Recheck ownership before letting
+      // native code publish the staged PDF to a newly created child.
+      final folder = await _channel.invokeMethod<String>('pickPdfFolder');
+      if (folder == null || !isCurrent()) {
+        return PdfAnnotationExportOutcome.cancelled;
+      }
+      await _channel.invokeMethod<void>('savePdfInFolder', {
+        'folder': folder,
+        'stage': file.path,
+      });
+      return PdfAnnotationExportOutcome.saved;
+    }
+    final location = await getSaveLocation(suggestedName: name);
+    if (location == null || !isCurrent()) {
+      return PdfAnnotationExportOutcome.cancelled;
+    }
+    await _publishDesktop(file.path, location.path, true);
+    return PdfAnnotationExportOutcome.saved;
+  } finally {
+    if (!offeredForShare) await directory.delete(recursive: true);
+  }
+}
+
 Future<void> _publishDesktop(
   String snapshot,
   String destination,
+  bool newFile,
 ) => Isolate.run(
   () => using((arena) {
     // A Flatpak SaveFile grant permits a sibling file, not a directory.
@@ -99,7 +171,27 @@ Future<void> _publishDesktop(
           throw const FileSystemException('Cannot close export stage');
         }
       }
-      stage.renameSync(destination);
+      if (newFile) {
+        // A single-file document portal allows a sibling rename but not
+        // a hard link. The no-replace flag also protects against races.
+        final target = destination.toNativeUtf8(allocator: arena).cast<Char>();
+        final result = Platform.isMacOS
+            ? _renamex(template.cast(), target, 4) // RENAME_EXCL
+            : _renameat2(
+                -100,
+                template.cast(),
+                -100,
+                target,
+                1,
+              ); // AT_FDCWD, RENAME_NOREPLACE
+        if (result != 0) {
+          throw const FileSystemException(
+            'Choose a new file name for the export',
+          );
+        }
+      } else {
+        stage.renameSync(destination);
+      }
       published = true;
     } finally {
       if (!published) {
@@ -119,6 +211,16 @@ final _mkstemp = DynamicLibrary.process()
     );
 final _close = DynamicLibrary.process()
     .lookupFunction<Int Function(Int), int Function(int)>('close');
+final _renamex = DynamicLibrary.process()
+    .lookupFunction<
+      Int Function(Pointer<Char>, Pointer<Char>, UnsignedInt),
+      int Function(Pointer<Char>, Pointer<Char>, int)
+    >('renamex_np');
+final _renameat2 = DynamicLibrary.process()
+    .lookupFunction<
+      Int Function(Int, Pointer<Char>, Int, Pointer<Char>, UnsignedInt),
+      int Function(int, Pointer<Char>, int, Pointer<Char>, int)
+    >('renameat2');
 final _write = DynamicLibrary.process()
     .lookupFunction<
       IntPtr Function(Int, Pointer<Uint8>, Size),

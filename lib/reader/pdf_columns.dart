@@ -1075,6 +1075,7 @@ extension on ReaderController {
         : message.targetOffset! + (message.selection.shifts[first.page] ?? 0);
     _referenceRevision++;
     _selectionRevision++;
+    _annotationGeometryScale = 1;
     _emit(
       _model.copyWith(
         pdfColumns: screen,

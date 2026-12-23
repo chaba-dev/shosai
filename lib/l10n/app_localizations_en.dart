@@ -921,6 +921,44 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerExportMarkdown => 'Export as Markdown';
 
   @override
+  String get readerExportAnnotatedPdf => 'Save annotated PDF copy';
+
+  @override
+  String get readerShareAnnotatedPdf => 'Share annotated PDF copy';
+
+  @override
+  String get readerPreparingAnnotatedPdf => 'Preparing PDF copy…';
+
+  @override
+  String get readerAnnotatedPdfSaved => 'Annotated PDF copy saved';
+
+  @override
+  String readerAnnotatedPdfSkipped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'PDF copy saved. $count annotations could not be placed.',
+      one: 'PDF copy saved. One annotation could not be placed.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String readerAnnotatedPdfShareSkipped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count annotations could not be placed in the PDF copy.',
+      one: 'One annotation could not be placed in the PDF copy.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get readerAnnotatedPdfFailed =>
+      'Couldn’t export an annotated PDF copy. Protected PDFs can’t be exported.';
+
+  @override
   String get readerContentsLoading => 'Loading contents…';
 
   @override
@@ -1789,6 +1827,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get readerRetryHighlights => 'Retry loading highlights';
+
+  @override
+  String get readerRetryNotes => 'Retry loading notes';
 
   @override
   String get readerUntitledDocument => 'Untitled document';

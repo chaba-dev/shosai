@@ -67,6 +67,21 @@ private object UserDataSave {
     }
 
     private fun chooseDestination(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "sharePdf") {
+            val host = activity.get()
+            val path = call.arguments as? String
+            if (host == null || path == null) {
+                result.error("share_unavailable", null, null)
+                return
+            }
+            try {
+                host.startActivity(AnnotatedPdfProvider.chooser(host, File(path)))
+                result.success(null)
+            } catch (_: Exception) {
+                result.error("share_unavailable", null, null)
+            }
+            return
+        }
         if (call.method != "save") {
             result.notImplemented()
             return

@@ -1,5 +1,7 @@
+import Darwin
 import Flutter
 import UIKit
+import UniformTypeIdentifiers
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -25,7 +27,8 @@ import UIKit
 }
 
 final class UserDataSave: NSObject, UIDocumentPickerDelegate {
-  private var pending: FlutterResult?
+  private let worker = DispatchQueue(label: "dev.shosai.pdf-save")
+  private var pending: ((URL?) -> Void)?
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = UserDataSave()
@@ -35,8 +38,28 @@ final class UserDataSave: NSObject, UIDocumentPickerDelegate {
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    guard call.method == "save" else { result(FlutterMethodNotImplemented); return }
-    guard pending == nil, let path = call.arguments as? String,
+    if call.method == "savePdfInFolder" {
+      guard let args = call.arguments as? [String: String],
+            let folder = args["folder"].flatMap({ Data(base64Encoded: $0) }),
+            let stage = args["stage"] else {
+        result(FlutterError(code: "save_unavailable", message: nil, details: nil))
+        return
+      }
+      worker.async {
+        do {
+          try Self.savePdf(stage: stage, grant: folder)
+          DispatchQueue.main.async { result(nil) }
+        } catch {
+          DispatchQueue.main.async { result(FlutterError(code: "save_failed", message: nil, details: nil)) }
+        }
+      }
+      return
+    }
+    guard call.method == "save" || call.method == "pickPdfFolder" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    guard pending == nil,
           let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }),
           var presenter = scene.windows.first(where: \.isKeyWindow)?.rootViewController else {
@@ -44,24 +67,90 @@ final class UserDataSave: NSObject, UIDocumentPickerDelegate {
       return
     }
     while let next = presenter.presentedViewController { presenter = next }
-    pending = result
-    let picker = UIDocumentPickerViewController(forExporting: [URL(fileURLWithPath: path)], asCopy: true)
+    let picker: UIDocumentPickerViewController
+    if call.method == "pickPdfFolder" {
+      picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+      pending = { url in
+        guard let url = url else { result(nil); return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+          let grant = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+          result(grant.base64EncodedString())
+        } catch {
+          result(FlutterError(code: "save_unavailable", message: nil, details: nil))
+        }
+      }
+    } else {
+      guard let path = call.arguments as? String else {
+        result(FlutterError(code: "save_unavailable", message: nil, details: nil))
+        return
+      }
+      picker = UIDocumentPickerViewController(forExporting: [URL(fileURLWithPath: path)], asCopy: true)
+      pending = { result($0 != nil) }
+    }
     picker.delegate = self
     presenter.present(picker, animated: true)
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    finish(!urls.isEmpty)
+    finish(urls.first)
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    finish(false)
+    finish(nil)
   }
 
-  private func finish(_ saved: Bool) {
+  private func finish(_ url: URL?) {
     let result = pending
     pending = nil
-    result?(saved)
+    result?(url)
+  }
+
+  private static func savePdf(stage: String, grant: Data) throws {
+    var stale = false
+    let folder = try URL(resolvingBookmarkData: grant, options: .withoutUI,
+      relativeTo: nil, bookmarkDataIsStale: &stale)
+    let scoped = folder.startAccessingSecurityScopedResource()
+    defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+    var coordinationError: NSError?
+    var writeError: Error?
+    NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &coordinationError) { folder in
+      do { try publishPdf(stage: stage, in: folder) }
+      catch { writeError = error }
+    }
+    if let error = writeError { throw error }
+    if let error = coordinationError { throw error }
+  }
+
+  private static func publishPdf(stage: String, in folder: URL) throws {
+    func failure() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    let input = open(stage, O_RDONLY)
+    guard input >= 0 else { throw failure() }
+    defer { close(input) }
+    var template = Array(folder.appendingPathComponent(".shosai-export-XXXXXX").path.utf8CString)
+    let output = mkstemp(&template)
+    guard output >= 0 else { throw failure() }
+    var published = false
+    defer { if !published { unlink(template) } }
+    if fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_DATA)) != 0 {
+      let error = failure()
+      close(output)
+      throw error
+    }
+    guard close(output) == 0 else { throw failure() }
+    // Only an exclusive rename can publish. A collision never opens the
+    // existing file, even if it is a link or the source PDF itself.
+    for index in 0..<1000 {
+      let suffix = index == 0 ? "" : " (\(index))"
+      let target = folder.appendingPathComponent("shosai-annotated\(suffix).pdf").path
+      if renamex_np(template, target, UInt32(RENAME_EXCL)) == 0 {
+        published = true
+        return
+      }
+      if errno != EEXIST { throw failure() }
+    }
+    throw NSError(domain: NSPOSIXErrorDomain, code: Int(EEXIST))
   }
 }
 

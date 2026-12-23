@@ -17,6 +17,38 @@ class _SavePicker extends FileSelectorPlatform {
 }
 
 void main() {
+  test('annotated PDF save never replaces an existing destination', () async {
+    final directory = await Directory.systemTemp.createTemp();
+    final target = File('${directory.path}/book.pdf');
+    final previousPicker = FileSelectorPlatform.instance;
+    addTearDown(() async {
+      FileSelectorPlatform.instance = previousPicker;
+      await directory.delete(recursive: true);
+    });
+    FileSelectorPlatform.instance = _SavePicker(target.path);
+    Future<void> write(String stage) => File(stage).writeAsString('export');
+
+    await target.writeAsString('source PDF');
+    await expectLater(
+      saveAnnotatedPdf(write, () => true),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await target.readAsString(), 'source PDF');
+    expect(directory.listSync().map((entry) => entry.path), [target.path]);
+
+    await target.delete();
+    expect(
+      await saveAnnotatedPdf(write, () => false),
+      PdfAnnotationExportOutcome.cancelled,
+    );
+    expect(await target.exists(), isFalse);
+    expect(
+      await saveAnnotatedPdf(write, () => true),
+      PdfAnnotationExportOutcome.saved,
+    );
+    expect(await target.readAsString(), 'export');
+  }, skip: !Platform.isLinux && !Platform.isMacOS);
+
   test('desktop export publishes only a finished replacement', () async {
     final directory = Directory.systemTemp.createTempSync();
     final target = File('${directory.path}/export.json');

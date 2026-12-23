@@ -845,6 +845,31 @@ class AppLocalizationsJa extends AppLocalizations {
   String get readerExportMarkdown => 'Markdownで書き出す';
 
   @override
+  String get readerExportAnnotatedPdf => '注釈付きPDFを別名で保存';
+
+  @override
+  String get readerShareAnnotatedPdf => '注釈付きPDFのコピーを共有';
+
+  @override
+  String get readerPreparingAnnotatedPdf => 'PDFのコピーを準備しています…';
+
+  @override
+  String get readerAnnotatedPdfSaved => '注釈付きPDFを保存しました';
+
+  @override
+  String readerAnnotatedPdfSkipped(int count) {
+    return 'PDFを保存しました。$count件の注釈は位置を特定できませんでした。';
+  }
+
+  @override
+  String readerAnnotatedPdfShareSkipped(int count) {
+    return '$count件の注釈はPDFのコピーに配置できませんでした。';
+  }
+
+  @override
+  String get readerAnnotatedPdfFailed => '注釈付きPDFを書き出せませんでした。保護されたPDFは書き出せません。';
+
+  @override
   String get readerContentsLoading => '目次を読み込んでいます…';
 
   @override
@@ -1661,6 +1686,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get readerRetryHighlights => 'ハイライトを再読み込み';
+
+  @override
+  String get readerRetryNotes => 'ノートを再読み込み';
 
   @override
   String get readerUntitledDocument => '無題の文書';

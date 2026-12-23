@@ -39,6 +39,7 @@ import 'package:shosai_flutter/reader/pdf/columns.dart';
 import 'package:shosai_flutter/shell/view.dart';
 import 'package:shosai_flutter/core/bridge.dart';
 import 'package:shosai_flutter/core/document_access.dart';
+import 'package:shosai_flutter/core/user_data_save.dart';
 import 'package:shosai_flutter/shared/pdf_password_dialog.dart';
 import 'package:shosai_flutter/theme_tokens.dart';
 
@@ -520,6 +521,9 @@ class _ReaderScreenState extends State<ReaderScreen>
         bookOpener: widget.placeRequests?.openBook,
         documentPickerAdapter: widget.documentPicker,
         exportSink: widget.exportSink ?? _copyExportToClipboard,
+        pdfAnnotationSavePicker: supportsAnnotatedPdfSave
+            ? saveAnnotatedPdf
+            : null,
         displaySink: widget.onDisplayChanged,
         noticeReporter: widget.noticeReporter,
         // The Dart EPUB renderer's platform adapters: decoding an admitted

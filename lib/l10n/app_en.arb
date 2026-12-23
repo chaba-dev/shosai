@@ -818,6 +818,19 @@
   "@readerExportMarkdown": {
     "description": "Iced reference key: export-markdown. 4C's delivery is the clipboard plus a brief notice (contract 9.2 item 1)."
   },
+  "readerExportAnnotatedPdf": "Save annotated PDF copy",
+  "readerShareAnnotatedPdf": "Share annotated PDF copy",
+  "readerPreparingAnnotatedPdf": "Preparing PDF copy…",
+  "readerAnnotatedPdfSaved": "Annotated PDF copy saved",
+  "readerAnnotatedPdfSkipped": "{count, plural, one{PDF copy saved. One annotation could not be placed.} other{PDF copy saved. {count} annotations could not be placed.}}",
+  "@readerAnnotatedPdfSkipped": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "readerAnnotatedPdfShareSkipped": "{count, plural, one{One annotation could not be placed in the PDF copy.} other{{count} annotations could not be placed in the PDF copy.}}",
+  "@readerAnnotatedPdfShareSkipped": {
+    "placeholders": {"count": {"type": "int"}}
+  },
+  "readerAnnotatedPdfFailed": "Couldn’t export an annotated PDF copy. Protected PDFs can’t be exported.",
   "readerContentsLoading": "Loading contents…",
   "@readerContentsLoading": {
     "description": "NEW: no Iced string. The Contents panel's loading state (RD-07)."
@@ -1553,6 +1566,7 @@
   "readerAssociateNext": "Next",
   "readerAssociateHighlights": "Associate highlights from an earlier version…",
   "readerRetryHighlights": "Retry loading highlights",
+  "readerRetryNotes": "Retry loading notes",
   "readerUntitledDocument": "Untitled document",
   "readerContentUnavailable": "Document content unavailable",
   "readerDocumentText": "Document text: {text}",

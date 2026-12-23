@@ -27,3 +27,32 @@ final class ReaderExportFailedNotice implements NoticeText {
   String resolve(AppLocalizations localizations) =>
       localizations.noticeReaderExportFailed;
 }
+
+final class PdfAnnotationExportSavedNotice implements NoticeText {
+  const PdfAnnotationExportSavedNotice(this.skipped);
+
+  final int skipped;
+
+  @override
+  String resolve(AppLocalizations localizations) => skipped == 0
+      ? localizations.readerAnnotatedPdfSaved
+      : localizations.readerAnnotatedPdfSkipped(skipped);
+}
+
+final class PdfAnnotationShareSkippedNotice implements NoticeText {
+  const PdfAnnotationShareSkippedNotice(this.skipped);
+
+  final int skipped;
+
+  @override
+  String resolve(AppLocalizations localizations) =>
+      localizations.readerAnnotatedPdfShareSkipped(skipped);
+}
+
+final class PdfAnnotationExportFailedNotice implements NoticeText {
+  const PdfAnnotationExportFailedNotice();
+
+  @override
+  String resolve(AppLocalizations localizations) =>
+      localizations.readerAnnotatedPdfFailed;
+}
