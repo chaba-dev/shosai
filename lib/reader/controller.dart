@@ -12,6 +12,8 @@ import 'package:shosai_flutter/core/app_diagnostics.dart';
 import 'package:shosai_flutter/core/reader_text.dart';
 import 'package:shosai_flutter/core/document_access.dart';
 import 'package:shosai_flutter/core/records.dart';
+import 'package:shosai_flutter/core/user_data_save.dart'
+    show PdfAnnotationExportOutcome;
 import 'package:shosai_flutter/l10n/app_localizations.dart';
 import 'package:shosai_flutter/l10n/app_localizations_en.dart';
 import 'package:shosai_flutter/l10n/error_text.dart';
@@ -4797,7 +4799,7 @@ final class ReaderController implements Listenable {
       NoticeText? result;
       try {
         var skipped = 0;
-        final saved = await save((stage) async {
+        final outcome = await save((stage) async {
           try {
             if (!current()) return;
             skipped = await writeAnnotatedPdf(
@@ -4811,7 +4813,14 @@ final class ReaderController implements Listenable {
             releaseSource();
           }
         }, current);
-        if (saved) result = PdfAnnotationExportSavedNotice(skipped);
+        result = switch (outcome) {
+          PdfAnnotationExportOutcome.saved => PdfAnnotationExportSavedNotice(
+            skipped,
+          ),
+          PdfAnnotationExportOutcome.shareOpened when skipped > 0 =>
+            PdfAnnotationShareSkippedNotice(skipped),
+          _ => null,
+        };
       } catch (_) {
         result = const PdfAnnotationExportFailedNotice();
       } finally {

@@ -37,9 +37,15 @@ void main() {
     expect(directory.listSync().map((entry) => entry.path), [target.path]);
 
     await target.delete();
-    expect(await saveAnnotatedPdf(write, () => false), isFalse);
+    expect(
+      await saveAnnotatedPdf(write, () => false),
+      PdfAnnotationExportOutcome.cancelled,
+    );
     expect(await target.exists(), isFalse);
-    expect(await saveAnnotatedPdf(write, () => true), isTrue);
+    expect(
+      await saveAnnotatedPdf(write, () => true),
+      PdfAnnotationExportOutcome.saved,
+    );
     expect(await target.readAsString(), 'export');
   }, skip: !Platform.isLinux && !Platform.isMacOS);
 

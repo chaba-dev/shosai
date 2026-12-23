@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shosai_flutter/core/user_data_save.dart';
 import 'package:shosai_flutter/notices/notice.dart';
 import 'package:shosai_flutter/reader/cbz/engine.dart';
 import 'package:shosai_flutter/reader/controller.dart';
@@ -388,7 +389,7 @@ void main() {
     tester,
   ) async {
     final notices = <NoticeRequest>[];
-    final pickers = <Completer<bool>>[];
+    final pickers = <Completer<PdfAnnotationExportOutcome>>[];
     final writers = <Future<void> Function(String)>[];
     final stillCurrent = <bool Function()>[];
     final directory = Directory.systemTemp.createTempSync('pdf-export-');
@@ -401,7 +402,7 @@ void main() {
       pdfAnnotationSavePicker: (write, current) {
         writers.add(write);
         stillCurrent.add(current);
-        final picker = Completer<bool>();
+        final picker = Completer<PdfAnnotationExportOutcome>();
         pickers.add(picker);
         return picker.future;
       },
@@ -442,120 +443,129 @@ void main() {
     controller.dispatch(const ReaderOpenRequested('/second.pdf'));
     await settle();
     expect(stillCurrent.last(), isFalse);
-    pickers.last.complete(true);
+    pickers.last.complete(PdfAnnotationExportOutcome.saved);
     await tester.pump();
     expect(notices, hasLength(1));
   });
 
-  testWidgets('PDF copy waits for notes and keeps Columns marks in page points', (
-    tester,
-  ) async {
-    final directory = Directory.systemTemp.createTempSync('pdf-export-');
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final target = File('${directory.path}/stage.pdf');
-    final bridge = _PdfExportBridge();
-    bridge.placeNotes.add(
-      FlutterNote(
-        id: 'fixture-note',
-        kind: FlutterNoteKind.page,
-        unit: BigInt.zero,
-        resolution: FlutterAnnotationResolution.exact,
-        body: 'Complete note list',
-        modifiedAt: '2026-01-01T00:00:00Z',
-      ),
-    );
-    Future<void> Function(String)? stage;
-    final finished = Completer<bool>();
-    final controller = ReaderController(
-      bridge: bridge,
-      pdfEngine: PdfrxPdfEngine(),
-      decoder: _PdfExportBridge.decode,
-      renderPdfAhead: false,
-      annotationAssociationPicker: (page) async =>
-          AnnotationAssociationSelected(page.sources.single),
-      pdfAnnotationSavePicker: (write, _) {
-        stage = write;
-        return finished.future;
-      },
-    );
-    addTearDown(controller.dispose);
-    await tester.runAsync(() async {
-      Future<void> waitFor(bool Function() ready) async {
-        for (var i = 0; i < 200 && !ready(); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
+  testWidgets(
+    'shared PDF waits for notes and keeps Columns marks in page points',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync('pdf-export-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final target = File('${directory.path}/stage.pdf');
+      final bridge = _PdfExportBridge();
+      bridge.placeNotes.add(
+        FlutterNote(
+          id: 'fixture-note',
+          kind: FlutterNoteKind.page,
+          unit: BigInt.zero,
+          resolution: FlutterAnnotationResolution.exact,
+          body: 'Complete note list',
+          modifiedAt: '2026-01-01T00:00:00Z',
+        ),
+      );
+      Future<void> Function(String)? stage;
+      final finished = Completer<PdfAnnotationExportOutcome>();
+      final notices = <NoticeRequest>[];
+      final controller = ReaderController(
+        bridge: bridge,
+        pdfEngine: PdfrxPdfEngine(),
+        decoder: _PdfExportBridge.decode,
+        renderPdfAhead: false,
+        noticeReporter: notices.add,
+        annotationAssociationPicker: (page) async =>
+            AnnotationAssociationSelected(page.sources.single),
+        pdfAnnotationSavePicker: (write, _) {
+          stage = write;
+          return finished.future;
+        },
+      );
+      addTearDown(controller.dispose);
+      await tester.runAsync(() async {
+        Future<void> waitFor(bool Function() ready) async {
+          for (var i = 0; i < 200 && !ready(); i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(
+            ready(),
+            isTrue,
+            reason:
+                'busy=${controller.model.busy} '
+                'annotations=${controller.model.annotationsReady} '
+                'error=${controller.model.error ?? controller.model.relayoutError}',
+          );
         }
-        expect(
-          ready(),
-          isTrue,
-          reason:
-              'busy=${controller.model.busy} '
-              'annotations=${controller.model.annotationsReady} '
-              'error=${controller.model.error ?? controller.model.relayoutError}',
+
+        final failedLoad = Completer<void>();
+        bridge.noteListGates.add(failedLoad);
+        controller.dispatch(
+          const ReaderViewportChanged(
+            ReaderLayout(width: 480),
+            height: 640,
+            devicePixelRatio: 1,
+          ),
         );
-      }
+        controller.dispatch(
+          const ReaderOpenRequested('/fixture.pdf', bookId: 1),
+        );
+        await waitFor(() => bridge.noteListGates.isEmpty);
+        failedLoad.completeError(const FileSystemException('Note read failed'));
+        await waitFor(
+          () =>
+              controller.model.annotationsReady &&
+              !controller.model.busy &&
+              !controller.model.notesBusy,
+        );
+        controller.dispatch(const ReaderPdfAnnotationExportRequested());
+        expect(stage, isNull);
+        controller.dispatch(const ReaderNotesReloadRequested());
+        await waitFor(() => controller.model.notes.length == 1);
 
-      final failedLoad = Completer<void>();
-      bridge.noteListGates.add(failedLoad);
-      controller.dispatch(
-        const ReaderViewportChanged(
-          ReaderLayout(width: 480),
-          height: 640,
-          devicePixelRatio: 1,
-        ),
-      );
-      controller.dispatch(const ReaderOpenRequested('/fixture.pdf', bookId: 1));
-      await waitFor(() => bridge.noteListGates.isEmpty);
-      failedLoad.completeError(const FileSystemException('Note read failed'));
-      await waitFor(
-        () =>
-            controller.model.annotationsReady &&
-            !controller.model.busy &&
-            !controller.model.notesBusy,
-      );
-      controller.dispatch(const ReaderPdfAnnotationExportRequested());
-      expect(stage, isNull);
-      controller.dispatch(const ReaderNotesReloadRequested());
-      await waitFor(() => controller.model.notes.length == 1);
-
-      controller.dispatch(const ReaderTypographyChanged(zoom: 2));
-      await waitFor(
-        () =>
-            controller.model.layout.scale == 2 &&
-            !controller.model.relayoutBusy,
-      );
-      controller.dispatch(
-        const ReaderTypographyChanged(rasterFit: ReaderRasterFit.columns),
-      );
-      await waitFor(
-        () =>
-            controller.model.pdfColumns != null &&
-            !controller.model.relayoutBusy,
-      );
-      expect(controller.model.layout.scale, 2);
-      final refreshedNotes = Completer<void>();
-      bridge.noteListGates.add(refreshedNotes);
-      controller.dispatch(const ReaderAnnotationAssociationRequested());
-      await waitFor(() => controller.model.annotationOperations.isEmpty);
-      controller.dispatch(const ReaderPdfAnnotationExportRequested());
-      expect(stage, isNull);
-      refreshedNotes.complete();
-      await waitFor(() => controller.model.notes.length == 2);
-      controller.dispatch(const ReaderPdfAnnotationExportRequested());
-      expect(stage, isNotNull);
-      await stage!(target.path);
-      finished.complete(true);
-      final pdf = String.fromCharCodes(target.readAsBytesSync());
-      expect(pdf, contains('/Subtype/Text'));
-      expect(pdf, contains('Complete note list'));
-      expect(pdf, contains('Associated note'));
-      expect(
-        pdf,
-        contains(
-          RegExp(r'/QuadPoints\[\s*100 712 140 712 100 692 140 692\s*\]'),
-        ),
-      );
-    });
-  });
+        controller.dispatch(const ReaderTypographyChanged(zoom: 2));
+        await waitFor(
+          () =>
+              controller.model.layout.scale == 2 &&
+              !controller.model.relayoutBusy,
+        );
+        controller.dispatch(
+          const ReaderTypographyChanged(rasterFit: ReaderRasterFit.columns),
+        );
+        await waitFor(
+          () =>
+              controller.model.pdfColumns != null &&
+              !controller.model.relayoutBusy,
+        );
+        expect(controller.model.layout.scale, 2);
+        final refreshedNotes = Completer<void>();
+        bridge.noteListGates.add(refreshedNotes);
+        controller.dispatch(const ReaderAnnotationAssociationRequested());
+        await waitFor(() => controller.model.annotationOperations.isEmpty);
+        controller.dispatch(const ReaderPdfAnnotationExportRequested());
+        expect(stage, isNull);
+        refreshedNotes.complete();
+        await waitFor(() => controller.model.notes.length == 2);
+        controller.dispatch(const ReaderPdfAnnotationExportRequested());
+        expect(stage, isNotNull);
+        await stage!(target.path);
+        final pdf = String.fromCharCodes(target.readAsBytesSync());
+        expect(pdf, contains('/Subtype/Text'));
+        expect(pdf, contains('Complete note list'));
+        expect(pdf, contains('Associated note'));
+        expect(
+          pdf,
+          contains(
+            RegExp(r'/QuadPoints\[\s*100 712 140 712 100 692 140 692\s*\]'),
+          ),
+        );
+      });
+      final noticesBeforeShare = notices.length;
+      finished.complete(PdfAnnotationExportOutcome.shareOpened);
+      await tester.pump();
+      expect(controller.model.exportState, isNot(ReaderExportState.busy));
+      expect(notices, hasLength(noticesBeforeShare));
+    },
+  );
 
   for (final damaged in [false, true]) {
     for (final (manual, reopen) in [

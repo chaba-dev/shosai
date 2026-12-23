@@ -1507,6 +1507,18 @@ abstract class AppLocalizations {
   /// **'Save annotated PDF copy'**
   String get readerExportAnnotatedPdf;
 
+  /// No description provided for @readerShareAnnotatedPdf.
+  ///
+  /// In en, this message translates to:
+  /// **'Share annotated PDF copy'**
+  String get readerShareAnnotatedPdf;
+
+  /// No description provided for @readerPreparingAnnotatedPdf.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing PDF copy…'**
+  String get readerPreparingAnnotatedPdf;
+
   /// No description provided for @readerAnnotatedPdfSaved.
   ///
   /// In en, this message translates to:
@@ -1519,10 +1531,16 @@ abstract class AppLocalizations {
   /// **'{count, plural, one{PDF copy saved. One annotation could not be placed.} other{PDF copy saved. {count} annotations could not be placed.}}'**
   String readerAnnotatedPdfSkipped(int count);
 
+  /// No description provided for @readerAnnotatedPdfShareSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{One annotation could not be placed in the PDF copy.} other{{count} annotations could not be placed in the PDF copy.}}'**
+  String readerAnnotatedPdfShareSkipped(int count);
+
   /// No description provided for @readerAnnotatedPdfFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t save an annotated PDF copy. Choose a new file name. Protected PDFs can’t be exported.'**
+  /// **'Couldn’t export an annotated PDF copy. Protected PDFs can’t be exported.'**
   String get readerAnnotatedPdfFailed;
 
   /// NEW: no Iced string. The Contents panel's loading state (RD-07).

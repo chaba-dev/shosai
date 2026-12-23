@@ -6,6 +6,15 @@
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher">
+        <provider
+            android:name=".AnnotatedPdfProvider"
+            android:authorities="${applicationId}.annotated-pdf"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/annotated_pdf_paths" />
+        </provider>
         <!-- Keep the default task affinity so AppAuth can resume its pending browser request. -->
         <activity
             android:name=".MainActivity"
