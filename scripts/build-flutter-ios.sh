@@ -12,6 +12,7 @@ fi
 
 usage() {
   echo "usage: $0 <simulator|device> <debug|profile|release> [flutter build options]" >&2
+  echo "       $0 archive release <build number> [--upload]" >&2
   exit 2
 }
 
@@ -22,6 +23,7 @@ shift 2
 case "$target" in
   simulator) target_flag=--simulator ;;
   device) target_flag=--no-codesign ;;
+  archive) [[ "$mode" == release ]] || usage ;;
   *) usage ;;
 esac
 case "$mode" in
@@ -74,6 +76,11 @@ export FLUTTER_ROOT="$flutter_root"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$flutter_root/bin:$PATH"
 
 cd "$repository_root"
+if [[ "$target" == archive ]]; then
+  command=(/bin/bash scripts/archive-ios.sh "$@")
+else
+  command=("$flutter_root/bin/flutter" build ios "$target_flag" "--$mode" "$@")
+fi
 exec env \
   -u SDKROOT \
   -u MACOSX_DEPLOYMENT_TARGET \
@@ -88,4 +95,4 @@ exec env \
   -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
   -u NIX_CFLAGS_COMPILE -u NIX_CFLAGS_COMPILE_FOR_BUILD \
   -u NIX_LDFLAGS -u NIX_LDFLAGS_FOR_BUILD \
-  "$flutter_root/bin/flutter" build ios "$target_flag" "--$mode" "$@"
+  "${command[@]}"
