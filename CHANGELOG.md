@@ -171,6 +171,9 @@ All notable changes to this project will be documented in this file.
 - *(series)* Open each series from Edit series (#580)
 - *(catalog)* Store the catalogs a reader adds as a synchronized table (#579)
 - *(catalog)* Import OpenStax textbooks as PDF editions (#588)
+- *(reader)* Export annotations to a new PDF (#549)
+- *(ios)* Save annotations to a new PDF (#554)
+- *(android)* Share annotated PDF copies (#556)
 
 ### 🐛 Bug Fixes
 
@@ -388,6 +391,8 @@ All notable changes to this project will be documented in this file.
 - *(series)* Prove where a series card sorts in each order (#581)
 - *(series)* Prove a format filter unfolds series cards (#582)
 - *(series)* Prove collecting a series adds a book folded elsewhere (#583)
+- *(series)* Prove a series card sorts by its assigned books alone (#586)
+- *(series)* Prove Edit series reaches a cardless series from All books (#587)
 
 ### ⚙️ Miscellaneous Tasks
 
