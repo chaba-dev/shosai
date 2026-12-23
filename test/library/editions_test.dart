@@ -5190,6 +5190,97 @@ void main() {
     });
   }
 
+  for (final grouped in [false, true]) {
+    test('Edit series opens a series that has no card from All books '
+        '(grouped=$grouped)', () async {
+      await data.store.transaction((db) => db.execute('DELETE FROM books'));
+      // Inner = {House, Towers} inside Barset = {House, Towers, Warden}:
+      // Inner never has a card of its own.
+      await _importSeriesEpub(
+        data,
+        directory,
+        'House',
+        'Barset',
+        '1',
+        alsoIn: ('Inner', '1'),
+      );
+      await _importSeriesEpub(
+        data,
+        directory,
+        'Towers',
+        'Barset',
+        '2',
+        alsoIn: ('Inner', '2'),
+      );
+      await _importSeriesEpub(data, directory, 'Warden', 'Barset', '3');
+      final bridge = ApplicationBridge(data);
+      final controller = LibraryController(
+        bridge: bridge,
+        confirmRemoval: (_) async => false,
+        pickImport: () async => null,
+        openBook: (_) async {},
+        drainReaderSaves: (_) async {},
+        pickEdition: (_, _, {series}) async =>
+            const EditionChoice(EditionAction.editSeries),
+        seriesEditor: (request) async {
+          await _until(() {
+            final state = request.current();
+            return state?.lines != null && !state!.working;
+          });
+          // All books is no series' page.
+          expect(request.here, isNull);
+          request.open(
+            request
+                .current()!
+                .lines!
+                .singleWhere((l) => l.series.name == 'Inner')
+                .series,
+          );
+          return SeriesEditOutcome.openSeries;
+        },
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await bridge.drain();
+      });
+      controller.dispatch(const LibraryStarted());
+      await _until(() => controller.model.loaded && !controller.model.busy);
+      // Grouping off, or a filter with grouping on: each book on its own card.
+      if (grouped) {
+        controller.dispatch(const LibraryQueryChanged('House'));
+      } else {
+        controller.dispatch(const LibraryGroupSeriesChanged(false));
+      }
+      await _until(
+        () =>
+            !controller.model.busy &&
+            !controller.model.loading &&
+            controller.model.series.isEmpty &&
+            controller.model.editions?.length == (grouped ? 1 : 3),
+      );
+      expect(controller.model.activeSeries, isNull);
+      final house = controller.model.editions!.singleWhere(
+        (e) => e.displayFile.title == 'House',
+      );
+      controller.dispatch(LibraryEditionOpened(house, choose: true));
+      await _until(
+        () =>
+            controller.model.activeSeries?.name == 'Inner' &&
+            !controller.model.busy &&
+            !controller.model.loading &&
+            controller.model.seriesEdit == null,
+      );
+      await bridge.drain();
+      expect(controller.model.activeSeries?.name, 'Inner');
+      // A filter carries onto the series page.
+      expect({
+        for (final e in controller.model.editions!) e.displayFile.title,
+      }, grouped ? {'House'} : {'House', 'Towers'});
+      if (grouped) expect(controller.model.query, 'House');
+      expect(controller.model.error, isNull);
+    });
+  }
+
   test('a book menu choice is refused after a rescan replaces it', () async {
     await data.store.transaction((db) => db.execute('DELETE FROM books'));
     final provider = _BareProvider();
