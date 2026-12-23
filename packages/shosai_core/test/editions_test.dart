@@ -668,6 +668,67 @@ void main() {
       expect(await order(LibrarySort.title), ['Middle', 'Moon', 'Nadir']);
       // Author: by its first book's author, Yoko, after Bo and Mia.
       expect(await order(LibrarySort.author), ['Nadir', 'Middle', 'Moon']);
+
+      // Dawn opens Moon and is read last, by an author who sorts first, but
+      // it is also in Big, the series with more books, and folds there. Moon's
+      // card sorts by its assigned books alone: Pivot stands between Dawn's
+      // place and Moon's own in Recent order, and Middle and Pivot between
+      // them in Author order.
+      EpubSeriesAssertion big(String position) => (
+        source: EpubSeriesSource.epub3,
+        name: 'Big',
+        position: position,
+        identifier: null,
+      );
+      final dawn = await book(
+        title: 'Dawn',
+        author: 'Abe',
+        creators: ['Kim'],
+        epubSeries: [moon('0'), big('1')],
+      );
+      for (final (title, position) in [('Echo', '2'), ('Fable', '3')]) {
+        await book(
+          title: title,
+          author: 'Zed',
+          creators: ['Kim'],
+          epubSeries: [big(position)],
+        );
+      }
+      await book(
+        title: 'Gale',
+        author: 'Zed',
+        creators: ['Kim'],
+        epubSeries: [big('4')],
+      );
+      final pivot = await book(title: 'Pivot', author: 'Pia');
+      await t.execute("UPDATE books SET date_added = '2025-01-01T00:00:00Z'");
+      for (final (b, day) in [(pivot, 6), (dawn, 7)]) {
+        await t.execute('UPDATE books SET last_read = ? WHERE id = ?', [
+          '2026-01-0${day}T00:00:00Z',
+          b.id,
+        ]);
+      }
+      expect(await order(LibrarySort.recent), [
+        'Big',
+        'Pivot',
+        'Moon',
+        'Middle',
+        'Nadir',
+      ]);
+      expect(await order(LibrarySort.author), [
+        'Big',
+        'Nadir',
+        'Middle',
+        'Pivot',
+        'Moon',
+      ]);
+      expect(await order(LibrarySort.title), [
+        'Big',
+        'Middle',
+        'Moon',
+        'Nadir',
+        'Pivot',
+      ]);
     },
   );
 
