@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-22
+## [0.1.0] - 2026-12-23
 
 ### 🚀 Features
 
@@ -169,6 +169,8 @@ All notable changes to this project will be documented in this file.
 - *(library)* Filter the shelf to New books with a New chip (#577)
 - *(library)* Say what is New above the New shelf, with Mark all as seen (#584)
 - *(series)* Open each series from Edit series (#580)
+- *(catalog)* Store the catalogs a reader adds as a synchronized table (#579)
+- *(catalog)* Import OpenStax textbooks as PDF editions (#588)
 
 ### 🐛 Bug Fixes
 
