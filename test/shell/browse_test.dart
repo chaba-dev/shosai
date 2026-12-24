@@ -129,7 +129,7 @@ void main() {
                 (
                   id: 'aozora:1',
                   title: '門\n副題',
-                  authors: const ['著者'],
+                  authors: const ['著者', '訳'],
                   sources: const ['青空文庫'],
                   coverUrl: null,
                 ),
@@ -163,7 +163,17 @@ void main() {
         .nonNulls
         .first;
     // 門 hashes to the third ground and Title\nSubtitle to the first.
-    expect(ground('門\n副題'), ShosaiTokens.colorLightVermilion);
+    expect(ground('門'), ShosaiTokens.colorLightVermilion);
+    // The vertical cover drops the subtitle, as the converted book does,
+    // and sets both credited authors.
+    expect(
+      find.descendant(
+        of: find.byType(ShellGeneratedCover),
+        matching: find.text('訳'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('副'), findsNothing);
     expect(ground('Title\nSubtitle'), ShosaiTokens.colorBrandNavy);
   });
 
