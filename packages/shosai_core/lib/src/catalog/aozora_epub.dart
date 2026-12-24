@@ -1,12 +1,14 @@
 /// Aozora Bunko XHTML to EPUB 3, so an Aozora work reads like any other EPUB:
 /// vertical, right to left, with its ruby, emphasis dots, gaiji, illustrations
-/// and colophon (底本, 入力, 校正), which Aozora asks copies to keep.
+/// and colophon (底本, 入力, 校正), which Aozora asks copies to keep, under
+/// a vertical cover drawn from its title and author.
 library;
 
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:characters/characters.dart';
 import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 
@@ -20,7 +22,7 @@ import 'jisx0213_table.dart';
 /// names it on an edition (RFD 30). The same page always gives the same
 /// bytes under one version, since a book is known by its content hash; a
 /// change to those bytes changes the version.
-const aozoraXhtmlConversion = 'aozora-xhtml-v1';
+const aozoraXhtmlConversion = 'aozora-xhtml-v2';
 
 /// The largest Aozora page converted. The largest works are a few megabytes.
 const maxAozoraPageBytes = 16 * 1024 * 1024;
@@ -214,10 +216,12 @@ Uint8List _epub(
       '<dc:source>${escape(url.toString())}</dc:source>'
       '<meta property="dcterms:modified">'
       '${modified.toIso8601String().substring(0, 10)}T00:00:00Z</meta>'
+      '<meta name="cover" content="cover"/>'
       '</metadata>\n<manifest>'
       '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
       '<item id="css" href="style.css" media-type="text/css"/>'
       '<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>'
+      '<item id="cover" href="cover.svg" media-type="image/svg+xml" properties="cover-image"/>'
       '${[for (final (i, name) in names.values.indexed) '<item id="image$i" href="$name" media-type="${_mediaTypes[name.split('.').last]}"/>'].join()}'
       '</manifest>\n<spine page-progression-direction="rtl">'
       '<itemref idref="text"/></spine>\n</package>\n';
@@ -233,7 +237,8 @@ Uint8List _epub(
     ..add(ArchiveFile.string('OEBPS/package.opf', opf))
     ..add(ArchiveFile.string('OEBPS/nav.xhtml', nav))
     ..add(ArchiveFile.string('OEBPS/style.css', _style))
-    ..add(ArchiveFile.string('OEBPS/text.xhtml', page(body.toXmlString())));
+    ..add(ArchiveFile.string('OEBPS/text.xhtml', page(body.toXmlString())))
+    ..add(ArchiveFile.string('OEBPS/cover.svg', _cover(lines.first, authors)));
   for (final MapEntry(key: source, value: name) in names.entries) {
     archive.add(ArchiveFile.bytes('OEBPS/$name', images[source]!));
   }
@@ -616,6 +621,122 @@ String _text(XmlNode node) => node is XmlText
     : node is XmlElement && (node.localName == 'rt' || node.localName == 'rp')
     ? ''
     : node.children.map(_text).join().trim();
+
+/// Shōsai's five generated-cover grounds (`docs/design-system.md`,
+/// LibraryBook), chosen by the title as the app chooses them, so the shelf
+/// and the file's cover agree.
+const _coverGrounds = ['#2d3848', '#313030', '#b23c1b', '#2b3a5c', '#4e755d'];
+
+/// A vertical cover in the manner of a bunko jacket, in a 600 × 900 box:
+/// the title set vertically from the top right in columns, the authors at
+/// the bottom left above a hairline. The Aozora conversion draws it as its
+/// SVG cover and the shelf draws it for a book with a Japanese title, so
+/// both show one layout.
+final class VerticalCover {
+  VerticalCover(String title, List<String> authors)
+    : authors = [
+        // An author runs up from the hairline no further than the title.
+        for (final author in authors.take(2))
+          if (author.characters.toList() case final g)
+            g.length > _perColumn(authorSize.toInt())
+                ? '${g.take(_perColumn(authorSize.toInt()) - 1).join()}…'
+                : author,
+      ] {
+    // Characters, so a combining mark stays with its base at a column break.
+    final glyphs = title.characters.toList();
+    // The largest size of 96, 92, … 28 whose columns fit the right 300
+    // units; a title too long even at 28 ends in an ellipsis.
+    var size = 96;
+    while (size > 28 &&
+        (glyphs.length / _perColumn(size)).ceil() > _columnsFit(size)) {
+      size -= 4;
+    }
+    final per = _perColumn(size);
+    final fit = _columnsFit(size);
+    final kept = glyphs.length > per * fit
+        ? [...glyphs.take(per * fit - 1), '…']
+        : glyphs;
+    titleSize = size.toDouble();
+    titleColumns = [
+      for (var i = 0; i < kept.length; i += per)
+        kept.sublist(i, (i + per).clamp(0, kept.length)).join(),
+    ];
+  }
+
+  static const width = 600.0;
+  static const height = 900.0;
+
+  /// Where the first title column's characters start, and where the
+  /// authors' end.
+  static const titleTop = 170.0;
+  static const authorBottom = 800.0;
+  static const authorSize = 52.0;
+
+  /// The hairline under the authors.
+  static const ruleLeft = 72.0;
+  static const ruleTop = 830.0;
+  static const ruleWidth = 456.0;
+  static const ruleHeight = 2.0;
+
+  late final double titleSize;
+
+  /// The title's columns, right to left.
+  late final List<String> titleColumns;
+
+  /// Up to two authors, a column each, right to left.
+  final List<String> authors;
+
+  /// The length each character takes in a column, its size and tracking.
+  /// The SVG sets each column to this length, so a wide Latin letter is
+  /// narrowed rather than pushed past the hairline.
+  static double advance(double size) => size + tracking(size);
+
+  /// The tracking added after each character: an eighth of its size.
+  static double tracking(double size) => (size ~/ 8).toDouble();
+
+  /// The centre of title column [i].
+  double titleX(int i) => 490 - i * (titleSize * 1.3).roundToDouble();
+
+  /// The centre of author column [i].
+  double authorX(int i) => 128 + (authors.length - 1) * 30 - i * 60;
+
+  // A column runs from the title's top, below a shelf card's actions, to
+  // the hairline, less a gap above it.
+  static int _perColumn(int size) => 630 ~/ (size + size ~/ 8);
+  static int _columnsFit(int size) => 300 ~/ (size * 1.3);
+}
+
+String _cover(String title, List<String> authors) {
+  String escape(String text) => const HtmlEscape().convert(text);
+  var hash = 0;
+  for (final unit in title.codeUnits) {
+    hash = (hash * 31 + unit) & 0x7fffffff;
+  }
+  final ground = _coverGrounds[hash % _coverGrounds.length];
+  final cover = VerticalCover(title, authors);
+  // Set in the reader's mincho, so the bytes never depend on a font.
+  const font =
+      "font-family=\"'Shippori Mincho', 'Hiragino Mincho ProN', 'Yu Mincho', serif\"";
+  String n(double value) => value.toStringAsFixed(0);
+  final [w, h] = [n(VerticalCover.width), n(VerticalCover.height)];
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'
+      '<svg xmlns="http://www.w3.org/2000/svg" '
+      'viewBox="0 0 $w $h" width="$w" height="$h">'
+      '<defs><linearGradient id="sheen" x1="0" y1="0.41" x2="1" y2="0.59">'
+      '<stop offset="0" stop-color="#ffffff" stop-opacity="0.12"/>'
+      '<stop offset="0.3" stop-color="#ffffff" stop-opacity="0"/>'
+      '<stop offset="1" stop-color="#000000" stop-opacity="0.08"/>'
+      '</linearGradient></defs>'
+      '<rect width="$w" height="$h" fill="$ground"/>'
+      '<rect width="$w" height="$h" fill="url(#sheen)"/>'
+      '<rect width="$w" height="12" fill="#a18969"/>'
+      '${[for (final (i, column) in cover.titleColumns.indexed) '<text x="${n(cover.titleX(i))}" y="${n(VerticalCover.titleTop)}" writing-mode="tb-rl" $font font-size="${n(cover.titleSize)}" font-weight="600" letter-spacing="${n(VerticalCover.tracking(cover.titleSize))}" textLength="${n(VerticalCover.advance(cover.titleSize) * column.characters.length)}" lengthAdjust="spacingAndGlyphs" fill="#fffefb">${escape(column)}</text>'].join()}'
+      '${[for (final (i, author) in cover.authors.indexed) '<text x="${n(cover.authorX(i))}" y="${n(VerticalCover.authorBottom)}" writing-mode="tb-rl" text-anchor="end" $font font-size="${n(VerticalCover.authorSize)}" letter-spacing="${n(VerticalCover.tracking(VerticalCover.authorSize))}" textLength="${n(VerticalCover.advance(VerticalCover.authorSize) * author.characters.length)}" lengthAdjust="spacingAndGlyphs" fill="#fffefb" fill-opacity="0.88">${escape(author)}</text>'].join()}'
+      '<rect x="${n(VerticalCover.ruleLeft)}" y="${n(VerticalCover.ruleTop)}" '
+      'width="${n(VerticalCover.ruleWidth)}" height="${n(VerticalCover.ruleHeight)}" '
+      'fill="#fffefb" fill-opacity="0.35"/>'
+      '</svg>\n';
+}
 
 const _mediaTypes = {
   'png': 'image/png',
