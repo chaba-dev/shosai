@@ -1460,7 +1460,196 @@ BEGIN
     SELECT RAISE(ABORT, 'an added catalog keeps its identity');
 END;
 '''),
+  Migration(46, 'reflowable text formats', '''
+-- Keep the actual file format as the library and annotation identity.
+-- FB2, TXT and Markdown use the same scalar anchors as EPUB.
+CREATE TABLE books_new (
+    id                   INTEGER PRIMARY KEY,
+    title                TEXT NOT NULL
+                         CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 4096),
+    author               TEXT
+                         CHECK (author IS NULL OR length(CAST(author AS BLOB)) BETWEEN 1 AND 4096),
+    format               TEXT NOT NULL CHECK (format IN ($_readableFormatKeys)),
+    file_path            TEXT NOT NULL UNIQUE
+                         CHECK (length(CAST(file_path AS BLOB)) BETWEEN 1 AND 16384),
+    storage_kind         TEXT NOT NULL CHECK (storage_kind IN ('referenced', 'managed')),
+    original_path        TEXT NOT NULL
+                         CHECK (length(CAST(original_path AS BLOB)) BETWEEN 1 AND 16384),
+    content_hash         TEXT NOT NULL UNIQUE
+                         CHECK (length(content_hash) = 64 AND content_hash NOT GLOB '*[^0-9a-f]*'),
+    file_size            INTEGER NOT NULL CHECK (file_size >= 0),
+    cover                BLOB CHECK (cover IS NULL OR length(cover) BETWEEN 1 AND 524288),
+    progress             REAL NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 1),
+    date_added           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    last_read            TEXT,
+    publication_metadata TEXT,
+    display_name         TEXT,
+    source_folder        TEXT,
+    protection           TEXT NOT NULL DEFAULT 'none'
+                         CHECK (protection IN ('none', 'drm', 'password')),
+    protection_checked   INTEGER NOT NULL DEFAULT 0
+                         CHECK (protection_checked IN (0, 1))
+) STRICT;
+INSERT INTO books_new SELECT id, title, author, format, file_path, storage_kind,
+    original_path, content_hash, file_size, cover, progress, date_added, last_read,
+    publication_metadata, display_name, source_folder, protection, protection_checked
+    FROM books;
+
+CREATE TABLE book_file_cache_new (
+    content_hash TEXT PRIMARY KEY NOT NULL REFERENCES books(content_hash) ON DELETE CASCADE,
+    format TEXT NOT NULL CHECK (format IN ($_readableFormatKeys)),
+    size INTEGER NOT NULL CHECK (size BETWEEN 0 AND 536870912),
+    kept INTEGER NOT NULL CHECK (kept IN (0, 1)),
+    accessed INTEGER NOT NULL CHECK (accessed > 0)
+) STRICT;
+INSERT INTO book_file_cache_new SELECT content_hash, format, size, kept, accessed
+    FROM book_file_cache;
+
+CREATE TABLE annotation_documents_new (
+    id     TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+    format TEXT NOT NULL CHECK (format IN ($_annotationFormatKeys)),
+    UNIQUE (id, format)
+) STRICT;
+INSERT INTO annotation_documents_new SELECT id, format FROM annotation_documents;
+
+CREATE TABLE annotation_document_versions_new (
+    id                         TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+    document_id                TEXT NOT NULL,
+    format                     TEXT NOT NULL CHECK (format IN ($_annotationFormatKeys)),
+    content_hash               TEXT NOT NULL UNIQUE
+                               CHECK (length(content_hash) = 64 AND content_hash NOT GLOB '*[^0-9a-f]*'),
+    -- The book's title when this version was first annotated, to describe it
+    -- after the book is gone.
+    title                      TEXT NOT NULL
+                               CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 4096),
+    associated_from_version_id TEXT REFERENCES annotation_document_versions(id),
+    associated_at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    fingerprint_algorithm      TEXT NOT NULL DEFAULT 'sha256' CHECK (fingerprint_algorithm = 'sha256'),
+    fingerprint_version        INTEGER NOT NULL DEFAULT 1 CHECK (fingerprint_version = 1),
+    UNIQUE (id, format),
+    FOREIGN KEY (document_id, format) REFERENCES annotation_documents(id, format)
+) STRICT;
+INSERT INTO annotation_document_versions_new SELECT id, document_id, format,
+    content_hash, title, associated_from_version_id, associated_at,
+    fingerprint_algorithm, fingerprint_version FROM annotation_document_versions;
+
+CREATE TABLE annotations_new (
+    id                    TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+    version_id            TEXT NOT NULL,
+    format                TEXT NOT NULL CHECK (format IN ($_annotationFormatKeys)),
+    kind                  TEXT NOT NULL CHECK (kind IN ('highlight', 'page', 'book')),
+    anchor_version        INTEGER NOT NULL CHECK (anchor_version = 1),
+    original_quote        TEXT CHECK (original_quote IS NULL OR length(original_quote) <= 65536),
+    normalization_profile TEXT CHECK (normalization_profile IS NULL
+                                      OR normalization_profile = 'shosai-quote-v1'),
+    normalized_exact      TEXT CHECK (normalized_exact IS NULL
+                                      OR length(normalized_exact) BETWEEN 1 AND 65536),
+    normalized_prefix     TEXT CHECK (normalized_prefix IS NULL OR length(normalized_prefix) <= 32),
+    normalized_suffix     TEXT CHECK (normalized_suffix IS NULL OR length(normalized_suffix) <= 32),
+    color                 TEXT CHECK (color IS NULL
+                                      OR color IN ('yellow', 'green', 'blue', 'pink', 'purple')),
+    body                  TEXT CHECK (body IS NULL OR length(body) <= 65536),
+    source_system         TEXT CHECK (source_system IS NULL
+                                      OR length(CAST(source_system AS BLOB)) BETWEEN 1 AND 256),
+    source_id             TEXT CHECK (source_id IS NULL
+                                      OR length(CAST(source_id AS BLOB)) BETWEEN 1 AND 4096),
+    epub_spine_index      INTEGER CHECK (epub_spine_index IS NULL OR epub_spine_index >= 0),
+    epub_resource_path    TEXT CHECK (epub_resource_path IS NULL
+                                      OR length(CAST(epub_resource_path AS BLOB)) BETWEEN 1 AND 4096),
+    -- A highlight's range, or a page note's place (start alone).
+    epub_scalar_start     INTEGER CHECK (epub_scalar_start IS NULL OR epub_scalar_start >= 0),
+    epub_scalar_end       INTEGER,
+    pdf_page              INTEGER CHECK (pdf_page IS NULL OR pdf_page >= 0),
+    pdf_char_start        INTEGER CHECK (pdf_char_start IS NULL OR pdf_char_start >= 0),
+    pdf_char_end          INTEGER,
+    -- Little-endian float32 (left, top, right, bottom) quadruples in page space.
+    pdf_rectangles        BLOB CHECK (pdf_rectangles IS NULL
+                                      OR (length(pdf_rectangles) BETWEEN 16 AND 262144
+                                          AND length(pdf_rectangles) % 16 = 0)),
+    created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    modified_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    deleted_at            TEXT,
+    -- A CHECK that evaluates to NULL passes, so nullable columns are tested
+    -- with IS NOT NULL before they are compared.
+    CHECK (
+        (kind = 'highlight' AND color IS NOT NULL
+         AND ((format IN ($_reflowableFormatKeys)
+               AND epub_spine_index IS NOT NULL AND epub_resource_path IS NOT NULL
+               AND epub_scalar_start IS NOT NULL AND epub_scalar_end IS NOT NULL
+               AND epub_scalar_end > epub_scalar_start
+               AND normalized_exact IS NOT NULL
+               AND pdf_page IS NULL AND pdf_char_start IS NULL AND pdf_char_end IS NULL
+               AND pdf_rectangles IS NULL)
+              OR
+              (format = 'pdf'
+               AND pdf_page IS NOT NULL AND pdf_rectangles IS NOT NULL
+               AND epub_spine_index IS NULL AND epub_resource_path IS NULL
+               AND epub_scalar_start IS NULL AND epub_scalar_end IS NULL
+               AND ((pdf_char_start IS NULL AND pdf_char_end IS NULL AND normalized_exact IS NULL)
+                    OR (pdf_char_start IS NOT NULL AND pdf_char_end IS NOT NULL
+                        AND pdf_char_end > pdf_char_start AND normalized_exact IS NOT NULL)))))
+        OR
+        (kind IN ('page', 'book') AND color IS NULL
+         AND body IS NOT NULL AND length(body) > 0
+         AND normalization_profile IS NULL
+         AND epub_scalar_end IS NULL AND pdf_char_start IS NULL AND pdf_char_end IS NULL
+         AND pdf_rectangles IS NULL
+         AND ((kind = 'book'
+               AND epub_spine_index IS NULL AND epub_resource_path IS NULL
+               AND epub_scalar_start IS NULL AND pdf_page IS NULL)
+              OR
+              (kind = 'page' AND format IN ($_reflowableFormatKeys)
+               AND epub_spine_index IS NOT NULL AND epub_scalar_start IS NOT NULL
+               AND pdf_page IS NULL)
+              OR
+              (kind = 'page' AND format = 'pdf'
+               AND pdf_page IS NOT NULL AND epub_spine_index IS NULL
+               AND epub_resource_path IS NULL AND epub_scalar_start IS NULL)))
+    ),
+    CHECK (
+        (normalization_profile IS NULL AND normalized_exact IS NULL
+         AND normalized_prefix IS NULL AND normalized_suffix IS NULL AND original_quote IS NULL)
+        OR
+        (normalization_profile IS NOT NULL AND normalized_exact IS NOT NULL
+         AND normalized_prefix IS NOT NULL AND normalized_suffix IS NOT NULL)
+    ),
+    CHECK (source_id IS NULL OR source_system IS NOT NULL),
+    FOREIGN KEY (version_id, format) REFERENCES annotation_document_versions(id, format)
+) STRICT;
+-- Readers break equal creation times by rowid. Preserve their order.
+INSERT INTO annotations_new SELECT id, version_id, format, kind, anchor_version,
+    original_quote, normalization_profile, normalized_exact, normalized_prefix,
+    normalized_suffix, color, body, source_system, source_id, epub_spine_index,
+    epub_resource_path, epub_scalar_start, epub_scalar_end, pdf_page,
+    pdf_char_start, pdf_char_end, pdf_rectangles, created_at, modified_at, deleted_at
+    FROM annotations ORDER BY rowid;
+
+DROP TABLE annotations;
+DROP TABLE annotation_document_versions;
+DROP TABLE annotation_documents;
+DROP TABLE book_file_cache;
+DROP TABLE books;
+ALTER TABLE books_new RENAME TO books;
+ALTER TABLE book_file_cache_new RENAME TO book_file_cache;
+ALTER TABLE annotation_documents_new RENAME TO annotation_documents;
+ALTER TABLE annotation_document_versions_new RENAME TO annotation_document_versions;
+ALTER TABLE annotations_new RENAME TO annotations;
+CREATE INDEX books_format_library_order_idx
+    ON books(format, last_read DESC, date_added DESC, id DESC);
+CREATE INDEX books_library_order_idx
+    ON books(last_read DESC, date_added DESC, id DESC);
+CREATE INDEX book_file_cache_lru_idx ON book_file_cache(kept, accessed);
+CREATE INDEX annotation_document_versions_document_idx
+    ON annotation_document_versions(document_id);
+CREATE INDEX annotations_version_live_idx
+    ON annotations(version_id, deleted_at, created_at, id);
+''', rebuildsReferencedTables: true),
 ];
+
+// Fixed for migration 46, independent of which formats the running app opens.
+const _reflowableFormatKeys = "'epub', 'fb2', 'txt', 'markdown'";
+const _annotationFormatKeys = "$_reflowableFormatKeys, 'pdf'";
+const _readableFormatKeys = "$_annotationFormatKeys, 'cbz', 'cbr'";
 
 /// A lowercase UUID of any version, as a device id is written.
 const _deviceGlob =
