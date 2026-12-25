@@ -1,0 +1,82 @@
+name: iOS TestFlight
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ios-testflight.yml'
+      - 'assets/**'
+      - 'ios/**'
+      - 'darwin/**'
+      - 'fonts/**'
+      - 'lib/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'third_party/**'
+      - 'pubspec.*'
+      - 'l10n.yaml'
+      - 'flake.*'
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to internal TestFlight (requires release approval)
+        type: boolean
+        default: false
+      build_number:
+        description: Unused iOS build number (verify in App Store Connect before uploading)
+        type: string
+        required: true
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: Check unsigned iOS production archive
+    if: ${{ github.event_name == 'pull_request' || !inputs.upload }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - name: Build and check archive without Apple credentials
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number || '1' }}
+        run: |
+          xcodebuild -version
+          nix develop .#ios --command ./scripts/build-flutter-ios.sh archive release "$BUILD_NUMBER"
+      - name: Package unsigned archive with its file modes and symlinks
+        run: tar -czf "$RUNNER_TEMP/Shosai.xcarchive.tar.gz" -C build/ios/archive Shosai.xcarchive
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shosai-ios-unsigned-archive
+          path: ${{ runner.temp }}/Shosai.xcarchive.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  upload:
+    name: Upload internal TestFlight build
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'chaba-dev/shosai' }}
+    environment: APPLE_TESTFLIGHT
+    concurrency: apple-testflight-upload
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
+      - name: Sign and upload the approved build
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          GOOGLE_DRIVE_IOS_CLIENT_ID: ${{ vars.GOOGLE_DRIVE_IOS_CLIENT_ID }}
+          SHOSAI_DROPBOX_APP_KEY: ${{ vars.SHOSAI_DROPBOX_APP_KEY }}
+        run: |
+          xcodebuild -version
+          nix develop .#ios --command ./scripts/build-flutter-ios.sh archive release "$BUILD_NUMBER" --upload
