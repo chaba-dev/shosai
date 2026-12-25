@@ -806,6 +806,50 @@ void main() {
       });
     }
 
+    for (final size in [const Size(1280, 800), const Size(390, 844)]) {
+      testWidgets(
+        'a vertical Japanese cover clears its action at ${size.width}px',
+        (tester) async {
+          // A two-line title reads as one column, its break a space.
+          const title = '長い題名の\r\n二行目';
+          await pumpLibrary(
+            tester,
+            size: size,
+            books: const [
+              FlutterLibraryBook(
+                bookId: 5,
+                title: title,
+                author: '著者',
+                format: FlutterBookFormat.epub,
+                pathKey: '/books/e.epub',
+                managed: true,
+                progress: 0,
+                dateAdded: '2026-09-10',
+              ),
+            ],
+            covers: const {},
+            ready: () => find.byType(LibraryBookCard).evaluate().isNotEmpty,
+          );
+          Finder glyph(String character) => find.descendant(
+            of: find.byType(LibraryBookCover),
+            matching: find.text(character),
+          );
+          final first = tester.getRect(glyph('長'));
+          expect(
+            first.top,
+            greaterThanOrEqualTo(tester.getRect(cardTrigger(title)).bottom),
+            reason: 'Vertical title stays below the cover action target',
+          );
+          expect(glyph('\u3000'), findsOneWidget);
+          expect(glyph('\r\n'), findsNothing);
+          expect(
+            tester.getRect(glyph('目')).bottom,
+            lessThan(tester.getRect(find.byType(LibraryBookCover)).bottom),
+          );
+        },
+      );
+    }
+
     testWidgets('a cover paints with the reference semantics label', (
       tester,
     ) async {

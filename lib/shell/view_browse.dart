@@ -1012,9 +1012,14 @@ class _CatalogCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final fallback = LayoutBuilder(
       builder: (_, constraints) {
+        // An Aozora work's subtitle follows a line break; its converted
+        // book and that book's own cover carry the line before it. Other
+        // sources keep their whole title.
+        final aozora = book.id.startsWith('aozora:');
         final cover = ShellGeneratedCover(
-          title: book.title,
+          title: aozora ? book.title.split('\n').first : book.title,
           author: book.authors.firstOrNull,
+          authors: book.authors,
           type: ShellCoverType.shelf,
           // An Aozora work's subtitle follows a line break; the book its
           // conversion adds and that book's own cover take their ground from

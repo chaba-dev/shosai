@@ -1865,6 +1865,7 @@ class _LibraryGridState extends State<_LibraryGrid> {
                                       LibrarySelectionStarted(item.id),
                                     ),
                               edition: item,
+                              authors: coverFile.publication.contributors,
                               book: _editionBooks[coverFile.book?.id],
                               source: _editionSources[coverFile.locator],
                               model: widget.model,
@@ -2749,6 +2750,7 @@ class _SourceFileCover extends StatefulWidget {
     required this.demandRevision,
     required this.loadCover,
     required this.type,
+    this.authors = const [],
   });
 
   final LibrarySourceFile file;
@@ -2756,6 +2758,10 @@ class _SourceFileCover extends StatefulWidget {
   final int demandRevision;
   final bool Function(BookLocator)? loadCover;
   final ShellCoverType type;
+
+  /// The file's credited authors, when the caller has them; empty uses the
+  /// file's one author.
+  final List<String> authors;
 
   @override
   State<_SourceFileCover> createState() => _SourceFileCoverState();
@@ -2804,6 +2810,7 @@ class _SourceFileCoverState extends State<_SourceFileCover> {
     final generated = ShellGeneratedCover(
       title: widget.file.title,
       author: widget.file.author,
+      authors: widget.authors.isEmpty ? null : widget.authors,
       type: widget.type,
     );
     if (bytes == null || bytes.isEmpty) return generated;
@@ -3099,9 +3106,13 @@ class LibraryBookCover extends StatefulWidget {
     required this.type,
     required this.shadow,
     this.width,
+    this.authors,
   });
 
   final FlutterLibraryBook book;
+
+  /// The cover file's credited authors, when the caller has the file.
+  final List<String>? authors;
   final Uint8List? cover;
   final int demandRevision;
   final bool Function(int) loadCover;
@@ -3153,6 +3164,7 @@ class _LibraryBookCoverState extends State<LibraryBookCover> {
         cover: widget.cover,
         type: widget.type,
         shadow: widget.shadow,
+        authors: widget.authors,
         semanticLabel: AppLocalizations.of(context)
             .cardCoverSemantics(widget.book.title),
       ),

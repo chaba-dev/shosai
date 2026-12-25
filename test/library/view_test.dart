@@ -113,6 +113,108 @@ void main() {
     }
   });
 
+  testWidgets('an opened edition\'s generated cover sets every credit', (
+    tester,
+  ) async {
+    // The library keeps one author per book; the cover file's own
+    // publication facts carry both credits, as a converted Aozora book's
+    // cover does.
+    const book = FlutterLibraryBook(
+      bookId: 9,
+      title: '題名',
+      author: '原作者',
+      format: FlutterBookFormat.epub,
+      pathKey: '/books/n.epub',
+      managed: true,
+      progress: 0,
+      dateAdded: '2026-09-10',
+    );
+    final edition = core.BookEdition('edition-9', [
+      core.EditionFile(
+        key: 'hash:n',
+        title: '題名',
+        author: '原作者',
+        format: core.BookFormat.epub,
+        name: 'n.epub',
+        source: 'library',
+        size: 1,
+        hasCover: false,
+        publication: const core.PublicationMetadata(
+          contributors: ['原作者', '訳者'],
+        ),
+        book: core.Book(
+          id: 9,
+          title: '題名',
+          author: '原作者',
+          format: core.BookFormat.epub,
+          path: '/books/n.epub',
+          storageKind: core.StorageKind.managed,
+          originalPath: '/books/n.epub',
+          contentHash: 'n',
+          fileSize: 1,
+          hasCover: false,
+          progress: 0,
+          dateAdded: '2026-09-10',
+          lastRead: null,
+        ),
+      ),
+    ]);
+    await tester.pumpWidget(
+      _app(
+        _collection(
+          LibraryModel(books: const [book], editions: [edition], loaded: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final cover = find.byType(ShellGeneratedCover);
+    expect(
+      find.descendant(of: cover, matching: find.text('訳')),
+      findsOneWidget,
+    );
+
+    // The same file previewed in a connected library and not yet opened.
+    final source = LibrarySourceFile(
+      'archive',
+      'Reading archive',
+      const core.LocationEntry(key: 'n', name: 'n.epub', isDirectory: false),
+      preview: const core.SourcePreview(title: '題名', author: '原作者'),
+    );
+    await tester.pumpWidget(
+      _app(
+        _collection(
+          LibraryModel(
+            sourceFiles: [source],
+            editions: [
+              core.BookEdition('edition-n', [
+                core.EditionFile(
+                  key: source.locationId,
+                  title: '題名',
+                  author: '原作者',
+                  format: core.BookFormat.epub,
+                  name: 'n.epub',
+                  source: source.source,
+                  size: null,
+                  hasCover: false,
+                  publication: const core.PublicationMetadata(
+                    contributors: ['原作者', '訳者'],
+                  ),
+                  locator: source.locator,
+                ),
+              ]),
+            ],
+            loaded: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: cover, matching: find.text('訳')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'source warnings keep Retry reachable with healthy or empty results',
     (tester) async {

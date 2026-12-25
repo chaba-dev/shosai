@@ -326,6 +326,7 @@ class _CollectionCard extends StatelessWidget {
     if (model.collectionBooks[file.book?.id] case final book?) {
       return LibraryBookCover(
         book: book,
+        authors: file.publication.contributors,
         cover: model.covers[book.bookId],
         demandRevision: model.coverRevision,
         loadCover: loadCover,
@@ -336,6 +337,9 @@ class _CollectionCard extends StatelessWidget {
     return ShellGeneratedCover(
       title: file.title,
       author: file.author,
+      authors: file.publication.contributors.isEmpty
+          ? null
+          : file.publication.contributors,
       type: shelf.coverType,
     );
   }

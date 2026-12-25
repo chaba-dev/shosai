@@ -66,7 +66,9 @@ final class ShellCoverType {
 
 /// A typographic cover for a book without its own: the title in the editorial
 /// face and the author in small capitals on one of five fixed grounds chosen
-/// by the title, under a `brand-gold` band, with a faint sheen.
+/// by the title, under a `brand-gold` band, with a faint sheen. A Japanese
+/// title is set vertically instead, as a bunko jacket sets it, in the layout
+/// of a converted Aozora book's own cover ([VerticalCover]).
 ///
 /// Generated covers never change with the app theme. The text is decoration:
 /// the surface that shows the cover carries the book's title and author in
@@ -80,6 +82,7 @@ class ShellGeneratedCover extends StatelessWidget {
     required this.author,
     required this.type,
     this.groundSeed,
+    this.authors,
   });
 
   static const double radius = 3;
@@ -92,6 +95,11 @@ class ShellGeneratedCover extends StatelessWidget {
   /// What chooses the ground, when not the whole [title]: a catalog book's
   /// primary title, as its file's own title and cover use it.
   final String? groundSeed;
+
+  /// Every credited author, when the caller knows them, for the vertical
+  /// cover, which sets up to two as a converted Aozora book's own cover
+  /// does. Otherwise [author] alone.
+  final List<String>? authors;
 
   @override
   Widget build(BuildContext context) {
@@ -118,36 +126,186 @@ class ShellGeneratedCover extends StatelessWidget {
                 stops: const [0, .3, 1],
               ),
             ),
-            child: Padding(
-              padding: type.padding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  if (type.showTitle)
-                    Flexible(
-                      child: Text(
-                        title,
-                        // A cover sets its text flush left whatever button it
-                        // sits in.
-                        textAlign: TextAlign.start,
-                        overflow: TextOverflow.fade,
-                        style: shellEditorialStyle(
-                          type.titleSize,
-                          type.titleLineHeight,
-                        ).copyWith(color: ShellPalette.coverInk),
-                      ),
+            child:
+                type.showTitle &&
+                    shosaiInterfaceFontForText(title) ==
+                        shosaiJapaneseInterfaceFontFamily
+                ? _VerticalCoverText(
+                    title: title,
+                    authors: type.showAuthor ? authors ?? [?author] : const [],
+                    topInset: type.padding.top,
+                  )
+                : Padding(
+                    padding: type.padding,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        if (type.showTitle)
+                          Flexible(
+                            child: Text(
+                              title,
+                              // A cover sets its text flush left whatever button it
+                              // sits in.
+                              textAlign: TextAlign.start,
+                              overflow: TextOverflow.fade,
+                              style: shellEditorialStyle(
+                                type.titleSize,
+                                type.titleLineHeight,
+                              ).copyWith(color: ShellPalette.coverInk),
+                            ),
+                          ),
+                        if (type.showAuthor && author != null)
+                          _CoverAuthor(author: author),
+                      ],
                     ),
-                  if (type.showAuthor && author != null)
-                    _CoverAuthor(author: author),
-                ],
-              ),
-            ),
+                  ),
           ),
         ),
       ),
     );
   }
+}
+
+/// A Japanese title and author set vertically in [VerticalCover]'s layout,
+/// scaled from its 600 × 900 box to the cover. Each character stands in its
+/// own box under the font's vertical forms, so the ideographic comma, the
+/// long vowel mark and brackets take their vertical glyphs; Latin letters,
+/// digits and the ellipsis turn with the column, as in the SVG.
+class _VerticalCoverText extends StatelessWidget {
+  const _VerticalCoverText({
+    required this.title,
+    required this.authors,
+    required this.topInset,
+  });
+
+  final String title;
+  final List<String> authors;
+
+  /// What the surface keeps clear at the cover's top, such as a shelf card's
+  /// actions target. The title starts below it and its columns tighten to
+  /// end where they would have.
+  final double topInset;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final scale = math.min(
+        constraints.maxWidth / VerticalCover.width,
+        constraints.maxHeight / VerticalCover.height,
+      );
+      // A line break in a title reads as a space in one vertical column.
+      final cover = VerticalCover(
+        title.trim().replaceAll(RegExp(r'\s*[\r\n]+\s*'), '\u3000'),
+        authors,
+      );
+      // Below an inset the title starts lower, and a column that would then
+      // pass the lowest point any column reaches (the authors' foot, above
+      // the hairline) tightens, glyphs and all, to end there.
+      final titleTop = math.max(VerticalCover.titleTop * scale, topInset);
+      final longest = cover.titleColumns.fold(
+        0,
+        (most, column) => math.max(most, column.characters.length),
+      );
+      final length = longest * VerticalCover.advance(cover.titleSize) * scale;
+      final room = VerticalCover.authorBottom * scale - titleTop;
+      final squeeze = length <= room ? 1.0 : (room / length).clamp(.5, 1.0);
+      Widget column(
+        String text,
+        double x,
+        double size, {
+        double? top,
+        double? bottom,
+        double squeeze = 1,
+        required FontWeight weight,
+        required double opacity,
+      }) {
+        final advance = VerticalCover.advance(size) * scale * squeeze;
+        final base = shellEditorialStyle(
+          size * scale * squeeze,
+          size * scale * squeeze,
+          weight: weight,
+        ).copyWith(color: ShellPalette.coverInk.withValues(alpha: opacity));
+        // Upright characters take the face's vertical forms; the rest are
+        // set horizontally and turned with the column, as the SVG's tb-rl
+        // sets them. Applying both would turn a vertical form twice.
+        final upright = base.copyWith(
+          fontFeatures: const [FontFeature.enable('vert')],
+        );
+        return Positioned(
+          // A column a little wider than its em, so a glyph's ink, which
+          // can pass its advance, is not clipped.
+          left: (x - size * .65) * scale,
+          top: top,
+          bottom: bottom == null
+              ? null
+              : (VerticalCover.height - bottom) * scale,
+          width: size * 1.3 * scale,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final character in text.characters)
+                SizedBox(
+                  height: advance,
+                  child: Center(
+                    child: isUprightInVertical(character.runes.first)
+                        ? Text(
+                            character,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: upright,
+                          )
+                        : RotatedBox(
+                            quarterTurns: 1,
+                            child: Text(
+                              character,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: base,
+                            ),
+                          ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      }
+
+      return Stack(
+        clipBehavior: Clip.hardEdge,
+        children: [
+          for (final (i, text) in cover.titleColumns.indexed)
+            column(
+              text,
+              cover.titleX(i),
+              cover.titleSize,
+              top: titleTop,
+              squeeze: squeeze,
+              weight: FontWeight.w600,
+              opacity: 1,
+            ),
+          for (final (i, text) in cover.authors.indexed)
+            column(
+              text,
+              cover.authorX(i),
+              VerticalCover.authorSize,
+              bottom: VerticalCover.authorBottom,
+              weight: FontWeight.w400,
+              opacity: .88,
+            ),
+          Positioned(
+            left: VerticalCover.ruleLeft * scale,
+            top: VerticalCover.ruleTop * scale,
+            width: VerticalCover.ruleWidth * scale,
+            height: math.max(1, VerticalCover.ruleHeight * scale),
+            child: ColoredBox(
+              color: ShellPalette.coverInk.withValues(alpha: .35),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// A book's cover at 2:3 under [shadow]: its own image, or a
@@ -160,9 +318,14 @@ class ShellBookCoverFace extends StatelessWidget {
     required this.type,
     required this.shadow,
     this.semanticLabel,
+    this.authors,
   });
 
   final FlutterLibraryBook book;
+
+  /// Every credited author the book's file states, for the generated cover;
+  /// null or empty uses the book's one author.
+  final List<String>? authors;
   final Uint8List? cover;
   final ShellCoverType type;
   final List<BoxShadow> shadow;
@@ -177,6 +340,7 @@ class ShellBookCoverFace extends StatelessWidget {
     final generated = ShellGeneratedCover(
       title: book.title,
       author: book.author,
+      authors: authors?.isEmpty ?? true ? null : authors,
       type: type,
     );
     return AspectRatio(
