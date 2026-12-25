@@ -175,6 +175,7 @@ All notable changes to this project will be documented in this file.
 - *(ios)* Save annotations to a new PDF (#554)
 - *(android)* Share annotated PDF copies (#556)
 - *(catalog)* Give converted Aozora books a vertical cover (#594)
+- *(library)* Set a Japanese title's generated cover vertically (#595)
 
 ### 🐛 Bug Fixes
 
