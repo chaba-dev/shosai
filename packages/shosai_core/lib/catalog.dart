@@ -11,7 +11,8 @@ export 'src/catalog/aozora_epub.dart'
         aozoraXhtmlConversion,
         maxAozoraImageBytes,
         maxAozoraImages,
-        maxAozoraPageBytes;
+        maxAozoraPageBytes,
+        VerticalCover;
 export 'src/catalog/catalog_client.dart';
 export 'src/catalog/catalog_profile.dart';
 export 'src/catalog/catalog_profile_import.dart';
