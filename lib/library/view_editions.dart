@@ -4,6 +4,7 @@ class _EditionCard extends StatelessWidget {
   const _EditionCard({
     super.key,
     required this.edition,
+    required this.authors,
     required this.book,
     required this.source,
     required this.model,
@@ -24,6 +25,9 @@ class _EditionCard extends StatelessWidget {
     this.onCollect,
   });
   final BookEdition edition;
+
+  /// The cover file's credited authors, for its generated cover.
+  final List<String> authors;
   final FlutterLibraryBook? book;
   final LibrarySourceFile? source;
   final LibraryModel model;
@@ -124,6 +128,7 @@ class _EditionCard extends StatelessWidget {
                       child: book != null
                           ? LibraryBookCover(
                               book: book,
+                              authors: authors,
                               cover: model.covers[book.bookId],
                               demandRevision: model.coverRevision,
                               loadCover: loadCover,
@@ -138,6 +143,7 @@ class _EditionCard extends StatelessWidget {
                                 demandRevision: model.coverRevision,
                                 loadCover: loadSourceCover,
                                 type: shelf.coverType,
+                                authors: authors,
                               ),
                             ),
                     ),

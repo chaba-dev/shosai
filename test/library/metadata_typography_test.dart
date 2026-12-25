@@ -127,8 +127,7 @@ void main() {
 
   group('card metadata typography', () {
     // Book titles are editorial: Literata, then Shippori Mincho for Japanese.
-    // The author is set on the generated cover in the interface face for its
-    // script.
+    // A Latin author is set on the generated cover in the interface face.
     testWidgets('Japanese titles and authors reach the bundled Japanese face', (
       tester,
     ) async {
@@ -142,12 +141,36 @@ void main() {
         title.text.style?.fontFamilyFallback?.first,
         ShosaiTokens.typeFamilyEditorialJapaneseFlutter,
       );
-      // A Japanese author is a `ui-caption` label.
-      final author = _paragraph(tester, _japaneseBook.author!, size: 12);
-      expect(author.text.style?.fontFamily, shosaiJapaneseInterfaceFontFamily);
-      expect(author.text.style?.fontFamilyFallback, [
-        shosaiInterfaceFontFamily,
-      ]);
+      // The generated cover sets a Japanese title and author vertically, a
+      // character at a time in the editorial face's vertical forms; the dash,
+      // which is not upright, turns with the column.
+      Finder onCover(String character) => find.descendant(
+        of: find.byType(ShellGeneratedCover),
+        matching: find.text(character),
+      );
+      final author = tester.widget<Text>(onCover('紫')).style!;
+      expect(author.fontFamily, shellEditorialFontFamily);
+      expect(
+        author.fontFamilyFallback?.first,
+        ShosaiTokens.typeFamilyEditorialJapaneseFlutter,
+      );
+      expect(author.fontFeatures, contains(const FontFeature.enable('vert')));
+      int turns(String character) => tester
+          .widget<RotatedBox>(
+            find.ancestor(
+              of: onCover(character),
+              matching: find.byType(RotatedBox),
+            ),
+          )
+          .quarterTurns;
+      expect(
+        find.ancestor(of: onCover('海'), matching: find.byType(RotatedBox)),
+        findsNothing,
+      );
+      expect(turns('—'), 1);
+      // A turned character is set horizontally: its vertical form would be
+      // turned twice.
+      expect(tester.widget<Text>(onCover('—')).style!.fontFeatures, isNull);
     });
 
     testWidgets('Latin titles and authors keep the Latin faces', (
