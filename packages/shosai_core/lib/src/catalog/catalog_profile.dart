@@ -45,7 +45,7 @@ abstract final class CatalogProfileField {
   static const sha256 = '$catalogProfile#sha256';
 
   /// The conversion an edition needs before it reads, such as
-  /// `aozora-xhtml-v1`.
+  /// `aozora-xhtml-v2`.
   static const conversion = '$catalogProfile#conversion';
 
   /// Other addresses that serve an edition's same bytes.

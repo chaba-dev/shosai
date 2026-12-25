@@ -111,6 +111,16 @@ void main() {
     expect(opf, contains('<dc:creator>芥川竜之介</dc:creator>'));
     // The colophon's 2004年10月31日作成 dates the package.
     expect(opf, contains('2004-10-31T00:00:00Z'));
+
+    // Other apps show a vertical cover drawn from the catalog's title and
+    // authors. Shōsai cannot decode SVG, so its shelf draws its own.
+    final inspection = inspectEpubBytes(epub);
+    expect(inspection.coverMediaType, 'image/svg+xml');
+    final cover = utf8.decode(inspection.cover!);
+    expect(cover, contains('writing-mode="tb-rl"'));
+    expect(cover, contains('>トロッコ</text>'));
+    expect(cover, contains('>芥川竜之介</text>'));
+    expect(coverThumbnail(inspection.cover!), isNull);
   });
 
   test('a page gives the same bytes under one conversion version', () async {
@@ -130,10 +140,37 @@ void main() {
     expect(
       (aozoraXhtmlConversion, plain, pictured),
       (
-        'aozora-xhtml-v1',
-        'bb8b90bcbd19cb3673c8c374aabc5c7849d19b3a04fd7e4a89c7688603e2ef6b',
-        'c69376045db4771420fc8651a41cd88b3712a45c5963dd8cd7cc871decb78f53',
+        'aozora-xhtml-v2',
+        '1898ea8ef40c6cc895b5f2da3b63abd3262793ec57398e5025c267c23c2583d3',
+        'e990ef748a1551ad379243c7e43730d8437d6fe3ff068c9662d11407a8b57b7f',
       ),
+    );
+  });
+
+  test('a vertical cover fits any title and authors in its box', () {
+    // A short title stands in one column at the largest size.
+    final short = VerticalCover('門', ['著者']);
+    expect(short.titleSize, 96.0);
+    expect(short.titleColumns, ['門']);
+    // 200 characters cannot fit even at 28: 8 columns of 20 (630 units over
+    // 28 plus 3 of tracking each), the last ending in an ellipsis. Three
+    // authors keep two, and a long one stops at 10 characters.
+    final long = VerticalCover('あ' * 199 + '𠀋', ['い' * 15, 'う', 'え']);
+    expect(long.titleSize, 28.0);
+    expect(long.titleColumns, hasLength(8));
+    expect(long.titleColumns.every((c) => c.runes.length == 20), isTrue);
+    expect(long.titleColumns.last, endsWith('あ…'));
+    expect(long.authors, ['${'い' * 9}…', 'う']);
+    // A combining dakuten stays with its kana at a column break: 21
+    // characters set at 76 in columns of 7 (630 over 76 plus 9), the seventh
+    // being か and its mark.
+    final marked = VerticalCover('${'あ' * 6}\u304b\u3099${'い' * 14}', []);
+    expect(marked.titleSize, 76.0);
+    expect(marked.titleColumns.first, '${'あ' * 6}\u304b\u3099');
+    // The leftmost title column stays clear of the authors.
+    expect(
+      long.titleX(7) - long.titleSize / 2,
+      greaterThan(long.authorX(0) + VerticalCover.authorSize / 2),
     );
   });
 

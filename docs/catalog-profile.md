@@ -141,7 +141,7 @@ followed by the name. Standard OPDS 2.0 carries the rest of a record: title,
 | `rights` | Edition `properties` | The rights line shown for the edition |
 | `source`, `sourcePage` | Edition `properties` | The vocabulary source that published it and its page there |
 | `sha256` | Edition `properties` | The file's SHA-256, when known |
-| `conversion` | Edition `properties` | The conversion the file needs before it reads, such as `aozora-xhtml-v1` |
+| `conversion` | Edition `properties` | The conversion the file needs before it reads, such as `aozora-xhtml-v2` |
 | `alternate` | Edition `properties` | Other URLs that serve the same bytes, tried in order when the first does not answer |
 | `manifest` | Descriptor link `rel` | The link to the snapshot's manifest |
 | `vocabulary`, `publications` | Manifest file `rel` | Each file's role |

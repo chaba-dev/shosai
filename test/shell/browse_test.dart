@@ -19,6 +19,7 @@ import 'package:shosai_flutter/core/catalog.dart';
 import 'package:shosai_flutter/library/view.dart';
 import 'package:shosai_flutter/shell/catalog_artwork.dart';
 import 'package:shosai_flutter/shell/view.dart';
+import 'package:shosai_flutter/theme_tokens.dart';
 
 import '../support/catalog_fixture.dart';
 import '../support/production_shell_harness.dart';
@@ -101,6 +102,69 @@ void main() {
         codec.dispose();
       }
     });
+  });
+
+  testWidgets('an Aozora cover takes its ground from the primary title', (
+    tester,
+  ) async {
+    // The ground the converted book's own cover and the added book use: the
+    // first line of the title picks one of the five grounds. Other sources'
+    // covers keep the whole title as their seed. Here the two seeds differ.
+    await tester.pumpWidget(
+      productionShell(
+        home: Scaffold(
+          body: ShellBrowsePage(
+            layout: ShellLayout.phone,
+            model: BrowseModel(
+              criteria: (
+                query: 'Seed',
+                filter: BrowseFilter.freeBooks,
+                category: null,
+                language: null,
+                source: null,
+                author: null,
+                genres: [],
+              ),
+              books: [
+                (
+                  id: 'aozora:1',
+                  title: '門\n副題',
+                  authors: const ['著者'],
+                  sources: const ['青空文庫'],
+                  coverUrl: null,
+                ),
+                (
+                  id: 'gutenberg:1',
+                  title: 'Title\nSubtitle',
+                  authors: const ['Author'],
+                  sources: const ['Project Gutenberg'],
+                  coverUrl: null,
+                ),
+              ],
+            ),
+            local: const ShellSearchModel(),
+            dispatch: (_) {},
+            onChosen: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Color? ground(String title) => tester
+        .widgetList<DecoratedBox>(
+          find.descendant(
+            of: find.byWidgetPredicate(
+              (w) => w is ShellGeneratedCover && w.title == title,
+            ),
+            matching: find.byType(DecoratedBox),
+          ),
+        )
+        .map((box) => (box.decoration as BoxDecoration).color)
+        .nonNulls
+        .first;
+    // 門 hashes to the third ground and Title\nSubtitle to the first.
+    expect(ground('門\n副題'), ShosaiTokens.colorLightVermilion);
+    expect(ground('Title\nSubtitle'), ShosaiTokens.colorBrandNavy);
   });
 
   testWidgets('book covers use the primary, then mirror, then text fallback', (

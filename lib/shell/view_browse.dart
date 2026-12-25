@@ -1016,6 +1016,12 @@ class _CatalogCover extends StatelessWidget {
           title: book.title,
           author: book.authors.firstOrNull,
           type: ShellCoverType.shelf,
+          // An Aozora work's subtitle follows a line break; the book its
+          // conversion adds and that book's own cover take their ground from
+          // the line before it.
+          groundSeed: book.id.startsWith('aozora:')
+              ? book.title.split('\n').first
+              : null,
         );
         return constraints.maxWidth < 60
             ? FittedBox(child: SizedBox(width: 120, height: 180, child: cover))

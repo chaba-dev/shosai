@@ -79,6 +79,7 @@ class ShellGeneratedCover extends StatelessWidget {
     required this.title,
     required this.author,
     required this.type,
+    this.groundSeed,
   });
 
   static const double radius = 3;
@@ -88,6 +89,10 @@ class ShellGeneratedCover extends StatelessWidget {
   final String? author;
   final ShellCoverType type;
 
+  /// What chooses the ground, when not the whole [title]: a catalog book's
+  /// primary title, as its file's own title and cover use it.
+  final String? groundSeed;
+
   @override
   Widget build(BuildContext context) {
     final palette = ShellPalette.of(context);
@@ -96,7 +101,7 @@ class ShellGeneratedCover extends StatelessWidget {
       child: MediaQuery.withNoTextScaling(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: palette.coverGround(title),
+            color: palette.coverGround(groundSeed ?? title),
             borderRadius: BorderRadius.circular(radius),
             border: Border(
               top: BorderSide(color: palette.brandGold, width: bandWidth),
