@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-23
+## [0.1.0] - 2026-12-25
 
 ### 🚀 Features
 
@@ -174,6 +174,7 @@ All notable changes to this project will be documented in this file.
 - *(reader)* Export annotations to a new PDF (#549)
 - *(ios)* Save annotations to a new PDF (#554)
 - *(android)* Share annotated PDF copies (#556)
+- *(catalog)* Give converted Aozora books a vertical cover (#594)
 
 ### 🐛 Bug Fixes
 
