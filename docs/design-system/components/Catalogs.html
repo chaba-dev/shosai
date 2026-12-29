@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catalogs · Shōsai design system</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<style>
+body { margin: 0; background: var(--canvas); }
+.demo { padding: var(--space-5) 48px var(--space-6); display: flex; flex-direction: column; gap: var(--space-6); }
+.demo > h3 { margin: 0 0 calc(var(--space-6) * -1 + var(--space-3)); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); }
+.place { display: flex; flex-direction: column; gap: var(--space-6); }
+.head { display: flex; align-items: center; gap: var(--space-2); }
+.head .sh-screen-title { flex: 1; min-width: 0; }
+.cat { display: flex; flex-direction: column; gap: var(--space-4); }
+.cat__head { display: flex; align-items: center; gap: var(--space-2); }
+.cat__name { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cat__name h2 { margin: 0; font-family: var(--font-editorial); font-size: 22px; line-height: 26px; font-weight: 600; overflow-wrap: break-word; }
+.cat__state { font-size: 12px; line-height: 16px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.cat__actions { display: flex; align-items: center; gap: var(--space-1); }
+.cat__note { margin: calc(var(--space-2) * -1) 0 0; font-size: 13px; line-height: 18px; color: var(--ink-muted); max-width: 36em; }
+.unenc { color: var(--ink); }
+.unenc svg.i { width: 12px; height: 12px; vertical-align: -1px; }
+/* One row of covers that scrolls sideways, with a fade at its end. No placeholders. */
+.row { display: grid; grid-auto-flow: column; grid-auto-columns: 118px; gap: 28px; align-items: start; overflow-x: auto; scrollbar-width: none; padding: 0 2px var(--space-2); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+.row--short { -webkit-mask-image: none; mask-image: none; }
+.row .sh-cover { box-shadow: 0 18px 22px -16px rgba(0, 0, 0, .6), 0 4px 8px -5px rgba(0, 0, 0, .35); }
+.row .sh-book__meta { min-width: 0; }
+.row .sh-book__meta .by { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawn { background: #4d5e86; }
+.cov-navy { background: var(--brand-navy); }
+.cov-charcoal { background: var(--brand-charcoal); }
+.cov-vermilion { background: #b23c1b; }
+.cov-green { background: #3f644d; }
+.cov-ochre { background: #735723; }
+.cov-plum { background: #6b4a5e; }
+/* The suggested list. */
+.empty { display: flex; flex-direction: column; gap: var(--space-2); }
+.empty h2 { margin: 0; font-family: var(--font-editorial); font-size: 22px; line-height: 26px; font-weight: 600; }
+.empty p { margin: 0; font-size: 14px; line-height: 20px; color: var(--ink-muted); max-width: 36em; }
+.suggest { display: flex; flex-direction: column; border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-raised); max-width: 640px; }
+.suggest__row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.suggest__row + .suggest__row { border-top: 1px solid var(--line); }
+.suggest__row > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.suggest__row b { font-size: 14px; line-height: 20px; font-weight: 600; }
+.suggest__row span { font-size: 12px; line-height: 16px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.suggest__head { padding: var(--space-3) var(--space-4) 0; }
+.byaddr { align-self: flex-start; }
+.lbl-short { display: none; }
+/* Phones open Search from each place's header; desktop and tablet keep the sidebar's field. */
+.srch { display: none; }
+/* Opaque lettering keeps small cover type at 4.5:1. */
+.row .sh-cover small { opacity: 1; }
+/* Tablet and phone: every control is a touch target. */
+@media (max-width: 1199px) {
+  .head .sh-btn, .cat__actions .sh-btn, .suggest .sh-btn, .byaddr { height: var(--touch-target); min-width: var(--touch-target); }
+  .sh-btn--icon { width: var(--touch-target); }
+}
+/* Phone: the narrow layout and the header's Search. */
+@media (max-width: 599px) {
+  .demo { padding: var(--space-4) var(--space-4) var(--space-5); gap: var(--space-5); }
+  .demo > h3 { margin-bottom: calc(var(--space-5) * -1 + var(--space-3)); }
+  .place { gap: var(--space-5); }
+  .head .sh-screen-title { font-size: 30px; line-height: 34px; }
+  .srch { display: inline-flex; width: var(--touch-target); }
+  .lbl-long { display: none; }
+  .lbl-short { display: inline; }
+  .head .add { width: var(--touch-target); padding: 0; }
+  .head .add .lbl-short { display: none; }
+  .cat { gap: var(--space-3); }
+  .cat__head { align-items: flex-start; }
+  .cat__name h2 { font-size: 20px; line-height: 24px; }
+  .cat__actions { margin-top: -10px; }
+  .row { grid-auto-columns: 96px; gap: var(--space-4); }
+  .row .sh-book .sh-cover { font-size: 11px; line-height: 14px; padding: 8px 6px; }
+  .suggest__row { padding: var(--space-2) var(--space-3); }
+}
+</style>
+</head>
+<body>
+<main class="sh demo">
+  <span class="sh-book__meta">Proposed · RFD 30 · names, counts and sizes are illustrative</span>
+
+  <h3>Catalogs · shelves in the reader’s order</h3>
+  <section class="place" aria-label="Catalogs">
+    <div class="head">
+      <h1 class="sh-screen-title">Catalogs</h1>
+      <button class="sh-btn sh-btn--icon srch" aria-label="Search" title="Search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
+      <button class="sh-btn">Manage</button>
+      <button class="sh-btn sh-btn--secondary add" aria-label="Add a catalog" title="Add a catalog"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span class="lbl-short">Add</span><span class="lbl-long">Add a catalog</span></button>
+    </div>
+
+    <!-- An indexed Shōsai catalog: its newest books, some already kept, saved or new. -->
+    <section class="cat" aria-labelledby="c-pg">
+      <div class="cat__head">
+        <div class="cat__name"><h2 id="c-pg">Project Gutenberg</h2><span class="cat__state">77,892 books · Updated today</span></div>
+        <div class="cat__actions">
+          <button class="sh-btn">Open<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Project Gutenberg" title="More for Project Gutenberg"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+      <div class="row">
+        <button class="sh-book"><span class="sh-cover cov-navy" aria-hidden="true"><span>The Voyage Out</span><small>Virginia Woolf</small></span><span class="sh-book__title">The Voyage Out</span><span class="sh-book__meta"><span class="sh-badge sh-badge--new">New</span><span class="by">Virginia Woolf</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-charcoal" aria-hidden="true"><span>The Secret Agent</span><small>Joseph Conrad</small></span><span class="sh-book__title">The Secret Agent</span><span class="sh-book__meta"><span class="sh-badge sh-badge--new">New</span><span class="by">Joseph Conrad</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-green" aria-hidden="true"><span>Middlemarch</span><small>George Eliot</small></span><span class="sh-book__title">Middlemarch</span><span class="sh-book__meta"><span class="sh-badge">Kept</span><span class="by">George Eliot</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-vermilion" aria-hidden="true"><span>The Prince</span><small>Niccolò Machiavelli</small></span><span class="sh-book__title">The Prince</span><span class="sh-book__meta"><span class="sh-badge">In Dropbox</span><span class="by">Niccolò Machiavelli</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-ochre" aria-hidden="true"><span>Leaves of Grass</span><small>Walt Whitman</small></span><span class="sh-book__title">Leaves of Grass</span><span class="sh-book__meta"><span class="by">Walt Whitman</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-plum" aria-hidden="true"><span>North and South</span><small>Elizabeth Gaskell</small></span><span class="sh-book__title">North and South</span><span class="sh-book__meta"><span class="by">Elizabeth Gaskell</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-navy" aria-hidden="true"><span>The Republic</span><small>Plato</small></span><span class="sh-book__title">The Republic</span><span class="sh-book__meta"><span class="by">Plato</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-charcoal" aria-hidden="true"><span>Bleak House</span><small>Charles Dickens</small></span><span class="sh-book__title">Bleak House</span><span class="sh-book__meta"><span class="by">Charles Dickens</span></span></button>
+      </div>
+    </section>
+
+    <!-- An indexed catalog the reader added by address. -->
+    <section class="cat" aria-labelledby="c-fam">
+      <div class="cat__head">
+        <div class="cat__name"><h2 id="c-fam">Family library</h2><span class="cat__state">Yours · books.example.net · 2,318 books · Updated yesterday</span></div>
+        <div class="cat__actions">
+          <button class="sh-btn">Open<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Family library" title="More for Family library"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+      <div class="row">
+        <button class="sh-book"><span class="sh-cover cov-green" aria-hidden="true"><span>A Room with a View</span><small>E. M. Forster</small></span><span class="sh-book__title">A Room with a View</span><span class="sh-book__meta"><span class="by">E. M. Forster</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-plum" aria-hidden="true"><span>Persuasion</span><small>Jane Austen</small></span><span class="sh-book__title">Persuasion</span><span class="sh-book__meta"><span class="sh-badge">Kept</span><span class="by">Jane Austen</span></span></button>
+        <button class="sh-book"><span class="sh-cover drawn" aria-hidden="true"><span>Field Notes, Volume 3</span><small>Family archive</small></span><span class="sh-book__title">Field Notes, Volume 3</span><span class="sh-book__meta"><span class="by">Family archive</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-ochre" aria-hidden="true"><span>Kim</span><small>Rudyard Kipling</small></span><span class="sh-book__title">Kim</span><span class="sh-book__meta"><span class="by">Rudyard Kipling</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-navy" aria-hidden="true"><span>Dubliners</span><small>James Joyce</small></span><span class="sh-book__title">Dubliners</span><span class="sh-book__meta"><span class="by">James Joyce</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-vermilion" aria-hidden="true"><span>The Odyssey</span><small>Homer</small></span><span class="sh-book__title">The Odyssey</span><span class="sh-book__meta"><span class="by">Homer</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-charcoal" aria-hidden="true"><span>Ethan Frome</span><small>Edith Wharton</small></span><span class="sh-book__title">Ethan Frome</span><span class="sh-book__meta"><span class="by">Edith Wharton</span></span></button>
+      </div>
+    </section>
+
+    <!-- A live catalog on the reader's own network, filling as its first page's covers arrive. -->
+    <section class="cat" aria-labelledby="c-cal" aria-busy="true">
+      <div class="cat__head">
+        <div class="cat__name"><h2 id="c-cal">Calibre at home</h2><span class="cat__state">Live · calibre.home.arpa:8083 · <span class="unenc"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg> Not encrypted</span> · Loading…</span></div>
+        <div class="cat__actions">
+          <button class="sh-btn">Open<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Calibre at home" title="More for Calibre at home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+      <div class="row row--short">
+        <button class="sh-book"><span class="sh-cover cov-navy" aria-hidden="true"><span>The Art of War</span><small>Sun Tzu</small></span><span class="sh-book__title">The Art of War</span><span class="sh-book__meta"><span class="by">Sun Tzu</span></span></button>
+        <button class="sh-book"><span class="sh-cover cov-ochre" aria-hidden="true"><span>Siddhartha</span><small>Hermann Hesse</small></span><span class="sh-book__title">Siddhartha</span><span class="sh-book__meta"><span class="sh-badge">In Dropbox</span><span class="by">Hermann Hesse</span></span></button>
+        <button class="sh-book"><span class="sh-cover drawn" aria-hidden="true"><span>Family Recipes</span><small>Unknown</small></span><span class="sh-book__title">Family Recipes</span><span class="sh-book__meta"><span class="by">Unknown</span></span></button>
+      </div>
+    </section>
+
+    <!-- An indexed catalog added on another device: its heading only, until downloaded. -->
+    <section class="cat" aria-labelledby="c-se">
+      <div class="cat__head">
+        <div class="cat__name"><h2 id="c-se">Standard Ebooks</h2><span class="cat__state">1,557 books · Not on this device · About 9 MB</span></div>
+        <div class="cat__actions">
+          <button class="sh-btn sh-btn--secondary"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Download</button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Standard Ebooks" title="More for Standard Ebooks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Added with Add anyway: no shelf until its first fetch succeeds. -->
+    <section class="cat" aria-labelledby="c-nc">
+      <div class="cat__head">
+        <div class="cat__name"><h2 id="c-nc">opds.<wbr>example.<wbr>org</h2><span class="cat__state">Yours · opds.example.org · Not checked yet</span></div>
+        <div class="cat__actions">
+          <button class="sh-btn sh-btn--secondary">Check access</button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for opds.example.org" title="More for opds.example.org"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+      <p class="cat__note">opds.example.org could not be reached when it was added. Shōsai tries it again the next time you open Catalogs.</p>
+    </section>
+  </section>
+
+  <h3>Catalogs · nothing added</h3>
+  <section class="place" aria-label="Catalogs, nothing added">
+    <div class="head">
+      <h1 class="sh-screen-title">Catalogs</h1>
+      <button class="sh-btn sh-btn--icon srch" aria-label="Search" title="Search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
+      <button class="sh-btn">Manage</button>
+      <button class="sh-btn sh-btn--secondary add" aria-label="Add a catalog" title="Add a catalog"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span class="lbl-short">Add</span><span class="lbl-long">Add a catalog</span></button>
+    </div>
+    <div class="empty">
+      <h2>No catalogs yet</h2>
+      <p>Add a catalog to find books to read. Shōsai downloads nothing until you add one.</p>
+    </div>
+    <div class="suggest" role="list" aria-label="Suggested catalogs">
+      <div class="suggest__row" role="listitem"><div><b>Project Gutenberg</b><span>From Shōsai · 77,892 books · About 41 MB</span></div><button class="sh-btn sh-btn--secondary" aria-label="Add Project Gutenberg">Add</button></div>
+      <div class="suggest__row" role="listitem"><div><b>Standard Ebooks</b><span>From Shōsai · 1,557 books · About 9 MB</span></div><button class="sh-btn sh-btn--secondary" aria-label="Add Standard Ebooks">Add</button></div>
+      <div class="suggest__row" role="listitem"><div><b>Aozora Bunko</b><span>From Shōsai · 17,345 books · About 6 MB</span></div><button class="sh-btn sh-btn--secondary" aria-label="Add Aozora Bunko">Add</button></div>
+      <div class="suggest__row" role="listitem"><div><b>OpenStax</b><span>From Shōsai · 74 books · Up to 1 MB</span></div><button class="sh-btn sh-btn--secondary" aria-label="Add OpenStax">Add</button></div>
+    </div>
+    <button class="sh-btn sh-btn--secondary byaddr"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Add by address</button>
+  </section>
+</main>
+</body>
+</html>
