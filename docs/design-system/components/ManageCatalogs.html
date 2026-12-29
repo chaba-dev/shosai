@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ManageCatalogs · Shōsai design system</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<style>
+body { margin: 0; background: var(--canvas); }
+.demo { padding: var(--space-5) 48px var(--space-6); display: flex; flex-direction: column; gap: var(--space-5); }
+.demo > h3 { margin: var(--space-4) 0 0; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); }
+.page { display: flex; flex-direction: column; gap: var(--space-4); max-width: 640px; }
+.back { align-self: flex-start; margin-left: calc(var(--space-3) * -1); color: var(--ink-muted); }
+.page .sh-screen-title { font-size: 34px; line-height: 40px; }
+.muted { color: var(--ink-muted); }
+.cap { font-size: 12px; line-height: 16px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.card { display: flex; flex-direction: column; border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-raised); }
+.card > * + * { border-top: 1px solid var(--line); }
+/* Manage catalogs rows. */
+.mrow { position: relative; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-1); }
+.grip { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 32px; color: var(--ink-muted); cursor: grab; border: 0; background: none; border-radius: var(--radius-sm); }
+.mrow__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: var(--space-1) var(--space-2); border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: var(--radius-sm); }
+.mrow__main:hover { background: var(--hover); }
+.mrow__main b { font-size: 14px; line-height: 20px; font-weight: 600; }
+.mrow__tools { display: flex; align-items: center; gap: 2px; }
+.mrow__tools .sh-btn--icon { color: var(--ink-muted); }
+.tag { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border-radius: 4px; background: var(--surface-sunken); color: var(--ink-muted); font-size: 11px; line-height: 14px; font-weight: 600; margin-right: 2px; }
+.unenc { color: var(--ink); }
+.unenc svg.i, .cap svg.i { width: 12px; height: 12px; vertical-align: -1px; }
+.menu { position: absolute; right: var(--space-2); top: calc(100% - 6px); z-index: 2; display: flex; flex-direction: column; min-width: 180px; padding: var(--space-1); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-modal); }
+.menu .sh-btn { justify-content: flex-start; }
+.menu .phone { display: none; }
+.kicker { margin: var(--space-2) 0 0; }
+.srow { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.srow > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.srow b { font-size: 14px; line-height: 20px; font-weight: 600; }
+/* A catalog's page. */
+.group { display: flex; flex-direction: column; gap: var(--space-2); }
+.group h2 { margin: 0; font-family: var(--font-editorial); font-size: 20px; line-height: 24px; font-weight: 600; }
+.group .card { padding: var(--space-3) var(--space-4); gap: var(--space-3); }
+.group .card > * + * { border-top: 0; }
+.result { display: flex; gap: var(--space-2); align-items: flex-start; font-size: 14px; line-height: 20px; }
+.result svg.i { margin-top: 2px; }
+.result > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.result b { font-weight: 600; }
+.ok svg.i { color: var(--success); }
+.warn svg.i { color: var(--warning); }
+.bad svg.i { color: var(--danger); }
+.bad b { color: var(--danger); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.dl { display: grid; grid-template-columns: 9.5em 1fr; gap: var(--space-2) var(--space-4); margin: 0; font-size: 14px; line-height: 20px; }
+.dl dt { color: var(--ink-muted); }
+.dl dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); }
+.dl dd .sh-btn { height: 24px; padding: 0 var(--space-2); margin: -2px 0; color: var(--accent); }
+.switchrow { display: flex; align-items: flex-start; gap: var(--space-4); }
+.switchrow > div { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 20px; }
+/* The application's Material switch and text field, drawn in the system's tokens. */
+.switch { position: relative; flex: none; width: 48px; height: var(--touch-target); margin: -10px -4px -10px 0; padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--radius-sm); }
+.switch::before { content: ""; position: absolute; left: 4px; top: 10px; width: 40px; height: 24px; border-radius: 12px; background: var(--accent); }
+.switch::after { content: ""; position: absolute; top: 13px; left: 23px; width: 18px; height: 18px; border-radius: 50%; background: var(--on-accent); }
+.input { display: block; box-sizing: border-box; width: 100%; font-family: var(--font-ui); height: var(--control-height); padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); font-size: 14px; line-height: 20px; color: var(--ink); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.input::placeholder { color: var(--ink-muted); opacity: 1; }
+.input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field-row { display: flex; align-items: center; gap: var(--space-2); font-size: 14px; line-height: 20px; }
+.tell { margin: 0; padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--space-4) + 14px); border-radius: var(--radius-md); background: var(--surface-sunken); font-size: 13px; line-height: 19px; display: flex; flex-direction: column; gap: var(--space-1); }
+.tell b { font-weight: 600; }
+.addr { overflow-wrap: anywhere; }
+.outcomes { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); }
+.outcome { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-raised); }
+.outcome > .cap:first-child { font-weight: 600; }
+/* Tablet and phone: every control is a touch target. */
+@media (max-width: 1199px) {
+  .sh-btn { height: var(--touch-target); min-width: var(--touch-target); }
+  .sh-btn--icon { width: var(--touch-target); }
+  .grip { width: var(--touch-target); height: var(--touch-target); }
+  .input { height: var(--touch-target); }
+  .dl dd .sh-btn { height: var(--touch-target); margin: -8px 0; }
+}
+/* Phone: the narrow layout; arrows move into the menu. */
+@media (max-width: 599px) {
+  .demo { padding: var(--space-4) var(--space-4) var(--space-5); }
+  .page .sh-screen-title { font-size: 30px; line-height: 34px; }
+  /* Phones move a catalog from its menu, which a screen reader reaches the same way. */
+  .mrow__tools .up, .mrow__tools .down { display: none; }
+  .menu .phone { display: inline-flex; }
+  .mrow { flex-wrap: wrap; }
+  .dl-btn { order: 5; margin: 0 0 var(--space-1) 52px; }
+  .mrow:has(.dl-btn) .mrow__main { flex-basis: calc(100% - 112px); }
+  .dl { grid-template-columns: 1fr; gap: 0; }
+  .dl dt { margin-top: var(--space-2); }
+  .outcomes { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<main class="sh demo">
+  <span class="sh-book__meta">Proposed · RFD 30 · names, hosts, counts and sizes are illustrative</span>
+
+  <h3>Manage catalogs · a row’s menu open</h3>
+  <section class="page" aria-labelledby="m-title">
+    <button class="sh-btn back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Catalogs</button>
+    <h1 class="sh-screen-title" id="m-title">Manage catalogs</h1>
+    <div class="card" role="list" aria-label="Your catalogs, in order">
+      <div class="mrow" role="listitem">
+        <button class="grip" aria-label="Drag to reorder Project Gutenberg" title="Drag to reorder Project Gutenberg"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
+        <button class="mrow__main"><b>Project Gutenberg</b><span class="cap"><span class="tag">From Shōsai</span> resources.shosai.dev · 77,892 books</span><span class="cap">182 MB on this device · Updated today · No sign-in</span></button>
+        <div class="mrow__tools">
+          <button class="sh-btn sh-btn--icon up" aria-label="Move Project Gutenberg up" title="Move Project Gutenberg up" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+          <button class="sh-btn sh-btn--icon down" aria-label="Move Project Gutenberg down" title="Move Project Gutenberg down"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Project Gutenberg" title="More for Project Gutenberg"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+      <div class="mrow" role="listitem">
+        <button class="grip" aria-label="Drag to reorder Family library" title="Drag to reorder Family library"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
+        <button class="mrow__main"><b>Family library</b><span class="cap"><span class="tag">Yours</span> books.example.net · 2,318 books</span><span class="cap">6.1 MB on this device · Updated yesterday · Signed in as mira</span></button>
+        <div class="mrow__tools">
+          <button class="sh-btn sh-btn--icon up" aria-label="Move Family library up" title="Move Family library up"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+          <button class="sh-btn sh-btn--icon down" aria-label="Move Family library down" title="Move Family library down"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
+          <button class="sh-btn sh-btn--icon sh-btn--selected" aria-label="More for Family library" title="More for Family library" aria-expanded="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+        <div class="menu" role="menu" aria-label="Family library">
+          <button class="sh-btn phone" role="menuitem">Move up</button>
+          <button class="sh-btn phone" role="menuitem">Move down</button>
+          <button class="sh-btn" role="menuitem">Rename…</button>
+          <button class="sh-btn" role="menuitem">Sign out…</button>
+          <button class="sh-btn sh-btn--danger" role="menuitem">Remove…</button>
+        </div>
+      </div>
+      <div class="mrow" role="listitem">
+        <button class="grip" aria-label="Drag to reorder Calibre at home" title="Drag to reorder Calibre at home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
+        <button class="mrow__main"><b>Calibre at home</b><span class="cap"><span class="tag">Live</span> calibre.home.arpa:8083 · <span class="unenc"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg> Not encrypted</span></span><span class="cap">No sign-in</span></button>
+        <div class="mrow__tools">
+          <button class="sh-btn sh-btn--icon up" aria-label="Move Calibre at home up" title="Move Calibre at home up"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+          <button class="sh-btn sh-btn--icon down" aria-label="Move Calibre at home down" title="Move Calibre at home down"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Calibre at home" title="More for Calibre at home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+      <div class="mrow" role="listitem">
+        <button class="grip" aria-label="Drag to reorder Comics" title="Drag to reorder Comics"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
+        <button class="mrow__main"><b>Comics</b><span class="cap"><span class="tag">Live</span> comics.example.org</span><span class="cap">Key in the address, kept on this device</span></button>
+        <div class="mrow__tools">
+          <button class="sh-btn sh-btn--icon up" aria-label="Move Comics up" title="Move Comics up"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+          <button class="sh-btn sh-btn--icon down" aria-label="Move Comics down" title="Move Comics down"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Comics" title="More for Comics"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+      <div class="mrow" role="listitem">
+        <button class="grip" aria-label="Drag to reorder Standard Ebooks" title="Drag to reorder Standard Ebooks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
+        <button class="mrow__main"><b>Standard Ebooks</b><span class="cap"><span class="tag">From Shōsai</span> resources.shosai.dev · 1,557 books</span><span class="cap">Not on this device · About 9 MB to download</span></button>
+        <button class="sh-btn sh-btn--secondary dl-btn">Download</button>
+        <div class="mrow__tools">
+          <button class="sh-btn sh-btn--icon up" aria-label="Move Standard Ebooks up" title="Move Standard Ebooks up"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+          <button class="sh-btn sh-btn--icon down" aria-label="Move Standard Ebooks down" title="Move Standard Ebooks down" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
+          <button class="sh-btn sh-btn--icon" aria-label="More for Standard Ebooks" title="More for Standard Ebooks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <button class="sh-btn sh-btn--secondary" style="align-self: flex-start"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Add a catalog</button>
+    <span class="sh-kicker kicker">More from Shōsai</span>
+    <div class="card" role="list" aria-label="Shōsai catalogs not added">
+      <div class="srow" role="listitem"><div><b>Aozora Bunko</b><span class="cap">17,345 books · About 6 MB</span></div><button class="sh-btn sh-btn--secondary" aria-label="Add Aozora Bunko">Add</button></div>
+      <div class="srow" role="listitem"><div><b>OpenStax</b><span class="cap">74 books · Up to 1 MB</span></div><button class="sh-btn sh-btn--secondary" aria-label="Add OpenStax">Add</button></div>
+    </div>
+  </section>
+
+  <h3>A catalog’s page · added by address, with a user name</h3>
+  <section class="page" aria-labelledby="p-title">
+    <button class="sh-btn back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Manage catalogs</button>
+    <h1 class="sh-screen-title" id="p-title">Family library</h1>
+
+    <section class="group" aria-labelledby="g-access">
+      <h2 id="g-access">Access</h2>
+      <div class="card">
+        <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Indexed · 2,318 books</span><span>Sign-in accepted, as mira</span><span class="cap">Checked today at 09:14</span></div></div>
+        <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button></div>
+      </div>
+    </section>
+
+    <section class="group" aria-labelledby="g-signin">
+      <h2 id="g-signin">Sign-in</h2>
+      <div class="card">
+        <dl class="dl"><dt>Method</dt><dd>User name and password</dd><dt>User name</dt><dd>mira</dd></dl>
+        <div class="actions"><button class="sh-btn sh-btn--secondary">Change…</button><button class="sh-btn">Sign out…</button></div>
+      </div>
+    </section>
+
+    <section class="group" aria-labelledby="g-details">
+      <h2 id="g-details">Details</h2>
+      <div class="card">
+        <dl class="dl">
+          <dt>Name</dt><dd>Family library<button class="sh-btn">Rename…</button></dd>
+          <dt>Host</dt><dd>books.example.net</dd>
+          <dt>Address</dt><dd>Cannot be changed. To use another address, remove this catalog and add the new one.</dd>
+          <dt>Kind</dt><dd>Indexed · 6.1 MB on this device · Updated yesterday</dd>
+          <dt>Other devices</dt><dd>Get its name and address, never its sign-in</dd>
+        </dl>
+      </div>
+    </section>
+
+    <div class="card" style="padding: var(--space-3) var(--space-4)">
+      <div class="switchrow"><div><span>Include in Search</span><span class="cap" id="sw-hint">Search shows this catalog’s books while it shows everything. Its index is on this device, so searching it sends nothing.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Include in Search" aria-describedby="sw-hint" title="Include in Search"></button></div>
+    </div>
+
+    <button class="sh-btn sh-btn--danger" style="align-self: flex-start; margin-left: calc(var(--space-3) * -1)">Remove catalog…</button>
+  </section>
+
+  <h3>A catalog’s page · other access and sign-in states</h3>
+  <div class="outcomes">
+    <div class="outcome">
+      <span class="cap">Access · a later fetch refused the sign-in</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>The sign-in was refused, or does not allow this</b><span>Shōsai can read the catalog, but books.example.net refused mira.</span><span class="cap">Checked today at 09:14</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Sign-in · a key in the address</span>
+      <dl class="dl"><dt>Method</dt><dd>Key in the address</dd></dl>
+      <span class="muted" style="font-size: 14px; line-height: 20px">The key is part of the address, which stays on this device and cannot be changed. To stop using it, remove this catalog.</span>
+    </div>
+    <div class="outcome">
+      <span class="cap">Include in Search · a live catalog that offers search</span>
+      <div class="switchrow"><div><span>Include in Search</span><span class="cap" id="sw-hint-live">While Search shows everything, Shōsai sends this catalog each query long enough to search, after you pause. Choosing it under Show sends it queries even with this off.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Include in Search" aria-describedby="sw-hint-live" title="Include in Search"></button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">A Shōsai catalog’s page · no Sign-in, no Rename…</span>
+      <dl class="dl"><dt>Name</dt><dd>Project Gutenberg</dd><dt>Host</dt><dd>resources.shosai.dev</dd><dt>Kind</dt><dd>Indexed · 182 MB on this device · Updated today</dd><dt>Other devices</dt><dd>Get it in their list, to download there</dd></dl>
+    </div>
+  </div>
+
+  <h3>Add a catalog · before Check access</h3>
+  <section class="page" aria-labelledby="a-title">
+    <button class="sh-btn back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Catalogs</button>
+    <h1 class="sh-screen-title" id="a-title">Add a catalog</h1>
+    <div class="sh-field"><label class="sh-field__label" for="f-addr">Address</label><input class="input" id="f-addr" type="url" inputmode="url" autocomplete="off" spellcheck="false" value="https://books.example.net/opds"></div>
+    <div class="sh-field"><label class="sh-field__label" for="f-name">Name</label><input class="input" id="f-name" type="text" autocomplete="off" placeholder="The catalog’s own name" aria-describedby="f-name-hint"><span class="sh-field__hint" id="f-name-hint">Leave it empty to use the name the catalog gives itself.</span></div>
+    <div class="sh-field"><span class="sh-field__label">Sign-in</span><div class="field-row"><span>Automatic</span><button class="sh-btn" style="color: var(--accent)">Change</button></div></div>
+    <ul class="tell">
+      <li><span class="addr">https://books.example.net/opds</span>, on <b>books.example.net</b></li>
+      <li>Shōsai has not checked this catalog or its books.</li>
+      <li>Its server sees every page you browse there, or its download and updates if it is indexed, each book you fetch from it, and your device’s network address.</li>
+      <li>If it is live and offers search, it also sees each query long enough to search, after you pause: while Search shows everything, unless you turn off Include in Search, and whenever you choose it under Show, even with that off. Searching anything else sends it nothing.</li>
+      <li>Covers and books may come from other hosts, which see the requests made to them. Opening a copy already in a connection or on this device contacts neither.</li>
+      <li>While Show 18+ free books is off, Shōsai hides only the books this catalog marks as 18+.</li>
+      <li>The address will be copied to your other devices, encrypted end to end.</li>
+    </ul>
+    <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+  </section>
+
+  <h3>Add a catalog · each outcome of Check access, shown above the buttons</h3>
+  <div class="outcomes">
+    <div class="outcome">
+      <span class="cap">Read · indexed · user name accepted</span>
+      <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Indexed · 2,318 books</span><span>Sign-in accepted, as mira</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Read · a token or header that a 401 then accepted</span>
+      <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Live</span><span>Sign-in accepted: a token</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Read · live · a token sent once, not refused</span>
+      <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Live</span><span>Sign-in not known: the catalog is public, so whether the token works is not known. You can add it with this token.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Read · live · no sign-in asked for</span>
+      <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Live · 412 books</span><span>Sign-in not asked for, so none was sent</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Read · a public feed, Sign-in set to None</span>
+      <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Live · 412 books</span><span>Sign-in: None</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Read · a key on a route Shōsai recognizes</span>
+      <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Live</span><span>Key accepted, judging by Kavita’s route</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Read · any other key in the address</span>
+      <div class="result ok"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><div><b>Shōsai can read this catalog</b><span>Live</span><span>Read with the address as given. Whether the server checks the key is not known.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">No answer, or a 502, 503 or 504</span>
+      <div class="result warn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg><div><b>books.example.net cannot be reached</b><span>It may be down or offline, or the address may be wrong. You can add it now, and Shōsai checks it the first time it answers.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary">Add anyway</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">The sign-in is refused: a 401 or 403 with it</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>The sign-in was refused, or does not allow this</b><span>Enter it again. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Change</button><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">A 403 the server words as too many attempts</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>books.example.net refused the sign-in</b><span>It said: “Too many failed login attempts. Try again in 15 minutes.” Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Change</button><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">A 400 to a token or a header</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>The server rejected the request that carried the sign-in</b><span>It said: “Unsupported authentication method”. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Change</button><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Denied under Sign-in: None</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>books.example.net asks for a sign-in</b><span>Sign-in is set to None, so Shōsai sent none. Choose another sign-in to try again. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Change</button><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Denied, and no sign-in Shōsai can send</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>books.example.net asks for a sign-in Shōsai cannot send</b><span>It asks for Negotiate. Choose another sign-in if the server offers one. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Change</button><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Not a catalog</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>This address is a web page, not a catalog</b><span>Look on the site for its OPDS address. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">An address the rules refuse, before any request</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>This address cannot be used</b><span>An address with a key must use HTTPS, even on your own network. Shōsai sent nothing. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">A redirect the rules refuse</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>The server led to another address</b><span class="addr">https://login.example.com/opds</span><span>Shōsai did not follow it with your sign-in. Check that address to use it instead. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check that address</button><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">A certificate that does not verify</span>
+      <div class="result bad"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg><div><b>The server’s certificate does not verify</b><span>Shōsai stopped before reading anything. Nothing was added.</span></div></div>
+      <div class="actions"><button class="sh-btn sh-btn--secondary">Check access</button><button class="sh-btn sh-btn--primary" disabled>Add catalog</button></div>
+    </div>
+    <div class="outcome">
+      <span class="cap">Before checking · an address with a recognized key</span>
+      <div class="sh-field"><span class="sh-field__label">Sign-in</span><div class="field-row"><span>Key in the address</span><span class="cap">Kept on this device</span></div></div>
+      <span class="muted" style="font-size: 14px; line-height: 20px">The address stays on this device and is not copied to your other devices.</span>
+    </div>
+  </div>
+</main>
+</body>
+</html>
