@@ -2214,7 +2214,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String catalogSeriesPosition(String series, int position) {
-    return '$series 第$position巻';
+    return '$series $position⁠冊目';
   }
 
   @override
