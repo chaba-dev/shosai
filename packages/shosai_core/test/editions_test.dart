@@ -1544,6 +1544,9 @@ void main() {
       // An ordinary series keeps Book positions and no shelves.
       await comic('Field 2', series: 'Field', number: '2', manga: null);
       await comic('Field 1', series: 'Field', number: '1', manga: false);
+      // Imported last but first by title, so Other follows title order, not
+      // the order its members arrived in.
+      await comic('Moon aardvark');
 
       var page = await shelf.page(sources: [], groupSeries: true);
       final all = await shelf.page(sources: []);
@@ -1578,6 +1581,7 @@ void main() {
         ('Moon 2', SeriesUnit.chapter, '2'),
         ('Moon 10', SeriesUnit.chapter, '10'),
         ('Moon novel', SeriesUnit.book, '2'),
+        ('Moon aardvark', SeriesUnit.other, null),
         ('Moon extra', SeriesUnit.other, null),
         ('Moon run 4', SeriesUnit.other, null),
       ]);
@@ -1589,7 +1593,7 @@ void main() {
       page = await shelf.page(sources: [], groupSeries: true);
       expect(
         page.series.values.singleWhere((s) => s.name == 'Moon').memberCount,
-        8,
+        9,
       );
     },
   );
