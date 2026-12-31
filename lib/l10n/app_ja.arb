@@ -614,7 +614,7 @@
   "catalogShowAllResults": "結果を表示",
   "catalogRemoveFilter": "{filter}を解除",
   "catalogSeries": "シリーズ",
-  "catalogSeriesPosition": "{series} 第{position}巻",
+  "catalogSeriesPosition": "{series} {position}⁠冊目",
   "catalogLength": "分量",
   "catalogWordCount": "{count}語",
   "catalogReleased": "公開日",

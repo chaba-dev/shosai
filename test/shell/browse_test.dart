@@ -3136,6 +3136,9 @@ void main() {
       );
       if (locale.languageCode == 'ja') {
         expect(find.text('長編小説'), findsOneWidget);
+        // A catalog position is a Book position, named as in the library,
+        // with a word joiner so the number never wraps from its counter.
+        expect(find.text('Austen novels 2\u2060冊目'), findsOneWidget);
       }
       if (locale.languageCode == 'en') {
         for (final text in [
