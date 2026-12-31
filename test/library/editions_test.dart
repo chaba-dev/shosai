@@ -1821,6 +1821,15 @@ void main() {
           core.SeriesUnit.other,
         ]);
         expect(find.text(japanese ? '単行本' : 'Volumes'), findsOneWidget);
+        // Chapters stand on their own shelf, after Volumes.
+        final chapters = find.text(japanese ? '各話' : 'Chapters');
+        expect(chapters, findsOneWidget);
+        expect(
+          tester.getTopLeft(chapters).dy,
+          greaterThan(
+            tester.getTopLeft(find.text(japanese ? '単行本' : 'Volumes')).dy,
+          ),
+        );
         expect(tester.takeException(), isNull);
         await captureHarnessArtifact(
           tester,
