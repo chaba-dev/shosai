@@ -699,4 +699,85 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a manga book outside its series page names its unit', (
+    tester,
+  ) async {
+    HarnessView(size: const Size(1280, 900)).apply(tester);
+    core.BookEdition edition(String key, String title) => core.BookEdition(
+      key,
+      [
+        core.EditionFile(
+          key: key,
+          title: title,
+          author: 'Ada Lee',
+          format: core.BookFormat.cbz,
+          name: '$key.cbz',
+          source: 'archive',
+          size: null,
+          hasCover: false,
+          publication: const core.PublicationMetadata(),
+          locator: LibrarySourceFile(
+            'archive',
+            'Reading archive',
+            core.LocationEntry(key: key, name: '$key.cbz', isDirectory: false),
+          ).locator,
+        ),
+      ],
+    );
+    const moon = core.SeriesSummary('moon', 'Moon', 2, 2, 0);
+    const field = core.SeriesSummary('field', 'Field', 2, 2, 0);
+    // In All books, a volume, a chapter and a Book position of a manga series
+    // are labelled by unit, and a book of any other series keeps Book.
+    final model = LibraryModel(
+      loaded: true,
+      editions: [
+        edition('three', 'Moon three'),
+        edition('twenty-one', 'Moon twenty-one'),
+        edition('novel', 'Moon novel'),
+        edition('second', 'Field second'),
+      ],
+      seriesLines: const {
+        'three': core.SeriesLine(
+          moon,
+          position: '3',
+          unit: core.SeriesUnit.volume,
+        ),
+        'twenty-one': core.SeriesLine(
+          moon,
+          position: '21',
+          unit: core.SeriesUnit.chapter,
+        ),
+        'novel': core.SeriesLine(
+          moon,
+          position: '2',
+          unit: core.SeriesUnit.book,
+        ),
+        'second': core.SeriesLine(field, position: '2'),
+      },
+    );
+    for (final (locale, labels) in [
+      (
+        const Locale('en'),
+        [
+          'Moon · Volume\u00a03',
+          'Moon · Chapter\u00a021',
+          'Moon · Book\u00a02',
+          'Field · Book\u00a02',
+        ],
+      ),
+      (const Locale('ja'), ['Moon・第3巻', 'Moon・第21話', 'Moon・2冊目', 'Field・2冊目']),
+    ]) {
+      await tester.pumpWidget(_app(_collection(model), locale: locale));
+      await tester.pumpAndSettle();
+      await captureHarnessArtifact(
+        tester,
+        'series-line-units-${locale.languageCode}',
+      );
+      for (final label in labels) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
 }
