@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.1.0] - 2026-12-25
+## [0.1.0] - 2026-12-31
 
 ### 🚀 Features
 
@@ -309,6 +309,7 @@ All notable changes to this project will be documented in this file.
 - *(comics)* Refuse ComicInfo with a document type declaration (#565)
 - *(series)* Learn a comic's Manga field when it is opened (#575)
 - *(series)* Show a card's differing positions as alternatives (#576)
+- *(l10n)* Name a catalog series position as a book in Japanese (#597)
 
 ### 🚜 Refactor
 
@@ -395,6 +396,9 @@ All notable changes to this project will be documented in this file.
 - *(series)* Prove collecting a series adds a book folded elsewhere (#583)
 - *(series)* Prove a series card sorts by its assigned books alone (#586)
 - *(series)* Prove Edit series reaches a cardless series from All books (#587)
+- *(series)* Prove a manga series lists Other by title (#598)
+- *(series)* Prove a manga book outside its series page names its unit (#599)
+- *(series)* Prove a manga series shows its Chapters shelf heading (#600)
 
 ### ⚙️ Miscellaneous Tasks
 
