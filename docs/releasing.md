@@ -39,6 +39,16 @@ Set the production Android signing inputs `SHOSAI_ANDROID_KEYSTORE` (absolute pa
 
 **Keep the development install to retain its data.** Production installs separately with an empty library and no copied credentials. Use different `.app` paths for dev and production on macOS. On the Pixel lab, `dev.shosai.shosai` is the owner's library, not a test slot: never uninstall it or target it with Flutter Driver. Use an audited disposable package for automated device tests instead. The device-lab package, signing, and install checks still apply to both editions.
 
+## Release an internal iOS beta from GitHub Actions
+
+[**iOS TestFlight**](https://github.com/chaba-dev/shosai/actions/workflows/ios-testflight.yml) archives `dev.shosai.reader` for iPhone and iPad. The default dispatch and the PR check use a synthetic OAuth client and no Apple credentials, and retain the unsigned archive for three days. Only a manual dispatch from protected `main` with **Upload** checked can sign and upload. Configure `APPLE_TESTFLIGHT` before supplying credentials so only Darwin can approve the job. The uploaded build is internal-only. Upload a new build for external testing or the App Store.
+
+1. Register the explicit `dev.shosai.reader` App ID on the paid Apple Developer team and create its iOS app record in App Store Connect. Enable App Store Connect API access and create a dedicated team API key that can provision automatic signing and upload. The signed path depends on Apple issuing or making the required signing identities and profiles available to Xcode.
+2. Before adding credentials, verify that `main` is protected and restrict the GitHub environment `APPLE_TESTFLIGHT` to that exact branch with no tag rules. Require Darwin as its sole reviewer and disable administrator bypass. Use GitHub's environment secret input to store the `.p8` contents as `ASC_PRIVATE_KEY` only with his approval. Set environment variables `APPLE_TEAM_ID`, `ASC_KEY_ID` and `ASC_ISSUER_ID`. Never add the private key to the repo or Dart build configuration.
+3. Set `GOOGLE_DRIVE_IOS_CLIENT_ID` to the public iOS OAuth client ID registered for `dev.shosai.reader`; the archive derives its reversed callback scheme from that same ID. Set `SHOSAI_DROPBOX_APP_KEY` to the distinct public production key to enable Dropbox, or leave it unset to keep Dropbox off.
+4. Check the existing iOS builds in App Store Connect, then dispatch from `main` with the next unused build number and approve the job only if the revision and number match the intended upload. Version comes from `pubspec.yaml`. If a delivery fails, confirm whether Apple accepted it before retrying the same number.
+5. Once Apple processes the build, complete its encryption questionnaire, add What to Test, and assign it to an internal group of eligible App Store Connect users. Review the exact build before answering compliance: Shōsai can open encrypted documents and bundles crypto beyond OS-provided HTTPS. For public distribution, also verify the aggregate SDK privacy disclosures against the signed archive.
+
 ## Release on Google Play from GitHub Actions
 
 | Track | What starts the release | What GitHub builds and uploads |

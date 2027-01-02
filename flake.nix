@@ -344,6 +344,15 @@
           sqlite3Archives = sqlite3HostArchives;
         };
 
+        # The iOS wrapper supplies its own pinned Flutter SDK. The native
+        # hooks also require the source archives, unlike the host CI shell.
+        devShells.ios = mkDevShell {
+          flutter = ciFlutter;
+          pdfiumArchives = pdfiumHostArchives;
+          openssl3Archives = openssl3ArchivesFor [ nativeHostTarget ] [ openssl3Source ];
+          sqlite3Archives = sqlite3ArchivesFor [ nativeHostTarget ] [ sqlite3Amalgamation ];
+        };
+
         packages.pdfium-archives = pdfiumHostArchives;
         packages.openssl3-archives = openssl3HostArchives;
         packages.sqlite3-archives = sqlite3HostArchives;
